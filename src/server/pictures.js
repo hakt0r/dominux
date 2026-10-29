@@ -18,6 +18,11 @@ export const PICT_FORMATS = Object.freeze([
 export const format_by_id = (id) => PICT_FORMATS.find((format) => format.id === id) ?? PICT_FORMATS[2]
 
 const DEPTH_FORMAT = Object.freeze({ 1: 1, 8: 2, 24: 3, 32: 4 })
+const FIXED = 65536
+const RADIANS = Math.PI / 180
+const REPEAT_NORMAL = 1
+const REPEAT_REFLECT = 3
+const CHANNEL = 0xff
 
 export const picture_format = (depth) => format_by_id(DEPTH_FORMAT[depth] ?? 3)
 
@@ -127,7 +132,14 @@ export const read_glyphs = (glyphset, r) => {
 
 export const drop_glyphs = (glyphset, r) => {
   const count = r.u32()
-  for (let i = 0; i < count; i++) glyphset.glyphs.delete(r.u32())
+  const removed = []
+  for (let i = 0; i < count; i++) {
+    const id = r.u32()
+    const glyph = glyphset.glyphs.get(id)
+    if (glyph !== undefined) removed.push(glyph)
+    glyphset.glyphs.delete(id)
+  }
+  return removed
 }
 
 const mix = (from, to, t) => Math.round(from + (to - from) * t)
@@ -150,19 +162,85 @@ const sample_stops = (stops, position) => {
   return stops[stops.length - 1]
 }
 
-const channel = (value) => Math.max(0, Math.min(0xff, Math.round((value ?? 0xffff) / 0x101)))
+const channel = (value) => Math.max(0, Math.min(CHANNEL, Math.round((value ?? 0xffff) / 0x101)))
 
-export const gradient_pixels = (stops, count) => {
-  const sorted = [...stops].sort((left, right) => left.x - right.x)
-  const start = sorted[0]?.x ?? 0
-  const span = (sorted[sorted.length - 1]?.x ?? 0) - start || 1
-  const bytes = new Uint8Array(count * 4)
-  for (let index = 0; index < count; index++) {
-    const color = sample_stops(sorted, start + (span * index) / Math.max(1, count - 1))
-    bytes[index * 4] = channel(color.blue)
-    bytes[index * 4 + 1] = channel(color.green)
-    bytes[index * 4 + 2] = channel(color.red)
-    bytes[index * 4 + 3] = channel(color.alpha)
+const sorted_stops = (stops) => [...(stops ?? [])].sort((left, right) => left.x - right.x)
+
+const wrapped = (t, repeat) => {
+  if (repeat === REPEAT_NORMAL) return t - Math.floor(t)
+  if (repeat === REPEAT_REFLECT) {
+    const period = ((t % 2) + 2) % 2
+    return period > 1 ? 2 - period : period
+  }
+  return Math.max(0, Math.min(1, t))
+}
+
+const linear_t = (source, x, y) => {
+  const p1 = { x: source.p1.x / FIXED, y: source.p1.y / FIXED }
+  const p2 = { x: source.p2.x / FIXED, y: source.p2.y / FIXED }
+  const dx = p2.x - p1.x
+  const dy = p2.y - p1.y
+  const length = dx * dx + dy * dy
+  if (length === 0) return 0
+  return ((x - p1.x) * dx + (y - p1.y) * dy) / length
+}
+
+const radial_t = (source, x, y) => {
+  const center = { x: source.outer.x / FIXED, y: source.outer.y / FIXED }
+  const inner = source.innerRadius / FIXED
+  const outer = source.outerRadius / FIXED
+  const distance = Math.hypot(x - center.x, y - center.y)
+  if (outer === inner) return distance >= outer ? 1 : 0
+  return (distance - inner) / (outer - inner)
+}
+
+const conical_t = (source, x, y) => {
+  const center = { x: source.center.x / FIXED, y: source.center.y / FIXED }
+  const start = (source.angle / FIXED) * RADIANS
+  const angle = Math.atan2(y - center.y, x - center.x) - start
+  return angle / (Math.PI * 2)
+}
+
+export const gradient_sample = (stops, t) => sample_stops(sorted_stops(stops), Math.max(0, Math.min(1, t)) * FIXED)
+
+export const gradient_color = (source, x, y, repeat = 0) => {
+  const stops = sorted_stops(source.stops)
+  if (stops.length === 0) return { red: 0, green: 0, blue: 0, alpha: 0 }
+  const raw = source.type === 'radial' ? radial_t(source, x, y) : source.type === 'conical' ? conical_t(source, x, y) : linear_t(source, x, y)
+  return sample_stops(stops, wrapped(raw, repeat) * FIXED)
+}
+
+export const gradient_point = (source, repeat = 0) => {
+  if (source.type === 'radial') return { x: source.outer.x / FIXED, y: source.outer.y / FIXED, radius: Math.abs(source.outerRadius / FIXED) }
+  if (source.type === 'conical') return { x: source.center.x / FIXED, y: source.center.y / FIXED, radius: 1 }
+  return { x: source.p1.x / FIXED, y: source.p1.y / FIXED, radius: 1 }
+}
+
+export const gradient_bytes = (source, region, width, height, repeat = 0) => {
+  const bytes = new Uint8Array(width * height * 4)
+  for (let row = 0; row < height; row++) {
+    const y = region.y + ((row + 0.5) * region.height) / height
+    for (let column = 0; column < width; column++) {
+      const x = region.x + ((column + 0.5) * region.width) / width
+      const color = gradient_color(source, x, y, repeat)
+      const offset = (row * width + column) * 4
+      bytes[offset] = channel(color.blue)
+      bytes[offset + 1] = channel(color.green)
+      bytes[offset + 2] = channel(color.red)
+      bytes[offset + 3] = channel(color.alpha)
+    }
+  }
+  return bytes
+}
+
+export const gradient_coverage = (source, region, width, height, repeat = 0) => {
+  const bytes = new Uint8Array(width * height)
+  for (let row = 0; row < height; row++) {
+    const y = region.y + ((row + 0.5) * region.height) / height
+    for (let column = 0; column < width; column++) {
+      const x = region.x + ((column + 0.5) * region.width) / width
+      bytes[row * width + column] = channel(gradient_color(source, x, y, repeat).alpha)
+    }
   }
   return bytes
 }

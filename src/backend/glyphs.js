@@ -5,6 +5,7 @@ import { renderer_of } from '../server/render_ops.js'
 const ATLAS_SIZE = 2048
 const SHELF_PAD = 1
 const WHITE = 0xff
+const CHUNK = 4096
 const the_error = (error) => error
 
 export const ensure_atlas = (state) => {
@@ -14,12 +15,12 @@ export const ensure_atlas = (state) => {
   if (cached !== undefined && cached.renderer === renderer) return cached
   const image = renderer.image(ATLAS_SIZE, ATLAS_SIZE)
   if (image === null || image === undefined || image instanceof Error) return null
-  const atlas = { renderer, image, x: 0, y: 0, rowHeight: 0 }
+  const atlas = { renderer, image, x: 0, y: 0, rowHeight: 0, free: [], entries: new Map() }
   state.backend.glyphAtlas = atlas
   return atlas
 }
 
-const allocate = (atlas, width, height) => {
+const shelf = (atlas, width, height) => {
   if (width > ATLAS_SIZE || height > ATLAS_SIZE) return null
   if (atlas.x + width > ATLAS_SIZE) {
     atlas.x = 0
@@ -32,6 +33,14 @@ const allocate = (atlas, width, height) => {
   atlas.rowHeight = Math.max(atlas.rowHeight, height)
   return rect
 }
+
+const take_free = (atlas, width, height) => {
+  const index = atlas.free.findIndex((rect) => rect.width === width && rect.height === height)
+  if (index < 0) return null
+  return atlas.free.splice(index, 1)[0]
+}
+
+const allocate = (atlas, width, height) => take_free(atlas, width, height) ?? shelf(atlas, width, height)
 
 const coverage = (glyph, x, y) => glyph.bitmap[y * glyph.stride + x] ?? 0
 
@@ -56,17 +65,49 @@ const upload_rect = (atlas, rect, glyph) => {
   })).catch(the_error)
 }
 
+const encode = (bytes) => {
+  let text = ''
+  for (let offset = 0; offset < bytes.length; offset += CHUNK) text += String.fromCharCode(...bytes.subarray(offset, offset + CHUNK))
+  return text
+}
+
+const glyph_key = (glyph) => `${glyph.width}x${glyph.height}x${glyph.stride}:${encode(glyph.bitmap)}`
+
 export const upload_glyph = (state, glyphset, id, glyph) => {
   if (glyph === null || glyph === undefined) return null
   if (!(glyph.width > 0) || !(glyph.height > 0)) return null
   if (glyph.atlas !== null && glyph.atlas !== undefined) return glyph.atlas
   const atlas = ensure_atlas(state)
   if (atlas === null) return null
+  const key = glyph_key(glyph)
+  const shared = atlas.entries.get(key)
+  if (shared !== undefined) {
+    shared.refs += 1
+    glyph.atlas = shared.rect
+    glyph.atlasKey = key
+    return shared.rect
+  }
   const rect = allocate(atlas, glyph.width, glyph.height)
   if (rect === null) return null
   upload_rect(atlas, rect, glyph)
+  atlas.entries.set(key, { rect, refs: 1 })
   glyph.atlas = rect
+  glyph.atlasKey = key
   return rect
+}
+
+export const release_glyph = (state, glyph) => {
+  if (glyph === null || glyph === undefined || glyph.atlas === null || glyph.atlas === undefined) return
+  const atlas = state.backend?.glyphAtlas ?? null
+  const key = glyph.atlasKey ?? null
+  const entry = key === null ? undefined : atlas?.entries.get(key)
+  glyph.atlas = null
+  glyph.atlasKey = null
+  if (entry === undefined) return
+  entry.refs -= 1
+  if (entry.refs > 0) return
+  atlas.entries.delete(key)
+  atlas.free.push(entry.rect)
 }
 
 export const glyph_rect = (glyphset, id) => glyphset?.glyphs.get(id)?.atlas ?? null

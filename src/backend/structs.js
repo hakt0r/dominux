@@ -276,6 +276,14 @@ export const read_create_dumb = async (ptr) => {
   }
 }
 
+export const write_page_flip = (ptr, flip) =>
+  emit(ptr, build(PAGE_FLIP.size, (view) => {
+    view.setUint32(PAGE_FLIP.crtcId, flip.crtcId ?? 0, true)
+    view.setUint32(PAGE_FLIP.fbId, flip.fbId ?? 0, true)
+    view.setUint32(PAGE_FLIP.flags, flip.flags ?? 0, true)
+    view.setBigUint64(PAGE_FLIP.userData, BigInt(flip.userData ?? 0), true)
+  }))
+
 export const write_map_dumb = (ptr, dumb) =>
   emit(ptr, build(MAP_DUMB.size, (view) => {
     view.setUint32(MAP_DUMB.handle, dumb.handle ?? 0, true)
@@ -289,6 +297,24 @@ export const read_map_dumb = async (ptr) => {
 
 const plane_array = (values, offset, view) => {
   for (let i = 0; i < 4; i++) view.setUint32(offset + i * 4, values?.[i] ?? 0, true)
+}
+
+export const write_fb_cmd = async (ptr, fb) =>
+  emit(ptr, build(FB_CMD.size, (view) => {
+    view.setUint32(FB_CMD.fbId, fb.fbId ?? 0, true)
+  }))
+
+export const read_fb_cmd = async (ptr) => {
+  const view = await view_of(ptr, FB_CMD.size)
+  return {
+    fbId: view.getUint32(FB_CMD.fbId, true),
+    width: view.getUint32(FB_CMD.width, true),
+    height: view.getUint32(FB_CMD.height, true),
+    pitch: view.getUint32(FB_CMD.pitch, true),
+    bpp: view.getUint32(FB_CMD.bpp, true),
+    depth: view.getUint32(FB_CMD.depth, true),
+    handle: view.getUint32(FB_CMD.handle, true),
+  }
 }
 
 export const write_fb_cmd2 = (ptr, fb) =>

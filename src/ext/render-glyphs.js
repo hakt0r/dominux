@@ -2,7 +2,7 @@
 
 import { RENDER_ERROR } from '../protocol/render.js'
 import { read_glyphs, drop_glyphs } from '../server/pictures.js'
-import { upload_glyph, glyph_rect } from '../backend/glyphs.js'
+import { upload_glyph, glyph_rect, release_glyph } from '../backend/glyphs.js'
 
 const BAD_ID_CHOICE = 14
 const BAD_GLYPH_SET = RENDER_ERROR.BadGlyphSet
@@ -38,9 +38,16 @@ export const reference_glyph_set = (ctx, r) => {
   return null
 }
 
+const shared_by_other = (state, glyphset) =>
+  [...state.resources.values()].some((other) => other !== glyphset && other.type === 'glyphset' && other.glyphs === glyphset.glyphs)
+
 export const free_glyph_set = (ctx, r) => {
   const id = r.u32()
-  if (ctx.res(id, 'glyphset') === null) return ctx.error(BAD_GLYPH_SET, id)
+  const glyphset = ctx.res(id, 'glyphset')
+  if (glyphset === null) return ctx.error(BAD_GLYPH_SET, id)
+  if (!shared_by_other(ctx.state, glyphset)) {
+    for (const glyph of glyphset.glyphs.values()) release_glyph(ctx.state, glyph)
+  }
   ctx.state.resources.delete(id)
   return null
 }
@@ -58,7 +65,7 @@ export const free_glyphs = (ctx, r) => {
   const id = r.u32()
   const glyphset = ctx.res(id, 'glyphset')
   if (glyphset === null) return ctx.error(BAD_GLYPH_SET, id)
-  drop_glyphs(glyphset, r)
+  for (const glyph of drop_glyphs(glyphset, r)) release_glyph(ctx.state, glyph)
   return null
 }
 

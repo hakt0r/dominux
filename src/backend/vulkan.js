@@ -1,7 +1,7 @@
 // vulkan — the dynamic loader and instance/device bring-up. Image and render
 // entry points are re-exported from vkimage.js and vkrender.js.
 
-import { dlopen, isPointer, pointerHandle } from 'rt:ffi'
+import { dlopen, callPointer, isPointer, pointerHandle } from 'rt:ffi'
 import { load_shim, NULL, read_bytes, write_bytes } from './shim.js'
 import * as V from './vkstructs.js'
 
@@ -64,13 +64,13 @@ const open_loader = async () => {
   const resolve = async (instance, name, signature) => {
     if (cache.has(name)) return cache.get(name)
     const address = instance === null ? await gipa_null.call(NULL, name) : await gipa_raw.call(to_handle(instance), name)
+    if (isPointer(address) && pointerHandle(address) !== 0) {
+      const callable = (...args) => callPointer(lib.id, address, signature, args)
+      cache.set(name, callable)
+      return callable
+    }
     const symbol = await lib.symbol(name, signature).catch(no_symbol)
     if (symbol === null) return null
-    if (!isPointer(address) || pointerHandle(address) === 0) {
-      const trampoline = (...args) => symbol.call(...args)
-      cache.set(name, trampoline)
-      return trampoline
-    }
     const callable = (...args) => symbol.call(...args)
     cache.set(name, callable)
     return callable

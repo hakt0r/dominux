@@ -25,7 +25,9 @@ export const IOCTL = Object.freeze({
   GETENCODER: drm_iowr(0xa6, S.ENCODER.size),
   GETCONNECTOR: drm_iowr(0xa7, S.CONNECTOR.size),
   GETPROPERTY: drm_iowr(0xaa, S.GET_PROPERTY.size),
+  GETPROP_BLOB: drm_iowr(0xac, S.GET_BLOB.size),
   GETFB: drm_iowr(0xad, S.FB_CMD.size),
+  PRIME_HANDLE_TO_FD: drm_iowr(0x2d, S.PRIME_HANDLE.size),
   PAGE_FLIP: drm_iowr(0xb0, S.PAGE_FLIP.size),
   CREATE_DUMB: drm_iowr(0xb2, S.CREATE_DUMB.size),
   MAP_DUMB: drm_iowr(0xb3, S.MAP_DUMB.size),
@@ -35,6 +37,8 @@ export const IOCTL = Object.freeze({
   OBJ_GET_PROPERTIES: drm_iowr(0xb9, S.OBJ_GET_PROPERTIES.size),
   ATOMIC: drm_iowr(0xbc, S.ATOMIC.size),
   CREATE_PROPBLOB: drm_iowr(0xbd, S.CREATE_BLOB.size),
+  CURSOR2: drm_iowr(0xbb, S.CURSOR2.size),
+  CURSOR: drm_iowr(0xb1, S.CURSOR.size),
   PRIME_FD_TO_HANDLE: drm_iowr(0x2e, S.PRIME_HANDLE.size),
   WAIT_VBLANK: drm_iowr(0x3a, S.WAIT_VBLANK.size),
   SET_CLIENT_CAP: ioc(1, IOC.DRM_TYPE, 0x0d, 16),
@@ -50,10 +54,14 @@ export const DRM_MODE_OBJECT_CRTC = 0xcccccccc
 export const DRM_MODE_OBJECT_CONNECTOR = 0xc0c0c0c0
 export const DRM_MODE_OBJECT_PLANE = 0xeeeeeeee
 export const DRM_PLANE_TYPE_PRIMARY = 1
+export const DRM_PLANE_TYPE_CURSOR = 2
 export const DRM_CLIENT_CAP_UNIVERSAL_PLANES = 2
 export const DRM_CLIENT_CAP_ATOMIC = 3
+export const DRM_CLIENT_CAP_CURSOR_PLANE_HOTSPOT = 6
 export const DRM_FORMAT_MOD_LINEAR = 0n
+export const DRM_MODE_PAGE_FLIP_EVENT = 1
 export const DRM_MODE_ATOMIC_FLAGS = Object.freeze({ PAGE_FLIP_EVENT: 1, ALLOW_MODESET: 2, NONBLOCK: 4 })
+export const DRM_MODE_CURSOR_FLAGS = Object.freeze({ BO: 1, MOVE: 2 })
 export const DRM_EVENT_VBLANK = 0x01
 export const DRM_EVENT_FLIP_COMPLETE = 0x02
 

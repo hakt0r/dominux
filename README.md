@@ -43,21 +43,21 @@ deliberately separated so either can be replaced without touching the protocol.
 | DAMAGE | 5 minor opcodes |
 | XInput2 | 25 minor opcodes (device model, selection, warp, grabs) |
 | DRI3 | 9 minor opcodes (fd passing, pixmap records, fences, modifiers reply) |
-| RENDER | 26 minor opcodes; composites, fills, gradients, glyphs and traps draw through the Vulkan pipeline |
+| RENDER | 26 minor opcodes; clip lists, repeat modes, linear/radial/conical gradients, glyphs and traps draw through the Vulkan pipeline |
 | PRESENT | 6 minor opcodes |
 | SHAPE | 9 minor opcodes |
 | Composite | 9 minor opcodes |
 | RANDR | 20 minor opcodes |
 | MIT-SHM | 8 minor opcodes |
 | SYNC | 20 minor opcodes |
-| XKEYBOARD | 9 minor opcodes |
+| XKEYBOARD | 9 minor opcodes; real keymap/modifier state, client overrides, StateNotify |
 | GLX | 18 minor opcodes |
 | XTEST | 4 minor opcodes |
 | XC-MISC | 3 minor opcodes |
 | Xinerama | 6 minor opcodes |
 | X-Resource | 6 minor opcodes |
-| DRM/KMS output | `SETCRTC` modeset on virtio-gpu, dumb-buffer scanout, page-flip event drain |
-| Vulkan | SPIR-V shaders, blend pipelines (over/src/add/in/out/atop/xor), textures, A8 glyph masks, triangle path, dmabuf import/export |
+| DRM/KMS output | `SETCRTC` modeset plus double-buffered page flips with vblank completion, hardware cursor plane, dmabuf scanout |
+| Vulkan | SPIR-V shaders, blend pipelines (over/src/add/in/out/atop/xor), textures, A8 glyph masks, triangle path, dmabuf import/export, device entry points via `vkGetDeviceProcAddr` |
 | Text rasterisation | 8x8 core font plus an A8 RENDER glyph atlas |
 | Compositor | walks the window tree, clips to parents, draws borders and the software cursor into the scanout image |
 | evdev input | key/button/axis translation, XI2 events |
@@ -76,15 +76,25 @@ VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json \
 
 # boot the tiny kernel on virtio-gpu, run an X11 client, read the scanout
 sh projects/dominux/scripts/vmtest.sh
+
+# same, but with virtio-gpu-gl + venus so the server uses the dmabuf path
+sh projects/dominux/scripts/vmtest.sh --venus
 ```
 
-The VM test ends with a QMP screendump analysed on the host. Last run:
+The default (`cpu`) run ends with a QMP screendump analysed on the host. Last
+run:
 
 ```
 screen 1280x800
-black=944000/1024000 (92.2%) window-red=79552 window-white=448 window-nonblack=80000
+black=944000/1024000 (92.2%) window-red=70715 window-white=3405 window-nonblack=80000
 vmtest: PASS
 ```
+
+The `--venus` run selects `SCANOUT prime`: Mesa's virtio driver, dmabuf export,
+GEM import, `ADDFB2` and `SETCRTC` all succeed. Pixel verification there is
+limited to the client's RENDER markers: QEMU's `egl-headless` backend cannot
+screendump, and the venus dmabuf is not mmappable from the guest. That is a
+verification gap, not a rendering gap.
 
 The honest gaps are listed in [`docs/RUNTIME-GAPS.md`](./docs/RUNTIME-GAPS.md).
 

@@ -20,14 +20,18 @@ terminal, a browser, and a toolkit (GTK4/Qt6) with hardware rendering.
 - [x] MIT-SHM, SYNC counters, XCMISC, Xinerama, XRes
 - [x] XKB state and map responses
 - [x] GLX 1.4 handshake with DRI3-backed buffers
-- [ ] full keymap from evdev → XKB map
+- [x] full keymap from evdev → XKB map
 - [x] Vulkan 2D pipeline: SPIR-V shaders, blend ops, textures, A8 glyph masks,
       triangles, scissor, uploads and readback
 - [x] compositor over window images with parent clipping, borders and cursor
 - [x] core draw ops and RENDER execute on the GPU
 - [x] virtio-gpu KMS boot and scanout proven in QEMU
+- [x] double-buffered page flips paced by vblank completion
+- [x] hardware cursor plane
+- [x] RENDER clip lists, repeat modes and all gradient types
+- [x] XKB real keymap, modifiers and client overrides
+- [x] venus/Vulkan dmabuf scanout exercised in QEMU
 - [ ] dmabuf modifier negotiation for amdgpu/i915/nouveau
-- [ ] cursor plane + hardware cursor
 
 ## 1 — daily driver
 

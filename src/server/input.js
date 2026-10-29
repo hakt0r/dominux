@@ -1,8 +1,13 @@
 // input — pointer/keyboard state, hit testing and core input event delivery.
 
-import { EVENT_MASK, FOCUS, MAP_STATE } from '../protocol/opcodes.js'
+import { EVENT_MASK, FOCUS } from '../protocol/opcodes.js'
+import { XKB_STATE } from '../protocol/xkb.js'
 import { button_event, key_event, motion_event } from '../protocol/events.js'
 import { client_mask } from './events.js'
+import { is_modifier } from './keymap.js'
+
+const DEFAULT_REPEAT_DELAY = 660
+const DEFAULT_REPEAT_INTERVAL = 40
 
 export const create_input = (screen) => ({
   pointer: {
@@ -11,13 +16,37 @@ export const create_input = (screen) => ({
     buttons: 0,
     child: 0,
   },
-  keyboard: { focus: FOCUS.PointerRoot, revertTo: 0, keycode: 0 },
+  keyboard: {
+    focus: FOCUS.PointerRoot,
+    revertTo: 0,
+    keycode: 0,
+    shift: false,
+    lock: false,
+    control: false,
+    mod1: false,
+    mod2: false,
+    mod3: false,
+    mod4: false,
+    mod5: false,
+    latchedMods: 0,
+    lockedMods: 0,
+    group: 0,
+    lockedGroup: 0,
+    repeatDelay: DEFAULT_REPEAT_DELAY,
+    repeatInterval: DEFAULT_REPEAT_INTERVAL,
+    repeatRate: Math.round(1000 / DEFAULT_REPEAT_INTERVAL),
+    repeatEnabled: true,
+    leds: 0,
+  },
+  keysDown: new Set(),
+  repeatTimers: new Map(),
   devices: [
-    { id: 2, name: 'Virtual core pointer', use: 'master', type: 'pointer', attachment: 0, enabled: true },
+    { id: 2, name: 'Virtual core pointer', use: 'master', type: 'pointer', attachment: 0, enabled: true, buttons: 5, axes: 2, scroll: true },
     { id: 3, name: 'Virtual core keyboard', use: 'master', type: 'keyboard', attachment: 0, enabled: true },
-    { id: 4, name: 'dominux evdev pointer', use: 'slave', type: 'pointer', attachment: 2, enabled: true },
+    { id: 4, name: 'dominux evdev pointer', use: 'slave', type: 'pointer', attachment: 2, enabled: true, buttons: 5, axes: 2, scroll: true },
     { id: 5, name: 'dominux evdev keyboard', use: 'slave', type: 'keyboard', attachment: 3, enabled: true },
   ],
+  evdev: [],
 })
 
 export const device_by_id = (state, id) => state.input.devices.find((device) => device.id === id) ?? null
@@ -40,16 +69,58 @@ const deepest_at = (state, window, x, y) => {
   return window
 }
 
+
+export const keyboard_state = (state) => {
+  const mods = keyboard_mods(state)
+  return {
+    mods: mods.effective,
+    baseMods: mods.base,
+    latchedMods: mods.latched,
+    lockedMods: mods.locked,
+    group: mods.group,
+    lockedGroup: mods.lockedGroup,
+    baseGroup: 0,
+    latchedGroup: 0,
+    compatState: 0,
+    grabMods: mods.effective,
+    compatGrabMods: 0,
+    lookupMods: mods.effective,
+    compatLookupMods: 0,
+    ptrBtnState: state.input.pointer.buttons,
+  }
+}
+
+export const keyboard_control = (state) =>
+  state.keyboardControl ?? (state.keyboardControl = {
+    keyClickPercent: 50,
+    bellPercent: 50,
+    bellPitch: 400,
+    bellDuration: 100,
+    ledMode: 0,
+  })
+
+export const keyboard_mods = (state) => {
+  const keyboard = state.input.keyboard
+  const base = (keyboard.shift ? 0x01 : 0) | (keyboard.control ? 0x04 : 0) |
+    (keyboard.mod1 ? 0x08 : 0) | (keyboard.mod2 ? 0x10 : 0) | (keyboard.mod3 ? 0x20 : 0) |
+    (keyboard.mod4 ? 0x40 : 0) | (keyboard.mod5 ? 0x80 : 0)
+  const latched = keyboard.latchedMods & 0xff
+  const locked = keyboard.lockedMods & 0xff
+  return {
+    base,
+    latched,
+    locked,
+    effective: (base | latched | locked) & 0xff,
+    group: keyboard.group & 0xff,
+    lockedGroup: keyboard.lockedGroup & 0xff,
+  }
+}
+
 export const state_mask = (state) => {
   const buttons = state.input.pointer.buttons
   let mask = 0
   for (let button = 0; button < 5; button++) if (buttons & (1 << button)) mask |= 1 << (8 + button)
-  if (state.input.keyboard.shift) mask |= 1 << 0
-  if (state.input.keyboard.lock) mask |= 1 << 1
-  if (state.input.keyboard.control) mask |= 1 << 2
-  if (state.input.keyboard.mod1) mask |= 1 << 3
-  if (state.input.keyboard.mod4) mask |= 1 << 6
-  return mask
+  return mask | keyboard_mods(state).effective
 }
 
 const ancestors = (state, window) => {
@@ -119,23 +190,82 @@ const FOCUS_WINDOW = (state) => {
   return state.resources.get(focus) ?? null
 }
 
+const LOCK_BITS = new Map([[66, 0x02], [77, 0x10], [78, 0x80]])
+
 const key_state_bit = (keycode) => {
   if (keycode === 50 || keycode === 62) return 'shift'
-  if (keycode === 66) return 'lock'
   if (keycode === 37 || keycode === 105) return 'control'
   if (keycode === 64 || keycode === 108) return 'mod1'
   if (keycode === 133 || keycode === 134) return 'mod4'
   return null
 }
 
-export const key = (state, keycode, pressed) => {
-  state.input.keyboard.keycode = keycode
-  const bit = key_state_bit(keycode)
-  if (bit !== null) state.input.keyboard[bit] = pressed
+const deliver_key = (state, keycode, pressed) => {
   const window = FOCUS_WINDOW(state)
   const mask = pressed ? EVENT_MASK.KeyPress : EVENT_MASK.KeyRelease
   deliver_propagating(state, window, mask, (client, target, seq) =>
     key_event(pressed ? 2 : 3, seq, { ...pointer_fields(state, target), keycode }, client.little))
+}
+
+const toggle_lock = (keyboard, keycode, pressed) => {
+  const bit = LOCK_BITS.get(keycode)
+  if (bit === undefined || !pressed) return
+  keyboard.lockedMods = (keyboard.lockedMods ^ bit) & 0xff
+  if (bit === 0x02) keyboard.lock = (keyboard.lockedMods & bit) !== 0
+}
+
+const toggle = (keyboard, keycode, pressed) => {
+  if (LOCK_BITS.has(keycode)) return toggle_lock(keyboard, keycode, pressed)
+  const bit = key_state_bit(keycode)
+  if (bit === null) return
+  keyboard[bit] = pressed
+}
+
+const changed_mask = (before, after) =>
+  (before.effective !== after.effective ? XKB_STATE.ModifierState : 0) |
+  (before.base !== after.base ? XKB_STATE.ModifierBase : 0) |
+  (before.latched !== after.latched ? XKB_STATE.ModifierLatch : 0) |
+  (before.locked !== after.locked ? XKB_STATE.ModifierLock : 0)
+
+const apply_modifier = (state, keycode, pressed) => {
+  const before = keyboard_mods(state)
+  toggle(state.input.keyboard, keycode, pressed)
+  const after = keyboard_mods(state)
+  const changed = changed_mask(before, after)
+  if (changed !== 0 && typeof state.xkbNotifyState === 'function') state.xkbNotifyState(state, changed, keycode)
+}
+
+export const key = (state, keycode, pressed) => {
+  const keyboard = state.input.keyboard
+  keyboard.keycode = keycode
+  const modifier = is_modifier(keycode)
+  if (modifier) apply_modifier(state, keycode, pressed)
+  if (pressed) {
+    state.input.keysDown.add(keycode)
+    if (!modifier && keyboard.repeatEnabled) state.input.repeatTimers.set(keycode, Date.now() + keyboard.repeatDelay)
+  } else {
+    state.input.keysDown.delete(keycode)
+    state.input.repeatTimers.delete(keycode)
+  }
+  deliver_key(state, keycode, pressed)
+}
+
+export const repeat_key = (state, keycode) => {
+  deliver_key(state, keycode, true)
+  deliver_key(state, keycode, false)
+}
+
+export const set_repeat = (state, delay, interval) => {
+  const keyboard = state.input.keyboard
+  if (Number.isInteger(delay) && delay > 0) keyboard.repeatDelay = delay
+  if (Number.isInteger(interval) && interval > 0) {
+    keyboard.repeatInterval = interval
+    keyboard.repeatRate = Math.max(1, Math.round(1000 / interval))
+  }
+}
+
+export const set_leds = (state, mask) => {
+  state.input.keyboard.leds = mask & 0xffff
 }
 
 export const set_focus = (state, focus, revertTo = 0) => {

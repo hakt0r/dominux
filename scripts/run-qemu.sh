@@ -9,12 +9,18 @@ die() {
 usage() {
     cat <<'EOF'
 usage: run-qemu.sh [--kernel IMAGE] [--initrd ARCHIVE] [--disk IMAGE]
-                   [--vnc DISPLAY] [--memory MB] [--cpus N] [--debug]
+                   [--vnc DISPLAY] [--memory MB] [--cpus N] [--gpu virtio|venus]
+                   [--venus] [--debug]
 
 Boots dominux under qemu-system-x86_64 with virtio-gpu and USB input.
 Defaults: kernel/out/bzImage, dist/initramfs.cpio.gz, --vnc :9,
---memory 2048, --cpus 4. The serial console goes to /tmp/dominux-console.log
-and QMP is on /tmp/dominux-qmp.sock. --debug sends serial to stdio instead.
+--memory 2048, --cpus 4, --gpu virtio. The serial console goes to
+/tmp/dominux-console.log and QMP is on /tmp/dominux-qmp.sock. --debug sends
+serial to stdio instead.
+
+--gpu venus boots virtio-gpu-gl-pci with venus=on and an egl-headless display
+so Mesa can expose a Vulkan device that exports dmabufs; --gpu virtio uses the
+plain virtio-gpu-pci device and a VNC display.
 EOF
 }
 
@@ -25,6 +31,7 @@ DISK=
 VNC=:9
 MEMORY=2048
 CPUS=4
+GPU=virtio
 DEBUG=0
 
 while [ $# -gt 0 ]; do
@@ -59,6 +66,15 @@ while [ $# -gt 0 ]; do
             CPUS=$2
             shift 2
             ;;
+        --gpu)
+            [ $# -ge 2 ] || die "--gpu needs a value"
+            GPU=$2
+            shift 2
+            ;;
+        --venus)
+            GPU=venus
+            shift
+            ;;
         --debug)
             DEBUG=1
             shift
@@ -79,6 +95,10 @@ esac
 case $CPUS in
     ''|*[!0-9]*) die "--cpus must be a positive integer" ;;
 esac
+case $GPU in
+    virtio|venus) ;;
+    *) die "--gpu must be virtio or venus" ;;
+esac
 
 [ -f "$KERNEL" ] || die "kernel image not found: $KERNEL"
 [ -f "$INITRD" ] || die "initramfs not found: $INITRD"
@@ -95,12 +115,24 @@ if [ -e /dev/kvm ]; then
 fi
 set -- "$@" -m "$MEMORY" -smp "$CPUS" -kernel "$KERNEL" -initrd "$INITRD"
 set -- "$@" -append "console=ttyS0 loglevel=7"
-set -- "$@" -device virtio-gpu-pci -vga none
+if [ "$GPU" = venus ]; then
+    set -- "$@" -device virtio-gpu-gl-pci,venus=on,blob=on,hostmem=256M -vga none
+else
+    set -- "$@" -device virtio-gpu-pci -vga none
+fi
 set -- "$@" -device qemu-xhci -device usb-kbd -device usb-tablet
 if [ -n "$DISK" ]; then
     set -- "$@" -drive "file=$DISK,format=raw,if=virtio"
 fi
-set -- "$@" -display "vnc=$VNC"
+if [ "$GPU" = venus ]; then
+    if [ -e /dev/dri/renderD128 ]; then
+        set -- "$@" -display "egl-headless,rendernode=/dev/dri/renderD128"
+    else
+        set -- "$@" -display egl-headless
+    fi
+else
+    set -- "$@" -display "vnc=$VNC"
+fi
 set -- "$@" -qmp "unix:/tmp/dominux-qmp.sock,server,nowait"
 if [ "$DEBUG" -eq 1 ]; then
     set -- "$@" -serial mon:stdio

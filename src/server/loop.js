@@ -8,6 +8,7 @@ import { free_resource } from './resources.js'
 import { destroy_subtree } from './windows.js'
 import { notify_destroy } from './events.js'
 import { load_shim } from '../backend/shim.js'
+import { repeat_key } from './input.js'
 
 const POLLIN = 1
 const POLLERR = 8
@@ -100,6 +101,24 @@ const close_fds = async (shim, fds) => {
   for (const fd of fds) await shim.close(fd).catch(noop)
 }
 
+const pump_repeat = (state, now) => {
+  const keyboard = state.input.keyboard
+  if (!keyboard.repeatEnabled) {
+    state.input.repeatTimers.clear()
+    return
+  }
+  const interval = 1000 / keyboard.repeatRate
+  for (const [keycode, due] of state.input.repeatTimers) {
+    if (!state.input.keysDown.has(keycode)) {
+      state.input.repeatTimers.delete(keycode)
+      continue
+    }
+    if (now < due) continue
+    repeat_key(state, keycode)
+    state.input.repeatTimers.set(keycode, now + interval)
+  }
+}
+
 const flush_client = async (state, shim, client, buffer) => {
   const output = take_output(client)
   if (output === null) return
@@ -176,6 +195,7 @@ export const serve = async (state, display, config) => {
 
       await display.drain(state)
       display.flush_input?.(state)
+      pump_repeat(state, Date.now())
       await display.present(state)
       state.damageFlush?.(state)
       await state.flushReadbacks?.(state)

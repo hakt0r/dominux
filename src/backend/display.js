@@ -5,25 +5,32 @@ import {
   open_drm,
   pick_mode,
   find_primary_plane,
+  find_cursor_plane,
   create_mode_blob,
-  create_dumb,
   add_fb2,
+  create_scanout_buffers,
+  write_dumb_full,
   prime_fd_to_handle,
   set_crtc,
-  atomic_commit,
+  page_flip,
+  atomic_flip,
   wait_page_flip,
+  plane_modifiers,
   DRM_FORMAT_XRGB8888,
   DRM_FORMAT_MOD_LINEAR,
 } from './drm.js'
-import { create_vulkan, create_scanout_image, fill_rects, present as vulkan_present } from './vulkan.js'
+import { create_vulkan, create_scanout_image } from './vulkan.js'
 import { create_renderer } from './vk/renderer.js'
 import { open_input } from './evdev.js'
-import { take_dirty } from './framebuffer.js'
 import { load_shim } from './shim.js'
-import { set_cursor } from './cursor.js'
+import { set_cursor, install_hardware_cursor } from './cursor.js'
 import { compose_and_present } from './compositor.js'
+import { take_pending } from '../server/damage.js'
+import { absolute_position } from '../server/windows.js'
+import { extents } from '../server/regions.js'
 
-const DUMB_BPP = 32
+const COALESCE_LIMIT = 16
+const EINVAL = 22
 const the_error = (error) => error
 
 const apply_screen = (state, width, height, mmWidth, mmHeight) => {
@@ -98,6 +105,7 @@ const choose_output = (connectors, name) => {
   }
   return connected[0] ?? null
 }
+
 const commit_plane = (target, fbId) => {
   const kms = target.backend.kms
   return set_crtc(target.backend.drmFd, {
@@ -107,38 +115,179 @@ const commit_plane = (target, fbId) => {
     mode: kms.mode,
   })
 }
-const dumb_fb = async (target) => {
-  const backend = target.backend
-  if (backend.dumb !== undefined && backend.dumb !== null) return backend.dumb.fbId
-  const kms = backend.kms
-  const created = await create_dumb(backend.drmFd, kms.width, kms.height, DUMB_BPP)
-  const fbId = await add_fb2(backend.drmFd, created, kms.width, kms.height, DRM_FORMAT_XRGB8888, DRM_FORMAT_MOD_LINEAR)
-  backend.dumb = { ...created, fbId }
-  return fbId
+
+const origin_of = (state, id) => {
+  const record = state.resources.get(id)
+  if (record === undefined || record === null || record.type !== 'window') return { x: 0, y: 0 }
+  return absolute_position(state, record)
 }
-const copy_scanout = async (target) => {
+
+const pointer_of = (state) => {
+  const pointer = state.input?.pointer
+  return pointer === undefined ? null : { x: Math.round(pointer.x), y: Math.round(pointer.y) }
+}
+
+const cursor_rects = (state) => {
+  const backend = state.backend
+  const pointer = pointer_of(state)
+  if (pointer === null) return []
+  const previous = backend.cursorAt ?? null
+  if (previous !== null && previous.x === pointer.x && previous.y === pointer.y) return []
+  backend.cursorAt = pointer
+  if (state.cursorVisible === false) return []
+  const cursor = state.cursor
+  if (cursor === undefined || cursor === null) return []
+  const box = (x, y) => ({
+    x: x - (cursor.hotspotX ?? 0),
+    y: y - (cursor.hotspotY ?? 0),
+    width: cursor.width ?? 0,
+    height: cursor.height ?? 0,
+  })
+  return previous === null ? [box(pointer.x, pointer.y)] : [box(previous.x, previous.y), box(pointer.x, pointer.y)]
+}
+
+const clamp_rect = (state, rect) => {
+  const x = Math.max(0, Math.floor(rect.x))
+  const y = Math.max(0, Math.floor(rect.y))
+  const right = Math.min(state.screen.width, Math.ceil(rect.x + rect.width))
+  const bottom = Math.min(state.screen.height, Math.ceil(rect.y + rect.height))
+  return right > x && bottom > y ? { x, y, width: right - x, height: bottom - y } : null
+}
+
+const coalesce = (rects) => {
+  if (rects.length <= COALESCE_LIMIT) return rects
+  const box = extents(rects)
+  return box === null ? [] : [box]
+}
+
+const scanout_damage = (state) => {
+  const pending = take_pending(state).map((entry) => {
+    const origin = origin_of(state, entry.drawable)
+    return { x: entry.x + origin.x, y: entry.y + origin.y, width: entry.width, height: entry.height }
+  })
+  const rects = [...pending, ...cursor_rects(state)].map((rect) => clamp_rect(state, rect)).filter((rect) => rect !== null)
+  return coalesce(rects)
+}
+
+const copy_rects = async (target, buffer, rects) => {
   const backend = target.backend
-  const kms = backend.kms
-  const fbId = await dumb_fb(target).catch(the_error)
-  if (fbId instanceof Error) return fbId
-  const pixels = await Promise.resolve(backend.renderer.readback(backend.scanoutImage, { x: 0, y: 0, width: kms.width, height: kms.height })).catch(the_error)
-  if (pixels instanceof Error || pixels === null || pixels === undefined) return pixels instanceof Error ? pixels : null
-  const shim = await load_shim()
-  const dumb = backend.dumb
-  const row = kms.width * 4
-  if (dumb.pitch === row) {
-    await shim.write_bytes(dumb.mapPtr, pixels)
-  } else {
-    const padded = new Uint8Array(dumb.pitch * kms.height)
-    for (let y = 0; y < kms.height; y++) padded.set(pixels.subarray(y * row, (y + 1) * row), y * dumb.pitch)
-    await shim.write_bytes(dumb.mapPtr, padded)
+  const shadow = backend.scanoutShadow
+  const pitch = buffer.dumb.pitch
+  for (const rect of rects) {
+    const pixels = await Promise.resolve(backend.renderer.readback(backend.scanoutImage, rect)).catch(the_error)
+    if (pixels instanceof Error) return pixels
+    const row = rect.width * 4
+    for (let index = 0; index < rect.height; index++) {
+      shadow.set(pixels.subarray(index * row, (index + 1) * row), (rect.y + index) * pitch + rect.x * 4)
+    }
   }
-  return commit_plane(target, fbId)
+  return write_dumb_full(buffer.dumb, shadow)
 }
-const present_scanout = (target) => {
-  if (target.backend.cpuScanout === true) return copy_scanout(target)
-  return commit_plane(target, target.backend.kms.fbId)
+
+const use_flip_path = (backend, path, message) => {
+  if (backend.flipPath === path) return
+  backend.flipPath = path
+  console.log(message)
 }
+
+const first_frame = async (target) => {
+  const backend = target.backend
+  const kms = backend.kms
+  const buffer = backend.buffers[0]
+  take_pending(target)
+  const rect = { x: 0, y: 0, width: kms.width, height: kms.height }
+  const copied = await copy_rects(target, buffer, [rect])
+  if (copied instanceof Error) return copied
+  const committed = await commit_plane(target, buffer.fbId).catch(the_error)
+  if (committed instanceof Error) return committed
+  backend.frontIndex = 0
+  backend.kms.fbId = buffer.fbId
+  backend.modeSet = true
+  backend.cursorAt = pointer_of(target)
+  console.log(`DOMINUX_MARKER: SETCRTC initial crtc=${kms.crtcId} fb=${buffer.fbId}`)
+  return null
+}
+
+const flip_to = async (target, index) => {
+  const backend = target.backend
+  const kms = backend.kms
+  const front = backend.buffers[index].fbId
+  const result = await page_flip(backend.drmFd, kms.crtcId, front)
+  if (result.ok === true) {
+    backend.flipPending = true
+    backend.flipIndex = index
+    use_flip_path(backend, 'page_flip', `DOMINUX_MARKER: PAGE_FLIP crtc=${kms.crtcId} fb=${front}`)
+    return null
+  }
+  if (result.errno === EINVAL) {
+    const atomic = await atomic_flip(backend.drmFd, {
+      crtcId: kms.crtcId,
+      planeId: kms.planeId,
+      fbId: front,
+      width: kms.width,
+      height: kms.height,
+    }).catch(the_error)
+    if (!(atomic instanceof Error) && atomic.ok === true) {
+      backend.flipPending = true
+      backend.flipIndex = index
+      use_flip_path(backend, 'atomic', `DOMINUX_MARKER: FLIP_PATH atomic crtc=${kms.crtcId} fb=${front}`)
+      return null
+    }
+    const committed = await commit_plane(target, front).catch(the_error)
+    if (committed instanceof Error) return committed
+    backend.frontIndex = index
+    backend.flipFallbacks = (backend.flipFallbacks ?? 0) + 1
+    use_flip_path(backend, 'setcrtc', `DOMINUX_MARKER: FLIP_FALLBACK SETCRTC crtc=${kms.crtcId} errno=${result.errno} ${result.message}`)
+    return null
+  }
+  return new Error(`dominux: PAGE_FLIP crtc=${kms.crtcId}: ${result.message}`)
+}
+
+const present_cpu = async (target) => {
+  const backend = target.backend
+  if (backend.flipPending === true) return null
+  if (backend.modeSet !== true) return first_frame(target)
+  const rects = scanout_damage(target)
+  if (rects.length === 0) return null
+  const index = 1 - backend.frontIndex
+  const copied = await copy_rects(target, backend.buffers[index], rects)
+  if (copied instanceof Error) return copied
+  return flip_to(target, index)
+}
+
+const present_prime = async (target) => {
+  const backend = target.backend
+  const kms = backend.kms
+  if (backend.modeSet !== true) {
+    take_pending(target)
+    const committed = await commit_plane(target, kms.fbId).catch(the_error)
+    if (committed instanceof Error) return committed
+    backend.modeSet = true
+    backend.cursorAt = pointer_of(target)
+    console.log(`DOMINUX_MARKER: SETCRTC initial crtc=${kms.crtcId} fb=${kms.fbId}`)
+    return null
+  }
+  const rects = scanout_damage(target)
+  if (rects.length === 0) return null
+  return commit_plane(target, kms.fbId).catch(the_error)
+}
+
+const complete_flip = (target, flip) => {
+  const backend = target.backend
+  target.frame = flip.frame
+  if (backend.flipIndex !== null && backend.flipIndex !== undefined) {
+    backend.frontIndex = backend.flipIndex
+    backend.flipIndex = null
+  }
+  backend.flipPending = false
+  backend.flipCount = (backend.flipCount ?? 0) + 1
+  console.log(`DOMINUX_MARKER: FLIP ${flip.frame}`)
+}
+
+const unmapped = async (shim, backend) => {
+  for (const buffer of backend.buffers ?? []) await shim.munmap(buffer.dumb.mapPtr, buffer.dumb.size)
+}
+
 export const open_display = async (config = {}, state) => {
   if (config.allowHeadless === true) return headless_display(config, state)
   if (config.card === undefined) {
@@ -153,13 +302,15 @@ export const open_display = async (config = {}, state) => {
   if (crtcId === undefined) throw new Error(`dominux: ${config.card} has no CRTC`)
   const plane = await find_primary_plane(drm.fd, drm.resources, crtcId)
   if (plane === null) throw new Error(`dominux: CRTC ${crtcId} has no primary plane`)
+  const cursorPlane = await find_cursor_plane(drm.fd, drm.resources, crtcId)
   const vulkan = await create_vulkan({ enableValidation: config.validation === true })
   const renderer = await create_renderer(vulkan)
   const forceCpu = config.scanout === 'cpu'
   let scanoutImage = null
   if (!forceCpu) {
-    const exported = await create_scanout_image(vulkan, mode.hdisplay, mode.vdisplay, DRM_FORMAT_XRGB8888)
+    const exported = await create_scanout_image(vulkan, mode.hdisplay, mode.vdisplay, DRM_FORMAT_XRGB8888).catch(the_error)
     if (!(exported instanceof Error)) scanoutImage = exported
+    else console.error(`dominux: dmabuf scanout unavailable: ${exported.message}`)
   }
   const canPrime = scanoutImage !== null && Number.isInteger(scanoutImage.fd) && scanoutImage.fd >= 0
   if (scanoutImage === null) scanoutImage = renderer.image(mode.hdisplay, mode.vdisplay)
@@ -175,6 +326,12 @@ export const open_display = async (config = {}, state) => {
       DRM_FORMAT_MOD_LINEAR,
     )
   }
+  const found = await plane_modifiers(drm.fd, plane.properties).catch(the_error)
+  const planeModifiers = found instanceof Error ? [] : found
+  const cpuScanout = forceCpu || !canPrime
+  const buffers = cpuScanout ? await create_scanout_buffers(drm.fd, mode.hdisplay, mode.vdisplay) : null
+  const scanoutShadow = buffers === null ? null : new Uint8Array(buffers[0].dumb.pitch * mode.vdisplay)
+  if (buffers !== null) fbId = buffers[0].fbId
   const modeId = await create_mode_blob(drm.fd, mode)
   const mmWidth = chosen.mmWidth > 0 ? chosen.mmWidth : Math.round((mode.hdisplay * 25.4) / 96)
   const mmHeight = chosen.mmHeight > 0 ? chosen.mmHeight : Math.round((mode.vdisplay * 25.4) / 96)
@@ -182,19 +339,6 @@ export const open_display = async (config = {}, state) => {
   const input = await open_input({ screenWidth: mode.hdisplay, screenHeight: mode.vdisplay })
   const shim = await load_shim()
   const outputs = drm.connectors.map((connector) => output_record(connector, chosen, mode))
-  const legacy_present = async (target) => {
-    const dirty = take_dirty(target)
-    let rects = [...dirty.values()].flat()
-    if (rects.length === 0 && (target.frame ?? 0) === 0) {
-      rects = [{ x: 0, y: 0, width: mode.hdisplay, height: mode.vdisplay }]
-    }
-    if (rects.length === 0) return null
-    const filled = fill_rects(target, rects.map((rect) => ({ rect, color: 0xff000000 })))
-    if (filled instanceof Error) return filled
-    const rendered = await vulkan_present(target)
-    if (rendered instanceof Error) return rendered
-    return commit_plane(target, target.backend.kms.fbId)
-  }
   const display = {
     width: mode.hdisplay,
     height: mode.vdisplay,
@@ -208,22 +352,27 @@ export const open_display = async (config = {}, state) => {
     drain: async (target) => {
       let flips = 0
       while (flips < 8) {
-        const flip = await wait_page_flip(drm.fd)
+        const flip = await wait_page_flip(target.backend.drmFd)
         if (flip === null) break
-        target.frame = flip.frame
+        complete_flip(target, flip)
         flips += 1
       }
       target.inputEvents = await input.drain(target)
+      await target.backend.syncCursor?.()
     },
     present: async (target) => {
-      const renderer = target.backend?.renderer
-      if (renderer === null || renderer === undefined) return legacy_present(target)
-      return compose_and_present(target)
+      const backend = target.backend
+      if (backend?.flipPending === true) return null
+      const renderer = backend?.renderer
+      if (renderer === null || renderer === undefined) return null
+      const result = await compose_and_present(target)
+      return result
     },
     flush_input: (target) => deliver_xi(target),
     close: async () => {
       await input.close()
       if (Number.isInteger(scanoutImage.fd) && scanoutImage.fd >= 0) await shim.close(scanoutImage.fd)
+      await unmapped(shim, state.backend)
       await renderer.destroy()
       await vulkan.destroy()
       await shim.close(drm.fd)
@@ -232,6 +381,7 @@ export const open_display = async (config = {}, state) => {
   const kms = {
     crtcId,
     planeId: plane.id,
+    cursorPlaneId: cursorPlane?.id ?? 0,
     modeId,
     connectorId: chosen.id,
     mode,
@@ -248,9 +398,27 @@ export const open_display = async (config = {}, state) => {
     headless: false,
     drmFd: drm.fd,
     kms,
-    cpuScanout: forceCpu || !canPrime,
+    cpuScanout,
+    buffers,
+    scanoutShadow,
+    frontIndex: 0,
+    flipPending: false,
+    flipIndex: null,
+    flipCount: 0,
+    flipFallbacks: 0,
+    flipPath: null,
+    modeSet: false,
+    cursorAt: null,
+    planeModifiers,
+    scanoutModifier: planeModifiers[0] ?? DRM_FORMAT_MOD_LINEAR,
+    scanoutModifierApplied: false,
   }
-  state.backend.presentScanout = present_scanout
+  state.backend.presentScanout = cpuScanout ? present_cpu : present_prime
+  console.log(`DOMINUX_MARKER: SCANOUT ${cpuScanout ? 'cpu' : 'prime'}`)
+  if (canPrime) {
+    console.log(`dominux: scanout uses the prime fd path with SETCRTC (no double buffer); requested modifier ${state.backend.scanoutModifier}`)
+  }
+  install_hardware_cursor(state, cursorPlane)
   set_cursor(state, 'default')
   return display
 }

@@ -2,9 +2,20 @@
 
 import { renderer_of } from '../server/render_ops.js'
 import { drawable_image, image_for_pixmap } from '../server/drawables.js'
+import {
+  create_dumb,
+  add_fb2,
+  cursor_ioctl,
+  cursor_ioctl_legacy,
+  DRM_FORMAT_ARGB8888,
+  DRM_FORMAT_MOD_LINEAR,
+  DRM_MODE_CURSOR_FLAGS,
+} from './drm.js'
+import { load_shim } from './shim.js'
 
 export const CURSOR_WIDTH = 24
 export const CURSOR_HEIGHT = 24
+const CURSOR_MIN = 32
 const FULL = 0xff
 const the_error = (error) => error
 
@@ -174,4 +185,152 @@ export const cursor_from_pixmaps = async (state, source, mask, fore, back, xhot 
   state.cursorHot = { x: xhot, y: yhot }
   state.cursor = { ...(state.cursor ?? {}), width, height, hotspotX: xhot, hotspotY: yhot }
   return image
+}
+
+const cursor_size = (state) => ({
+  width: state.cursor?.width ?? CURSOR_WIDTH,
+  height: state.cursor?.height ?? CURSOR_HEIGHT,
+})
+
+const hardware_state = (state) => {
+  const backend = state.backend
+  const cursor = backend?.cursorState
+  if (backend === null || backend === undefined || cursor === null || cursor === undefined) return null
+  if (cursor.failed === true || backend.modeSet !== true) return null
+  return cursor
+}
+
+const store_pixels = async (shim, dumb, pixels, width, height, bufferHeight) => {
+  const row = width * 4
+  const padded = new Uint8Array(dumb.pitch * bufferHeight)
+  for (let y = 0; y < height; y++) padded.set(pixels.subarray(y * row, (y + 1) * row), y * dumb.pitch)
+  await shim.write_bytes(dumb.mapPtr, padded)
+}
+
+const load_image = async (state, cursor) => {
+  const { width, height } = cursor_size(state)
+  const bufferWidth = Math.max(CURSOR_MIN, width)
+  const bufferHeight = Math.max(CURSOR_MIN, height)
+  const unchanged = cursor.image === state.cursorImage && cursor.width === width && cursor.height === height && cursor.handle !== 0
+  if (unchanged) return null
+  const pixels = await read_pixels(state, state.cursorImage, width, height)
+  if (pixels === null) return new Error('dominux: cursor image has no readable pixels')
+  const backend = state.backend
+  const shim = await load_shim()
+  const dumb = await create_dumb(backend.drmFd, bufferWidth, bufferHeight, 32)
+  await store_pixels(shim, dumb, pixels, width, height, bufferHeight)
+  const fbId = await add_fb2(backend.drmFd, dumb, bufferWidth, bufferHeight, DRM_FORMAT_ARGB8888, DRM_FORMAT_MOD_LINEAR)
+  cursor.image = state.cursorImage
+  cursor.width = width
+  cursor.height = height
+  cursor.bufferWidth = bufferWidth
+  cursor.bufferHeight = bufferHeight
+  cursor.fbId = fbId
+  cursor.handle = dumb.handle
+  cursor.reload = true
+  cursor.enabled = false
+  return null
+}
+
+const cursor_position = (state) => ({
+  x: Math.round(state.input?.pointer?.x ?? 0) - (state.cursor?.hotspotX ?? 0),
+  y: Math.round(state.input?.pointer?.y ?? 0) - (state.cursor?.hotspotY ?? 0),
+})
+
+const cursor_failed = (state, error) => {
+  const cursor = state.backend?.cursorState
+  if (cursor !== null && cursor !== undefined) cursor.failed = true
+  state.cursorVisible = true
+  console.error(`dominux: hardware cursor disabled: ${error.message}`)
+  return null
+}
+
+const apply_cursor = async (state, cursor, request) => {
+  const fd = state.backend.drmFd
+  if (cursor.legacy === true) return cursor_ioctl_legacy(fd, request).catch(the_error)
+  const modern = await cursor_ioctl(fd, request).catch(the_error)
+  if (!(modern instanceof Error)) return modern
+  const legacy = await cursor_ioctl_legacy(fd, request).catch(the_error)
+  if (legacy instanceof Error) return modern
+  cursor.legacy = true
+  if (cursor.legacyLogged !== true) {
+    cursor.legacyLogged = true
+    console.error(`dominux: CURSOR2 rejected (${modern.message}); falling back to CURSOR`)
+  }
+  return legacy
+}
+
+const send_cursor = async (state, cursor, reload, position) => {
+  const flags = reload ? DRM_MODE_CURSOR_FLAGS.BO | DRM_MODE_CURSOR_FLAGS.MOVE : DRM_MODE_CURSOR_FLAGS.MOVE
+  const applied = await apply_cursor(state, cursor, {
+    flags,
+    crtcId: state.backend.kms.crtcId,
+    x: position.x,
+    y: position.y,
+    width: reload ? cursor.bufferWidth : 0,
+    height: reload ? cursor.bufferHeight : 0,
+    handle: reload ? cursor.handle : 0,
+    hotX: state.cursor?.hotspotX ?? 0,
+    hotY: state.cursor?.hotspotY ?? 0,
+  })
+  if (applied instanceof Error) return applied
+  cursor.x = position.x
+  cursor.y = position.y
+  cursor.enabled = true
+  cursor.reload = false
+  state.cursorVisible = false
+  if (reload !== true && cursor.moved !== true) {
+    cursor.moved = true
+    console.log(`DOMINUX_MARKER: CURSOR_MOVE x=${position.x} y=${position.y}`)
+  }
+  if (cursor.reported !== true) {
+    cursor.reported = true
+    console.log(`dominux: hardware cursor on plane ${cursor.plane.id}${cursor.legacy === true ? ' (legacy CURSOR)' : ''}`)
+  }
+  return null
+}
+
+export const sync_cursor = async (state) => {
+  const cursor = hardware_state(state)
+  if (cursor === null) return
+  const loaded = await load_image(state, cursor).catch(the_error)
+  if (loaded instanceof Error) return cursor_failed(state, loaded)
+  const position = cursor_position(state)
+  const reload = cursor.reload === true || cursor.enabled !== true
+  if (reload === false && cursor.x === position.x && cursor.y === position.y) return
+  const applied = await send_cursor(state, cursor, reload, position)
+  if (applied instanceof Error) cursor_failed(state, applied)
+}
+
+export const hide_hardware_cursor = async (state) => {
+  const cursor = hardware_state(state)
+  if (cursor === null || cursor.enabled !== true) return
+  const position = cursor_position(state)
+  const applied = await apply_cursor(state, cursor, {
+    flags: DRM_MODE_CURSOR_FLAGS.BO,
+    crtcId: state.backend.kms.crtcId,
+    x: position.x,
+    y: position.y,
+    width: 0,
+    height: 0,
+    handle: 0,
+    hotX: 0,
+    hotY: 0,
+  })
+  if (applied instanceof Error) return cursor_failed(state, applied)
+  cursor.enabled = false
+  cursor.x = null
+  return null
+}
+
+export const install_hardware_cursor = (state, plane) => {
+  const backend = state.backend
+  if (backend === null || backend === undefined) return
+  backend.cursorPlane = plane ?? null
+  backend.cursorState = plane === null || plane === undefined
+    ? null
+    : { plane, fbId: 0, handle: 0, image: null, width: 0, height: 0, bufferWidth: 0, bufferHeight: 0, x: null, y: null, reload: false, enabled: false, failed: false, reported: false, moved: false, legacy: false, legacyLogged: false }
+  backend.set_cursor = () => null
+  backend.syncCursor = () => sync_cursor(state)
+  backend.hide_cursor = () => hide_hardware_cursor(state)
 }

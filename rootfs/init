@@ -14,11 +14,10 @@ WATCH=/usr/lib/dominux/scripts/scanoutwatch.js
 CONSOLE=/dev/console
 
 export LD_LIBRARY_PATH=/usr/lib/dominux
-export VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json
-export VK_DRIVER_FILES=$VK_ICD_FILENAMES
 
 DOMINUX_DISPLAY=:0
 DOMINUX_CARD=/dev/dri/card0
+DOMINUX_ICD=lvp_icd.json
 
 SOCKET=/tmp/.X11-unix/X0
 SERVER_PID=
@@ -59,7 +58,11 @@ if [ -r "$CONFIG" ]; then
     if [ -n "$value" ]; then DOMINUX_DISPLAY=$value; fi
     value=$(read_string card)
     if [ -n "$value" ]; then DOMINUX_CARD=$value; fi
+    value=$(read_string icd)
+    if [ -n "$value" ]; then DOMINUX_ICD=$value; fi
 fi
+export VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/$DOMINUX_ICD
+export VK_DRIVER_FILES=$VK_ICD_FILENAMES
 SOCKET=/tmp/.X11-unix/X${DOMINUX_DISPLAY#:}
 
 power_off() {
@@ -106,7 +109,7 @@ fi
 mark "X11_LISTENING $SOCKET"
 
 if [ -x "$JSREX" ] && [ -f "$WATCH" ]; then
-    "$JSREX" run "$WATCH" -- "$DOMINUX_CARD" >>"$LOG" 2>&1 &
+    "$JSREX" run "$WATCH" -- "$DOMINUX_CARD" >>"$CONSOLE" 2>&1 &
     WATCH_PID=$!
 fi
 
@@ -125,7 +128,10 @@ while :; do
         power_off
     fi
     if [ -n "$CLIENT_PID" ] && ! kill -0 "$CLIENT_PID" 2>/dev/null; then
-        log "client exited"
+        wait "$CLIENT_PID" 2>/dev/null
+        status=$?
+        log "client exited status $status"
+        mark "CLIENT_EXITED $status"
         CLIENT_PID=
     fi
     sleep 5

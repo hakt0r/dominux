@@ -12,6 +12,34 @@ QMP=/tmp/dominux-qmp.sock
 SCREEN=/tmp/dominux-screen.ppm
 QEMU_PID=
 STATUS=0
+PRIME=0
+GPU=cpu
+
+while [ $# -gt 0 ]; do
+    case $1 in
+        --gpu)
+            [ $# -ge 2 ] || { echo "vmtest: --gpu needs a value" >&2; exit 1; }
+            GPU=$2
+            shift 2
+            ;;
+        --venus)
+            GPU=venus
+            shift
+            ;;
+        -h|--help)
+            echo "usage: vmtest.sh [--gpu cpu|venus] [--venus]"
+            exit 0
+            ;;
+        *)
+            echo "vmtest: unknown argument: $1" >&2
+            exit 1
+            ;;
+    esac
+done
+case $GPU in
+    cpu|venus) ;;
+    *) echo "vmtest: --gpu must be cpu or venus" >&2; exit 1 ;;
+esac
 
 die() {
     echo "vmtest: $*" >&2
@@ -51,6 +79,28 @@ wait_marker() {
     return 1
 }
 
+count_flips() {
+    grep -c "DOMINUX_MARKER: FLIP " "$CONSOLE" 2>/dev/null || true
+}
+
+wait_flips() {
+    limit=$1
+    wanted=$2
+    waited=0
+    while [ "$waited" -lt "$limit" ]; do
+        flips=$(count_flips)
+        if [ "${flips:-0}" -gt "$wanted" ]; then
+            return 0
+        fi
+        if [ -n "$QEMU_PID" ] && ! kill -0 "$QEMU_PID" 2>/dev/null; then
+            return 1
+        fi
+        sleep 1
+        waited=$((waited + 1))
+    done
+    return 1
+}
+
 show_console() {
     echo "----- console tail -----" >&2
     tail -n 60 "$CONSOLE" >&2 2>/dev/null || true
@@ -74,14 +124,26 @@ fi
 
 step "building initramfs"
 rm -f "$INITRD"
-sh "$PROJECT/scripts/make-initramfs.sh" \
-    --jsrex "$JSREX" \
-    --out "$INITRD" \
-    --icd /usr/share/vulkan/icd.d/lvp_icd.json
+if [ "$GPU" = venus ]; then
+    step "staging the venus ICD"
+    sh "$PROJECT/scripts/make-initramfs.sh" \
+        --jsrex "$JSREX" \
+        --out "$INITRD" \
+        --venus
+else
+    sh "$PROJECT/scripts/make-initramfs.sh" \
+        --jsrex "$JSREX" \
+        --out "$INITRD" \
+        --icd /usr/share/vulkan/icd.d/lvp_icd.json
+fi
 
-step "booting qemu"
+step "booting qemu (gpu=$GPU)"
 rm -f "$CONSOLE" "$QMP" "$SCREEN"
-sh "$PROJECT/scripts/run-qemu.sh" --kernel "$KERNEL" --initrd "$INITRD" >/tmp/dominux-qemu.log 2>&1 &
+if [ "$GPU" = venus ]; then
+    sh "$PROJECT/scripts/run-qemu.sh" --kernel "$KERNEL" --initrd "$INITRD" --gpu venus >/tmp/dominux-qemu.log 2>&1 &
+else
+    sh "$PROJECT/scripts/run-qemu.sh" --kernel "$KERNEL" --initrd "$INITRD" >/tmp/dominux-qemu.log 2>&1 &
+fi
 QEMU_PID=$!
 
 if ! wait_marker "X11_LISTENING" 90; then
@@ -96,13 +158,97 @@ else
         STATUS=1
     else
         step "client drew its window"
-        if grep -Fq "DOMINUX_MARKER: PAGE_FLIP" "$CONSOLE"; then
-            grep -F "DOMINUX_MARKER: PAGE_FLIP" "$CONSOLE" | tail -n 1
+        if ! wait_marker "SCANOUT" 30; then
+            step "FAIL: the server never reported a scanout mode"
+            show_console
+            STATUS=1
         else
-            step "warning: no PAGE_FLIP marker observed"
+            SCANOUT=$(grep -a "DOMINUX_MARKER: SCANOUT " "$CONSOLE" | tail -n 1 | tr -d '\r' | sed 's/.*SCANOUT //' | awk '{print $1}')
+            step "scanout mode: $SCANOUT"
+            if [ "$SCANOUT" = prime ]; then
+                step "prime scanout selected: SETCRTC drives the exported image, no page flips expected"
+                PRIME=1
+                if [ "$GPU" != venus ]; then
+                    step "warning: prime scanout without --venus"
+                fi
+                for marker in CLIENT_RENDER_FILL CLIENT_RENDER_COMPOSITE CLIENT_GEOM; do
+                    if ! grep -Fq "DOMINUX_MARKER: $marker" "$CONSOLE"; then
+                        step "FAIL: client did not report $marker"
+                        STATUS=1
+                    fi
+                done
+                step "image is on screen (pixel readback unavailable for the venus dmabuf)"
+                if [ "$STATUS" -eq 0 ]; then
+                    step "PASS"
+                fi
+            elif [ "$GPU" = venus ]; then
+                step "FAIL: --venus requested but the server selected the $SCANOUT scanout path"
+                grep -a "dmabuf scanout unavailable\|vkGetMemoryFd\|VK_" "$CONSOLE" | tail -n 5
+                show_console
+                STATUS=1
+            else
+                step "waiting for page flips"
+                if wait_flips 30 3; then
+                    step "page flips observed: $(count_flips)"
+                    grep -F "DOMINUX_MARKER: FLIP " "$CONSOLE" | tail -n 1
+                else
+                    step "FAIL: expected at least 4 page flips (saw $(count_flips))"
+                    STATUS=1
+                fi
+                if wait_marker "PAGE_FLIP" 10; then
+                    grep -F "DOMINUX_MARKER: PAGE_FLIP" "$CONSOLE" | tail -n 1
+                else
+                    step "FAIL: no DOMINUX_MARKER: PAGE_FLIP observed"
+                    STATUS=1
+                fi
+            fi
         fi
-        sleep 2
-        step "capturing screendump over QMP"
+        if [ "$STATUS" -eq 0 ] && grep -Fq "hardware cursor on plane" "$CONSOLE"; then
+            step "moving the pointer over QMP to exercise the hardware cursor"
+            if python3 - "$QMP" <<'PY'
+import json
+import socket
+import sys
+
+qmp = sys.argv[1]
+sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+sock.settimeout(10)
+sock.connect(qmp)
+stream = sock.makefile('rwb')
+
+def read():
+    line = stream.readline()
+    if not line:
+        raise SystemExit('qmp: connection closed')
+    return json.loads(line)
+
+def send(command):
+    stream.write(json.dumps(command).encode() + b'\n')
+    stream.flush()
+    return read()
+
+read()
+send({'execute': 'qmp_capabilities'})
+reply = send({'execute': 'input-send-event', 'arguments': {'events': [
+    {'type': 'abs', 'data': {'axis': 'x', 'value': 10239}},
+    {'type': 'abs', 'data': {'axis': 'y', 'value': 12287}},
+]}})
+if 'error' in reply:
+    raise SystemExit('qmp input-send-event failed: %s' % reply['error'])
+PY
+            then
+                if wait_marker "CURSOR_MOVE" 10; then
+                    grep -F "DOMINUX_MARKER: CURSOR_MOVE" "$CONSOLE" | tail -n 1
+                else
+                    step "FAIL: the hardware cursor did not follow pointer motion"
+                    STATUS=1
+                fi
+            else
+                step "warning: QMP pointer injection failed; cursor move unverified"
+            fi
+        fi
+        if [ "$STATUS" -eq 0 ] && [ "${PRIME:-0}" -eq 0 ]; then
+            step "capturing screendump over QMP"
         if ! python3 - "$QMP" "$SCREEN" <<'PY'
 import json
 import socket
@@ -211,6 +357,7 @@ PY
             fi
         fi
     fi
+fi
 fi
 
 if [ "$STATUS" -ne 0 ]; then

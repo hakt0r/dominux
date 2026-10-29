@@ -46,6 +46,20 @@ export const ATOMIC = Object.freeze({
 export const DRM_EVENT = Object.freeze({ size: 8, type: 0, length: 4 })
 export const PRIME_HANDLE = Object.freeze({ size: 12, handle: 0, flags: 4, fd: 8 })
 export const CREATE_BLOB = Object.freeze({ size: 16, data: 0, length: 8, blobId: 12 })
+export const CURSOR2 = Object.freeze({
+  size: 36,
+  flags: 0,
+  crtcId: 4,
+  x: 8,
+  y: 12,
+  width: 16,
+  height: 20,
+  handle: 24,
+  hotX: 28,
+  hotY: 32,
+})
+export const CURSOR = Object.freeze({ size: 28, flags: 0, crtcId: 4, x: 8, y: 12, width: 16, height: 20, handle: 24 })
+export const GET_BLOB = Object.freeze({ size: 16, blobId: 0, length: 4, data: 8 })
 
 export const write_get_plane = async (ptr, plane) => {
   const shim = await load_shim()
@@ -177,4 +191,43 @@ export const write_create_blob = async (ptr, blob) => {
 export const read_create_blob = async (ptr) => {
   const view = await view_of(ptr, CREATE_BLOB.size)
   return { blobId: view.getUint32(CREATE_BLOB.blobId, true) }
+}
+
+export const write_cursor2 = (ptr, cursor) =>
+  emit(ptr, build(CURSOR2.size, (view) => {
+    view.setUint32(CURSOR2.flags, cursor.flags ?? 0, true)
+    view.setUint32(CURSOR2.crtcId, cursor.crtcId ?? 0, true)
+    view.setInt32(CURSOR2.x, cursor.x ?? 0, true)
+    view.setInt32(CURSOR2.y, cursor.y ?? 0, true)
+    view.setUint32(CURSOR2.width, cursor.width ?? 0, true)
+    view.setUint32(CURSOR2.height, cursor.height ?? 0, true)
+    view.setUint32(CURSOR2.handle, cursor.handle ?? 0, true)
+    view.setInt32(CURSOR2.hotX, cursor.hotX ?? 0, true)
+    view.setInt32(CURSOR2.hotY, cursor.hotY ?? 0, true)
+  }))
+
+export const write_cursor = (ptr, cursor) =>
+  emit(ptr, build(CURSOR.size, (view) => {
+    view.setUint32(CURSOR.flags, cursor.flags ?? 0, true)
+    view.setUint32(CURSOR.crtcId, cursor.crtcId ?? 0, true)
+    view.setInt32(CURSOR.x, cursor.x ?? 0, true)
+    view.setInt32(CURSOR.y, cursor.y ?? 0, true)
+    view.setUint32(CURSOR.width, cursor.width ?? 0, true)
+    view.setUint32(CURSOR.height, cursor.height ?? 0, true)
+    view.setUint32(CURSOR.handle, cursor.handle ?? 0, true)
+  }))
+
+export const write_get_blob = async (ptr, blob) => {
+  const shim = await load_shim()
+  await emit(ptr, build(GET_BLOB.size, (view) => {
+    view.setUint32(GET_BLOB.blobId, blob.blobId ?? 0, true)
+    view.setUint32(GET_BLOB.length, blob.length ?? 0, true)
+  }))
+  await poke_fields(shim, ptr, [[GET_BLOB.data, blob.data]])
+  return ptr
+}
+
+export const read_get_blob = async (ptr) => {
+  const view = await view_of(ptr, GET_BLOB.size)
+  return { blobId: view.getUint32(GET_BLOB.blobId, true), length: view.getUint32(GET_BLOB.length, true) }
 }

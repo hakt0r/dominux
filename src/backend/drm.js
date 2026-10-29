@@ -12,7 +12,9 @@ import {
   DRM_MODE_TYPE_PREFERRED,
   DRM_CLIENT_CAP_UNIVERSAL_PLANES,
   DRM_CLIENT_CAP_ATOMIC,
+  DRM_CLIENT_CAP_CURSOR_PLANE_HOTSPOT,
   DRM_FORMAT_XRGB8888,
+  DRM_FORMAT_MOD_LINEAR,
   connector_name,
   error_for,
   u32_array,
@@ -24,6 +26,9 @@ export {
   DRM_MODE_OBJECT_CONNECTOR,
   DRM_MODE_OBJECT_PLANE,
   DRM_PLANE_TYPE_PRIMARY,
+  DRM_PLANE_TYPE_CURSOR,
+  DRM_MODE_CURSOR_FLAGS,
+  DRM_MODE_PAGE_FLIP_EVENT,
   DRM_FORMAT_MOD_LINEAR,
   DRM_MODE_ATOMIC_FLAGS,
   DRM_EVENT_VBLANK,
@@ -31,7 +36,20 @@ export {
   DRM_FORMAT_XRGB8888,
   DRM_FORMAT_ARGB8888,
 } from './drm_common.js'
-export { object_properties, find_primary_plane, atomic_commit, wait_page_flip } from './drm_atomic.js'
+export {
+  object_properties,
+  find_primary_plane,
+  find_cursor_plane,
+  atomic_commit,
+  atomic_flip,
+  wait_page_flip,
+  page_flip,
+  cursor_ioctl,
+  cursor_ioctl_legacy,
+  plane_modifiers,
+} from './drm_atomic.js'
+
+const the_error = (error) => error
 
 const parse_modes = (bytes, count) => {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
@@ -154,6 +172,10 @@ const set_client_cap = async (fd, capability, value) => {
   if (rc < 0) throw await error_for(shim, `SET_CLIENT_CAP ${capability}`)
 }
 
+const try_client_cap = async (fd, capability, value) => {
+  await set_client_cap(fd, capability, value).catch(the_error)
+}
+
 export const open_drm = async (card_path) => {
   const shim = await load_shim()
   const fd = await shim.open_card(card_path)
@@ -161,6 +183,7 @@ export const open_drm = async (card_path) => {
   await shim.set_nonblock(fd)
   await set_client_cap(fd, DRM_CLIENT_CAP_UNIVERSAL_PLANES, 1)
   await set_client_cap(fd, DRM_CLIENT_CAP_ATOMIC, 1)
+  await try_client_cap(fd, DRM_CLIENT_CAP_CURSOR_PLANE_HOTSPOT, 1)
   const resources = await get_resources(fd)
   const encoders = []
   for (const id of resources.encoders) encoders.push(await get_encoder(fd, id, shim))
@@ -258,4 +281,20 @@ export const create_mode_blob = async (fd, mode) => {
   await shim.free(ptr)
   await shim.free(data)
   return blobId
+}
+
+export const create_scanout_buffers = async (fd, width, height, bpp = 32) => {
+  const buffers = []
+  for (let index = 0; index < 2; index++) {
+    const dumb = await create_dumb(fd, width, height, bpp)
+    const fbId = await add_fb2(fd, dumb, width, height, DRM_FORMAT_XRGB8888, DRM_FORMAT_MOD_LINEAR)
+    buffers.push({ dumb, fbId })
+  }
+  return buffers
+}
+
+export const write_dumb_full = async (dumb, bytes) => {
+  const shim = await load_shim()
+  await shim.write_bytes(dumb.mapPtr, bytes)
+  return null
 }

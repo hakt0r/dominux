@@ -9,6 +9,7 @@ die() {
 usage() {
     cat <<'EOF'
 usage: make-initramfs.sh --jsrex PATH [--out FILE] [--libs PATH]... [--icd FILE]
+                         [--venus]
 
 Stages rootfs/init, rootfs/etc/dominux.json, busybox, the jsrex binary, the
 native shim, src/, scripts/, the runtime libraries resolved by ldd and the
@@ -16,7 +17,9 @@ ICD named by --icd, then packs a newc cpio archive.
 
 --libs may name a shared object or a directory of them; they are staged at their
 absolute paths. --icd adds a Vulkan ICD json and its driver library; libvulkan.so.1
-is then required. Default --out: dist/initramfs.cpio.gz.
+is then required. --venus stages the virtio (venus) ICD and libvulkan_virtio.so and
+rewrites the guest config to scanout="prime" with icd="virtio_icd.json".
+Default --out: dist/initramfs.cpio.gz.
 EOF
 }
 
@@ -25,6 +28,7 @@ JSREX=
 OUT="$ROOT/dist/initramfs.cpio.gz"
 EXTRA_LIBS=
 ICD=
+VENUS=0
 WORK="$ROOT/build"
 STAGE="$WORK/initramfs"
 PREFERRED_LIBDIR=
@@ -51,6 +55,10 @@ while [ $# -gt 0 ]; do
             ICD=$2
             shift 2
             ;;
+        --venus)
+            VENUS=1
+            shift
+            ;;
         -h|--help)
             usage
             exit 0
@@ -63,6 +71,11 @@ done
 
 [ -n "$JSREX" ] || die "--jsrex is required"
 [ -f "$JSREX" ] || die "jsrex binary not found: $JSREX"
+
+if [ "$VENUS" -eq 1 ] && [ -z "$ICD" ]; then
+    ICD=/usr/share/vulkan/icd.d/virtio_icd.json
+    [ -f "$ICD" ] || die "--venus needs $ICD"
+fi
 
 for tool in ldd find cpio gzip sed; do
     command -v "$tool" >/dev/null 2>&1 || die "$tool is required"
@@ -166,7 +179,13 @@ chmod 1777 "$STAGE/tmp"
 
 cp "$ROOT/rootfs/init" "$STAGE/init"
 chmod 0755 "$STAGE/init"
-cp "$ROOT/rootfs/etc/dominux.json" "$STAGE/etc/dominux.json"
+if [ "$VENUS" -eq 1 ]; then
+    sed -e 's/"scanout"[[:space:]]*:[[:space:]]*"[^"]*"/"scanout": "prime"/' \
+        -e 's/"icd"[[:space:]]*:[[:space:]]*"[^"]*"/"icd": "virtio_icd.json"/' \
+        "$ROOT/rootfs/etc/dominux.json" >"$STAGE/etc/dominux.json"
+else
+    cp "$ROOT/rootfs/etc/dominux.json" "$STAGE/etc/dominux.json"
+fi
 cp "$JSREX" "$STAGE/usr/bin/jsrex"
 chmod 0755 "$STAGE/usr/bin/jsrex"
 cp -R "$ROOT/src" "$STAGE/usr/lib/dominux/src"

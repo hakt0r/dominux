@@ -23,21 +23,94 @@ export const to_color = (pixel) => {
 const target_of = (state, value) =>
   value !== null && value !== undefined && value.handle !== undefined ? value : drawable_image(state, value)
 
-const with_clip = (op, clip) => (clip === undefined || clip === null ? op : { ...op, clip })
+const valid = (box) => box !== null && box !== undefined && box.width > 0 && box.height > 0
+
+const overlap = (left, right) => {
+  const x = Math.max(left.x, right.x)
+  const y = Math.max(left.y, right.y)
+  const right_edge = Math.min(left.x + left.width, right.x + right.width)
+  const bottom = Math.min(left.y + left.height, right.y + right.height)
+  return right_edge > x && bottom > y ? { x, y, width: right_edge - x, height: bottom - y } : null
+}
+
+const merge_pair = (left, right) => {
+  if (left.x === right.x && left.width === right.width) {
+    if (left.y + left.height === right.y) return { x: left.x, y: left.y, width: left.width, height: left.height + right.height }
+    if (right.y + right.height === left.y) return { x: left.x, y: right.y, width: left.width, height: left.height + right.height }
+  }
+  if (left.y === right.y && left.height === right.height) {
+    if (left.x + left.width === right.x) return { x: left.x, y: left.y, width: left.width + right.width, height: left.height }
+    if (right.x + right.width === left.x) return { x: right.x, y: left.y, width: left.width + right.width, height: left.height }
+  }
+  return null
+}
+
+export const merge_rects = (rectangles) => {
+  const merged = rectangles.filter(valid).map((box) => ({ ...box }))
+  for (let changed = true; changed; ) {
+    changed = false
+    for (let first = 0; first < merged.length && !changed; first++) {
+      for (let second = first + 1; second < merged.length && !changed; second++) {
+        const combined = merge_pair(merged[first], merged[second])
+        if (combined === null) continue
+        merged.splice(second, 1)
+        merged[first] = combined
+        changed = true
+      }
+    }
+  }
+  return merged
+}
+
+const vertex_box = (vertices) => {
+  if (vertices.length === 0) return null
+  let x = vertices[0].x
+  let y = vertices[0].y
+  let right = x
+  let bottom = y
+  for (const vertex of vertices) {
+    x = Math.min(x, vertex.x)
+    y = Math.min(y, vertex.y)
+    right = Math.max(right, vertex.x)
+    bottom = Math.max(bottom, vertex.y)
+  }
+  return { x, y, width: right - x, height: bottom - y }
+}
+
+const op_bounds = (op) => {
+  if (op.kind === 'fill') return { x: op.x, y: op.y, width: op.width, height: op.height }
+  if (op.kind === 'image' || op.kind === 'mask' || op.kind === 'copy') return op.dst ?? null
+  if (op.kind === 'triangles') return vertex_box(op.vertices ?? [])
+  return null
+}
+
+const queue_clipped = (renderer, op) => {
+  const clips = op.clip === undefined || op.clip === null ? [null] : Array.isArray(op.clip) ? merge_rects(op.clip) : [op.clip]
+  for (const clip of clips) {
+    if (clip === null) {
+      renderer.queue(op)
+      continue
+    }
+    const bounds = op_bounds(op)
+    const box = bounds === null ? clip : overlap(bounds, clip)
+    if (box === null) continue
+    renderer.queue({ ...op, clip: box })
+  }
+}
 
 const submit = (state, build) => {
   const renderer = renderer_of(state)
   if (renderer === null) return null
   const queued = build(renderer)
   if (queued === null) return null
-  renderer.queue(queued)
+  queue_clipped(renderer, queued)
   return queued.target
 }
 export const fill = (state, record, rect, pixel, op = 'src', clip) =>
   submit(state, (renderer) => {
     const target = target_of(state, record)
     if (target === null) return null
-    return with_clip({ kind: 'fill', target, x: rect.x, y: rect.y, width: rect.width, height: rect.height, color: to_color(pixel), op }, clip)
+    return { kind: 'fill', target, x: rect.x, y: rect.y, width: rect.width, height: rect.height, color: to_color(pixel), op, clip }
   })
 
 export const image = (state, target, source, srcRect, dstRect, op = 'over', opts = {}) =>
@@ -45,7 +118,7 @@ export const image = (state, target, source, srcRect, dstRect, op = 'over', opts
     const destination = target_of(state, target)
     const origin = target_of(state, source)
     if (destination === null || origin === null) return null
-    return with_clip({ kind: 'image', target: destination, image: origin, src: srcRect, dst: dstRect, op, filter: 'nearest', ...opts }, opts.clip)
+    return { kind: 'image', target: destination, image: origin, src: srcRect, dst: dstRect, op, filter: 'nearest', ...opts }
   })
 
 export const mask = (state, target, maskImage, maskRect, dstRect, pixel, op = 'over', clip) =>
@@ -53,14 +126,14 @@ export const mask = (state, target, maskImage, maskRect, dstRect, pixel, op = 'o
     const destination = target_of(state, target)
     const source = target_of(state, maskImage)
     if (destination === null || source === null) return null
-    return with_clip({ kind: 'mask', target: destination, mask: source, maskSrc: maskRect, dst: dstRect, color: to_color(pixel), op }, clip)
+    return { kind: 'mask', target: destination, mask: source, maskSrc: maskRect, dst: dstRect, color: to_color(pixel), op, clip }
   })
 
 export const triangles = (state, target, vertices, op = 'over', clip, pixel = 0) =>
   submit(state, (renderer) => {
     const destination = target_of(state, target)
     if (destination === null) return null
-    return with_clip({ kind: 'triangles', target: destination, vertices, color: to_color(pixel), op }, clip)
+    return { kind: 'triangles', target: destination, vertices, color: to_color(pixel), op, clip }
   })
 
 export const copy = (state, target, source, srcRect, dstRect) =>
