@@ -1,0 +1,200 @@
+// loop — one poll, one drain, one flush per tick. No per-event JS wakeups.
+
+import { mkdir, chmod, readFile, writeFile, remove } from 'rt:io'
+import { onSignal, SIG } from 'rt:os'
+import { create_log } from '../log.js'
+import { create_client, receive, take_output, keep_remainder, close_client } from './connection.js'
+import { free_resource } from './resources.js'
+import { destroy_subtree } from './windows.js'
+import { notify_destroy } from './events.js'
+import { load_shim } from '../backend/shim.js'
+
+const POLLIN = 1
+const POLLERR = 8
+const POLLHUP = 16
+const READ_CHUNK = 65536
+const MAX_FDS = 16
+
+const noop = () => {}
+
+const destroy_window = (state, window, silent = false) => {
+  if (!silent) notify_destroy(state, window)
+  destroy_subtree(state, window, destroy_window)
+  free_resource(state, window.id)
+}
+
+const socket_path = (display) => `/tmp/.X11-unix/X${display}`
+
+const prepare_socket = async (config, log, shim) => {
+  await mkdir('/tmp/.X11-unix').catch(noop)
+  await chmod('/tmp/.X11-unix', 0o1777).catch(noop)
+  const lock = `/tmp/.X${config.display}-lock`
+  const existing = await readFile(lock, { encoding: 'utf8' }).catch(() => null)
+  if (existing !== null) throw new Error(`dominux: display :${config.display} is already locked (${lock})`)
+  const pid = await shim.getpid()
+  await writeFile(lock, `${pid}\n`)
+  log.debug('server', 'lock acquired', { lock, pid })
+  return { path: socket_path(config.display), lock }
+}
+
+const bind_socket = async (shim, path, log) => {
+  const fd = await shim.socket_unix()
+  if (fd < 0) throw new Error(`dominux: socket(2) failed: ${await shim.strerror(await shim.errno())}`)
+  const bound = await shim.bind_unix(fd, path, 0o660)
+  if (bound < 0) throw new Error(`dominux: bind(${path}) failed: ${await shim.strerror(await shim.errno())}`)
+  if ((await shim.listen(fd, 128)) < 0) throw new Error('dominux: listen(2) failed')
+  log.info('server', 'listening', { path })
+  return fd
+}
+
+const write_pollfds = async (shim, block, entries) => {
+  const bytes = new Uint8Array(entries.length * 8)
+  const view = new DataView(bytes.buffer)
+  entries.forEach((entry, index) => {
+    view.setInt32(index * 8, entry.fd, true)
+    view.setInt16(index * 8 + 4, entry.events, true)
+    view.setInt16(index * 8 + 6, 0, true)
+  })
+  await shim.write_bytes(block, bytes)
+  return bytes.length
+}
+
+const read_revents = async (shim, block, count) => {
+  const bytes = await shim.read_bytes(block, count * 8)
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  return Array.from({ length: count }, (_, index) => view.getInt16(index * 8 + 6, true))
+}
+
+const accept_all = async (state, shim, listen_fd, log) => {
+  for (;;) {
+    const fd = await shim.accept(listen_fd)
+    if (fd < 0) break
+    const client = create_client(state, fd)
+    log.debug('client', 'accepted', { id: client.id, fd })
+  }
+}
+
+const take_fds = async (shim, fd_block) => {
+  const bytes = await shim.read_bytes(fd_block, MAX_FDS * 4)
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  const fds = []
+  for (let i = 0; i < MAX_FDS; i++) {
+    const fd = view.getInt32(i * 4, true)
+    if (fd >= 0) fds.push(fd)
+  }
+  return fds
+}
+
+const maybe_read = async (state, shim, client, buffer, fd_block) => {
+  for (let reads = 0; reads < 8; reads++) {
+    const got = await shim.recv_fds(client.fd, buffer, READ_CHUNK, fd_block, MAX_FDS)
+    if (got <= 0) return got
+    const bytes = await shim.read_bytes(buffer, got)
+    const fds = await take_fds(shim, fd_block)
+    receive(state, client, bytes, fds)
+  }
+  return 0
+}
+
+const close_fds = async (shim, fds) => {
+  for (const fd of fds) await shim.close(fd).catch(noop)
+}
+
+const flush_client = async (state, shim, client, buffer) => {
+  const output = take_output(client)
+  if (output === null) return
+  await shim.write_bytes(buffer, output.bytes)
+  const sent = output.fds.length > 0
+    ? await shim.send_fds(client.fd, buffer, output.bytes.length, await fd_block_of(shim, output.fds), output.fds.length)
+    : await shim.send(client.fd, buffer, output.bytes.length)
+  await close_fds(shim, output.fds)
+  if (sent > 0) keep_remainder(client, output.bytes, sent)
+}
+
+const fd_block_cache = { block: null }
+const fd_block_of = async (shim, fds) => {
+  if (fd_block_cache.block === null) fd_block_cache.block = await shim.alloc(64 * 4)
+  const bytes = new Uint8Array(fds.length * 4)
+  const view = new DataView(bytes.buffer)
+  fds.forEach((fd, index) => view.setInt32(index * 4, fd, true))
+  await shim.write_bytes(fd_block_cache.block, bytes)
+  return fd_block_cache.block
+}
+
+const reap = async (state, shim, log) => {
+  const closed = state.clients.filter((client) => client.closed)
+  for (const client of closed) {
+    await shim.close(client.fd).catch(noop)
+    state.clients = state.clients.filter((other) => other !== client)
+    log.debug('client', 'closed', { id: client.id })
+  }
+}
+
+export const serve = async (state, display, config) => {
+  const log = create_log(config.logLevel)
+  const shim = await load_shim()
+  const { path, lock } = await prepare_socket(config, log, shim)
+  const listen_fd = await bind_socket(shim, path, log)
+  const buffer = await shim.alloc(READ_CHUNK)
+  const fd_block = await shim.alloc(MAX_FDS * 4)
+  let poll_block = await shim.alloc(64 * 8)
+  let poll_capacity = 64
+  const stop = onSignal(SIG.SIGTERM)
+  const interrupt = onSignal(SIG.SIGINT)
+  state.running = true
+
+  const poll_once = async (entries) => {
+    if (entries.length > poll_capacity) {
+      await shim.free(poll_block)
+      poll_capacity = Math.max(entries.length * 2, 64)
+      poll_block = await shim.alloc(poll_capacity * 8)
+    }
+    const count = await write_pollfds(shim, poll_block, entries)
+    const ready = await shim.poll(poll_block, entries.length, 10)
+    if (ready <= 0) return new Map()
+    const revents = await read_revents(shim, poll_block, entries.length)
+    const by_fd = new Map()
+    entries.forEach((entry, index) => by_fd.set(entry.key ?? entry.fd, revents[index]))
+    return by_fd
+  }
+
+  try {
+    while (state.running && stop.value === 0 && interrupt.value === 0) {
+      const entries = [{ fd: listen_fd, events: POLLIN, key: 'listen' }]
+      for (const client of state.clients) entries.push({ fd: client.fd, events: POLLIN, key: client })
+      for (const entry of display.poll_fds ?? []) entries.push({ fd: entry.fd, events: POLLIN, key: entry })
+      const ready = await poll_once(entries)
+
+      if ((ready.get('listen') ?? 0) & POLLIN) await accept_all(state, shim, listen_fd, log)
+
+      for (const client of [...state.clients]) {
+        const revents = ready.get(client) ?? 0
+        if (revents === 0) continue
+        if ((revents & POLLIN) !== 0) await maybe_read(state, shim, client, buffer, fd_block)
+        if ((revents & (POLLERR | POLLHUP)) !== 0 && (revents & POLLIN) === 0) client.closed = true
+      }
+
+      await display.drain(state)
+      display.flush_input?.(state)
+      await display.present(state)
+      state.damageFlush?.(state)
+
+      for (const client of state.clients) {
+        if (!client.closed) await flush_client(state, shim, client, buffer)
+      }
+      await reap(state, shim, log)
+    }
+  } finally {
+    for (const client of [...state.clients]) close_client(state, client, destroy_window)
+    await reap(state, shim, log)
+    await shim.close(listen_fd).catch(noop)
+    await shim.free(buffer).catch(noop)
+    await shim.free(fd_block).catch(noop)
+    await shim.free(poll_block).catch(noop)
+    if (fd_block_cache.block !== null) await shim.free(fd_block_cache.block).catch(noop)
+    await remove(path).catch(noop)
+    await remove(lock).catch(noop)
+    await display.close()
+    log.info('server', 'stopped')
+  }
+}

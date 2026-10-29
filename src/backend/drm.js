@@ -1,0 +1,217 @@
+// drm — KMS resources, modes, dumb buffers and PRIME handles. Atomic commits and
+// page-flip events live in drm_atomic.js; ioctl numbers come from drm_common.js.
+
+import { load_shim, read_bytes, write_bytes } from './shim.js'
+import * as S from './structs.js'
+import {
+  IOCTL,
+  PROT_READ,
+  PROT_WRITE,
+  MAP_SHARED,
+  DRM_MODE_CONNECTED,
+  DRM_MODE_TYPE_PREFERRED,
+  DRM_FORMAT_XRGB8888,
+  connector_name,
+  error_for,
+  u32_array,
+} from './drm_common.js'
+
+export { IOCTL, PROT_READ, PROT_WRITE, MAP_SHARED, DRM_MODE_CONNECTED, DRM_MODE_TYPE_PREFERRED }
+export {
+  DRM_MODE_OBJECT_CRTC,
+  DRM_MODE_OBJECT_CONNECTOR,
+  DRM_MODE_OBJECT_PLANE,
+  DRM_PLANE_TYPE_PRIMARY,
+  DRM_FORMAT_MOD_LINEAR,
+  DRM_MODE_ATOMIC_FLAGS,
+  DRM_EVENT_VBLANK,
+  DRM_EVENT_FLIP_COMPLETE,
+  DRM_FORMAT_XRGB8888,
+  DRM_FORMAT_ARGB8888,
+} from './drm_common.js'
+export { object_properties, find_primary_plane, atomic_commit, wait_page_flip } from './drm_atomic.js'
+
+const parse_modes = (bytes, count) => {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  return Array.from({ length: count }, (_, i) => S.modeinfo_at(view, i * S.MODEINFO.size))
+}
+
+export const pick_mode = (connector) => {
+  const modes = connector?.modes ?? []
+  const preferred = modes.find((mode) => (mode.flags & DRM_MODE_TYPE_PREFERRED) !== 0)
+  if (preferred !== undefined) return preferred
+  let best = null
+  for (const mode of modes) {
+    const area = mode.hdisplay * mode.vdisplay
+    if (best === null || area > best.hdisplay * best.vdisplay) best = mode
+  }
+  return best
+}
+
+const query_resources = async (fd, shim) => {
+  const ptr = await shim.alloc(S.CARD_RES.size)
+  await S.write_card_res(ptr, {})
+  const rc = await shim.ioctl(fd, IOCTL.GETRESOURCES, ptr)
+  if (rc < 0) throw await error_for(shim, `GETRESOURCES on fd ${fd}`)
+  const counts = await S.read_card_res(ptr)
+  await shim.free(ptr)
+  return counts
+}
+
+export const get_resources = async (fd) => {
+  const shim = await load_shim()
+  const counts = await query_resources(fd, shim)
+  const fbBuf = await shim.alloc(Math.max(1, counts.countFbs) * 4)
+  const crtcBuf = await shim.alloc(Math.max(1, counts.countCrtcs) * 4)
+  const connectorBuf = await shim.alloc(Math.max(1, counts.countConnectors) * 4)
+  const encoderBuf = await shim.alloc(Math.max(1, counts.countEncoders) * 4)
+  const ptr = await shim.alloc(S.CARD_RES.size)
+  await S.write_card_res(ptr, {
+    fbPtr: fbBuf,
+    crtcPtr: crtcBuf,
+    connectorPtr: connectorBuf,
+    encoderPtr: encoderBuf,
+    countFbs: counts.countFbs,
+    countCrtcs: counts.countCrtcs,
+    countConnectors: counts.countConnectors,
+    countEncoders: counts.countEncoders,
+  })
+  const rc = await shim.ioctl(fd, IOCTL.GETRESOURCES, ptr)
+  if (rc < 0) throw await error_for(shim, `GETRESOURCES arrays on fd ${fd}`)
+  const resources = {
+    fbs: await u32_array(fbBuf, counts.countFbs),
+    crtcs: await u32_array(crtcBuf, counts.countCrtcs),
+    connectors: await u32_array(connectorBuf, counts.countConnectors),
+    encoders: await u32_array(encoderBuf, counts.countEncoders),
+  }
+  for (const buffer of [fbBuf, crtcBuf, connectorBuf, encoderBuf, ptr]) await shim.free(buffer)
+  return resources
+}
+
+const get_connector = async (fd, id, shim) => {
+  const ptr = await shim.alloc(S.CONNECTOR.size)
+  await S.write_connector(ptr, { connectorId: id })
+  const first_rc = await shim.ioctl(fd, IOCTL.GETCONNECTOR, ptr)
+  if (first_rc < 0) throw await error_for(shim, `GETCONNECTOR ${id}`)
+  const counts = await S.read_connector(ptr)
+  const modesBuf = await shim.alloc(Math.max(1, counts.countModes) * S.MODEINFO.size)
+  const encodersBuf = await shim.alloc(Math.max(1, counts.countEncoders) * 4)
+  await S.write_connector(ptr, {
+    connectorId: id,
+    modesPtr: modesBuf,
+    encodersPtr: encodersBuf,
+    countModes: counts.countModes,
+    countEncoders: counts.countEncoders,
+  })
+  const rc = await shim.ioctl(fd, IOCTL.GETCONNECTOR, ptr)
+  if (rc < 0) throw await error_for(shim, `GETCONNECTOR ${id} arrays`)
+  const info = await S.read_connector(ptr)
+  const modes = parse_modes(await read_bytes(modesBuf, info.countModes * S.MODEINFO.size), info.countModes)
+  const encoders = await u32_array(encodersBuf, info.countEncoders)
+  for (const buffer of [modesBuf, encodersBuf, ptr]) await shim.free(buffer)
+  const connector = {
+    id: info.connectorId,
+    type: info.connectorType,
+    typeId: info.connectorTypeId,
+    name: connector_name(info.connectorType, info.connectorTypeId),
+    connected: info.connection === DRM_MODE_CONNECTED,
+    mmWidth: info.mmWidth,
+    mmHeight: info.mmHeight,
+    subpixel: info.subpixel,
+    encoderId: info.encoderId,
+    encoders,
+    modes,
+  }
+  const mode = pick_mode(connector)
+  connector.mode = mode
+  connector.width = mode?.hdisplay ?? 0
+  connector.height = mode?.vdisplay ?? 0
+  return connector
+}
+
+const get_encoder = async (fd, id, shim) => {
+  const ptr = await shim.alloc(S.ENCODER.size)
+  await S.write_encoder(ptr, id)
+  const rc = await shim.ioctl(fd, IOCTL.GETENCODER, ptr)
+  if (rc < 0) throw await error_for(shim, `GETENCODER ${id}`)
+  const info = await S.read_encoder(ptr)
+  await shim.free(ptr)
+  return info
+}
+
+export const open_drm = async (card_path) => {
+  const shim = await load_shim()
+  const fd = await shim.open_card(card_path)
+  if (fd < 0) throw await error_for(shim, `open ${card_path}`)
+  const resources = await get_resources(fd)
+  const encoders = []
+  for (const id of resources.encoders) encoders.push(await get_encoder(fd, id, shim))
+  const connectors = []
+  for (const id of resources.connectors) {
+    const connector = await get_connector(fd, id, shim)
+    const encoder = encoders.find((entry) => entry.encoderId === connector.encoderId) ?? null
+    connectors.push({ ...connector, encoder, crtcId: encoder?.crtcId ?? 0 })
+  }
+  return { fd, card: card_path, resources, encoders, connectors }
+}
+
+export const create_dumb = async (fd, width, height, bpp = 32) => {
+  const shim = await load_shim()
+  const ptr = await shim.alloc(S.CREATE_DUMB.size)
+  await S.write_create_dumb(ptr, { width, height, bpp })
+  const rc = await shim.ioctl(fd, IOCTL.CREATE_DUMB, ptr)
+  if (rc < 0) throw await error_for(shim, `CREATE_DUMB ${width}x${height}`)
+  const dumb = await S.read_create_dumb(ptr)
+  await S.write_map_dumb(ptr, { handle: dumb.handle })
+  const map_rc = await shim.ioctl(fd, IOCTL.MAP_DUMB, ptr)
+  if (map_rc < 0) throw await error_for(shim, `MAP_DUMB ${dumb.handle}`)
+  const { offset } = await S.read_map_dumb(ptr)
+  await shim.free(ptr)
+  const mapPtr = await shim.mmap(dumb.size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, offset)
+  if (mapPtr === null) throw new Error(`dominux: mmap of dumb buffer ${dumb.handle} failed`)
+  return { handle: dumb.handle, pitch: dumb.pitch, size: dumb.size, mapPtr, mapOffset: offset }
+}
+
+export const add_fb2 = async (fd, dumb, width, height, pixelFormat = DRM_FORMAT_XRGB8888, modifier = 0n) => {
+  const shim = await load_shim()
+  const ptr = await shim.alloc(S.FB_CMD2.size)
+  await S.write_fb_cmd2(ptr, {
+    width,
+    height,
+    pixelFormat,
+    handles: [dumb.handle],
+    pitches: [dumb.pitch],
+    offsets: [0],
+    modifiers: [modifier],
+  })
+  const rc = await shim.ioctl(fd, IOCTL.ADDFB2, ptr)
+  if (rc < 0) throw await error_for(shim, `ADDFB2 ${width}x${height}`)
+  const { fbId } = await S.read_fb_cmd2(ptr)
+  await shim.free(ptr)
+  return fbId
+}
+
+export const prime_fd_to_handle = async (fd, dmabuf) => {
+  const shim = await load_shim()
+  const ptr = await shim.alloc(S.PRIME_HANDLE.size)
+  await S.write_prime_handle(ptr, { fd: dmabuf, flags: 0 })
+  const rc = await shim.ioctl(fd, IOCTL.PRIME_FD_TO_HANDLE, ptr)
+  if (rc < 0) throw await error_for(shim, `PRIME_FD_TO_HANDLE ${dmabuf}`)
+  const { handle } = await S.read_prime_handle(ptr)
+  await shim.free(ptr)
+  return handle
+}
+
+export const create_mode_blob = async (fd, mode) => {
+  const shim = await load_shim()
+  const data = await shim.alloc(S.MODEINFO.size)
+  await write_bytes(data, S.modeinfo_bytes(mode))
+  const ptr = await shim.alloc(S.CREATE_BLOB.size)
+  await S.write_create_blob(ptr, { data, length: S.MODEINFO.size })
+  const rc = await shim.ioctl(fd, IOCTL.CREATE_PROPBLOB, ptr)
+  if (rc < 0) throw await error_for(shim, 'CREATE_PROPBLOB mode')
+  const { blobId } = await S.read_create_blob(ptr)
+  await shim.free(ptr)
+  await shim.free(data)
+  return blobId
+}

@@ -1,0 +1,19 @@
+// dispatch — core opcode switch plus extension routing.
+
+import { CORE } from '../protocol/opcodes.js'
+import { CORE_HANDLERS } from './core/index.js'
+import { make_ctx } from './ctx.js'
+
+export const dispatch = (state, client, req) => {
+  const ctx = make_ctx(state, client, req)
+  if (req.opcode === CORE.NoOperation) return null
+  const handler = CORE_HANDLERS[req.opcode]
+  if (handler !== undefined) return handler(ctx)
+  if (req.opcode >= 128) {
+    const entry = state.byMajor.get(req.opcode)
+    if (entry === undefined) return ctx.bad()
+    const ext_ctx = make_ctx(state, client, req, entry)
+    return entry.extension.handle(ext_ctx)
+  }
+  return ctx.bad()
+}

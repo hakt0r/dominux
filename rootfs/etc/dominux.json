@@ -1,0 +1,13 @@
+{
+  "display": ":0",
+  "seat": "seat0",
+  "card": "/dev/dri/card0",
+  "renderNode": "/dev/dri/renderD128",
+  "nested": false,
+  "noauth": false,
+  "authFile": "/root/.Xauthority",
+  "width": null,
+  "height": null,
+  "cursorTheme": "Adwaita",
+  "logLevel": "info"
+}

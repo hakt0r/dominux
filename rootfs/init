@@ -1,0 +1,90 @@
+#!/bin/sh
+set -u
+
+PATH=/sbin:/usr/sbin:/bin:/usr/bin
+export PATH
+umask 022
+
+CONFIG=/etc/dominux.json
+LOG=/var/log/dominux.log
+JSREX=/usr/bin/jsrex
+MAIN=/usr/lib/dominux/src/main.js
+
+log() {
+    echo "dominux: $*" >>"$LOG"
+}
+
+read_string() {
+    sed -n "s/^[[:space:]]*\"$1\"[[:space:]]*:[[:space:]]*\"\([^\"]*\)\".*/\1/p" "$CONFIG" | sed -n '1p'
+}
+
+read_bool() {
+    sed -n "s/^[[:space:]]*\"$1\"[[:space:]]*:[[:space:]]*\([a-z]*\).*/\1/p" "$CONFIG" | sed -n '1p'
+}
+
+mount_one() {
+    mount "$@" 2>/dev/null || log "mount failed: $*"
+}
+
+mkdir -p /proc /sys /dev /run /tmp /var/log
+: >"$LOG"
+
+mount_one -t proc proc /proc
+mount_one -t sysfs sysfs /sys
+mount_one -t devtmpfs devtmpfs /dev
+mkdir -p /dev/pts /dev/shm
+mount_one -t devpts devpts /dev/pts
+mount_one -t tmpfs -o mode=1777,nosuid,nodev tmpfs /dev/shm
+mount_one -t tmpfs -o mode=0755,nosuid,nodev tmpfs /run
+mount_one -t tmpfs -o mode=1777,nosuid,nodev tmpfs /tmp
+
+DISPLAY_NAME=:0
+AUTH_FILE=/root/.Xauthority
+NESTED=false
+DOMINUX_CONFIG=$CONFIG
+
+if [ -r "$CONFIG" ]; then
+    value=$(read_string display)
+    if [ -n "$value" ]; then DISPLAY_NAME=$value; fi
+    value=$(read_string authFile)
+    if [ -n "$value" ]; then AUTH_FILE=$value; fi
+    value=$(read_bool nested)
+    if [ "$value" = true ]; then NESTED=true; fi
+else
+    log "no $CONFIG; using defaults"
+fi
+
+DOMINUX_ARGS=$DISPLAY_NAME
+if [ -n "$AUTH_FILE" ]; then
+    DOMINUX_ARGS="$DOMINUX_ARGS -auth $AUTH_FILE"
+fi
+if [ "$NESTED" = true ]; then
+    DOMINUX_ARGS="$DOMINUX_ARGS --nested"
+fi
+export DOMINUX_ARGS DOMINUX_CONFIG
+
+power_off() {
+    log "powering off"
+    while :; do
+        reboot -f
+        sleep 1
+    done
+}
+
+trap power_off INT TERM HUP
+
+if [ ! -x "$JSREX" ]; then
+    log "missing $JSREX"
+    power_off
+fi
+
+log "starting $JSREX $MAIN -- $DOMINUX_ARGS"
+while :; do
+    ( exec "$JSREX" run "$MAIN" -- $DOMINUX_ARGS ) >>"$LOG" 2>&1
+    status=$?
+    log "server exited with status $status"
+    if [ "$status" -eq 0 ]; then
+        power_off
+    fi
+    sleep 1
+done

@@ -1,0 +1,13 @@
+dist/
+build/
+*.o
+*.so
+*.so.1
+*.cpio.gz
+__pycache__/
+.cache/
+.worktrees/
+target/
+layout.bin
+*.log
+kernel/build/
