@@ -1,0 +1,3 @@
+#!/bin/sh
+# Launches exactly one app, for i3 key bindings.
+exec env DOMINUX_APPS="${1:-xterm}" /usr/bin/dominux-apps >/dev/null 2>&1 &

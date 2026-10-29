@@ -76,29 +76,36 @@ export const composite_glyphs = (ctx, r, size, draw) => {
   const dst = r.u32()
   r.u32()
   const glyphsetId = r.u32()
-  let penX = r.i16()
-  let penY = r.i16()
+  r.i16()
+  r.i16()
+  let penX = 0
+  let penY = 0
   const glyphset = ctx.res(glyphsetId, 'glyphset')
   if (glyphset === null) return ctx.error(BAD_GLYPH_SET, glyphsetId)
   const source = draw.source(ctx, src)
   const destination = draw.destination(ctx, dst)
   if (source === null) return ctx.error(RENDER_ERROR.BadPicture, src)
   if (destination === null) return ctx.error(RENDER_ERROR.BadPicture, dst)
+  const destinationPicture = ctx.res(dst, 'picture')
+  if (destinationPicture === null) return ctx.error(RENDER_ERROR.BadPicture, dst)
   let box = null
   while (r.remaining >= 8) {
     const length = r.u8()
     r.skip(3)
-    penX += r.i16()
-    penY += r.i16()
+    const dx = r.i16()
+    const dy = r.i16()
+    penX += dx
+    penY += dy
     const count = length & 0x7f
-    for (let index = 0; index < count; index++) {
-      const id = glyph_id(r, size)
+    const ids = []
+    for (let index = 0; index < count; index++) ids.push(glyph_id(r, size))
+    for (const id of ids) {
       const glyph = glyphset.glyphs.get(id)
       if (glyph === undefined) continue
       const atlas = glyph_rect(glyphset, id) ?? upload_glyph(ctx.state, glyphset, id, glyph)
-      const boxed = { x: penX + glyph.x, y: penY + glyph.y, width: glyph.width, height: glyph.height }
+      const boxed = { x: penX - glyph.x, y: penY - glyph.y, width: glyph.width, height: glyph.height }
       if (atlas !== null && glyph.width > 0 && glyph.height > 0) {
-        draw.glyph(ctx, destination, source, { ...atlas }, boxed, op)
+        draw.glyph(ctx, destinationPicture, source, { ...atlas }, boxed, op)
         box = union(box, boxed)
       }
       penX += glyph.xOff
@@ -106,6 +113,6 @@ export const composite_glyphs = (ctx, r, size, draw) => {
     }
     if ((length & 0x80) === 0) break
   }
-  if (box !== null) draw.mark(ctx, destination, box)
+  if (box !== null) draw.mark(ctx, destinationPicture, box)
   return null
 }

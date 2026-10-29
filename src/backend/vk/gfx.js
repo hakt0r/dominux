@@ -182,13 +182,13 @@ export const write_multisample_state = (ptr, info) =>
 export const write_color_blend_attachment = (ptr, factors) =>
   write(ptr, COLOR_BLEND_ATTACHMENT.size, [
     ['u32', COLOR_BLEND_ATTACHMENT.blendEnable, 1],
-    ['u32', COLOR_BLEND_ATTACHMENT.srcColor, factors[0]],
-    ['u32', COLOR_BLEND_ATTACHMENT.dstColor, factors[1]],
+    ['u32', COLOR_BLEND_ATTACHMENT.srcColor, factors.srcColor],
+    ['u32', COLOR_BLEND_ATTACHMENT.dstColor, factors.dstColor],
     ['u32', COLOR_BLEND_ATTACHMENT.colorOp, 0],
-    ['u32', COLOR_BLEND_ATTACHMENT.srcAlpha, factors[2]],
-    ['u32', COLOR_BLEND_ATTACHMENT.dstAlpha, factors[3]],
+    ['u32', COLOR_BLEND_ATTACHMENT.srcAlpha, factors.srcAlpha],
+    ['u32', COLOR_BLEND_ATTACHMENT.dstAlpha, factors.dstAlpha],
     ['u32', COLOR_BLEND_ATTACHMENT.alphaOp, 0],
-    ['u32', COLOR_BLEND_ATTACHMENT.writeMask, 0xf],
+    ['u32', COLOR_BLEND_ATTACHMENT.writeMask, factors.writeMask],
   ])
 
 export const write_color_blend_state = (ptr, info) =>

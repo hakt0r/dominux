@@ -75,6 +75,9 @@ export const BLEND_ONE_MINUS_SRC_ALPHA = 7
 export const BLEND_DST_ALPHA = 8
 export const BLEND_ONE_MINUS_DST_ALPHA = 9
 
+export const MASK_RED = 0
+export const MASK_ALPHA = 4
+
 export const FORMAT_R32G32_SFLOAT = 103
 export const FORMAT_R32G32B32A32_SFLOAT = 109
 
@@ -84,18 +87,30 @@ export const SHADER_STAGE_FRAGMENT = 0x10
 export const SUBPASS_EXTERNAL = 0xffffffff
 export const WHOLE_SIZE = 0xffffffffffffffffn
 
-export const PUSH_CONSTANT_SIZE = 80
+export const PUSH_CONSTANT_SIZE = 112
 export const TRIANGLE_STRIDE = 24
 
-export const BLENDS = Object.freeze({
-  src: [BLEND_ONE, BLEND_ZERO, BLEND_ONE, BLEND_ZERO],
-  over: [BLEND_SRC_ALPHA, BLEND_ONE_MINUS_SRC_ALPHA, BLEND_ONE, BLEND_ONE_MINUS_SRC_ALPHA],
-  add: [BLEND_ONE, BLEND_ONE, BLEND_ONE, BLEND_ONE],
-  in: [BLEND_DST_ALPHA, BLEND_ZERO, BLEND_DST_ALPHA, BLEND_ZERO],
-  out: [BLEND_ONE_MINUS_DST_ALPHA, BLEND_ZERO, BLEND_ONE_MINUS_DST_ALPHA, BLEND_ZERO],
-  atop: [BLEND_DST_ALPHA, BLEND_ONE_MINUS_SRC_ALPHA, BLEND_DST_ALPHA, BLEND_ONE_MINUS_SRC_ALPHA],
-  xor: [BLEND_ONE_MINUS_DST_ALPHA, BLEND_ONE_MINUS_SRC_ALPHA, BLEND_ONE_MINUS_DST_ALPHA, BLEND_ONE_MINUS_SRC_ALPHA],
+const blend = (srcColor, dstColor, writeMask = COLOR_WRITE_ALL) => Object.freeze({
+  srcColor, dstColor, srcAlpha: srcColor, dstAlpha: dstColor, writeMask,
 })
+
+export const BLENDS = Object.freeze({
+  clear: blend(BLEND_ZERO, BLEND_ZERO),
+  src: blend(BLEND_ONE, BLEND_ZERO),
+  dst: blend(BLEND_ZERO, BLEND_ONE),
+  over: blend(BLEND_ONE, BLEND_ONE_MINUS_SRC_ALPHA),
+  over_reverse: blend(BLEND_ONE_MINUS_DST_ALPHA, BLEND_ONE),
+  in: blend(BLEND_DST_ALPHA, BLEND_ZERO),
+  in_reverse: blend(BLEND_ZERO, BLEND_SRC_ALPHA),
+  out: blend(BLEND_ONE_MINUS_DST_ALPHA, BLEND_ZERO),
+  out_reverse: blend(BLEND_ZERO, BLEND_ONE_MINUS_SRC_ALPHA),
+  atop: blend(BLEND_DST_ALPHA, BLEND_ONE_MINUS_SRC_ALPHA),
+  atop_reverse: blend(BLEND_ONE_MINUS_DST_ALPHA, BLEND_SRC_ALPHA),
+  xor: blend(BLEND_ONE_MINUS_DST_ALPHA, BLEND_ONE_MINUS_SRC_ALPHA),
+  add: blend(BLEND_ONE, BLEND_ONE),
+})
+
+export const mask_channel = (format) => (format === FORMAT_R8_UNORM ? MASK_RED : MASK_ALPHA)
 
 export const BYTES_PER_PIXEL = Object.freeze({
   [FORMAT_B8G8R8A8_UNORM]: 4,

@@ -14,7 +14,8 @@ export const EXTENSIONS = Object.freeze([
   Object.freeze({ name: 'MIT-SHM', version: [1, 2], events: 1, errors: 1, firstEvent: 0, firstError: 0 }),
   Object.freeze({ name: 'SYNC', version: [3, 1], events: 2, errors: 3, firstEvent: 83, firstError: 139 }),
   Object.freeze({ name: 'XKEYBOARD', version: [1, 0], events: 1, errors: 1, firstEvent: 93, firstError: 161 }),
-  Object.freeze({ name: 'GLX', version: [1, 4], events: 0, errors: 0, firstEvent: 0, firstError: 0 }),
+  // GLX is implemented but not advertised: GetVisualConfigs desynchronises libX11 (see ROADMAP).
+  // Object.freeze({ name: 'GLX', version: [1, 4], events: 0, errors: 0, firstEvent: 0, firstError: 0 }),
   Object.freeze({ name: 'XTEST', version: [2, 2], events: 0, errors: 0, firstEvent: 0, firstError: 0 }),
   Object.freeze({ name: 'XC-MISC', version: [1, 1], events: 0, errors: 0, firstEvent: 0, firstError: 0 }),
   Object.freeze({ name: 'Xinerama', version: [1, 1], events: 0, errors: 0, firstEvent: 0, firstError: 0 }),

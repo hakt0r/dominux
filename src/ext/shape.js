@@ -26,7 +26,7 @@ export const extension = {
 
 const query_version = (ctx) => {
   const [major, minor] = ctx.extension.version
-  return ctx.reply(major, (w) => { w.u32(major); w.u32(minor) })
+  return ctx.reply(0, (w) => { w.u16(major); w.u16(minor) })
 }
 
 const read_rect = (r) => rect(r.i16(), r.i16(), r.u16(), r.u16())

@@ -4,6 +4,7 @@
 import { reply } from '../protocol/replies.js'
 import { GLYPH_WIDTH, GLYPH_HEIGHT, glyph_rows } from '../backend/font8x8.js'
 import { drawable_image } from './drawables.js'
+import { install_software } from '../backend/vk/software.js'
 
 const FULL = 255
 const ATLAS_FIRST = 32
@@ -12,7 +13,12 @@ const ATLAS_COLUMNS = 16
 const ARC_STEP = Math.PI / 36
 const the_error = (error) => error
 
-export const renderer_of = (state) => state.backend?.renderer ?? null
+export const renderer_of = (state) => {
+  const renderer = state.backend?.renderer
+  if (renderer !== undefined && renderer !== null) return renderer
+  if (state.backend?.headless === true) return install_software(state)
+  return null
+}
 
 export const to_color = (pixel) => {
   const value = pixel ?? 0
@@ -20,8 +26,11 @@ export const to_color = (pixel) => {
   const channel = (shift) => ((value >>> shift) & 0xff) / FULL
   return { r: channel(16), g: channel(8), b: channel(0), a: alpha === 0 ? 1 : alpha / FULL }
 }
-const target_of = (state, value) =>
-  value !== null && value !== undefined && value.handle !== undefined ? value : drawable_image(state, value)
+const target_of = (state, value) => {
+  if (value === null || value === undefined) return null
+  if (value.handle !== undefined || value.pixels !== undefined) return value
+  return drawable_image(state, value)
+}
 
 const valid = (box) => box !== null && box !== undefined && box.width > 0 && box.height > 0
 
@@ -300,12 +309,25 @@ const pack_bits = (pixels, width, height) => {
   }
   return out
 }
+const report = (error) => {
+  console.error('dominux: headless compose failed:', error?.stack ?? error)
+  return error
+}
+
+const compose_headless = async (state) => {
+  const { compose } = await import('../backend/compositor.js')
+  if (compose(state) !== true) return
+  const renderer = renderer_of(state)
+  if (renderer !== null) await Promise.resolve(renderer.flush({ wait: true })).catch(the_error)
+}
+
 export const flush_readbacks = async (state) => {
   const pending = state.pendingReadbacks ?? []
   if (pending.length === 0) return 0
   state.pendingReadbacks = []
   const renderer = renderer_of(state)
   if (renderer === null) return 0
+  if (state.backend?.headless === true) await compose_headless(state).catch(report)
   let sent = 0
   for (const entry of pending) {
     const drawable = drawable_image(state, entry.drawable)
@@ -313,8 +335,8 @@ export const flush_readbacks = async (state) => {
     const pixels = await Promise.resolve(renderer.readback(drawable, { x: entry.x, y: entry.y, width: entry.width, height: entry.height })).catch(the_error)
     if (pixels instanceof Error || pixels === null || pixels === undefined) continue
     const data = entry.format === 1 ? pack_bits(pixels, entry.width, entry.height) : pixels
-    entry.client.out.push(reply(entry.seq, 0, (w) => {
-      w.u8(entry.depth).pad(3).u32(entry.drawable.visual ?? 0).pad(20).bytes(data)
+    entry.client.out.push(reply(entry.seq, entry.depth, (w) => {
+      w.u32(entry.drawable.visual ?? 0).pad(20).bytes(data)
     }, { little: entry.client.little }))
     sent += 1
   }

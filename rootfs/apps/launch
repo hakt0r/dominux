@@ -1,0 +1,48 @@
+#!/bin/sh
+# Starts the app set named by DOMINUX_APPS (space separated) on the running
+# dominux display. i3 execs this once the window manager is up.
+
+set -u
+
+export DISPLAY=${DISPLAY:-:0}
+export LIBGL_ALWAYS_SOFTWARE=1
+
+launch() {
+  name=$1
+  shift
+  "$@" >>/var/log/apps.log 2>&1 &
+  echo "dominux-apps: started $name ($*)" >>/var/log/apps.log
+}
+
+app() {
+  case $1 in
+    xterm)
+      launch xterm xterm -fa 'DejaVu Sans Mono' -fs 12 -bg '#101010' -fg '#d0d0d0' -geometry 90x24+40+60
+      ;;
+    terminator)
+      launch terminator terminator --geometry=900x560+60+80
+      ;;
+    xeyes)
+      launch xeyes xeyes -geometry 300x200+120+120
+      ;;
+    xclock)
+      launch xclock xclock -geometry 240x240+200+100
+      ;;
+    chrome|chromium)
+      launch chrome chromium --no-sandbox --disable-gpu-sandbox --disable-dev-shm-usage \
+        --no-first-run --no-default-browser-check --disable-features=Translate \
+        --window-size=1000,700 --window-position=20,40 \
+        --user-data-dir=/root/.config/chromium-dom --disable-crash-reporter \
+        'data:text/html,<body style="background:%23223;color:%23eee;font:32px sans-serif"><h1>dominux</h1><p>chromium on a Vulkan X server</p></body>'
+      ;;
+    *)
+      echo "dominux-apps: unknown app $1" >>/var/log/apps.log
+      ;;
+  esac
+}
+
+mkdir -p /var/log
+: >/var/log/apps.log
+for name in ${DOMINUX_APPS:-xterm}; do
+  app "$name"
+done

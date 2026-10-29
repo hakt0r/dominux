@@ -64,6 +64,7 @@ const get_keyboard_mapping = (ctx) => {
   const per = ctx.state.keymapPer ?? keysyms_per_keycode
   const mapping = keyboard_mapping(firstKeycode, count, per, ctx.state.keymap)
   return ctx.reply(per, (w) => {
+    w.pad(24)
     for (const keysym of mapping) w.u32(keysym)
   })
 }
@@ -129,7 +130,7 @@ const set_pointer_mapping = (ctx) => {
 
 const get_pointer_mapping = (ctx) => {
   const map = ctx.state.pointerMap ?? [1, 2, 3]
-  return ctx.reply(map.length, (w) => w.bytes(Uint8Array.from(map)))
+  return ctx.reply(map.length, (w) => w.pad(24).bytes(Uint8Array.from(map)))
 }
 
 const modifier_groups = (state) => {
@@ -161,7 +162,7 @@ const get_modifier_mapping = (ctx) => {
   groups.forEach((group, index) => {
     for (let i = 0; i < group.length && i < per; i++) keycodes[index * per + i] = group[i]
   })
-  return ctx.reply(per, (w) => w.bytes(keycodes))
+  return ctx.reply(per, (w) => w.pad(24).bytes(keycodes))
 }
 
 export const KEYBOARD_HANDLERS = {

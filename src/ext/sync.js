@@ -36,7 +36,7 @@ export const extension = {
 
 const query_version = (ctx) => {
   const [major, minor] = ctx.extension.version
-  return ctx.reply(major, (w) => { w.u32(major); w.u32(minor) })
+  return ctx.reply(0, (w) => { w.u8(major); w.u8(minor) })
 }
 
 const table = (state, name) => state[name] ?? (state[name] = new Map())
@@ -50,7 +50,7 @@ const list_counters = (ctx) => {
   return ctx.reply(0, (w) => {
     w.u32(counters.length).pad(20)
     for (const counter of counters) {
-      w.u32(counter.id).u32(1).u32(0).u16(counter.name.length).u16(0)
+      w.u32(counter.id).u32(1).u16(counter.name.length).u16(0)
       w.string8(counter.name)
       w.align()
     }
@@ -155,7 +155,7 @@ const change_alarm = (ctx, r) => {
 const query_alarm = (ctx, r) => {
   const id = r.u32()
   if (ctx.res(id, 'alarm') === null) return ctx.error(SYNC_ERROR.Alarm, id)
-  return ctx.empty(0)
+  return ctx.reply(0, (w) => w.pad(32))
 }
 
 const destroy_alarm = (ctx, r) => {

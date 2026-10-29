@@ -24,6 +24,8 @@ export const extension = {
       case RANDR.GetCrtcGammaSize: return ctx.reply(0, (w) => w.u16(256).pad(2))
       case RANDR.GetCrtcGamma: return crtc_gamma(ctx, r)
       case RANDR.SetCrtcGamma: return set_crtc_gamma(ctx, r)
+      case RANDR.GetCrtcTransform: return get_crtc_transform(ctx, r)
+      case RANDR.GetPanning: return get_panning(ctx, r)
       case RANDR.GetScreenResourcesCurrent: return screen_resources(ctx, r)
       case RANDR.SetOutputPrimary: return set_output_primary(ctx, r)
       case RANDR.GetOutputPrimary: return get_output_primary(ctx, r)
@@ -74,7 +76,7 @@ const query_version = (ctx, r) => {
   const client_minor = r.u32()
   const [major, minor] = ctx.extension.version
   const version = client_major === major ? [major, Math.min(client_minor, minor)] : (client_major < major ? [client_major, 0] : [major, minor])
-  return ctx.reply(version[0], (w) => { w.u32(version[0]); w.u32(version[1]) })
+  return ctx.reply(0, (w) => { w.u32(version[0]); w.u32(version[1]) })
 }
 
 const write_mode = (w, mode) => {
@@ -84,6 +86,8 @@ const write_mode = (w, mode) => {
   w.u32(0)
 }
 
+const names_bytes = (modes) => modes.reduce((sum, mode) => sum + mode.name.length + ((4 - mode.name.length % 4) % 4), 0)
+
 const screen_resources = (ctx, r) => {
   r.u32()
   const state = ctx.state
@@ -92,7 +96,7 @@ const screen_resources = (ctx, r) => {
   const modes = modes_of(state)
   return ctx.reply(0, (w) => {
     w.u32(state.time).u32(state.time)
-    w.u16(crtcs.length).u16(outputs.length).u16(modes.length).pad(2)
+    w.u16(crtcs.length).u16(outputs.length).u16(modes.length).u16(names_bytes(modes)).pad(8)
     for (const crtc of crtcs) w.u32(crtc)
     for (const output of outputs) w.u32(output.id)
     for (const mode of modes) write_mode(w, mode)
@@ -110,7 +114,7 @@ const output_info = (ctx, r) => {
   return ctx.reply(status, (w) => {
     w.u32(ctx.state.time).u32(output?.crtc ?? 0).u32(output?.mmWidth ?? 0).u32(output?.mmHeight ?? 0)
     w.u8(status).u8(0)
-    w.u16(output === undefined ? 0 : 1).u16(mode === null ? 0 : 1).u16(0).u16(name.length)
+    w.u16(output === undefined ? 0 : 1).u16(mode === null ? 0 : 1).u16(0).u16(0).u16(name.length)
     if (output !== undefined) {
       w.u32(output.crtc)
       if (mode !== null) w.u32(mode.id)
@@ -157,8 +161,24 @@ const set_crtc_config = (ctx, r) => {
 const crtc_gamma = (ctx, r) => {
   r.u32()
   return ctx.reply(0, (w) => {
-    w.u16(256).u16(0)
+    w.u16(256).pad(22)
     for (let i = 0; i < 768; i++) w.u16(0)
+  })
+}
+
+const get_crtc_transform = (ctx, r) => {
+  r.u32()
+  return ctx.reply(0, (w) => w.pad(88))
+}
+
+const get_panning = (ctx, r) => {
+  const id = r.u32()
+  const output = outputs_of(ctx.state).find((candidate) => candidate.crtc === id)
+  return ctx.reply(RANDR_SET_CONFIG.Success, (w) => {
+    w.u32(ctx.state.time)
+    w.u16(0).u16(0).u16(output?.width ?? 0).u16(output?.height ?? 0)
+    w.u16(0).u16(0).u16(0).u16(0)
+    w.i16(0).i16(0).i16(0).i16(0)
   })
 }
 
@@ -193,16 +213,17 @@ const monitors = (ctx, r) => {
   const width = outputs.reduce((sum, output) => sum + output.width, 0)
   const height = outputs.reduce((max, output) => Math.max(max, output.height), 0)
   return ctx.reply(0, (w) => {
-    w.u32(1).u32(outputs.length)
+    w.u32(ctx.state.time).u32(1).u32(outputs.length).pad(12)
     w.u32(ctx.atom('default'))
     w.u8(1).u8(1).u16(outputs.length)
     w.i16(0).i16(0).u16(width).u16(height)
+    w.u32(0).u32(0)
     for (const output of outputs) w.u32(output.id)
   })
 }
 
 const screen_size_range = (ctx) =>
-  ctx.reply(0, (w) => w.u16(1).u16(ctx.state.screen.width).u16(1).u16(ctx.state.screen.height))
+  ctx.reply(0, (w) => w.u16(1).u16(1).u16(ctx.state.screen.width).u16(ctx.state.screen.height))
 
 const set_screen_size = (ctx, r) => {
   r.u32()
@@ -237,9 +258,8 @@ const screen_info = (ctx, r) => {
   const output = outputs_of(ctx.state)[0]
   return ctx.reply(RANDR_ROTATION.Rotate0, (w) => {
     w.u32(ctx.state.screen.root).u32(ctx.state.time).u32(ctx.state.time)
-    w.u16(1).u16(1).u16(RANDR_ROTATION.Rotate0).u16(0).u16(0).pad(12)
+    w.u16(1).u16(0).u16(RANDR_ROTATION.Rotate0).u16(0).u16(1).pad(2)
     w.u16(output?.width ?? 0).u16(output?.height ?? 0)
     w.u16(output?.mmWidth ?? 0).u16(output?.mmHeight ?? 0)
-    w.u32(0).u32(0)
   })
 }

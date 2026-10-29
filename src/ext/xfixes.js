@@ -56,7 +56,7 @@ const query_version = (ctx) => {
   const client_major = ctx.req.r.u32()
   const client_minor = ctx.req.r.u32()
   const chosen = client_major === major ? Math.min(client_minor, minor) : minor
-  return ctx.reply(major, (w) => { w.u32(major); w.u32(chosen) })
+  return ctx.reply(0, (w) => { w.u32(major); w.u32(chosen) })
 }
 
 const read_rect = (r) => rect(r.i16(), r.i16(), r.u16(), r.u16())
@@ -73,7 +73,7 @@ const write_rect = (w, box) => w.i16(box.x).i16(box.y).u16(box.width).u16(box.he
 
 const write_extents = (w, box) => {
   const box2 = box ?? rect(0, 0, 0, 0)
-  w.i32(box2.x).i32(box2.y).u32(box2.width).u32(box2.height)
+  w.i16(box2.x).i16(box2.y).u16(box2.width).u16(box2.height)
 }
 
 const create_region = (ctx, id, rectangles) => {
@@ -158,8 +158,7 @@ const fetch_region = (ctx, r) => {
   const rects = target?.rectangles ?? []
   return ctx.reply(0, (w) => {
     write_extents(w, extents(rects))
-    w.u16(rects.length)
-    w.pad(2)
+    w.pad(16)
     for (const box of rects) write_rect(w, box)
   })
 }
@@ -252,7 +251,7 @@ const get_cursor_name = (ctx, r) => {
   return ctx.reply(0, (w) => {
     w.u32(ctx.atom(name))
     w.u16(name.length)
-    w.pad(2)
+    w.pad(18)
     w.string8(name)
   })
 }

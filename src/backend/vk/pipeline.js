@@ -67,8 +67,8 @@ import {
   FORMAT_R32G32_SFLOAT,
   FORMAT_R32G32B32A32_SFLOAT,
   TRIANGLE_STRIDE,
-  BLENDS,
 } from './consts.js'
+import { resolve_blend, blend_error } from './blends.js'
 
 export const create_objects = async (renderer, shaders) => {
   const ctx = renderer.ctx
@@ -135,25 +135,31 @@ const create_descriptor_pool = async (ctx, shim, maxSets) => {
   return read_u64(out)
 }
 
-export const get_pipeline = async (renderer, op) => {
-  const key = BLENDS[op] === undefined ? 'over' : op
-  const cached = renderer.pipelines.get(key)
+const require_blend = (op, options) => {
+  const resolved = resolve_blend(op, options)
+  if (resolved === null) throw new Error(blend_error(op))
+  return resolved
+}
+
+export const get_pipeline = async (renderer, op, options = {}) => {
+  const resolved = require_blend(op, options)
+  const cached = renderer.pipelines.get(resolved.key)
   if (cached !== undefined) return cached
-  const pipeline = await create_graphics_pipeline(renderer, key, false)
-  renderer.pipelines.set(key, pipeline)
+  const pipeline = await create_graphics_pipeline(renderer, resolved.entry, false)
+  renderer.pipelines.set(resolved.key, pipeline)
   return pipeline
 }
 
-export const get_triangle_pipeline = async (renderer, op) => {
-  const key = BLENDS[op] === undefined ? 'over' : op
-  const cached = renderer.trianglePipelines.get(key)
+export const get_triangle_pipeline = async (renderer, op, options = {}) => {
+  const resolved = require_blend(op, options)
+  const cached = renderer.trianglePipelines.get(resolved.key)
   if (cached !== undefined) return cached
-  const pipeline = await create_graphics_pipeline(renderer, key, true)
-  renderer.trianglePipelines.set(key, pipeline)
+  const pipeline = await create_graphics_pipeline(renderer, resolved.entry, true)
+  renderer.trianglePipelines.set(resolved.key, pipeline)
   return pipeline
 }
 
-const create_graphics_pipeline = async (renderer, op, triangles) => {
+const create_graphics_pipeline = async (renderer, blend, triangles) => {
   const ctx = renderer.ctx
   const shim = renderer.shim
   const stages = await shim.alloc(PIPELINE_SHADER_STAGE.size * 2)
@@ -173,7 +179,7 @@ const create_graphics_pipeline = async (renderer, op, triangles) => {
   await write_rasterization_state(raster, { polygon: POLYGON_FILL, cull: CULL_NONE, frontFace: FRONT_FACE_CW })
   const multisample = await shim.alloc(MULTISAMPLE_STATE.size)
   await write_multisample_state(multisample, { samples: SAMPLE_COUNT_1 })
-  const colorBlend = await create_color_blend(renderer, op)
+  const colorBlend = await create_color_blend(renderer, blend)
   const dynamic = await shim.alloc(DYNAMIC_STATE.size)
   const states = await u32_array(shim, [DYNAMIC_VIEWPORT, DYNAMIC_SCISSOR])
   await write_dynamic_state(dynamic, { count: 2, states })
@@ -209,10 +215,10 @@ const create_vertex_input = async (renderer, triangles) => {
   return info
 }
 
-const create_color_blend = async (renderer, op) => {
+const create_color_blend = async (renderer, blend) => {
   const shim = renderer.shim
   const attachment = await shim.alloc(COLOR_BLEND_ATTACHMENT.size)
-  await write_color_blend_attachment(attachment, BLENDS[op] ?? BLENDS.over)
+  await write_color_blend_attachment(attachment, blend)
   const info = await shim.alloc(COLOR_BLEND_STATE.size)
   await write_color_blend_state(info, { attachmentCount: 1, attachments: attachment, constants: [1, 1, 1, 1] })
   return info

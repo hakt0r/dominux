@@ -9,7 +9,7 @@ die() {
 usage() {
     cat <<'EOF'
 usage: make-initramfs.sh --jsrex PATH [--out FILE] [--libs PATH]... [--icd FILE]
-                         [--venus]
+                         [--venus] [--rootfs DIR]
 
 Stages rootfs/init, rootfs/etc/dominux.json, busybox, the jsrex binary, the
 native shim, src/, scripts/, the runtime libraries resolved by ldd and the
@@ -19,6 +19,9 @@ ICD named by --icd, then packs a newc cpio archive.
 absolute paths. --icd adds a Vulkan ICD json and its driver library; libvulkan.so.1
 is then required. --venus stages the virtio (venus) ICD and libvulkan_virtio.so and
 rewrites the guest config to scanout="prime" with icd="virtio_icd.json".
+--rootfs stages an application rootfs (scripts/apps-rootfs.sh) under /sysroot,
+copies the server into it and makes init chroot into it instead of running the
+built-in smoke client.
 Default --out: dist/initramfs.cpio.gz.
 EOF
 }
@@ -29,6 +32,7 @@ OUT="$ROOT/dist/initramfs.cpio.gz"
 EXTRA_LIBS=
 ICD=
 VENUS=0
+ROOTFS=
 WORK="$ROOT/build"
 STAGE="$WORK/initramfs"
 PREFERRED_LIBDIR=
@@ -58,6 +62,11 @@ while [ $# -gt 0 ]; do
         --venus)
             VENUS=1
             shift
+            ;;
+        --rootfs)
+            [ $# -ge 2 ] || die "--rootfs needs a value"
+            ROOTFS=$2
+            shift 2
             ;;
         -h|--help)
             usage
@@ -154,6 +163,33 @@ stage_with_deps() {
     stage_ldd "$WORK/ldd-lib.txt"
 }
 
+overlay_dominux() {
+    dest=$1
+    mkdir -p "$dest/usr/lib/dominux/scripts" "$dest/usr/bin" "$dest/etc/i3"
+    cp "$JSREX" "$dest/usr/bin/jsrex"
+    chmod 0755 "$dest/usr/bin/jsrex"
+    cp -R "$ROOT/src" "$dest/usr/lib/dominux/src"
+    cp "$SHIM" "$dest/usr/lib/dominux/libdominux.so.1"
+    cp "$SHIM" "$dest/usr/lib/dominux/libdominux.so"
+    for script in vmclient.js scanoutwatch.js drmprobe.js; do
+        cp "$ROOT/scripts/$script" "$dest/usr/lib/dominux/scripts/$script"
+    done
+    cp "$ROOT/rootfs/apps/session" "$dest/usr/bin/dominux-session"
+    cp "$ROOT/rootfs/apps/launch" "$dest/usr/bin/dominux-apps"
+    cp "$ROOT/rootfs/apps/one" "$dest/usr/bin/dominux-apps-one"
+    cp "$ROOT/rootfs/apps/i3.conf" "$dest/etc/i3/dominux.conf"
+    cp "$STAGE/etc/dominux.json" "$dest/etc/dominux.json"
+    chmod 0755 "$dest/usr/bin/dominux-session" "$dest/usr/bin/dominux-apps" "$dest/usr/bin/dominux-apps-one"
+}
+
+pack_apps_rootfs() {
+    [ -d "$ROOTFS" ] || die "--rootfs is not a directory: $ROOTFS"
+    [ -x "$ROOTFS/bin/sh" ] || die "--rootfs has no /bin/sh: $ROOTFS"
+    mkdir -p "$STAGE/sysroot"
+    cp -a "$ROOTFS/." "$STAGE/sysroot/"
+    overlay_dominux "$STAGE/sysroot"
+}
+
 find_lib() {
     name=$1
     if [ -n "$PREFERRED_LIBDIR" ] && [ -f "$PREFERRED_LIBDIR/$name" ]; then
@@ -203,7 +239,7 @@ stage_ldd "$WORK/ldd-shim.txt"
 
 cp "$BUSYBOX" "$STAGE/bin/busybox"
 chmod 0755 "$STAGE/bin/busybox"
-for applet in sh mount umount mkdir sed sleep reboot poweroff cat chmod ln ls rm grep tail; do
+for applet in sh mount umount mkdir sed sleep reboot poweroff cat chmod ln ls rm grep tail chroot tr; do
     ln -sf busybox "$STAGE/bin/$applet"
 done
 ldd "$BUSYBOX" >"$WORK/ldd-busybox.txt" 2>/dev/null || true
@@ -267,6 +303,10 @@ fi
 
 if command -v ldconfig >/dev/null 2>&1; then
     ldconfig -r "$STAGE" >/dev/null 2>&1 || true
+fi
+
+if [ -n "$ROOTFS" ]; then
+    pack_apps_rootfs
 fi
 
 mkdir -p "$(dirname "$OUT")"

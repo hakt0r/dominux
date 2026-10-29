@@ -189,8 +189,8 @@ export const serve = async (state, display, config) => {
       for (const client of [...state.clients]) {
         const revents = ready.get(client) ?? 0
         if (revents === 0) continue
-        if ((revents & POLLIN) !== 0) await maybe_read(state, shim, client, buffer, fd_block)
-        if ((revents & (POLLERR | POLLHUP)) !== 0 && (revents & POLLIN) === 0) client.closed = true
+        if ((revents & POLLIN) !== 0 && (await maybe_read(state, shim, client, buffer, fd_block)) === 0) client.closed = true
+        if ((revents & (POLLERR | POLLHUP)) !== 0) client.closed = true
       }
 
       await display.drain(state)

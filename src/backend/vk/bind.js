@@ -47,6 +47,11 @@ export const push_constants = async (renderer, cmd, values) => {
   view.setFloat32(68, srcSize[1], true)
   view.setUint32(72, values.mode ?? 0, true)
   view.setUint32(76, values.linear ?? 0, true)
+  const maskSrc = values.maskSrc ?? [0, 0, 1, 1]
+  maskSrc.forEach((value, index) => view.setFloat32(80 + index * 4, value, true))
+  const maskSize = values.maskSize ?? [1, 1]
+  view.setFloat32(96, maskSize[0], true)
+  view.setFloat32(100, maskSize[1], true)
   const ptr = await renderer.shim.alloc(PUSH_CONSTANT_SIZE)
   await renderer.shim.write_bytes(ptr, bytes)
   const push = await entry(renderer.ctx, 'vkCmdPushConstants', 'void(i64, i64, i32, i32, i32, ptr)')

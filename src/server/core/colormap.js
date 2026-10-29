@@ -209,7 +209,7 @@ const query_colors = (ctx) => {
     w.u16(pixels.length).pad(22)
     for (const pixel of pixels) {
       const color = map.entries.get(pixel) ?? color_from_pixel(pixel)
-      w.u16(color.red).u16(color.green).u16(color.blue)
+      w.u16(color.red).u16(color.green).u16(color.blue).pad(2)
     }
   })
 }

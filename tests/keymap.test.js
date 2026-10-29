@@ -2,7 +2,8 @@
 
 import { test, assert } from 'test:runner'
 import { reader } from '../src/protocol/reader.js'
-import { XKB } from '../src/protocol/xkb.js'
+import { XKB, XKB_EVENT, XKB_EVENT_MASK, XKB_MAP_COMPONENT } from '../src/protocol/xkb.js'
+import { writer } from '../src/protocol/writer.js'
 import { create_state } from '../src/server/state.js'
 import { make_ctx } from '../src/server/ctx.js'
 import { key, keyboard_control, keyboard_state } from '../src/server/input.js'
@@ -76,23 +77,27 @@ await test('XKB GetMap is structurally consistent', () => {
 
   assert.equal(view.getUint8(10), 8, 'min keycode')
   assert.equal(view.getUint8(11), 255, 'max keycode')
-  assert.equal(view.getUint16(12, true), 0xcf, 'present components')
+  assert.equal(view.getUint16(12, true), 0xdf, 'present components')
   assert.equal(view.getUint8(14), 0, 'first type')
   assert.equal(view.getUint8(15), 5, 'type count')
   assert.equal(view.getUint8(16), 5, 'total types')
   assert.equal(view.getUint8(17), 8, 'first key sym')
   assert.equal(view.getUint8(20), 248, 'key sym count')
+  assert.equal(view.getUint8(24), 248, 'action count')
   assert.equal(view.getUint8(29), 248, 'explicit count')
-  assert.equal(view.getUint8(31), 37, 'first modifier key')
-  assert.equal(view.getUint8(32), 11, 'modifier map count')
-  assert.equal(view.getUint8(34), 64, 'first virtual mod key')
-  assert.equal(view.getUint8(35), 4, 'virtual mod map count')
+  assert.equal(view.getUint8(30), 248, 'total explicit count')
+  assert.equal(view.getUint8(31), 8, 'first modifier key')
+  assert.equal(view.getUint8(32), 248, 'modifier map span')
+  assert.equal(view.getUint8(33), 11, 'modifier map count')
+  assert.equal(view.getUint8(34), 8, 'first virtual mod key')
+  assert.equal(view.getUint8(35), 248, 'virtual mod map span')
+  assert.equal(view.getUint8(36), 4, 'virtual mod map count')
   assert.equal(view.getUint16(38, true), 0x07, 'virtual mods mask')
 
   const totalSyms = view.getUint16(18, true)
   const typeLength = 5 * 8 + (0 + 1 + 2 + 2 + 3) * 8
   const symsLength = 248 * 8 + totalSyms * 4
-  const expected = 40 + typeLength + symsLength + 4 + 248 * 2 + 24 + 4 * 4
+  const expected = 40 + typeLength + symsLength + 248 + 4 + 248 * 2 + 24 + 4 * 4
   assert.equal(bytes.length, expected, 'payload matches the declared counts')
 
   const firstType = 40
@@ -121,16 +126,17 @@ await test('XKB state, controls and names replies match their structs', () => {
   const controls = xkb_request(XKB.GetControls, [])
   const controls_view = new DataView(controls.buffer)
   assert.equal(controls.length, 92)
+  assert.equal(controls_view.getUint8(9), 1, 'one keyboard group')
   assert.equal(controls_view.getUint16(20, true), 660, 'repeat delay')
   assert.equal(controls_view.getUint16(22, true), 40, 'repeat interval')
   assert.equal(controls_view.getUint32(56, true) & 1, 1, 'repeat enabled')
 
-  const names = xkb_request(XKB.GetNames, [0, 0, 0, 0, 0x3f, 0, 0, 0])
-  const names_view = new DataView(names.buffer)
+  const name_state = create_state()
+  const names = xkb_request(XKB.GetNames, [0, 0, 0, 0, 0x3f, 0, 0, 0], name_state)
+  const names_view = new DataView(names.buffer, names.byteOffset, names.byteLength)
   assert.equal(names.length > 32, true)
-  assert.equal(names_view.getUint32(8, true), 0x3f, 'names mask')
-  assert.equal(names[32], 5, 'first counted string length')
-  assert.equal(new TextDecoder().decode(names.subarray(33, 38)), 'evdev')
+  assert.equal(names_view.getUint32(8, true), 0xaff, 'names mask')
+  assert.equal(names_view.getUint32(32, true), name_state.atoms.intern('evdev'), 'keycodes name atom')
 })
 
 await test('GetNames publishes the rules, model, layout and variant', () => {
@@ -268,4 +274,134 @@ await test('XKB StateNotify uses the 32-byte layout when selected', () => {
   const view = new DataView(event.buffer, event.byteOffset, event.byteLength)
   assert.equal(view.getUint16(26, true), 0x03, 'changed masks state and base')
   assert.equal(event[28], 50, 'keycode')
+})
+
+const event_client = (state, events) => {
+  const client = { id: 0, little: true, sequence: 1, out: [], closed: false }
+  state.clients.push(client)
+  state.byName = new Map([['XKEYBOARD', { firstEvent: 93 }]])
+  state.xkbSelections = new Map([[0, { events, map: 0 }]])
+  return client
+}
+
+const set_map_body = ({ present, firstKeySym = 0, syms = [], modmap = [] }) => {
+  const w = writer({ little: true })
+  w.u16(3).u16(present).u16(0)
+  w.u8(KEYCODE_MIN).u8(KEYCODE_MAX).u8(0).u8(0)
+  w.u8(firstKeySym).u8(syms.length).u16(syms.reduce((total, entry) => total + entry.values.length, 0))
+  w.u8(0).u8(0).u16(0)
+  w.u8(0).u8(0).u8(0).u8(0)
+  w.u8(0).u8(0).u8(0).u8(0)
+  w.u8(modmap.length).u8(0).u8(0).u8(0)
+  w.u16(0)
+  for (const entry of syms) {
+    w.u8(0).u8(0).u8(0).u8(0).u8(0).u8(entry.values.length).u16(entry.values.length)
+    for (const value of entry.values) w.u32(value)
+  }
+  for (const [keycode, mods] of modmap) w.u8(keycode).u8(mods)
+  return w.finish()
+}
+
+const set_names_body = () => {
+  const w = writer({ little: true })
+  w.u16(3).u16(0).u32(0x05)
+  w.u8(0).u8(0).u8(0).u8(0)
+  w.u32(0).u8(0).u8(0)
+  w.u8(KEYCODE_MIN).u8(0).u8(0).u8(0).u16(0)
+  w.u8(5).string8('pc104').align()
+  w.u8(2).string8('de').align()
+  return w.finish()
+}
+
+await test('XKB SetMap applies keysyms and the modifier map', () => {
+  const state = create_state()
+  const client = event_client(state, XKB_EVENT_MASK.MapNotify)
+  const body = set_map_body({
+    present: XKB_MAP_COMPONENT.KeySyms | XKB_MAP_COMPONENT.ModifierMap,
+    firstKeySym: 10,
+    syms: [{ values: [0x58, 0x59] }],
+    modmap: [[10, 0x01]],
+  })
+  assert.equal(xkb_request(XKB.SetMap, body, state), null)
+  assert.deepEqual(symbols_for(10, state.keymap), [0x58, 0x59, 0, 0], 'uploaded syms override the base')
+  assert.deepEqual([...state.modifierMap.shift], [10, 50, 62], 'modifier map gains the uploaded key')
+  const event = client.out.at(-1)
+  assert.equal(event.length, 32)
+  assert.equal(event[0], 93 + XKB_EVENT.MapNotify)
+  assert.equal(event[1], XKB_EVENT.MapNotify)
+})
+
+await test('XKB indicator and compat mutators answer without protocol errors', () => {
+  const state = create_state()
+  const indicator = xkb_request(XKB.GetIndicatorMap, new Array(8).fill(0), state)
+  const indicator_view = new DataView(indicator.buffer, indicator.byteOffset, indicator.byteLength)
+  assert.equal(indicator.length, 32)
+  assert.equal(indicator[1], 3, 'device id')
+  assert.equal(indicator_view.getUint32(8, true), 0, 'no indicator maps')
+  const maps = new Array(12).fill(0)
+  assert.equal(xkb_request(XKB.SetIndicatorMap, [0, 0, 0, 0, 1, 0, 0, 0, ...maps], state), null)
+  assert.equal(state.xkbIndicators.which, 1)
+  assert.equal(state.xkbIndicators.maps.length, 1)
+
+  const compat = xkb_request(XKB.GetCompatMap, new Array(12).fill(0), state)
+  assert.equal(compat.length, 64)
+  const compat_view = new DataView(compat.buffer, compat.byteOffset, compat.byteLength)
+  assert.equal(compat_view.getUint8(8), 0x0f, 'compat group mask')
+  assert.equal(compat_view.getUint16(12, true), 1, 'one sym interpretation')
+  assert.equal(compat_view.getUint16(14, true), 1, 'one total sym interpretation')
+  const set = [0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0]
+  assert.equal(xkb_request(XKB.SetCompatMap, set, state), null)
+  assert.equal(state.xkbCompat.recomputeActions, 1)
+  assert.equal(state.keymap, undefined, 'compat upload does not touch the keymap')
+})
+
+await test('XKB SetNames stores component names and notifies', () => {
+  const state = create_state()
+  const client = event_client(state, XKB_EVENT_MASK.NewKeyboardNotify)
+  assert.equal(xkb_request(XKB.SetNames, set_names_body(), state), null)
+  assert.equal(state.xkbNames.keycodes, 'pc104')
+  assert.equal(state.xkbNames.symbols, 'de')
+  assert.equal(state.xkbNames.types, 'complete')
+  const event = client.out.at(-1)
+  assert.equal(event.length, 32)
+  assert.equal(event[0], 93 + XKB_EVENT.NewKeyboardNotify)
+  assert.equal(event[1], XKB_EVENT.NewKeyboardNotify)
+  const view = new DataView(event.buffer, event.byteOffset, event.byteLength)
+  assert.equal(view.getUint16(16, true), 0x03, 'keycodes and geometry changed')
+  const names = xkb_request(XKB.GetNames, [0, 0, 0, 0, 0x3f, 0, 0, 0], state)
+  const names_view = new DataView(names.buffer, names.byteOffset, names.byteLength)
+  assert.equal(names_view.getUint32(32, true), state.atoms.intern('pc104'), 'GetNames returns the upload')
+})
+
+await test('XKB geometry and GetKbdByName answer honestly', () => {
+  const state = create_state()
+  const geometry = xkb_request(XKB.GetGeometry, [0, 0, 0, 0, 0x2a, 0, 0, 0], state)
+  const geometry_view = new DataView(geometry.buffer, geometry.byteOffset, geometry.byteLength)
+  assert.equal(geometry.length, 32)
+  assert.equal(geometry_view.getUint32(8, true), 0x2a, 'requested name echoed')
+  assert.equal(geometry[12], 0, 'found is false')
+  assert.equal(xkb_request(XKB.SetGeometry, new Array(24).fill(0), state), null)
+  assert.equal(state.xkbGeometry.name, 0)
+
+  const kbd = xkb_request(XKB.GetKbdByName, new Array(8).fill(0), state)
+  const kbd_view = new DataView(kbd.buffer, kbd.byteOffset, kbd.byteLength)
+  assert.equal(kbd.length, 32)
+  assert.equal(kbd_view.getUint16(12, true), 0, 'found is zero')
+  assert.equal(kbd_view.getUint16(14, true), 0, 'reported is zero')
+})
+
+await test('XKB SetDeviceInfo and SetDebuggingFlags update state', () => {
+  const state = create_state()
+  assert.equal(xkb_request(XKB.SetDeviceInfo, [3, 0, 0, 0, 0, 0, 0, 0], state), null)
+  assert.equal(state.xkbDeviceInfo.device, 3)
+
+  const flags = [0, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, 5, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, 6, 0, 0, 0]
+  const reply = xkb_request(XKB.SetDebuggingFlags, flags, state)
+  const view = new DataView(reply.buffer, reply.byteOffset, reply.byteLength)
+  assert.equal(reply.length, 32)
+  assert.equal(view.getUint32(4, true), 0, 'length excludes the header')
+  assert.equal(view.getUint32(8, true), 5, 'current flags echoed')
+  assert.equal(view.getUint32(12, true), 6, 'current ctrls echoed')
+  assert.equal(view.getUint32(16, true), 5, 'supported flags echoed')
+  assert.equal(state.xkbDebug.flags, 5)
 })

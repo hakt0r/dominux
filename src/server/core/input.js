@@ -103,7 +103,7 @@ const set_input_focus = (ctx) => {
 
 const get_input_focus = (ctx) => {
   const keyboard = ctx.state.input.keyboard
-  return ctx.reply(0, (w) => w.u32(keyboard.focus).u8(keyboard.revertTo).pad(3))
+  return ctx.reply(keyboard.revertTo, (w) => w.u32(keyboard.focus))
 }
 
 const query_keymap = (ctx) => {

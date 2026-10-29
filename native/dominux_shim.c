@@ -5,6 +5,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
+#include <sys/shm.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -354,6 +355,14 @@ int dx_poll(void *fds, unsigned long nfds, int timeout_ms)
         rc = poll((struct pollfd *)fds, (nfds_t)nfds, timeout_ms);
     } while (rc < 0 && errno == EINTR);
     return rc;
+}
+
+void *dx_shmat(int shmid)
+{
+    void *addr = shmat(shmid, NULL, 0);
+    if (addr == (void *)-1)
+        return NULL;
+    return addr;
 }
 
 int dx_getpid(void) { return (int)getpid(); }

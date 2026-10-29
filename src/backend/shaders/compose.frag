@@ -14,33 +14,42 @@ layout(push_constant) uniform Push {
   vec2 srcSize;
   uint mode;
   uint linear;
+  vec4 maskSrc;
+  vec2 maskSize;
 } pc;
 
-vec4 fetch(sampler2D s, vec2 uv) {
-  vec2 size = max(pc.srcSize, vec2(1.0));
-  vec2 pixel = pc.src.xy + uv * pc.src.zw;
+vec4 fetch_rect(sampler2D s, vec2 uv, vec4 area, vec2 size) {
+  vec2 safe = max(size, vec2(1.0));
+  vec2 pixel = area.xy + uv * area.zw;
   if (pc.linear == 0u) {
-    ivec2 coord = clamp(ivec2(floor(pixel)), ivec2(0), ivec2(size) - 1);
+    ivec2 coord = clamp(ivec2(floor(pixel)), ivec2(0), ivec2(safe) - 1);
     return texelFetch(s, coord, 0);
   }
-  vec2 normalized = clamp(pixel / size, vec2(0.0), vec2(1.0));
+  vec2 normalized = clamp(pixel / safe, vec2(0.0), vec2(1.0));
   return texture(s, normalized);
 }
 
+vec4 fetch(sampler2D s, vec2 uv) {
+  return fetch_rect(s, uv, pc.src, pc.srcSize);
+}
+
 void main() {
-  if (pc.mode == 0u) {
-    out_color = pc.color;
+  uint mode = pc.mode & 3u;
+  bool alpha_mask = (pc.mode & 4u) != 0u;
+  if (mode == 0u) {
+    out_color = vec4(pc.color.rgb * pc.color.a, pc.color.a);
     return;
   }
-  if (pc.mode == 1u) {
+  if (mode == 1u) {
     out_color = fetch(tex, v_uv);
     return;
   }
-  float coverage = fetch(mask_tex, v_uv).r;
-  if (pc.mode == 2u) {
-    out_color = vec4(pc.color.rgb, pc.color.a * coverage);
+  vec4 masked = fetch_rect(mask_tex, v_uv, pc.maskSrc, pc.maskSize);
+  float coverage = alpha_mask ? masked.a : masked.r;
+  if (mode == 2u) {
+    out_color = vec4(pc.color.rgb * pc.color.a, pc.color.a) * coverage;
     return;
   }
   vec4 sampled = fetch(tex, v_uv);
-  out_color = vec4(sampled.rgb, sampled.a * coverage);
+  out_color = sampled * coverage;
 }

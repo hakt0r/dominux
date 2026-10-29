@@ -298,8 +298,8 @@ const check_ok = async (shim, fd, buffer, read, packet, label) => {
 
 const prove_render = async (shim, fd, buffer, read) => {
   const extension = await query(shim, fd, buffer, read, query_extension('RENDER'), 'QueryExtension RENDER')
-  const present = extension[32] ?? 0
-  const major = extension[33] ?? 0
+  const present = extension[8] ?? 0
+  const major = extension[9] ?? 0
   if (present !== 1) fail(`RENDER extension absent present=${present}`)
   mark(`CLIENT_RENDER present=${present} major=${major}`)
   return major
@@ -307,9 +307,9 @@ const prove_render = async (shim, fd, buffer, read) => {
 
 const prove_render_version = async (shim, fd, buffer, read, major) => {
   const version = await query(shim, fd, buffer, read, render_query_version(major, 0, 11), 'Render QueryVersion')
-  if (version.length < 40) fail(`Render QueryVersion reply is ${version.length} bytes`)
-  const version_major = u32(version, 32)
-  const version_minor = u32(version, 36)
+  if (version.length < 32) fail(`Render QueryVersion reply is ${version.length} bytes`)
+  const version_major = u32(version, 8)
+  const version_minor = u32(version, 12)
   mark(`CLIENT_RENDER_VERSION major=${version_major} minor=${version_minor}`)
 }
 

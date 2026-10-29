@@ -39,9 +39,7 @@ const assert_reply = (output, name) => {
 
 const reported_major = (name, bytes) => {
   if (name === 'BIG-REQUESTS') return null
-  if (name === 'XTEST' || name === 'XC-MISC') return bytes[1]
-  if (name === 'XInputExtension') return view_of(bytes).getUint16(32, true)
-  return view_of(bytes).getUint32(32, true)
+  return view_of(bytes).getUint32(8, true)
 }
 
 await test('every extension advertises its routing and answers its version probe', () => {
@@ -54,10 +52,10 @@ await test('every extension advertises its routing and answers its version probe
       send(state, client, request(CORE.QueryExtension, 0, named_body(wire.name))),
       wire.name,
     )
-    assert.equal(query[32], 1, `${wire.name} is present`)
-    assert.equal(query[33], entry.major, `${wire.name} major opcode`)
-    assert.equal(query[34], entry.firstEvent, `${wire.name} firstEvent`)
-    assert.equal(query[35], entry.firstError, `${wire.name} firstError`)
+    assert.equal(query[8], 1, `${wire.name} is present`)
+    assert.equal(query[9], entry.major, `${wire.name} major opcode`)
+    assert.equal(query[10], entry.firstEvent, `${wire.name} firstEvent`)
+    assert.equal(query[11], entry.firstError, `${wire.name} firstError`)
 
     const plan = VERSIONS[wire.name]
     assert.ok(plan !== undefined, `${wire.name} has a version probe plan`)

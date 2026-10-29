@@ -17,7 +17,7 @@ export const extension = {
 
 const get_version = (ctx) => {
   const [major, minor] = ctx.extension.version
-  return ctx.reply(major, (w) => w.u16(minor))
+  return ctx.reply(0, (w) => w.u16(major).u16(minor))
 }
 
 const available_ids = (client) => Math.max(0, client.mask - client.next + 1)
@@ -34,7 +34,7 @@ const get_xid_list = (ctx, r) => {
   for (let i = 0; i < count; i++) ids.push(ctx.client.base | ((ctx.client.next + i) << ctx.client.shift))
   ctx.client.next += count
   return ctx.reply(0, (w) => {
-    w.u32(count)
+    w.u32(count).pad(20)
     for (const id of ids) w.u32(id)
   })
 }

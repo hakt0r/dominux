@@ -31,6 +31,23 @@ const close_font = (ctx) => {
   return null
 }
 
+const write_char_info = (w, leftBearing, rightBearing, width, ascent, descent) =>
+  w.i16(leftBearing).i16(rightBearing).i16(width).i16(ascent).i16(descent).u16(0)
+
+const query_font = (ctx) => {
+  const fid = ctx.req.r.u32()
+  if (ctx.res(fid, 'font') === null) return ctx.error(ERROR.Font, fid)
+  return ctx.reply(0, (w) => {
+    write_char_info(w, 0, 7, 8, 11, 3).pad(4)
+    write_char_info(w, 0, 7, 8, 11, 3).pad(4)
+    w.u16(0).u16(255).u16(0).u16(0)
+    w.u8(0).u8(0).u8(0).u8(1)
+    w.i16(11).i16(3)
+    w.u32(256)
+    for (let code = 0; code < 256; code++) write_char_info(w, 0, 7, 8, 11, 3)
+  })
+}
+
 const query_text_extents = (ctx) => {
   const { req } = ctx
   const r = req.r
@@ -40,7 +57,7 @@ const query_text_extents = (ctx) => {
   const length = req.data !== 0 ? Math.max(0, bytes.length - 1) : bytes.length
   const width = length * 8
   return ctx.reply(0, (w) => {
-    w.u8(0).pad(1).i16(11).i16(3).i32(width).i32(0).i32(width)
+    w.i16(11).i16(3).i16(11).i16(3).i32(width).i32(0).i32(width).pad(4)
   })
 }
 
@@ -78,6 +95,7 @@ const get_font_path = (ctx) =>
 export const FONT_HANDLERS = {
   [CORE.OpenFont]: open_font,
   [CORE.CloseFont]: close_font,
+  [CORE.QueryFont]: query_font,
   [CORE.QueryTextExtents]: query_text_extents,
   [CORE.ListFonts]: list_fonts,
   [CORE.ListFontsWithInfo]: list_fonts_with_info,

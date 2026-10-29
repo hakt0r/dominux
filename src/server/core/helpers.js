@@ -7,10 +7,13 @@ import { destroy_damage } from '../damage.js'
 export const client_of = (state, record) =>
   state.clients.find((client) => client.id === record?.owner) ?? null
 
-export const has_redirect = (state, window) => {
+export const has_redirect = (state, window, client) => {
   const masks = window?.attributes?.eventMasks
   if (masks === undefined) return false
-  for (const mask of masks.values()) if ((mask & EVENT_MASK.SubstructureRedirect) !== 0) return true
+  for (const [owner, mask] of masks) {
+    if (client !== undefined && owner === client.id) continue
+    if ((mask & EVENT_MASK.SubstructureRedirect) !== 0) return true
+  }
   return false
 }
 

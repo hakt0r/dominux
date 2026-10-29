@@ -1,7 +1,13 @@
 // MIT-SHM 1.2 — shared-memory segments and their drawable operations.
 
 import { MIT_SHM, MIT_SHM_ERROR } from '../protocol/mitshm.js'
-import { next_id } from '../server/resources.js'
+import { add_resource, next_id } from '../server/resources.js'
+
+import { isPointer, pointerHandle, readMemory } from 'rt:ffi'
+import { load_shim } from '../backend/shim.js'
+import { renderer_of } from '../server/render_ops.js'
+import { drawable_image } from '../server/drawables.js'
+import { mark_damage } from '../server/damage.js'
 
 export const extension = {
   name: 'MIT-SHM',
@@ -23,27 +29,56 @@ export const extension = {
 
 const segments = (state) => state.shm ?? (state.shm = new Map())
 
-const query_version = (ctx, r) => {
-  const client_major = r.u16()
-  const client_minor = r.u16()
+const query_version = (ctx) => {
   const [major, minor] = ctx.extension.version
-  const version = client_major === major ? [major, Math.min(client_minor, minor)] : (client_major < major ? [client_major, client_minor] : [major, minor])
-  return ctx.reply(1, (w) => { w.u32(version[0]); w.u32(version[1]) })
+  return ctx.reply(1, (w) => { w.u16(major); w.u16(minor); w.u16(0).u16(0).u8(0).pad(15) })
 }
 
 const attach = (ctx, r) => {
   const shmid = r.u32()
-  const address = r.u32()
+  r.u32()
   const readOnly = r.u8()
-  segments(ctx.state).set(shmid, { address, size: 0, readOnly })
+  segments(ctx.state).set(shmid, { shmid, readOnly: readOnly !== 0, pointer: null, failed: false })
   return null
 }
 
 const detach = (ctx, r) => {
-  const id = r.u32()
-  if (!segments(ctx.state).has(id)) return ctx.error(MIT_SHM_ERROR.BadSeg, id)
-  segments(ctx.state).delete(id)
+  segments(ctx.state).delete(r.u32())
   return null
+}
+
+const shim_of = (state) => state.shmShim ?? (state.shmShim = Promise.resolve().then(load_shim))
+
+const segment_pointer = async (state, record) => {
+  if (record.pointer !== null || record.failed) return record.pointer
+  const shim = await shim_of(state)
+  const pointer = await shim.shmat(record.shmid).catch(the_null)
+  record.pointer = isPointer(pointer) && pointerHandle(pointer) !== 0 ? pointer : null
+  record.failed = record.pointer === null
+  return record.pointer
+}
+
+const the_null = () => null
+
+const schedule_upload = (ctx, record, request) => {
+  const state = ctx.state
+  const shim = shim_of(state)
+  Promise.resolve().then(async () => {
+    const pointer = await segment_pointer(state, record)
+    if (pointer === null) return
+    const stride = request.width * 4
+    const bytes = await readMemory(pointer, request.offset + stride * request.height)
+    if (bytes === null) return
+    const drawable = state.resources.get(request.drawable)
+    const image = drawable === undefined ? null : drawable_image(state, drawable)
+    const renderer = renderer_of(state)
+    if (image === null || renderer === null) return
+    renderer.queue({
+      kind: 'upload', image, x: request.srcX, y: request.srcY, width: request.width, height: request.height,
+      stride, bytes: bytes.subarray(request.offset),
+    })
+    mark_damage(state, request.drawable, request.srcX, request.srcY, request.width, request.height)
+  }).catch(the_null)
 }
 
 const call_backend = (ctx, method, request) => {
@@ -66,7 +101,10 @@ const put_image = (ctx, r) => {
   r.skip(3)
   const segment = r.u32()
   const offset = r.u32()
-  return call_backend(ctx, 'shm_put_image', { drawable, gc, width, height, srcX, srcY, srcWidth, srcHeight, sendEvent, segment, offset })
+  const record = segments(ctx.state).get(segment)
+  if (record === undefined) return ctx.error(MIT_SHM_ERROR.BadSeg, segment)
+  schedule_upload(ctx, record, { drawable, width, height, srcX, srcY, offset })
+  return null
 }
 
 const get_image = (ctx, r) => {
@@ -92,7 +130,12 @@ const create_pixmap = (ctx, r) => {
   r.skip(3)
   const segment = r.u32()
   const offset = r.u32()
-  return call_backend(ctx, 'shm_create_pixmap', { pixmap, drawable, width, height, depth, segment, offset })
+  const record = segments(ctx.state).get(segment)
+  if (record === undefined) return ctx.error(MIT_SHM_ERROR.BadSeg, segment)
+  if (ctx.res(drawable, 'drawable') === null) return ctx.error(9, drawable)
+  add_resource(ctx.state, ctx.client, pixmap, { type: 'pixmap', depth, width, height, drawable: true, backend: null })
+  schedule_upload(ctx, record, { drawable: pixmap, width, height, srcX: 0, srcY: 0, offset })
+  return null
 }
 
 const attach_fd = (ctx, r) => {

@@ -4,6 +4,7 @@ import { write_bytes } from '../shim.js'
 import { entry, color_floats } from './abi.js'
 import {
   USAGE_VERTEX_BUFFER,
+  mask_channel,
 } from './consts.js'
 import { create_buffer, write_buffer } from './buffer.js'
 import { get_pipeline, get_triangle_pipeline } from './pipeline.js'
@@ -13,6 +14,16 @@ const rect = (source) => [
   source.x ?? 0, source.y ?? 0, source.width ?? 0, source.height ?? 0,
 ]
 
+const mask_area = (mask, source) => source ?? { x: 0, y: 0, width: mask.width, height: mask.height }
+
+const mask_details = (mask) => mask === null
+  ? { maskSrc: [0, 0, 1, 1], maskSize: [1, 1], maskAlpha: 0 }
+  : {
+    maskSrc: rect(mask_area(mask.image, mask.rect)),
+    maskSize: [mask.image.width, mask.image.height],
+    maskAlpha: mask_channel(mask.image.format),
+  }
+
 const normalize = (op, target) => {
   if (op.kind === 'fill') {
     return {
@@ -20,6 +31,7 @@ const normalize = (op, target) => {
       dst: [op.x, op.y, op.width, op.height], src: [0, 0, 0, 0],
       target: [target.width, target.height, 0, 0], srcSize: [1, 1], linear: 0,
       color: color_floats(op.color ?? 0xff000000), texture: null, mask: null,
+      ...mask_details(null),
     }
   }
   if (op.kind === 'mask') {
@@ -30,6 +42,7 @@ const normalize = (op, target) => {
       target: [target.width, target.height, 0, 0],
       srcSize: [op.mask.width, op.mask.height], linear: 0,
       color: color_floats(op.color ?? 0xffffffff), texture: null, mask: op.mask,
+      ...mask_details({ image: op.mask, rect: src }),
     }
   }
   const image = op.image
@@ -38,6 +51,7 @@ const normalize = (op, target) => {
   const copy = op.kind === 'copy'
   const linear = (op.filter ?? 'nearest') === 'linear' ? 1 : 0
   const mask = op.mask ?? null
+  const details = mask === null ? mask_details(null) : mask_details({ image: mask, rect: op.maskSrc })
   return {
     mode: mask !== null ? 3 : 1, blend: op.op ?? (copy ? 'src' : 'over'),
     dst: rect(dst), src: rect(src),
@@ -45,6 +59,7 @@ const normalize = (op, target) => {
     srcSize: [image.width, image.height], linear,
     color: color_floats(copy ? 0 : (op.color ?? 0)),
     texture: image, mask,
+    ...details,
   }
 }
 
@@ -97,9 +112,9 @@ export const record_draw = async (renderer, cmd, op, target, cleanup) => {
   const texture = spec.texture ?? renderer.white
   const mask = spec.mask ?? renderer.white
   const set = await allocate_set(renderer, texture, mask, spec.linear === 1 ? 'linear' : 'nearest')
-  await bind_pipeline(renderer, cmd, await get_pipeline(renderer, spec.blend))
+  await bind_pipeline(renderer, cmd, await get_pipeline(renderer, spec.blend, { disjoint: true }))
   await bind_set(renderer, cmd, set)
-  await push_constants(renderer, cmd, spec)
+  await push_constants(renderer, cmd, { ...spec, mode: spec.mode | spec.maskAlpha })
   await draw(renderer, cmd, 6)
 }
 
@@ -109,5 +124,5 @@ export const ensure_pipeline = async (renderer, op) => {
     return
   }
   const blend = op.kind === 'fill' || op.kind === 'copy' ? (op.op ?? 'src') : (op.op ?? 'over')
-  await get_pipeline(renderer, blend)
+  await get_pipeline(renderer, blend, { disjoint: true })
 }

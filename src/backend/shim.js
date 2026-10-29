@@ -11,6 +11,7 @@ const SYMBOLS = Object.freeze({
   free: ['dx_free', 'void(ptr)'],
   mmap: ['dx_mmap', 'ptr(i64, i32, i32, i32, i64)'],
   munmap: ['dx_munmap', 'i32(ptr, i64)'],
+  shmat: ['dx_shmat', 'ptr(i32)'],
   poke_ptr: ['dx_poke_ptr', 'i32(ptr, i64, ptr)'],
   peek_ptr: ['dx_peek_ptr', 'ptr(ptr, i64)'],
   open: ['dx_open', 'i32(str, i32, i32)'],

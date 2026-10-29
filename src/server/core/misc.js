@@ -20,8 +20,8 @@ const query_extension = (ctx) => {
 
 const list_extensions = (ctx) => {
   const entries = [...(ctx.state.byMajor?.values() ?? [])].sort((a, b) => a.major - b.major)
-  return ctx.reply(0, (w) => {
-    w.u8(entries.length).pad(24)
+  return ctx.reply(entries.length, (w) => {
+    w.pad(24)
     for (const entry of entries) w.u8(entry.name.length).string8(entry.name)
   })
 }
@@ -76,6 +76,8 @@ const set_close_down_mode = (ctx) => {
 
 const no_operation = () => null
 
+const grab_pointer = (ctx) => ctx.reply(0)
+
 export const MISC_HANDLERS = {
   [CORE.QueryExtension]: query_extension,
   [CORE.ListExtensions]: list_extensions,
@@ -86,4 +88,18 @@ export const MISC_HANDLERS = {
   [CORE.KillClient]: kill_client,
   [CORE.SetCloseDownMode]: set_close_down_mode,
   [CORE.NoOperation]: no_operation,
+  [CORE.ChangeSaveSet]: no_operation,
+  [CORE.SendEvent]: no_operation,
+  [CORE.GrabServer]: no_operation,
+  [CORE.UngrabServer]: no_operation,
+  [CORE.GrabButton]: no_operation,
+  [CORE.UngrabButton]: no_operation,
+  [CORE.ChangeActivePointerGrab]: no_operation,
+  [CORE.GrabKeyboard]: no_operation,
+  [CORE.UngrabKeyboard]: no_operation,
+  [CORE.GrabKey]: no_operation,
+  [CORE.UngrabKey]: no_operation,
+  [CORE.AllowEvents]: no_operation,
+  [CORE.GrabPointer]: grab_pointer,
+  [CORE.UngrabPointer]: no_operation,
 }

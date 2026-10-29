@@ -1,0 +1,71 @@
+# Application rootfs for the dominux guest.
+#
+#   scripts/apps-rootfs.sh --build              (default: i3 + terminator)
+#   scripts/apps-rootfs.sh --build --chromium    (adds a browser, ~600 MB more)
+#
+# The image carries a small X11 userland so dominux can host real clients
+# inside the KMS VM instead of a synthetic test client. Nothing here is linked
+# into dominux itself; the X server still comes from the initramfs (jsrex +
+# src/ + libdominux.so.1) and is copied into /sysroot at image-build time.
+
+FROM docker.io/library/debian:sid-slim
+
+ARG WITH_CHROMIUM=0
+ARG DEBIAN_FRONTEND=noninteractive
+
+ENV LANG=C.UTF-8 \
+    LC_ALL=C.UTF-8
+
+# X11 clients, a window manager, a terminal, fonts and Mesa. imagemagick,
+# extra font families and every non-lavapipe Vulkan driver are deliberately
+# absent: the guest only ever renders through lavapipe/llvmpipe.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        i3-wm \
+        i3status \
+        xterm \
+        terminator \
+        x11-apps \
+        x11-utils \
+        x11-xserver-utils \
+        xauth \
+        xdotool \
+        dbus \
+        dbus-x11 \
+        fontconfig \
+        fonts-dejavu-core \
+        xkb-data \
+        libgl1 \
+        libegl1 \
+        libgl1-mesa-dri \
+        libvulkan1 \
+        mesa-vulkan-drivers \
+        libgtk-3-0 \
+        libpango-1.0-0 \
+        libcairo2 \
+        python3 \
+        gir1.2-gtk-3.0 \
+        python3-gi \
+    && if [ "$WITH_CHROMIUM" = "1" ]; then \
+        apt-get install -y --no-install-recommends chromium; \
+    fi \
+    && rm -rf /var/lib/apt/lists/* /var/cache/apt
+
+# Keep only the software Vulkan driver the guest uses, and drop the pieces no
+# runtime path touches (dpkg is never invoked inside the guest).
+RUN find /usr/share/vulkan/icd.d -name '*.json' ! -name 'lvp_icd*' -delete \
+    && rm -f /usr/lib/x86_64-linux-gnu/libvulkan_intel.so \
+        /usr/lib/x86_64-linux-gnu/libvulkan_intel_hasvk.so \
+        /usr/lib/x86_64-linux-gnu/libvulkan_radeon.so \
+        /usr/lib/x86_64-linux-gnu/libvulkan_nouveau.so \
+        /usr/lib/x86_64-linux-gnu/libvulkan_asahi.so \
+        /usr/lib/x86_64-linux-gnu/libvulkan_freedreno.so \
+        /usr/lib/x86_64-linux-gnu/libvulkan_gfxstream.so \
+    && rm -rf /usr/share/locale /usr/share/icons /usr/lib/x86_64-linux-gnu/perl \
+        /usr/lib/x86_64-linux-gnu/perl-base /usr/share/perl /usr/share/perl5 \
+        /usr/lib/x86_64-linux-gnu/gconv /usr/lib/systemd /usr/lib/udev
+
+RUN mkdir -p /run/dbus /var/log /tmp/.X11-unix /dev /proc /sys \
+    && chmod 1777 /tmp
+
+CMD ["/bin/true"]

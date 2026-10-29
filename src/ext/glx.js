@@ -14,6 +14,7 @@ const ALPHA_SIZE = 11
 const DEPTH_SIZE = 12
 const PROPERTIES = [DOUBLEBUFFER, RED_SIZE, GREEN_SIZE, BLUE_SIZE, ALPHA_SIZE, DEPTH_SIZE]
 const PROPERTY_VALUES = [1, 8, 8, 8, 8, 24]
+const FBCONFIG_ATTRIBS = PROPERTIES.length + 4
 
 export const extension = {
   name: 'GLX',
@@ -58,8 +59,9 @@ const write_values = (w) => {
 const get_fbconfigs = (ctx, r) => {
   r.u32()
   return ctx.reply(0, (w) => {
-    w.u32(1).u32(PROPERTIES.length)
-    w.u32(1).u32(ctx.state.screen.rootVisual).u32(GLX_RENDER_TYPE_BIT.RGBA).u32(GLX_DRAWABLE_TYPE.Window | GLX_DRAWABLE_TYPE.Pbuffer)
+    w.u32(1).u32(FBCONFIG_ATTRIBS).pad(16)
+    w.u32(1).u32(ctx.state.screen.rootVisual).u32(GLX_RENDER_TYPE_BIT.RGBA)
+    w.u32(GLX_DRAWABLE_TYPE.Window | GLX_DRAWABLE_TYPE.Pbuffer)
     write_values(w)
   })
 }
@@ -67,8 +69,8 @@ const get_fbconfigs = (ctx, r) => {
 const get_visual_configs = (ctx, r) => {
   r.u32()
   return ctx.reply(0, (w) => {
-    w.u32(1).u32(PROPERTIES.length)
-    w.u32(ctx.state.screen.rootVisual).u32(ctx.state.screen.rootVisual)
+    w.u32(1).u32(PROPERTIES.length + 1).pad(16)
+    w.u32(ctx.state.screen.rootVisual)
     write_values(w)
   })
 }
@@ -150,7 +152,7 @@ const get_drawable_attributes = (ctx, r) => {
   const id = glx(ctx.state).drawables.get(drawable) ?? drawable
   const record = ctx.state.resources.get(id)
   return ctx.reply(0, (w) => {
-    w.u32(2)
+    w.u32(2).pad(20)
     w.u32(GLX_FBCONFIG.Width).u32(record?.width ?? ctx.state.screen.width)
     w.u32(GLX_FBCONFIG.Height).u32(record?.height ?? ctx.state.screen.height)
   })
@@ -165,13 +167,13 @@ const change_drawable_attributes = (ctx, r) => {
 
 const is_direct = (ctx, r) => {
   r.u32()
-  return ctx.reply(1, () => {})
+  return ctx.reply(0, (w) => w.u8(1))
 }
 
 const server_string = (name) => (name === GLX_STRING.Vendor ? 'dominux' : name === GLX_STRING.Version ? '1.4' : EXTENSIONS)
 
 const string_reply = (ctx, text) =>
-  ctx.reply(0, (w) => { w.u32(text.length); w.string8(text); w.align() })
+  ctx.reply(0, (w) => { w.pad(4).u32(text.length).pad(16); w.string8(text); w.align() })
 
 const query_server_string = (ctx, r) => {
   r.u32()

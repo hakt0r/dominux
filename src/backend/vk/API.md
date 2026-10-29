@@ -34,8 +34,12 @@ Callers cache one image per window or pixmap and recreate it on resize.
 
 ## Operations
 
-Coordinates are integer pixels, origin top-left. `op` is
-`'over' | 'src' | 'add' | 'in' | 'out' | 'atop' | 'xor'`.
+Coordinates are integer pixels, origin top-left. `op` is one of the
+expressible PictOps: `'clear' | 'src' | 'dst' | 'over' | 'over_reverse' |
+'in' | 'in_reverse' | 'out' | 'out_reverse' | 'atop' | 'atop_reverse' |
+'xor' | 'add'`. The `disjoint_` and `conjoint_` variants reduce to these
+when the caller guarantees disjoint geometry. `'saturate'` and the advanced
+blend modes have no fixed-function mapping and raise an `Error`.
 
 ```js
 { kind: 'fill', target, x, y, width, height, color, op = 'src', clip? }
@@ -69,14 +73,19 @@ layout(push_constant) uniform Push {
   vec4 color;     // straight RGBA 0..1
   vec4 target;    // target width, height, 0, 0
   vec2 srcSize;   // source width, height in texels
-  uint mode;      // 0 solid, 1 texture, 2 mask, 3 texture*mask
+  uint mode;      // 0 solid, 1 texture, 2 mask, 3 texture*mask; bit 2 = mask alpha
   uint linear;    // 0 nearest (texelFetch), 1 linear (texture)
+  vec4 maskSrc;   // mask x, y, width, height in mask pixels
+  vec2 maskSize;  // mask width, height in texels
 } pc;
 ```
 
 The vertex stage emits a unit quad from `gl_VertexIndex` (6 vertices, no vertex
-buffer). Blend state implements the op; fragment output is straight alpha:
-over uses `SRC_ALPHA, ONE_MINUS_SRC_ALPHA`, add `ONE, ONE`, src `ONE, ZERO`.
+buffer). `mode & 4` selects the mask coverage channel: off samples `.r` (A8),
+on samples `.a` (alpha-authored BGRA). Blend state implements the op in the
+premultiplied-alpha RENDER model, so fragment output is premultiplied: solid
+constants are multiplied by their alpha, texture sources are already
+premultiplied, and mask coverage scales both colour and alpha.
 
 ## Flush behaviour
 

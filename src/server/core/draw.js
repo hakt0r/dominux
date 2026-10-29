@@ -234,8 +234,8 @@ const get_image = (ctx) => {
     return queue_readback(state, { client: ctx.client, seq: req.seq, drawable, format, x, y, width, height, depth, planeMask })
   }
   const line = Math.ceil((width * depth) / 32) * 4
-  return ctx.reply(0, (w) => {
-    w.u8(depth).pad(3).u32(drawable.visual ?? 0).pad(20).bytes(new Uint8Array(line * height))
+  return ctx.reply(depth, (w) => {
+    w.u32(drawable.visual ?? 0).pad(20).bytes(new Uint8Array(line * height))
   })
 }
 export const DRAW_HANDLERS = {

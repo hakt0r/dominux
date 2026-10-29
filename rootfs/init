@@ -76,12 +76,46 @@ power_off() {
     done
 }
 
+requested_apps() {
+    for word in $(cat /proc/cmdline 2>/dev/null); do
+        case $word in
+            dominux.apps=*) printf '%s' "${word#dominux.apps=}" | tr ',' ' ' ;;
+        esac
+    done
+}
+
+start_session() {
+    rootfs=/sysroot
+    mark "SYSROOT apps"
+    mkdir -p "$rootfs/dev" "$rootfs/proc" "$rootfs/sys" "$rootfs/tmp"
+    mount --bind /dev "$rootfs/dev" 2>/dev/null || log "bind /dev failed"
+    mount --bind /proc "$rootfs/proc" 2>/dev/null || log "bind /proc failed"
+    mount --bind /sys "$rootfs/sys" 2>/dev/null || log "bind /sys failed"
+    apps=$(requested_apps)
+    if [ -n "$apps" ]; then
+        export DOMINUX_APPS=$apps
+    fi
+    mark "SESSION_START ${DOMINUX_APPS:-xterm}"
+    chroot "$rootfs" /usr/bin/dominux-session
+    status=$?
+    mark "SESSION_EXITED $status"
+    tail -n 60 "$rootfs/var/log/dominux.log" 2>/dev/null >"$CONSOLE"
+    log "session exited; keeping the VM up for inspection"
+    while :; do
+        sleep 60
+    done
+}
+
 trap power_off INT TERM HUP
 
 if [ ! -x "$JSREX" ]; then
     log "missing $JSREX"
     mark "FAIL missing jsrex"
     power_off
+fi
+
+if [ -x /sysroot/usr/bin/dominux-session ]; then
+    start_session
 fi
 
 DOMINUX_ARGS="$DOMINUX_DISPLAY -noauth -card $DOMINUX_CARD -logfile $LOG"

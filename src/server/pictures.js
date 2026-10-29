@@ -13,11 +13,13 @@ export const PICT_FORMATS = Object.freeze([
   Object.freeze({ id: 3, type: PICT_TYPE.Direct, depth: 24, direct: direct([16, 0xff], [8, 0xff], [0, 0xff], [0, 0]) }),
   Object.freeze({ id: 4, type: PICT_TYPE.Direct, depth: 32, direct: direct([16, 0xff], [8, 0xff], [0, 0xff], [24, 0xff]) }),
   Object.freeze({ id: 5, type: PICT_TYPE.Direct, depth: 32, direct: direct([0, 0xff], [8, 0xff], [16, 0xff], [24, 0xff]) }),
+  Object.freeze({ id: 6, type: PICT_TYPE.Direct, depth: 8, direct: direct([0, 0], [0, 0], [0, 0], [0, 0xff]) }),
+  Object.freeze({ id: 7, type: PICT_TYPE.Direct, depth: 1, direct: direct([0, 0], [0, 0], [0, 0], [0, 1]) }),
 ])
 
 export const format_by_id = (id) => PICT_FORMATS.find((format) => format.id === id) ?? PICT_FORMATS[2]
 
-const DEPTH_FORMAT = Object.freeze({ 1: 1, 8: 2, 24: 3, 32: 4 })
+const DEPTH_FORMAT = Object.freeze({ 1: 7, 8: 6, 24: 3, 32: 4 })
 const FIXED = 65536
 const RADIANS = Math.PI / 180
 const REPEAT_NORMAL = 1
@@ -216,6 +218,8 @@ export const gradient_point = (source, repeat = 0) => {
   return { x: source.p1.x / FIXED, y: source.p1.y / FIXED, radius: 1 }
 }
 
+const premultiplied = (value, alpha) => Math.round((channel(value) * alpha) / CHANNEL)
+
 export const gradient_bytes = (source, region, width, height, repeat = 0) => {
   const bytes = new Uint8Array(width * height * 4)
   for (let row = 0; row < height; row++) {
@@ -223,11 +227,12 @@ export const gradient_bytes = (source, region, width, height, repeat = 0) => {
     for (let column = 0; column < width; column++) {
       const x = region.x + ((column + 0.5) * region.width) / width
       const color = gradient_color(source, x, y, repeat)
+      const alpha = channel(color.alpha)
       const offset = (row * width + column) * 4
-      bytes[offset] = channel(color.blue)
-      bytes[offset + 1] = channel(color.green)
-      bytes[offset + 2] = channel(color.red)
-      bytes[offset + 3] = channel(color.alpha)
+      bytes[offset] = premultiplied(color.blue, alpha)
+      bytes[offset + 1] = premultiplied(color.green, alpha)
+      bytes[offset + 2] = premultiplied(color.red, alpha)
+      bytes[offset + 3] = alpha
     }
   }
   return bytes

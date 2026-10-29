@@ -46,29 +46,29 @@ await test('core requests answer with well-formed replies', () => {
   assert.equal(send(state, client, request(CORE.MapWindow, 0, u32(ROOT_WINDOW))), null)
 
   const geometry = assert_reply(send(state, client, request(CORE.GetGeometry, 0, u32(ROOT_WINDOW))))
-  assert.equal(view_of(geometry).getUint32(36, true), ROOT_WINDOW, 'geometry root')
+  assert.equal(view_of(geometry).getUint32(8, true), ROOT_WINDOW, 'geometry root')
 
   const intern = assert_reply(send(state, client, request(CORE.InternAtom, 0, named_body('WM_NAME'))))
-  const atom = view_of(intern).getUint32(32, true)
+  const atom = view_of(intern).getUint32(8, true)
   assert.ok(atom !== 0, 'InternAtom returns a nonzero atom')
 
   const name = assert_reply(send(state, client, request(CORE.GetAtomName, 0, u32(atom))))
-  const name_length = view_of(name).getUint16(32, true)
-  const name_text = new TextDecoder().decode(name.subarray(56, 56 + name_length))
+  const name_length = view_of(name).getUint16(8, true)
+  const name_text = new TextDecoder().decode(name.subarray(32, 32 + name_length))
   assert.equal(name_text, 'WM_NAME', 'GetAtomName round-trips the atom')
 
   const big = assert_reply(send(state, client, request(CORE.QueryExtension, 0, named_body('BIG-REQUESTS'))))
-  assert.equal(big[32], 1, 'BIG-REQUESTS is present')
-  assert.ok(big[33] >= 128, 'BIG-REQUESTS has an extension major opcode')
+  assert.equal(big[8], 1, 'BIG-REQUESTS is present')
+  assert.ok(big[9] >= 128, 'BIG-REQUESTS has an extension major opcode')
 
   const xfixes = assert_reply(send(state, client, request(CORE.QueryExtension, 0, named_body('XFIXES'))))
-  assert.equal(xfixes[32], 1, 'XFIXES is present')
-  assert.ok(xfixes[33] >= 128, 'XFIXES has an extension major opcode')
-  assert.equal(xfixes[34], 87, 'XFIXES firstEvent')
-  assert.equal(xfixes[35], 151, 'XFIXES firstError')
+  assert.equal(xfixes[8], 1, 'XFIXES is present')
+  assert.ok(xfixes[9] >= 128, 'XFIXES has an extension major opcode')
+  assert.equal(xfixes[10], 87, 'XFIXES firstEvent')
+  assert.equal(xfixes[11], 151, 'XFIXES firstError')
 
-  const enabled = assert_reply(send(state, client, request(big[33], 0, u32(0))))
-  assert.ok(view_of(enabled).getUint32(32, true) > 0, 'BIG-REQUESTS enables a larger ceiling')
+  const enabled = assert_reply(send(state, client, request(big[9], 0, u32(0))))
+  assert.ok(view_of(enabled).getUint32(8, true) > 0, 'BIG-REQUESTS enables a larger ceiling')
 
   assert_reply(send(state, client, request(CORE.GetWindowAttributes, 0, u32(ROOT_WINDOW))))
 })
@@ -92,8 +92,8 @@ await test('a client window reports its geometry and disappears on destroy', () 
   assert.equal(created, null, 'CreateWindow is bodiless')
 
   const geometry = assert_reply(send(state, client, request(CORE.GetGeometry, 0, u32(id))))
-  assert.equal(view_of(geometry).getUint16(44, true), 100, 'window width')
-  assert.equal(view_of(geometry).getUint16(46, true), 50, 'window height')
+  assert.equal(view_of(geometry).getUint16(16, true), 100, 'window width')
+  assert.equal(view_of(geometry).getUint16(18, true), 50, 'window height')
 
   assert.equal(send(state, client, request(CORE.DestroyWindow, 0, u32(id))), null)
 

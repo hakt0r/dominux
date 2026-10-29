@@ -29,7 +29,7 @@ const query_version = (ctx, r) => {
   const client_major = r.u32()
   const client_minor = r.u32()
   const minor = client_major === SERVER_MAJOR ? Math.min(client_minor, SERVER_MINOR) : SERVER_MINOR
-  return ctx.reply(1, (w) => { w.u32(SERVER_MAJOR); w.u32(minor) })
+  return ctx.reply(0, (w) => { w.u32(SERVER_MAJOR); w.u32(minor) })
 }
 
 const render_fd = (state) => {
@@ -46,7 +46,7 @@ const open = (ctx, r) => {
   r.u32()
   const fd = render_fd(ctx.state)
   if (fd < 0) return ctx.bad()
-  return ctx.reply_fd(0, fd, () => {})
+  return ctx.reply_fd(1, fd, () => {})
 }
 
 const pixmap_from_buffer = (ctx, r) => {
@@ -66,11 +66,11 @@ const buffer_from_pixmap = (ctx, r) => {
   const id = r.u32()
   const pixmap = ctx.res(id, 'pixmap') ?? { width: 0, height: 0, stride: 0, depth: 24, bpp: 32 }
   const fd = export_fd(ctx.state, id)
-  return ctx.reply_fd(0, fd, (w) => {
+  return ctx.reply_fd(1, fd, (w) => {
     w.u32((pixmap.stride ?? 0) * (pixmap.height ?? 0))
     w.u16(pixmap.width ?? 0).u16(pixmap.height ?? 0)
-    w.u32(pixmap.stride ?? 0)
-    w.u8(pixmap.depth ?? 24).u8(pixmap.bpp ?? 32)
+    w.u16(pixmap.stride ?? 0)
+    w.u8(pixmap.depth ?? 24).u8(pixmap.bpp ?? 32).pad(12)
   })
 }
 
@@ -88,7 +88,7 @@ const fd_from_fence = (ctx, r) => {
   const fence = r.u32()
   const fn = ctx.state.backend?.fence_fd
   const fd = typeof fn === 'function' ? fn.call(ctx.state.backend, fence) : -1
-  return ctx.reply_fd(0, fd, () => {})
+  return ctx.reply_fd(1, fd, () => {})
 }
 
 const supported_modifiers = (ctx, r) => {
@@ -96,10 +96,7 @@ const supported_modifiers = (ctx, r) => {
   r.u8()
   r.u8()
   r.pad(2)
-  return ctx.reply(0, (w) => {
-    w.u32(1).u32(0)
-    w.u32(0).u32(0)
-  })
+  return ctx.reply(0, (w) => w.u32(0).u32(0).pad(16))
 }
 
 const pixmap_from_buffers = (ctx, r) => {
@@ -132,9 +129,12 @@ const pixmap_from_buffers = (ctx, r) => {
 const buffers_from_pixmap = (ctx, r) => {
   const id = r.u32()
   const pixmap = ctx.res(id, 'pixmap') ?? {}
-  return ctx.reply_fd(0, export_fd(ctx.state, id), (w) => {
-    w.u32(1)
-    w.u32(pixmap.stride ?? 0)
-    w.u32(pixmap.offsets?.[0] ?? 0)
+  const stride = pixmap.stride ?? 0
+  const size = stride * (pixmap.height ?? 0)
+  return ctx.reply_fd(1, export_fd(ctx.state, id), (w) => {
+    w.u16(pixmap.width ?? 0).u16(pixmap.height ?? 0).pad(4)
+    w.u32(0).u32(0)
+    w.u8(pixmap.depth ?? 24).u8(pixmap.bpp ?? 32).pad(6)
+    w.u32(stride).u32(pixmap.offsets?.[0] ?? 0).u32(size)
   })
 }

@@ -31,7 +31,7 @@ const query_version = (ctx, r) => {
   const client_minor = r.u32()
   const [major, minor] = ctx.extension.version
   const version = client_major === major ? [major, Math.min(client_minor, minor)] : (client_major < major ? [client_major, client_minor] : [major, minor])
-  return ctx.reply(version[0], (w) => { w.u32(version[0]); w.u32(version[1]) })
+  return ctx.reply(0, (w) => { w.u32(version[0]); w.u32(version[1]) })
 }
 
 const create = (ctx, r) => {

@@ -19,7 +19,7 @@ export const extension = {
 
 const get_version = (ctx) => {
   const [major, minor] = ctx.extension.version
-  return ctx.reply(major, (w) => w.u16(minor))
+  return ctx.reply(0, (w) => w.u16(major).u16(minor))
 }
 
 const compare_cursor = (ctx, r) => {

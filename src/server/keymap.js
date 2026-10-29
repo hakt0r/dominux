@@ -122,7 +122,7 @@ const MODIFIER_BITS = Object.freeze({
 })
 
 export const MODIFIER_MASKS = Object.freeze(
-  Object.fromEntries(Object.entries(MODIFIER_KEYCODES).map(([name, codes]) => [name, MODIFIER_BITS[name]])),
+  Object.fromEntries(Object.entries(MODIFIER_KEYCODES).map(([name]) => [name, MODIFIER_BITS[name]])),
 )
 
 const KEYPAD = new Set([63, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 104, 106])
@@ -256,6 +256,10 @@ export const is_modifier = (keycode) =>
 
 export const keycode_range = () => ({ first: KEYCODE_MIN, last: KEYCODE_MAX, count: KEYCODE_COUNT })
 
+// XKB key names are exactly four bytes; unknown keys still need a unique name
+// so xkbcomp can emit a keycodes section for the full 8..255 range.
+export const key_name = (code) => (code < 100 ? `K${String(code).padStart(3, '0')}` : `I${code}`)
+
 /** Flatten the map into the `keysyms-per-keycode` reply array. */
 export const keyboard_mapping = (first, count, per = keysyms_per_keycode, overrides) => {
   const out = new Uint32Array(count * per)
@@ -268,3 +272,20 @@ export const keyboard_mapping = (first, count, per = keysyms_per_keycode, overri
 
 export const modifier_map = (source) =>
   Object.fromEntries(MODIFIER_NAMES.map((name) => [name, Uint8Array.from(source?.[name] ?? MODIFIER_KEYCODES[name])]))
+
+export const put_symbols = (overrides, keycode, values) => {
+  const symbols = [0, 0, 0, 0]
+  for (let level = 0; level < KEYSYM_PER_KEYCODE; level++) symbols[level] = values[level] ?? 0
+  overrides.set(keycode, symbols)
+  return symbols
+}
+
+export const put_modifier = (source, keycode, realMods) => {
+  const map = modifier_map(source)
+  for (const name of MODIFIER_NAMES) {
+    const codes = Array.from(map[name]).filter((code) => code !== keycode)
+    if ((realMods & MODIFIER_BITS[name]) !== 0) codes.push(keycode)
+    map[name] = Uint8Array.from(codes.sort((left, right) => left - right))
+  }
+  return map
+}

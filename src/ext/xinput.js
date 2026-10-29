@@ -17,7 +17,7 @@ export const extension = {
     ctx.state.xiDeliver = (event) => deliver_xi2(ctx.state, event)
     const r = ctx.req.r
     switch (ctx.req.data) {
-      case XINPUT.GetExtensionVersion: return version_reply(ctx, r, 1, true)
+      case XINPUT.GetExtensionVersion: return extension_version(ctx)
       case XINPUT.ListInputDevices: return list_devices(ctx)
       case XINPUT.OpenDevice: return device_request(ctx, r, true)
       case XINPUT.CloseDevice: return device_request(ctx, r, false)
@@ -28,7 +28,7 @@ export const extension = {
       case XINPUT.XISetClientPointer: return set_client_pointer(ctx, r)
       case XINPUT.XIGetClientPointer: return get_client_pointer(ctx, r)
       case XINPUT.XISelectEvents: return select_events(ctx, r)
-      case XINPUT.XIQueryVersion: return version_reply(ctx, r, SERVER_MAJOR, false)
+      case XINPUT.XIQueryVersion: return query_version(ctx, r)
       case XINPUT.XIQueryDevice: return query_device(ctx, r)
       case XINPUT.XISetFocus: return set_focus_device(ctx, r)
       case XINPUT.XIGetFocus: return get_focus(ctx, r)
@@ -47,23 +47,29 @@ export const extension = {
   },
 }
 
-const version_reply = (ctx, r, data, padded) => {
+const extension_version = (ctx) =>
+  ctx.reply(0, (w) => w.u8(1).u8(SERVER_MAJOR).u16(SERVER_MINOR))
+
+const query_version = (ctx, r) => {
   r.u16()
   const client_minor = r.u16()
-  return ctx.reply(data, (w) => {
-    w.u16(SERVER_MAJOR).u16(Math.min(client_minor, SERVER_MINOR))
-    if (padded) w.pad(20)
-  })
+  return ctx.reply(0, (w) => w.u16(SERVER_MAJOR).u16(Math.min(client_minor, SERVER_MINOR)))
 }
+const legacy_use_of = (device) => {
+  if (device.use === 'master') return device.type === 'keyboard' ? 1 : 0
+  return device.type === 'keyboard' ? 3 : 4
+}
+const legacy_type_of = (ctx, device) =>
+  ctx.atom(device.type === 'keyboard' ? 'KEYBOARD' : device.type === 'tablet' ? 'TABLET' : 'MOUSE')
+const LIST_DEVICES_REPLY_TYPE = 2
 const list_devices = (ctx) => {
   const devices = ctx.state.input.devices
-  return ctx.reply(0, (w) => {
+  return ctx.reply(LIST_DEVICES_REPLY_TYPE, (w) => {
     w.u8(devices.length).pad(23)
+    for (const device of devices)
+      w.u32(legacy_type_of(ctx, device)).u8(device.id).u8(0).u8(legacy_use_of(device)).u8(0)
     for (const device of devices) {
-      const name = device.name ?? ''
-      const type = device.type === 'keyboard' ? 'KEYBOARD' : device.type === 'tablet' ? 'TABLET' : 'MOUSE'
-      w.u32(ctx.atom(type)).u8(device.id).u8(0).u16(name.length).pad(4)
-      w.string8(name)
+      w.u8(device.name.length).string8(device.name)
       w.align()
     }
   })
@@ -233,7 +239,7 @@ const passive_grab = (ctx, r) => {
   for (let i = 0; i < numModifiers; i++) modifiers.push(r.u32())
   ctx.state.xiPassiveGrab = { deviceid, detail, modifiers, grabMode, pairedMode, ownerEvents }
   return ctx.reply(0, (w) => {
-    w.u32(numModifiers)
+    w.u16(numModifiers).pad(22)
     for (const modifier of modifiers) w.u32(modifier)
   })
 }
@@ -277,14 +283,16 @@ const delete_property = (ctx, r) => {
   properties_of(device).delete(property)
   return null
 }
-const write_property = (w, value, offset, length) => {
+const property_slice = (value, offset, length) => {
   const data = value?.data ?? new Uint8Array(0)
   const unit = Math.max(1, (value?.format ?? 8) / 8)
   const start = Math.min(data.length, offset * unit)
   const end = length === 0 ? data.length : Math.min(data.length, start + length * unit)
-  const slice = data.subarray(start, end)
-  w.u32(value?.type ?? 0).u32(Math.max(0, data.length - end)).u32(slice.length / unit)
-  w.u8(value?.format ?? 0).pad(11).bytes(slice)
+  return { data, unit, slice: data.subarray(start, end), after: Math.max(0, data.length - end) }
+}
+const write_property = (w, value, offset, length) => {
+  const { unit, slice, after } = property_slice(value, offset, length)
+  w.u32(value?.type ?? 0).u32(after).u32(slice.length / unit).pad(12).bytes(slice)
 }
 const get_property = (ctx, r) => {
   const deviceid = r.u16()
@@ -296,7 +304,7 @@ const get_property = (ctx, r) => {
   const device = device_by_id(ctx.state, deviceid)
   if (device === null) return ctx.error(BAD_DEVICE, deviceid)
   const value = properties_of(device).get(property) ?? null
-  return ctx.reply(XINPUT.XIGetProperty, (w) => write_property(w, value, offset, length))
+  return ctx.reply(value?.format ?? 0, (w) => write_property(w, value, offset, length))
 }
 const get_selected_events = (ctx, r) => {
   const window = r.u32()

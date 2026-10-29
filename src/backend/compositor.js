@@ -40,7 +40,6 @@ const draw_window = (state, window, parentClip) => {
   const box = box_of(state, window)
   const clip = intersect_rect(outer_of(window, box), parentClip)
   if (clip === null) return
-  draw_border(state, window, box, clip)
   const content = intersect_rect(box, clip)
   if (content === null) return
   const image = drawable_image(state, window)

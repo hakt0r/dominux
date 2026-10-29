@@ -23,6 +23,7 @@ import { create_vulkan, create_scanout_image } from './vulkan.js'
 import { create_renderer } from './vk/renderer.js'
 import { open_input } from './evdev.js'
 import { load_shim } from './shim.js'
+import { open_nested } from './nested.js'
 import { set_cursor, install_hardware_cursor } from './cursor.js'
 import { compose_and_present } from './compositor.js'
 import { take_pending } from '../server/damage.js'
@@ -289,6 +290,11 @@ const unmapped = async (shim, backend) => {
 }
 
 export const open_display = async (config = {}, state) => {
+  if (config.nested === true) {
+    const display = await open_nested(config, state)
+    apply_screen(state, display.width, display.height, display.mmWidth, display.mmHeight)
+    return display
+  }
   if (config.allowHeadless === true) return headless_display(config, state)
   if (config.card === undefined) {
     throw new Error('dominux: config.card is unset and config.allowHeadless is not true')

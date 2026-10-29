@@ -124,17 +124,19 @@ export const finish_request = (w, length_at) => {
   return w.finish()
 }
 
-/** A reply header is 32 bytes; payload starts after the reserved area. */
+/** A reply header is 8 bytes: type, data, sequence, length. The remaining 24
+ * bytes of the slot belong to the reply body, so callers write their fields
+ * from here and finish_reply pads the slot to 32 bytes. */
 export const reply_header = (w, data = 0, sequence = 0) => {
   w.u8(1).u8(data).u16(sequence)
   const length_at = w.length
   w.u32(0)
-  w.pad(24)
   return length_at
 }
 
 export const finish_reply = (w, length_at) => {
   w.align()
+  while (w.length < 32) w.pad(1)
   w.patch_u32(length_at, w.length / 4 - 8)
   return w.finish()
 }

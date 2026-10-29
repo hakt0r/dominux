@@ -83,19 +83,15 @@ const get_property = (ctx) => {
     notify_property(state, window, property, state.time, true)
   }
   const usable = record !== null && (type === ATOM.AnyPropertyType || record.type === type)
-  return ctx.reply(0, (w) => {
-    if (!usable) {
-      w.u8(0).pad(3).u32(0).u32(0).u32(0).pad(12)
-      return
-    }
-    const unit = record.format / 8
-    const start = longOffset * 4
-    const available = Math.max(0, record.data.length - start)
-    const wanted = Math.min(available, longLength * 4)
-    const length = Math.floor(wanted / unit)
-    const data = record.data.subarray(start, start + length * unit)
-    const after = record.data.length - (start + data.length)
-    w.u8(record.format).pad(3)
+  if (!usable) return ctx.reply(0, (w) => w.u32(0).u32(0).u32(0).pad(12))
+  const unit = record.format / 8
+  const start = longOffset * 4
+  const available = Math.max(0, record.data.length - start)
+  const wanted = Math.min(available, longLength * 4)
+  const length = Math.floor(wanted / unit)
+  const data = record.data.subarray(start, start + length * unit)
+  const after = record.data.length - (start + data.length)
+  return ctx.reply(record.format, (w) => {
     w.u32(record.type).u32(after).u32(length).pad(12)
     w.bytes(data)
   })

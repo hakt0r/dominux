@@ -1,0 +1,143 @@
+import { RENDER_ERROR, PICT_OP } from '../protocol/render.js'
+import {
+  create_picture, free_picture, picture_format, read_picture_values, read_linear_gradient,
+  read_radial_gradient, read_conical_gradient,
+} from '../server/pictures.js'
+import { rect } from '../server/regions.js'
+import { fill } from '../server/render_ops.js'
+import {
+  BAD_DRAWABLE, BAD_PICTURE, blend_of, clip_of, mark, damage_box, drawable_record, mask_layer,
+  draw_source, clear, compose_request, component_alpha,
+} from './render-paint.js'
+
+const BAD_ID_CHOICE = 14
+
+export const create = (ctx, r) => {
+  const pid = r.u32()
+  const drawable = r.u32()
+  const format = r.u32()
+  const values = read_picture_values(r, r.u32())
+  if (ctx.res(drawable, 'drawable') === null) return ctx.error(BAD_DRAWABLE, drawable)
+  if (ctx.state.resources.has(pid)) return ctx.error(BAD_ID_CHOICE, pid)
+  create_picture(ctx.state, ctx.client, pid, drawable, format, values)
+  return null
+}
+
+export const change = (ctx, r) => {
+  const id = r.u32()
+  const values = read_picture_values(r, r.u32())
+  const picture = ctx.res(id, 'picture')
+  if (picture === null) return ctx.error(BAD_PICTURE, id)
+  picture.values = { ...picture.values, ...values }
+  picture.gradientImage = null
+  picture.gradientMask = null
+  return null
+}
+
+export const set_clip = (ctx, r) => {
+  const id = r.u32()
+  const picture = ctx.res(id, 'picture')
+  const xOrigin = r.i16()
+  const yOrigin = r.i16()
+  const rectangles = []
+  while (r.remaining >= 8) rectangles.push(rect(r.i16(), r.i16(), r.u16(), r.u16()))
+  if (picture === null) return ctx.error(BAD_PICTURE, id)
+  picture.values.clip = { xOrigin, yOrigin, rectangles }
+  return null
+}
+
+export const free = (ctx, r) => {
+  const id = r.u32()
+  if (ctx.res(id, 'picture') === null) return ctx.error(BAD_PICTURE, id)
+  free_picture(ctx.state, id)
+  return null
+}
+
+export const composite = (ctx, r) => {
+  const op = r.u8()
+  r.pad(3)
+  const srcId = r.u32()
+  const maskId = r.u32()
+  const dstId = r.u32()
+  const srcX = r.i16()
+  const srcY = r.i16()
+  const maskX = r.i16()
+  const maskY = r.i16()
+  const dstX = r.i16()
+  const dstY = r.i16()
+  const width = r.u16()
+  const height = r.u16()
+  const request = compose_request(ctx, srcId, maskId, dstId)
+  if (request.error !== undefined) return request.error
+  if (component_alpha(request.source)) return ctx.error(RENDER_ERROR.BadPictOp, op)
+  const box = rect(dstX, dstY, width, height)
+  const clip = clip_of(request.picture, box)
+  if (clip === null) return null
+  const dest = { target: request.target, box, clip, blend: blend_of(op), picture: request.picture }
+  if (blend_of(op) === 'dst') return null
+  if (op === PICT_OP.Clear) clear(ctx.state, dest)
+  else {
+    const mask = request.mask === null ? null : mask_layer(ctx, request.mask)
+    const coords = { srcX, srcY, maskX, maskY }
+    draw_source(ctx, dest, request.source, mask, coords)
+  }
+  mark(ctx.state, request.picture.drawable, damage_box(box, clip))
+  return null
+}
+
+const channel8 = (value) => (value ?? 0) >>> 8
+
+const color_pixel = (color) =>
+  ((channel8(color.alpha) << 24) | (channel8(color.red) << 16) | (channel8(color.green) << 8) | channel8(color.blue)) >>> 0
+
+export const fill_rectangles = (ctx, r) => {
+  const op = r.u8()
+  r.pad(3)
+  const dstId = r.u32()
+  const color = { red: r.u16(), green: r.u16(), blue: r.u16(), alpha: r.u16() }
+  const picture = ctx.res(dstId, 'picture')
+  if (picture === null) return ctx.error(BAD_PICTURE, dstId)
+  const target = drawable_record(ctx.state, picture)
+  if (target === null) return ctx.error(BAD_DRAWABLE, picture.drawable)
+  const blend = blend_of(op)
+  const clip = clip_of(picture, null)
+  const pixel = color_pixel(color)
+  while (r.remaining >= 8) {
+    const box = rect(r.i16(), r.i16(), r.u16(), r.u16())
+    if (clip === null || blend === 'dst') continue
+    fill(ctx.state, target, box, pixel, blend, clip)
+    mark(ctx.state, picture.drawable, damage_box(box, clip))
+  }
+  return null
+}
+
+const create_source = (ctx, pid, source) => {
+  if (ctx.state.resources.has(pid)) return ctx.error(BAD_ID_CHOICE, pid)
+  const picture = create_picture(ctx.state, ctx.client, pid, 0, picture_format(32).id, {})
+  if (picture !== null) picture.source = source
+  return null
+}
+
+export const solid_fill = (ctx, r) => {
+  const pid = r.u32()
+  const color = { red: r.u16(), green: r.u16(), blue: r.u16(), alpha: r.u16() }
+  return create_source(ctx, pid, { type: 'solid', color })
+}
+
+const gradient_source = (read) => (ctx, r) => create_source(ctx, r.u32(), read(r))
+
+export const linear_gradient = gradient_source(read_linear_gradient)
+export const radial_gradient = gradient_source(read_radial_gradient)
+export const conical_gradient = gradient_source(read_conical_gradient)
+
+export const create_cursor = (ctx, r) => {
+  const id = r.u32()
+  const source = r.u32()
+  const mask = r.u32()
+  const x = r.i16()
+  const y = r.i16()
+  if (ctx.res(source, 'picture') === null || ctx.res(mask, 'picture') === null) return ctx.error(BAD_PICTURE, source)
+  if (ctx.state.resources.has(id)) return ctx.error(BAD_ID_CHOICE, id)
+  ctx.state.resources.set(id, { type: 'cursor', id, owner: ctx.client.id, source, mask, x, y })
+  return null
+}

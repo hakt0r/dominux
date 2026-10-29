@@ -125,6 +125,7 @@ export const notify_mapped = (state, record) => {
   if (record === null || record === undefined || record.type !== 'window') return 0
   window_background(state, record)
   if (!is_viewable(state, record)) return 0
+  if (record.attributes.backgroundNone !== true) return 0
   return deliver_masked(state, record, EVENT_MASK.Exposure, (client, seq) =>
     expose_event(seq, { window: record.id, x: 0, y: 0, width: record.width, height: record.height, count: 0 }, client.little))
 }

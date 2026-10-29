@@ -25,7 +25,7 @@ const query_version = (ctx, r) => {
   const client_minor = r.u8()
   const [major, minor] = ctx.extension.version
   const version = client_major === major ? [major, Math.min(client_minor, minor)] : (client_major < major ? [client_major, client_minor] : [major, minor])
-  return ctx.reply(version[0], (w) => { w.u32(version[0]); w.u32(version[1]) })
+  return ctx.reply(0, (w) => { w.u16(version[0]); w.u16(version[1]) })
 }
 
 const query_clients = (ctx) => {
@@ -45,7 +45,7 @@ const query_client_resources = (ctx, r) => {
   for (const record of owned(ctx, clientId)) counts.set(record.type, (counts.get(record.type) ?? 0) + 1)
   const entries = [...counts.entries()].sort((left, right) => left[0].localeCompare(right[0]))
   return ctx.reply(0, (w) => {
-    w.u32(entries.length)
+    w.u32(entries.length).pad(20)
     for (const [type, count] of entries) w.u32(ctx.atom(type)).u32(count)
   })
 }

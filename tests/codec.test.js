@@ -184,11 +184,11 @@ await test('replies and events are exact 32-byte multiples', () => {
   w.u32(0xdeadbeef)
   const reply = finish_reply(w, length_at)
   const reply_view = view_of(reply)
-  assert.equal(reply.length, 36)
+  assert.equal(reply.length, 32)
   assert.equal(reply_view.getUint8(0), 1)
   assert.equal(reply_view.getUint16(2, true), 7)
-  assert.equal(reply_view.getUint32(4, true), 1)
-  assert.equal(reply_view.getUint32(32, true), 0xdeadbeef)
+  assert.equal(reply_view.getUint32(4, true), 0)
+  assert.equal(reply_view.getUint32(8, true), 0xdeadbeef)
 
   const e = event_header(writer({ little: true }), 12, 0, 3)
   const event = finish_event(e)
@@ -199,7 +199,7 @@ await test('replies and events are exact 32-byte multiples', () => {
 await test('the extension registry is unique and internally consistent', () => {
   const names = EXTENSIONS.map((extension) => extension.name)
   assert.equal(new Set(names).size, names.length)
-  assert.equal(names.length, 18)
+  assert.equal(names.length, 17)
 
   for (const extension of EXTENSIONS) {
     assert.equal(EXTENSION_BY_NAME[extension.name], extension)

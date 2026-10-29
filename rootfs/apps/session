@@ -1,0 +1,110 @@
+#!/bin/sh
+# Guest session for the app rig: dominux as the X server, i3 as the window
+# manager, and whatever apps DOMINUX_APPS names. Runs inside the Debian rootfs
+# chroot, so every binary here comes from contrib/apps/Containerfile.
+#
+# The X server is never torn down by this script: if i3 or an app dies it is
+# restarted/ignored, because the whole point of the rig is to look at the
+# server that is still running.
+
+set -u
+
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+
+LOG=/var/log/dominux.log
+SOCKET=/tmp/.X11-unix/X0
+CONSOLE=/dev/console
+DISPLAY_NUMBER=:0
+STOP=/tmp/stop-session
+
+export HOME=/root
+export DISPLAY=$DISPLAY_NUMBER
+export XDG_RUNTIME_DIR=/run/user/0
+export XDG_CONFIG_HOME=/root/.config
+export XDG_CACHE_HOME=/root/.cache
+export LIBGL_ALWAYS_SOFTWARE=1
+export GALLIUM_DRIVER=llvmpipe
+
+mark() {
+  echo "DOMINUX_MARKER: $*" >>"$CONSOLE"
+  echo "DOMINUX_MARKER: $*" >>"$LOG"
+}
+
+log() {
+  echo "session: $*" >>"$LOG"
+}
+
+export VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json
+for candidate in /usr/share/vulkan/icd.d/lvp_icd*.json; do
+  if [ -f "$candidate" ]; then
+    VK_ICD_FILENAMES=$candidate
+    break
+  fi
+done
+export LD_LIBRARY_PATH=/usr/lib/dominux
+export VK_DRIVER_FILES=$VK_ICD_FILENAMES
+
+mkdir -p /tmp/.X11-unix /var/log /run/user/0 /root/.config /root/.cache /dev/shm /dev/pts
+chmod 1777 /tmp /tmp/.X11-unix
+mount -t devpts devpts /dev/pts 2>/dev/null
+mount -t tmpfs -o mode=1777,nosuid,nodev tmpfs /dev/shm 2>/dev/null
+mount -t tmpfs -o mode=0700,nosuid,nodev tmpfs /run/user/0 2>/dev/null
+
+dbus-daemon --session --fork --address=unix:path=/tmp/session-bus >/dev/null 2>&1
+export DBUS_SESSION_BUS_ADDRESS=unix:path=/tmp/session-bus
+rm -f "$STOP"
+
+start_server() {
+  /usr/bin/jsrex run /usr/lib/dominux/src/main.js -- \
+    "$DISPLAY_NUMBER" -noauth -card /dev/dri/card0 -logfile "$LOG" >>"$CONSOLE" 2>&1 &
+  SERVER_PID=$!
+}
+
+wait_server() {
+  waited=0
+  while [ ! -S "$SOCKET" ] && [ "$waited" -lt 60 ]; do
+    if ! kill -0 "$SERVER_PID" 2>/dev/null; then
+      return 1
+    fi
+    sleep 1
+    waited=$((waited + 1))
+  done
+  [ -S "$SOCKET" ]
+}
+
+run_wm() {
+  while [ ! -e "$STOP" ]; do
+    if ! kill -0 "$SERVER_PID" 2>/dev/null; then
+      mark "FAIL session server exited"
+      log "server exited; leaving the VM up for inspection"
+      sleep 3600
+    fi
+    i3 -c /etc/i3/dominux.conf >>"$CONSOLE" 2>&1
+    mark "I3_EXITED $?"
+    log "i3 exited; restarting in 1s (touch $STOP to stop)"
+    sleep 1
+  done
+  log "stop requested; server keeps running"
+  sleep 3600
+}
+
+start_server
+if ! wait_server; then
+  mark "FAIL session server did not listen"
+  if kill -0 "$SERVER_PID" 2>/dev/null; then
+    mark "SERVER_ALIVE_NO_SOCKET $SERVER_PID"
+  else
+    wait "$SERVER_PID"
+    mark "SERVER_DIED $?"
+  fi
+  ls -l /dev/dri >>"$CONSOLE" 2>&1
+  ls -l /usr/share/vulkan/icd.d >>"$CONSOLE" 2>&1
+  tail -n 60 "$LOG" >>"$CONSOLE"
+  sleep 3600
+fi
+
+mark "X11_LISTENING $SOCKET"
+xsetroot -solid '#1d1f21' 2>/dev/null
+mark "SESSION_READY"
+run_wm
