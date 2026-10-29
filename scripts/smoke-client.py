@@ -127,15 +127,16 @@ def screen_start(reply, after, formats):
 
 def parse_setup(reply):
     vendor_length = u16(reply, 24)
-    vendor_end = 26 + vendor_length
+    vendor_start = 40
+    vendor_end = vendor_start + vendor_length
     if vendor_end > len(reply):
         fail("setup vendor string runs past the reply (%d > %d)" % (vendor_end, len(reply)))
-    vendor = reply[26:vendor_end].decode("latin-1")
-    after = 26 + vendor_length + padding(vendor_length)
-    max_request = u16(reply, after)
-    screens = u8(reply, after + 2)
-    formats = u8(reply, after + 3)
-    screen = screen_start(reply, after, formats) if screens > 0 else 0
+    vendor = reply[vendor_start:vendor_end].decode("latin-1")
+    after = vendor_start + vendor_length + padding(vendor_length)
+    max_request = u16(reply, 26)
+    screens = u8(reply, 28)
+    formats = u8(reply, 29)
+    screen = after + formats * 8 if screens > 0 else 0
     root = u32(reply, screen) if screens > 0 else 0
     return {
         "release": u32(reply, 8),

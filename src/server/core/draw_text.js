@@ -2,6 +2,7 @@
 
 import { CORE, ERROR } from '../../protocol/opcodes.js'
 import { mark_damage } from '../damage.js'
+import { paint_text8, paint_text16 } from '../render_ops.js'
 
 const resolve = (ctx, drawableId, gcId) => {
   const drawable = ctx.res(drawableId, 'drawable')
@@ -13,7 +14,7 @@ const resolve = (ctx, drawableId, gcId) => {
 
 const text_damage = (state, id, x, y, chars) => {
   if (chars <= 0) return
-  mark_damage(state, id, x, y, chars * 8, 12)
+  mark_damage(state, id, x, y, chars * 8, 8)
 }
 
 const read_poly_items = (r, unit) => {
@@ -27,10 +28,19 @@ const read_poly_items = (r, unit) => {
     }
     const delta = r.u8()
     const bytes = r.take(length * unit)
-    items.push({ delta, bytes })
+    items.push({ delta, bytes, chars: length })
     chars += length
   }
   return { items, chars }
+}
+
+const draw_items = (state, drawable, gc, x, y, items, paint) => {
+  let pen = x
+  for (const item of items) {
+    pen += item.delta
+    if (item.bytes.length > 0) paint(state, drawable, gc, pen, y, item.bytes)
+    pen += item.chars * 8
+  }
 }
 
 const poly_text8 = (ctx) => {
@@ -43,7 +53,7 @@ const poly_text8 = (ctx) => {
   if (settled.error !== undefined) return settled.error
   const { items, chars } = read_poly_items(r, 1)
   text_damage(ctx.state, drawableId, x, y, chars)
-  ctx.state.backend?.text?.(ctx.state, { drawable: settled.drawable, gc: settled.gc, x, y, items, width: 8 })
+  draw_items(ctx.state, settled.drawable, settled.gc, x, y, items, paint_text8)
   return null
 }
 
@@ -57,7 +67,7 @@ const poly_text16 = (ctx) => {
   if (settled.error !== undefined) return settled.error
   const { items, chars } = read_poly_items(r, 2)
   text_damage(ctx.state, drawableId, x, y, chars)
-  ctx.state.backend?.text?.(ctx.state, { drawable: settled.drawable, gc: settled.gc, x, y, items, width: 16 })
+  draw_items(ctx.state, settled.drawable, settled.gc, x, y, items, paint_text16)
   return null
 }
 
@@ -73,7 +83,7 @@ const image_text8 = (ctx) => {
   const settled = resolve(ctx, drawableId, gcId)
   if (settled.error !== undefined) return settled.error
   text_damage(ctx.state, drawableId, x, y, length)
-  ctx.state.backend?.text?.(ctx.state, { drawable: settled.drawable, gc: settled.gc, x, y, items: [{ delta: 0, bytes }], width: 8 })
+  draw_items(ctx.state, settled.drawable, settled.gc, x, y, [{ delta: 0, bytes, chars: length }], paint_text8)
   return null
 }
 
@@ -89,7 +99,7 @@ const image_text16 = (ctx) => {
   const settled = resolve(ctx, drawableId, gcId)
   if (settled.error !== undefined) return settled.error
   text_damage(ctx.state, drawableId, x, y, length)
-  ctx.state.backend?.text?.(ctx.state, { drawable: settled.drawable, gc: settled.gc, x, y, items: [{ delta: 0, bytes }], width: 16 })
+  draw_items(ctx.state, settled.drawable, settled.gc, x, y, [{ delta: 0, bytes, chars: length }], paint_text16)
   return null
 }
 

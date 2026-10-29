@@ -88,7 +88,7 @@ const open_device = async (shim, path, width, height) => {
 const no_devices = () => []
 
 const event_files = async () => {
-  const entries = await readDir('/dev/input').catch(no_devices)
+  const entries = await Promise.resolve().then(() => readDir('/dev/input')).catch(no_devices)
   return entries
     .filter((entry) => /^event\d+$/.test(entry.name))
     .map((entry) => entry.path ?? `/dev/input/${entry.name}`)

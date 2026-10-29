@@ -43,7 +43,7 @@ export const setup_failure = (reason) => {
 
 const vendor_padded = (w) => {
   const vendor = new TextEncoder().encode(VENDOR)
-  w.u16(vendor.length).string8(VENDOR)
+  w.bytes(vendor)
   const pad = (4 - (vendor.length & 3)) & 3
   for (let i = 0; i < pad; i++) w.u8(0)
 }
@@ -88,7 +88,7 @@ export const setup_success = (info) => {
   w.u32(info.idBase ?? 0)
   w.u32(info.idMask ?? 0x1fffff)
   w.u32(info.motionBufferSize ?? 256)
-  vendor_padded(w)
+  w.u16(VENDOR.length)
   w.u16(info.maxRequestLength ?? 65535)
   w.u8(info.screens.length).u8(info.pixmapFormats.length)
   w.u8(info.imageByteOrder ?? 0)
@@ -98,6 +98,7 @@ export const setup_success = (info) => {
   w.u8(info.minKeycode ?? 8)
   w.u8(info.maxKeycode ?? 255)
   w.pad(4)
+  vendor_padded(w)
   for (const format of info.pixmapFormats) pixmap_format(w, format)
   for (const s of info.screens) screen(w, s)
   w.patch_u16(length_at, w.length / 4 - 2)

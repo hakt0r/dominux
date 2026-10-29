@@ -86,7 +86,7 @@ export const find_primary_plane = async (fd, resources, crtcId) => {
 
 const property_entry = (properties, name, value) => {
   const property = properties.get(name)
-  return property === undefined ? null : { id: property.id, value }
+  return property === undefined ? null : { id: property.id, value, name }
 }
 
 const pack_atomic = (entries) => {
@@ -141,21 +141,34 @@ export const atomic_commit = async (fd, options) => {
   }
   const packed = pack_atomic(entries)
   const arrays = [packed.objs, packed.counts, packed.props, packed.values]
-  const buffers = await Promise.all(arrays.map((bytes) => shim.alloc(bytes.length)))
-  await Promise.all(buffers.map((buffer, index) => write_bytes(buffer, arrays[index])))
-  const atomic = await shim.alloc(S.ATOMIC.size)
-  await S.write_atomic(atomic, {
-    flags: DRM_MODE_ATOMIC_FLAGS.PAGE_FLIP_EVENT | DRM_MODE_ATOMIC_FLAGS.NONBLOCK,
-    countObjs: entries.length,
-    objsPtr: buffers[0],
-    countPropsPtr: buffers[1],
-    propsPtr: buffers[2],
-    propValuesPtr: buffers[3],
-  })
-  const rc = await shim.ioctl(fd, IOCTL.ATOMIC, atomic)
-  for (const buffer of [...buffers, atomic]) await shim.free(buffer)
-  if (rc < 0) throw await error_for(shim, 'ATOMIC')
-  return null
+  const run = async (flags) => {
+    const buffers = await Promise.all(arrays.map((bytes) => shim.alloc(bytes.length)))
+    await Promise.all(buffers.map((buffer, index) => write_bytes(buffer, arrays[index])))
+    const atomic = await shim.alloc(S.ATOMIC.size)
+    await S.write_atomic(atomic, {
+      flags,
+      countObjs: entries.length,
+      objsPtr: buffers[0],
+      countPropsPtr: buffers[1],
+      propsPtr: buffers[2],
+      propValuesPtr: buffers[3],
+    })
+    const rc = await shim.ioctl(fd, IOCTL.ATOMIC, atomic)
+    for (const buffer of [...buffers, atomic]) await shim.free(buffer)
+    return rc
+  }
+  const F = DRM_MODE_ATOMIC_FLAGS
+  const candidates = [F.PAGE_FLIP_EVENT | F.NONBLOCK | F.ALLOW_MODESET, F.ALLOW_MODESET, F.PAGE_FLIP_EVENT | F.NONBLOCK, 0]
+  let rc = -1
+  for (const flags of candidates) {
+    rc = await run(flags)
+    if (rc >= 0) {
+      if (flags !== candidates[0]) console.error(`dominux: atomic accepted flags=${flags}`)
+      return null
+    }
+  }
+  console.error(`dominux: atomic failed crtc=${crtcId} plane=${planeId} fb=${fbId} mode=${modeId}`, JSON.stringify(entries))
+  throw await error_for(shim, 'ATOMIC')
 }
 
 export const wait_page_flip = async (fd) => {

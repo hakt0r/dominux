@@ -1,0 +1,249 @@
+// render_ops — the single bridge from protocol drawing to renderer operations.
+// Nothing here flushes; the tick owns that.
+
+import { reply } from '../protocol/replies.js'
+import { GLYPH_WIDTH, GLYPH_HEIGHT, glyph_rows } from '../backend/font8x8.js'
+import { drawable_image } from './drawables.js'
+
+const FULL = 255
+const ATLAS_FIRST = 32
+const ATLAS_LAST = 126
+const ATLAS_COLUMNS = 16
+const ARC_STEP = Math.PI / 36
+const the_error = (error) => error
+
+export const renderer_of = (state) => state.backend?.renderer ?? null
+
+export const to_color = (pixel) => {
+  const value = pixel ?? 0
+  const alpha = (value >>> 24) & 0xff
+  const channel = (shift) => ((value >>> shift) & 0xff) / FULL
+  return { r: channel(16), g: channel(8), b: channel(0), a: alpha === 0 ? 1 : alpha / FULL }
+}
+const target_of = (state, value) =>
+  value !== null && value !== undefined && value.handle !== undefined ? value : drawable_image(state, value)
+
+const with_clip = (op, clip) => (clip === undefined || clip === null ? op : { ...op, clip })
+
+const submit = (state, build) => {
+  const renderer = renderer_of(state)
+  if (renderer === null) return null
+  const queued = build(renderer)
+  if (queued === null) return null
+  renderer.queue(queued)
+  return queued.target
+}
+export const fill = (state, record, rect, pixel, op = 'src', clip) =>
+  submit(state, (renderer) => {
+    const target = target_of(state, record)
+    if (target === null) return null
+    return with_clip({ kind: 'fill', target, x: rect.x, y: rect.y, width: rect.width, height: rect.height, color: to_color(pixel), op }, clip)
+  })
+
+export const image = (state, target, source, srcRect, dstRect, op = 'over', opts = {}) =>
+  submit(state, (renderer) => {
+    const destination = target_of(state, target)
+    const origin = target_of(state, source)
+    if (destination === null || origin === null) return null
+    return with_clip({ kind: 'image', target: destination, image: origin, src: srcRect, dst: dstRect, op, filter: 'nearest', ...opts }, opts.clip)
+  })
+
+export const mask = (state, target, maskImage, maskRect, dstRect, pixel, op = 'over', clip) =>
+  submit(state, (renderer) => {
+    const destination = target_of(state, target)
+    const source = target_of(state, maskImage)
+    if (destination === null || source === null) return null
+    return with_clip({ kind: 'mask', target: destination, mask: source, maskSrc: maskRect, dst: dstRect, color: to_color(pixel), op }, clip)
+  })
+
+export const triangles = (state, target, vertices, op = 'over', clip, pixel = 0) =>
+  submit(state, (renderer) => {
+    const destination = target_of(state, target)
+    if (destination === null) return null
+    return with_clip({ kind: 'triangles', target: destination, vertices, color: to_color(pixel), op }, clip)
+  })
+
+export const copy = (state, target, source, srcRect, dstRect) =>
+  submit(state, (renderer) => {
+    const destination = target_of(state, target)
+    const origin = target_of(state, source)
+    if (destination === null || origin === null) return null
+    return { kind: 'copy', target: destination, image: origin, src: srcRect, dst: dstRect }
+  })
+
+const atlas_cell = (code) => {
+  const index = Math.min(Math.max(code, ATLAS_FIRST), ATLAS_LAST) - ATLAS_FIRST
+  return { x: (index % ATLAS_COLUMNS) * GLYPH_WIDTH, y: Math.floor(index / ATLAS_COLUMNS) * GLYPH_HEIGHT }
+}
+const atlas_bytes = (width, height) => {
+  const bytes = new Uint8Array(width * height * 4)
+  for (let code = ATLAS_FIRST; code <= ATLAS_LAST; code++) {
+    const cell = atlas_cell(code)
+    const rows = glyph_rows(code)
+    for (let y = 0; y < GLYPH_HEIGHT; y++) {
+      for (let x = 0; x < GLYPH_WIDTH; x++) {
+        const offset = ((cell.y + y) * width + cell.x + x) * 4
+        bytes[offset] = 0xff
+        bytes[offset + 1] = 0xff
+        bytes[offset + 2] = 0xff
+        bytes[offset + 3] = (rows[y] & (0x80 >> x)) !== 0 ? 0xff : 0
+      }
+    }
+  }
+  return bytes
+}
+export const ensure_mask_font = (state) => {
+  const renderer = renderer_of(state)
+  if (renderer === null) return null
+  const cached = state.backend.fontAtlas
+  if (cached !== undefined && cached.renderer === renderer) return cached.image
+  const width = ATLAS_COLUMNS * GLYPH_WIDTH
+  const height = Math.ceil((ATLAS_LAST - ATLAS_FIRST + 1) / ATLAS_COLUMNS) * GLYPH_HEIGHT
+  const atlas = renderer.image(width, height)
+  if (atlas === null || atlas === undefined || atlas instanceof Error) return null
+  renderer.queue({ kind: 'upload', image: atlas, x: 0, y: 0, width, height, stride: width * 4, bytes: atlas_bytes(width, height) })
+  state.backend.fontAtlas = { renderer, image: atlas }
+  return atlas
+}
+const foreground = (gc) => (gc?.values ?? gc)?.foreground ?? 0
+const line_width = (gc) => Math.max(1, Math.round((gc?.values ?? gc)?.lineWidth ?? 0))
+
+const paint_glyph = (state, drawable, atlas, gc, x, y, code) => {
+  const cell = atlas_cell(code)
+  mask(state, drawable, atlas, { x: cell.x, y: cell.y, width: GLYPH_WIDTH, height: GLYPH_HEIGHT },
+    { x, y, width: GLYPH_WIDTH, height: GLYPH_HEIGHT }, foreground(gc))
+}
+export const paint_text8 = (state, drawable, gc, x, y, bytes) => {
+  const atlas = ensure_mask_font(state)
+  if (atlas === null) return
+  let pen = x
+  for (const code of bytes) {
+    paint_glyph(state, drawable, atlas, gc, pen, y, code)
+    pen += GLYPH_WIDTH
+  }
+}
+export const paint_text16 = (state, drawable, gc, x, y, bytes) => {
+  const atlas = ensure_mask_font(state)
+  if (atlas === null) return
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  let pen = x
+  for (let index = 0; index + 1 < bytes.length; index += 2) {
+    paint_glyph(state, drawable, atlas, gc, pen, y, view.getUint16(index, true))
+    pen += GLYPH_WIDTH
+  }
+}
+export const paint_points = (state, drawable, gc, points) => {
+  const pixel = foreground(gc)
+  for (const point of points) fill(state, drawable, { x: point.x, y: point.y, width: 1, height: 1 }, pixel)
+}
+export const paint_rects = (state, drawable, gc, rectangles, filled = true) => {
+  const pixel = foreground(gc)
+  const width = line_width(gc)
+  for (const rect of rectangles) {
+    if (filled) {
+      fill(state, drawable, rect, pixel)
+      continue
+    }
+    const edges = [
+      { x: rect.x, y: rect.y, width: rect.width, height: width },
+      { x: rect.x, y: rect.y + rect.height - width, width: rect.width, height: width },
+      { x: rect.x, y: rect.y, width, height: rect.height },
+      { x: rect.x + rect.width - width, y: rect.y, width, height: rect.height },
+    ]
+    for (const edge of edges) fill(state, drawable, edge, pixel)
+  }
+}
+const segment = (state, drawable, a, b, width, pixel) => {
+  const dx = b.x - a.x
+  const dy = b.y - a.y
+  const length = Math.hypot(dx, dy) || 1
+  const nx = (-dy / length) * (width / 2)
+  const ny = (dx / length) * (width / 2)
+  const corners = [
+    { x: a.x + nx, y: a.y + ny },
+    { x: b.x + nx, y: b.y + ny },
+    { x: b.x - nx, y: b.y - ny },
+    { x: a.x - nx, y: a.y - ny },
+  ]
+  triangles(state, drawable, [corners[0], corners[1], corners[2], corners[0], corners[2], corners[3]], 'src', null, pixel)
+}
+export const paint_lines = (state, drawable, gc, points, closed = false) => {
+  const pixel = foreground(gc)
+  const width = line_width(gc)
+  for (let index = 1; index < points.length; index++) segment(state, drawable, points[index - 1], points[index], width, pixel)
+  if (closed && points.length > 2) segment(state, drawable, points[points.length - 1], points[0], width, pixel)
+}
+const arc_points = (arc) => {
+  const cx = arc.x + arc.width / 2
+  const cy = arc.y + arc.height / 2
+  const rx = arc.width / 2
+  const ry = arc.height / 2
+  const start = ((arc.angle1 / 64) * Math.PI) / 180
+  const sweep = ((arc.angle2 / 64) * Math.PI) / 180
+  const steps = Math.max(2, Math.ceil(Math.abs(sweep) / ARC_STEP))
+  const points = []
+  for (let index = 0; index <= steps; index++) {
+    const angle = start + (sweep * index) / steps
+    points.push({ x: Math.round(cx + Math.cos(angle) * rx), y: Math.round(cy + Math.sin(angle) * ry) })
+  }
+  return { center: { x: Math.round(cx), y: Math.round(cy) }, points }
+}
+export const paint_arcs = (state, drawable, gc, arcs, filled = false) => {
+  const pixel = foreground(gc)
+  for (const arc of arcs) {
+    const shape = arc_points(arc)
+    if (!filled) {
+      paint_lines(state, drawable, gc, shape.points)
+      continue
+    }
+    const vertices = []
+    for (let index = 1; index < shape.points.length; index++) vertices.push(shape.center, shape.points[index - 1], shape.points[index])
+    triangles(state, drawable, vertices, 'src', null, pixel)
+  }
+}
+export const paint_poly = (state, drawable, gc, points, fillRule = 0) => {
+  if (points.length < 3) {
+    paint_lines(state, drawable, gc, points, true)
+    return
+  }
+  const vertices = []
+  for (let index = 1; index + 1 < points.length; index++) vertices.push(points[0], points[index], points[index + 1])
+  triangles(state, drawable, vertices, 'src', null, foreground(gc))
+}
+export const queue_readback = (state, entry) => {
+  if (!Array.isArray(state.pendingReadbacks)) state.pendingReadbacks = []
+  state.pendingReadbacks.push(entry)
+  return null
+}
+const pack_bits = (pixels, width, height) => {
+  const stride = Math.ceil(width / 32) * 4
+  const out = new Uint8Array(stride * height)
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const offset = (y * width + x) * 4
+      if (pixels[offset] === 0 && pixels[offset + 1] === 0 && pixels[offset + 2] === 0) continue
+      out[y * stride + (x >> 3)] |= 0x80 >> (x & 7)
+    }
+  }
+  return out
+}
+export const flush_readbacks = async (state) => {
+  const pending = state.pendingReadbacks ?? []
+  if (pending.length === 0) return 0
+  state.pendingReadbacks = []
+  const renderer = renderer_of(state)
+  if (renderer === null) return 0
+  let sent = 0
+  for (const entry of pending) {
+    const drawable = drawable_image(state, entry.drawable)
+    if (drawable === null) continue
+    const pixels = await Promise.resolve(renderer.readback(drawable, { x: entry.x, y: entry.y, width: entry.width, height: entry.height })).catch(the_error)
+    if (pixels instanceof Error || pixels === null || pixels === undefined) continue
+    const data = entry.format === 1 ? pack_bits(pixels, entry.width, entry.height) : pixels
+    entry.client.out.push(reply(entry.seq, 0, (w) => {
+      w.u8(entry.depth).pad(3).u32(entry.drawable.visual ?? 0).pad(20).bytes(data)
+    }, { little: entry.client.little }))
+    sent += 1
+  }
+  return sent
+}

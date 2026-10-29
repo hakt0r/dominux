@@ -7,9 +7,8 @@ import { mark_damage } from '../damage.js'
 import { deliver_masked } from '../events.js'
 import { is_viewable } from '../windows.js'
 import { DEFAULT_GC_VALUES, copy_gc_values, read_gc_values } from './gc.js'
-
-const draw = (state, op, drawable, gc, args) =>
-  state.backend?.draw?.(state, { op, drawable, gc, args })
+import { copy, fill, queue_readback, renderer_of } from '../render_ops.js'
+import { drawable_destroy, drawable_image } from '../drawables.js'
 
 const create_pixmap = (ctx) => {
   const { state, client, req } = ctx
@@ -25,14 +24,14 @@ const create_pixmap = (ctx) => {
   add_resource(state, client, pid, { type: 'pixmap', depth, width, height, drawable: true, backend: null })
   return null
 }
-
 const free_pixmap = (ctx) => {
   const id = ctx.req.r.u32()
-  if (ctx.res(id, 'pixmap') === null) return ctx.error(ERROR.Pixmap, id)
+  const record = ctx.res(id, 'pixmap')
+  if (record === null) return ctx.error(ERROR.Pixmap, id)
+  drawable_destroy(ctx.state, record)
   free_resource(ctx.state, id)
   return null
 }
-
 const create_gc = (ctx) => {
   const { state, client } = ctx
   const r = ctx.req.r
@@ -46,7 +45,6 @@ const create_gc = (ctx) => {
   add_resource(state, client, cid, { type: 'gc', depth: drawable.depth, values })
   return null
 }
-
 const change_gc = (ctx) => {
   const r = ctx.req.r
   const id = r.u32()
@@ -56,7 +54,6 @@ const change_gc = (ctx) => {
   Object.assign(gc.values, read_gc_values(r, mask))
   return null
 }
-
 const copy_gc = (ctx) => {
   const r = ctx.req.r
   const srcId = r.u32()
@@ -69,7 +66,6 @@ const copy_gc = (ctx) => {
   Object.assign(dst.values, copy_gc_values(src.values, mask))
   return null
 }
-
 const set_dashes = (ctx) => {
   const r = ctx.req.r
   const id = r.u32()
@@ -82,7 +78,6 @@ const set_dashes = (ctx) => {
   r.align()
   return null
 }
-
 const set_clip_rectangles = (ctx) => {
   const r = ctx.req.r
   const id = r.u32()
@@ -99,14 +94,12 @@ const set_clip_rectangles = (ctx) => {
   gc.values.clipRectangles = rectangles
   return null
 }
-
 const free_gc = (ctx) => {
   const id = ctx.req.r.u32()
   if (ctx.res(id, 'gc') === null) return ctx.error(ERROR.GContext, id)
   free_resource(ctx.state, id)
   return null
 }
-
 const clear_area = (ctx) => {
   const { state, req } = ctx
   const r = req.r
@@ -121,14 +114,13 @@ const clear_area = (ctx) => {
   if (width === 0) width = window.width - x
   if (height === 0) height = window.height - y
   mark_damage(state, id, x, y, width, height)
-  draw(state, 'ClearArea', window, null, { x, y, width, height, exposures })
+  fill(state, window, { x, y, width, height }, window.attributes.backgroundPixel, 'src')
   if (exposures && is_viewable(state, window)) {
     deliver_masked(state, window, EVENT_MASK.Exposure, (client, seq) =>
       expose_event(seq, { window: id, x, y, width, height, count: 0 }, client.little))
   }
   return null
 }
-
 const copy_area = (ctx) => {
   const { state } = ctx
   const r = ctx.req.r
@@ -148,10 +140,9 @@ const copy_area = (ctx) => {
   const gc = ctx.res(gcId, 'gc')
   if (gc === null) return ctx.error(ERROR.GContext, gcId)
   mark_damage(state, dstId, dstX, dstY, width, height)
-  draw(state, 'CopyArea', dst, gc, { src, srcX, srcY, dstX, dstY, width, height })
+  copy(state, dst, src, { x: srcX, y: srcY, width, height }, { x: dstX, y: dstY, width, height })
   return null
 }
-
 const copy_plane = (ctx) => {
   const { state } = ctx
   const r = ctx.req.r
@@ -172,10 +163,31 @@ const copy_plane = (ctx) => {
   const gc = ctx.res(gcId, 'gc')
   if (gc === null) return ctx.error(ERROR.GContext, gcId)
   mark_damage(state, dstId, dstX, dstY, width, height)
-  draw(state, 'CopyPlane', dst, gc, { src, srcX, srcY, dstX, dstY, width, height, bitPlane })
+  if (bitPlane === 1) {
+    copy(state, dst, src, { x: srcX, y: srcY, width, height }, { x: dstX, y: dstY, width, height })
+  } else {
+    fill(state, dst, { x: dstX, y: dstY, width, height }, gc.values.foreground, 'src')
+  }
   return null
 }
-
+const to_bgra = (data, spec, little) => {
+  const { width, height, leftPad } = spec
+  const rowBytes = width * 4 + (leftPad >> 3)
+  if (data.length < rowBytes * height) return null
+  const out = new Uint8Array(width * height * 4)
+  const view = new DataView(data.buffer, data.byteOffset, data.byteLength)
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const value = view.getUint32(y * rowBytes + (leftPad >> 3) + x * 4, little)
+      const dst = (y * width + x) * 4
+      out[dst] = value & 0xff
+      out[dst + 1] = (value >>> 8) & 0xff
+      out[dst + 2] = (value >>> 16) & 0xff
+      out[dst + 3] = 0xff
+    }
+  }
+  return out
+}
 const put_image = (ctx) => {
   const { state, req } = ctx
   const r = req.r
@@ -187,7 +199,7 @@ const put_image = (ctx) => {
   const dstX = r.i16()
   const dstY = r.i16()
   const leftPad = r.u8()
-  const depth = r.u8()
+  r.u8()
   r.pad(2)
   const data = r.rest()
   const drawable = ctx.res(drawableId, 'drawable')
@@ -195,11 +207,16 @@ const put_image = (ctx) => {
   const gc = ctx.res(gcId, 'gc')
   if (gc === null) return ctx.error(ERROR.GContext, gcId)
   mark_damage(state, drawableId, dstX, dstY, width, height)
-  state.backend?.put_image?.(state, { drawable, gc, format, width, height, dstX, dstY, leftPad, depth, data })
-  draw(state, 'PutImage', drawable, gc, { format, width, height, dstX, dstY, leftPad, depth, data })
+  if (format !== 2) return null
+  const renderer = renderer_of(state)
+  if (renderer === null) return null
+  const bytes = to_bgra(data, { width, height, leftPad }, ctx.client.little)
+  if (bytes === null) return null
+  const image = drawable_image(state, drawable)
+  if (image === null) return null
+  renderer.queue({ kind: 'upload', image, x: dstX, y: dstY, width, height, stride: width * 4, bytes })
   return null
 }
-
 const get_image = (ctx) => {
   const { state, req } = ctx
   const r = req.r
@@ -213,15 +230,14 @@ const get_image = (ctx) => {
   const drawable = ctx.res(drawableId, 'drawable')
   if (drawable === null) return ctx.error(ERROR.Drawable, drawableId)
   const depth = format === 1 ? 1 : drawable.depth
+  if (renderer_of(state) !== null) {
+    return queue_readback(state, { client: ctx.client, seq: req.seq, drawable, format, x, y, width, height, depth, planeMask })
+  }
   const line = Math.ceil((width * depth) / 32) * 4
-  const expected = line * height
-  const fetched = state.backend?.get_image?.(state, { drawable, format, x, y, width, height, planeMask })
-  const data = fetched instanceof Uint8Array ? fetched : new Uint8Array(expected)
   return ctx.reply(0, (w) => {
-    w.u8(depth).pad(3).u32(drawable.visual ?? 0).pad(20).bytes(data)
+    w.u8(depth).pad(3).u32(drawable.visual ?? 0).pad(20).bytes(new Uint8Array(line * height))
   })
 }
-
 export const DRAW_HANDLERS = {
   [CORE.CreatePixmap]: create_pixmap,
   [CORE.FreePixmap]: free_pixmap,

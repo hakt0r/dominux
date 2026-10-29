@@ -9,11 +9,12 @@ die() {
 usage() {
     cat <<'EOF'
 usage: run-qemu.sh [--kernel IMAGE] [--initrd ARCHIVE] [--disk IMAGE]
-                   [--display gtk|none|egl-headless] [--memory MB] [--cpus N]
+                   [--vnc DISPLAY] [--memory MB] [--cpus N] [--debug]
 
 Boots dominux under qemu-system-x86_64 with virtio-gpu and USB input.
-Defaults: kernel/out/bzImage, dist/initramfs.cpio.gz, --display gtk,
---memory 1024, --cpus 2.
+Defaults: kernel/out/bzImage, dist/initramfs.cpio.gz, --vnc :9,
+--memory 2048, --cpus 4. The serial console goes to /tmp/dominux-console.log
+and QMP is on /tmp/dominux-qmp.sock. --debug sends serial to stdio instead.
 EOF
 }
 
@@ -21,9 +22,10 @@ ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 KERNEL="$ROOT/kernel/out/bzImage"
 INITRD="$ROOT/dist/initramfs.cpio.gz"
 DISK=
-DISPLAY_MODE=gtk
-MEMORY=1024
-CPUS=2
+VNC=:9
+MEMORY=2048
+CPUS=4
+DEBUG=0
 
 while [ $# -gt 0 ]; do
     case $1 in
@@ -42,9 +44,9 @@ while [ $# -gt 0 ]; do
             DISK=$2
             shift 2
             ;;
-        --display)
-            [ $# -ge 2 ] || die "--display needs a value"
-            DISPLAY_MODE=$2
+        --vnc)
+            [ $# -ge 2 ] || die "--vnc needs a value"
+            VNC=$2
             shift 2
             ;;
         --memory)
@@ -57,6 +59,10 @@ while [ $# -gt 0 ]; do
             CPUS=$2
             shift 2
             ;;
+        --debug)
+            DEBUG=1
+            shift
+            ;;
         -h|--help)
             usage
             exit 0
@@ -67,10 +73,6 @@ while [ $# -gt 0 ]; do
     esac
 done
 
-case $DISPLAY_MODE in
-    gtk|none|egl-headless) ;;
-    *) die "--display must be gtk, none or egl-headless" ;;
-esac
 case $MEMORY in
     ''|*[!0-9]*) die "--memory must be a positive integer" ;;
 esac
@@ -85,17 +87,26 @@ if [ -n "$DISK" ]; then
 fi
 command -v qemu-system-x86_64 >/dev/null 2>&1 || die "qemu-system-x86_64 is not installed"
 
+rm -f /tmp/dominux-qmp.sock
+
 set -- qemu-system-x86_64
 if [ -e /dev/kvm ]; then
     set -- "$@" -enable-kvm
 fi
 set -- "$@" -m "$MEMORY" -smp "$CPUS" -kernel "$KERNEL" -initrd "$INITRD"
-set -- "$@" -append "console=ttyS0 quiet loglevel=4"
+set -- "$@" -append "console=ttyS0 loglevel=7"
 set -- "$@" -device virtio-gpu-pci -vga none
 set -- "$@" -device qemu-xhci -device usb-kbd -device usb-tablet
 if [ -n "$DISK" ]; then
     set -- "$@" -drive "file=$DISK,format=raw,if=virtio"
 fi
-set -- "$@" -display "$DISPLAY_MODE" -serial mon:stdio -no-reboot
+set -- "$@" -display "vnc=$VNC"
+set -- "$@" -qmp "unix:/tmp/dominux-qmp.sock,server,nowait"
+if [ "$DEBUG" -eq 1 ]; then
+    set -- "$@" -serial mon:stdio
+else
+    set -- "$@" -serial file:/tmp/dominux-console.log
+fi
+set -- "$@" -no-reboot
 
 exec "$@"

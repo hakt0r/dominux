@@ -131,15 +131,36 @@ mkdir -p "$CACHE"
 printf '%s\n' "$EXPECTED" >"$SIDECAR"
 
 [ -f "$FRAGMENT" ] || die "missing fragment: $FRAGMENT"
+
+if [ -z "${CC:-}" ] && command -v gcc >/dev/null 2>&1; then
+    major=$(gcc -dumpversion | cut -d. -f1)
+    case $major in
+        ''|*[!0-9]*) major=0 ;;
+    esac
+    if [ "$major" -ge 15 ] && command -v gcc-14 >/dev/null 2>&1; then
+        CC=gcc-14
+        export CC
+        HOSTCC=gcc-14
+        export HOSTCC
+    fi
+fi
+MAKE_ARGS=
+if [ -n "${CC:-}" ]; then
+    MAKE_ARGS="CC=$CC"
+fi
+if [ -n "${HOSTCC:-}" ]; then
+    MAKE_ARGS="$MAKE_ARGS HOSTCC=$HOSTCC"
+fi
+
 rm -rf "$BUILD"
 mkdir -p "$BUILD"
 tar -xJf "$TARBALL" -C "$BUILD" --strip-components=1 || die "cannot extract $TARBALL"
 cd "$BUILD" || die "cannot enter $BUILD"
 
-make tinyconfig || die "make tinyconfig failed"
+make $MAKE_ARGS tinyconfig || die "make tinyconfig failed"
 sh scripts/kconfig/merge_config.sh -m .config "$FRAGMENT" || die "merge_config failed"
-make olddefconfig || die "make olddefconfig failed"
-make -j"$JOBS" || die "kernel build failed"
+make $MAKE_ARGS olddefconfig || die "make olddefconfig failed"
+make $MAKE_ARGS -j"$JOBS" || die "kernel build failed"
 
 mkdir -p "$OUT"
 cp arch/x86/boot/bzImage "$OUT/bzImage" || die "cannot copy bzImage"

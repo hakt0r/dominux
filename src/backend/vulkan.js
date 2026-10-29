@@ -30,13 +30,7 @@ const read_i32 = async (ptr) => {
   return new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getInt32(0, true)
 }
 
-const put_u64 = async (ptr, values) => {
-  const bytes = new Uint8Array(values.length * 8)
-  const view = new DataView(bytes.buffer)
-  values.forEach((value, index) => view.setBigUint64(index * 8, BigInt(value), true))
-  await write_bytes(ptr, bytes)
-  return ptr
-}
+const put_ptr = async (shim, ptr, offset, value) => shim.poke_ptr(ptr, offset, value)
 
 const cstring_alloc = async (shim, text) => {
   const bytes = new TextEncoder().encode(`${text}\0`)
@@ -49,7 +43,7 @@ const string_table = async (shim, names) => {
   const pointers = []
   for (const name of names) pointers.push(await cstring_alloc(shim, name))
   const array = await shim.alloc(Math.max(1, pointers.length * 8))
-  if (pointers.length > 0) await put_u64(array, pointers.map((ptr) => BigInt(pointerHandle(ptr))))
+  for (let index = 0; index < pointers.length; index++) await put_ptr(shim, array, index * 8, pointers[index])
   return { pointer: array, pointers }
 }
 
@@ -70,9 +64,13 @@ const open_loader = async () => {
   const resolve = async (instance, name, signature) => {
     if (cache.has(name)) return cache.get(name)
     const address = instance === null ? await gipa_null.call(NULL, name) : await gipa_raw.call(to_handle(instance), name)
-    if (!isPointer(address) || pointerHandle(address) === 0) return null
     const symbol = await lib.symbol(name, signature).catch(no_symbol)
     if (symbol === null) return null
+    if (!isPointer(address) || pointerHandle(address) === 0) {
+      const trampoline = (...args) => symbol.call(...args)
+      cache.set(name, trampoline)
+      return trampoline
+    }
     const callable = (...args) => symbol.call(...args)
     cache.set(name, callable)
     return callable

@@ -2,6 +2,7 @@
 
 import { CORE, ERROR } from '../../protocol/opcodes.js'
 import { mark_damage } from '../damage.js'
+import { paint_arcs, paint_lines, paint_points, paint_poly, paint_rects } from '../render_ops.js'
 
 const bounds_of_points = (points) => {
   if (points.length === 0) return { x: 0, y: 0, width: 0, height: 0 }
@@ -41,9 +42,9 @@ const resolve = (ctx, drawableId, gcId) => {
   return { drawable, gc }
 }
 
-const emit = (ctx, settled, op, args, bounds) => {
+const emit = (ctx, settled, bounds, paint) => {
   mark_damage(ctx.state, settled.drawable.id, bounds.x, bounds.y, bounds.width, bounds.height)
-  ctx.state.backend?.draw?.(ctx.state, { op, drawable: settled.drawable, gc: settled.gc, args })
+  paint(ctx.state, settled.drawable, settled.gc)
   return null
 }
 
@@ -61,7 +62,7 @@ const poly_point = (ctx) => {
   const settled = resolve(ctx, drawableId, gcId)
   if (settled.error !== undefined) return settled.error
   const points = read_points(r)
-  return emit(ctx, settled, 'PolyPoint', { coordinateMode, points }, bounds_of_points(points))
+  return emit(ctx, settled, bounds_of_points(points), (state, drawable, gc) => paint_points(state, drawable, gc, points))
 }
 
 const poly_line = (ctx) => {
@@ -72,7 +73,7 @@ const poly_line = (ctx) => {
   const settled = resolve(ctx, drawableId, gcId)
   if (settled.error !== undefined) return settled.error
   const points = read_points(r)
-  return emit(ctx, settled, 'PolyLine', { coordinateMode, points }, bounds_of_points(points))
+  return emit(ctx, settled, bounds_of_points(points), (state, drawable, gc) => paint_lines(state, drawable, gc, points))
 }
 
 const poly_segment = (ctx) => {
@@ -86,7 +87,11 @@ const poly_segment = (ctx) => {
     segments.push({ x1: r.i16(), y1: r.i16(), x2: r.i16(), y2: r.i16() })
   }
   const points = segments.flatMap((s) => [{ x: s.x1, y: s.y1 }, { x: s.x2, y: s.y2 }])
-  return emit(ctx, settled, 'PolySegment', { segments }, bounds_of_points(points))
+  return emit(ctx, settled, bounds_of_points(points), (state, drawable, gc) => {
+    for (const segment of segments) {
+      paint_lines(state, drawable, gc, [{ x: segment.x1, y: segment.y1 }, { x: segment.x2, y: segment.y2 }])
+    }
+  })
 }
 
 const poly_rectangle = (ctx) => {
@@ -97,7 +102,7 @@ const poly_rectangle = (ctx) => {
   if (settled.error !== undefined) return settled.error
   const rectangles = []
   while (r.remaining >= 8) rectangles.push({ x: r.i16(), y: r.i16(), width: r.u16(), height: r.u16() })
-  return emit(ctx, settled, 'PolyRectangle', { rectangles }, bounds_of_arcs(rectangles))
+  return emit(ctx, settled, bounds_of_arcs(rectangles), (state, drawable, gc) => paint_rects(state, drawable, gc, rectangles, false))
 }
 
 const poly_arc = (ctx) => {
@@ -110,7 +115,7 @@ const poly_arc = (ctx) => {
   while (r.remaining >= 12) {
     arcs.push({ x: r.i16(), y: r.i16(), width: r.u16(), height: r.u16(), angle1: r.i16(), angle2: r.i16() })
   }
-  return emit(ctx, settled, 'PolyArc', { arcs }, bounds_of_arcs(arcs))
+  return emit(ctx, settled, bounds_of_arcs(arcs), (state, drawable, gc) => paint_arcs(state, drawable, gc, arcs, false))
 }
 
 const fill_poly = (ctx) => {
@@ -123,7 +128,7 @@ const fill_poly = (ctx) => {
   const settled = resolve(ctx, drawableId, gcId)
   if (settled.error !== undefined) return settled.error
   const points = read_points(r)
-  return emit(ctx, settled, 'FillPoly', { shape, coordinateMode, points }, bounds_of_points(points))
+  return emit(ctx, settled, bounds_of_points(points), (state, drawable, gc) => paint_poly(state, drawable, gc, points, gc.values.fillRule))
 }
 
 const poly_fill_rectangle = (ctx) => {
@@ -134,7 +139,7 @@ const poly_fill_rectangle = (ctx) => {
   if (settled.error !== undefined) return settled.error
   const rectangles = []
   while (r.remaining >= 8) rectangles.push({ x: r.i16(), y: r.i16(), width: r.u16(), height: r.u16() })
-  return emit(ctx, settled, 'PolyFillRectangle', { rectangles }, bounds_of_arcs(rectangles))
+  return emit(ctx, settled, bounds_of_arcs(rectangles), (state, drawable, gc) => paint_rects(state, drawable, gc, rectangles, true))
 }
 
 const poly_fill_arc = (ctx) => {
@@ -147,7 +152,7 @@ const poly_fill_arc = (ctx) => {
   while (r.remaining >= 12) {
     arcs.push({ x: r.i16(), y: r.i16(), width: r.u16(), height: r.u16(), angle1: r.i16(), angle2: r.i16() })
   }
-  return emit(ctx, settled, 'PolyFillArc', { arcs }, bounds_of_arcs(arcs))
+  return emit(ctx, settled, bounds_of_arcs(arcs), (state, drawable, gc) => paint_arcs(state, drawable, gc, arcs, true))
 }
 
 export const DRAW_PATH_HANDLERS = {

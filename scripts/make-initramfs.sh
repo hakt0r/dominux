@@ -10,8 +10,9 @@ usage() {
     cat <<'EOF'
 usage: make-initramfs.sh --jsrex PATH [--out FILE] [--libs PATH]... [--icd FILE]
 
-Stages rootfs/init, rootfs/etc/dominux.json, the jsrex binary, src/, and the
-runtime libraries resolved by ldd, then packs a newc cpio archive.
+Stages rootfs/init, rootfs/etc/dominux.json, busybox, the jsrex binary, the
+native shim, src/, scripts/, the runtime libraries resolved by ldd and the
+ICD named by --icd, then packs a newc cpio archive.
 
 --libs may name a shared object or a directory of them; they are staged at their
 absolute paths. --icd adds a Vulkan ICD json and its driver library; libvulkan.so.1
@@ -66,6 +67,8 @@ done
 for tool in ldd find cpio gzip sed; do
     command -v "$tool" >/dev/null 2>&1 || die "$tool is required"
 done
+BUSYBOX=$(command -v busybox 2>/dev/null || true)
+[ -n "$BUSYBOX" ] || die "busybox is required for rootfs/init"
 
 resolve_path() {
     if [ -d "$1" ]; then
@@ -157,8 +160,8 @@ find_lib() {
 mkdir -p "$WORK"
 rm -rf "$STAGE"
 mkdir -p "$STAGE/dev" "$STAGE/proc" "$STAGE/sys" "$STAGE/tmp" "$STAGE/run" \
-    "$STAGE/var/log" "$STAGE/etc" "$STAGE/root" "$STAGE/usr/bin" \
-    "$STAGE/usr/lib/dominux" "$STAGE/usr/share/vulkan/icd.d"
+    "$STAGE/var/log" "$STAGE/etc" "$STAGE/root" "$STAGE/bin" "$STAGE/usr/bin" \
+    "$STAGE/usr/lib/dominux/scripts" "$STAGE/usr/share/vulkan/icd.d"
 chmod 1777 "$STAGE/tmp"
 
 cp "$ROOT/rootfs/init" "$STAGE/init"
@@ -167,6 +170,25 @@ cp "$ROOT/rootfs/etc/dominux.json" "$STAGE/etc/dominux.json"
 cp "$JSREX" "$STAGE/usr/bin/jsrex"
 chmod 0755 "$STAGE/usr/bin/jsrex"
 cp -R "$ROOT/src" "$STAGE/usr/lib/dominux/src"
+cp "$ROOT/scripts/vmclient.js" "$STAGE/usr/lib/dominux/scripts/vmclient.js"
+cp "$ROOT/scripts/scanoutwatch.js" "$STAGE/usr/lib/dominux/scripts/scanoutwatch.js"
+cp "$ROOT/scripts/drmprobe.js" "$STAGE/usr/lib/dominux/scripts/drmprobe.js"
+
+SHIM=$(resolve_real "$ROOT/native/libdominux.so.1")
+[ -f "$SHIM" ] || SHIM=$(resolve_real "$ROOT/native/libdominux.so")
+[ -f "$SHIM" ] || die "native shim not built: make -C native"
+cp "$SHIM" "$STAGE/usr/lib/dominux/libdominux.so.1"
+cp "$SHIM" "$STAGE/usr/lib/dominux/libdominux.so"
+ldd "$SHIM" >"$WORK/ldd-shim.txt" 2>/dev/null || true
+stage_ldd "$WORK/ldd-shim.txt"
+
+cp "$BUSYBOX" "$STAGE/bin/busybox"
+chmod 0755 "$STAGE/bin/busybox"
+for applet in sh mount umount mkdir sed sleep reboot poweroff cat chmod ln ls rm grep tail; do
+    ln -sf busybox "$STAGE/bin/$applet"
+done
+ldd "$BUSYBOX" >"$WORK/ldd-busybox.txt" 2>/dev/null || true
+stage_ldd "$WORK/ldd-busybox.txt"
 
 ldd "$JSREX" >"$WORK/ldd-jsrex.txt" 2>/dev/null || true
 PREFERRED_LIBDIR=$(sed -n 's/.*libc\.so\.6[[:space:]]*=>[[:space:]]*\(.*\) (.*/\1/p' "$WORK/ldd-jsrex.txt" | sed -n '1p')
@@ -205,21 +227,23 @@ fi
 if [ -n "$ICD" ]; then
     [ -f "$ICD" ] || die "--icd file not found: $ICD"
     [ -n "$LIBVULKAN" ] || die "libvulkan.so.1 is required by --icd but was not found"
-    cp "$ICD" "$STAGE/usr/share/vulkan/icd.d/$(basename "$ICD")"
     driver=$(sed -n 's/.*"library_path"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$ICD" | sed -n '1p')
-    if [ -n "$driver" ]; then
-        case $driver in
-            /*)
-                [ -f "$driver" ] || die "ICD library not found: $driver"
-                stage_with_deps "$driver"
-                ;;
-            *)
-                resolved=$(find_lib "$driver")
-                [ -n "$resolved" ] || die "ICD library not found: $driver"
-                stage_with_deps "$resolved"
-                ;;
-        esac
-    fi
+    [ -n "$driver" ] || die "ICD has no library_path: $ICD"
+    case $driver in
+        /*)
+            [ -f "$driver" ] || die "ICD library not found: $driver"
+            driver_abs=$(resolve_path "$driver")
+            ;;
+        *)
+            resolved=$(find_lib "$driver")
+            [ -n "$resolved" ] || die "ICD library not found: $driver"
+            driver_abs=$(resolve_path "$resolved")
+            ;;
+    esac
+    stage_with_deps "$driver_abs"
+    json="$STAGE/usr/share/vulkan/icd.d/$(basename "$ICD")"
+    sed "s|\(\"library_path\"[[:space:]]*:[[:space:]]*\"\)[^\"]*\"|\1$driver_abs\"|" "$ICD" >"$json"
+    grep -F "$driver_abs" "$json" >/dev/null || die "cannot rewrite library_path in $json"
 fi
 
 if command -v ldconfig >/dev/null 2>&1; then

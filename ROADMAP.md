@@ -21,7 +21,11 @@ terminal, a browser, and a toolkit (GTK4/Qt6) with hardware rendering.
 - [x] XKB state and map responses
 - [x] GLX 1.4 handshake with DRI3-backed buffers
 - [ ] full keymap from evdev → XKB map
-- [ ] Vulkan render graph for every RENDER op
+- [x] Vulkan 2D pipeline: SPIR-V shaders, blend ops, textures, A8 glyph masks,
+      triangles, scissor, uploads and readback
+- [x] compositor over window images with parent clipping, borders and cursor
+- [x] core draw ops and RENDER execute on the GPU
+- [x] virtio-gpu KMS boot and scanout proven in QEMU
 - [ ] dmabuf modifier negotiation for amdgpu/i915/nouveau
 - [ ] cursor plane + hardware cursor
 

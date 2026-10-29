@@ -29,8 +29,27 @@ const entry = async (ctx, name, signature) => {
 
 const context_of = (state) => state?.backend?.vulkan ?? state?.vulkan ?? null
 const target_of = (state) => state?.backend?.scanoutImage ?? state?.scanoutImage ?? null
+const renderer_of = (state) => state?.backend?.renderer ?? null
+
+const queue_fill = (renderer, target, rect, color) => {
+  renderer.queue({ kind: 'fill', target, x: rect.x, y: rect.y, width: rect.width, height: rect.height, color, op: 'src' })
+}
+
+const span = (range, fallback) => {
+  if (!Array.isArray(range)) return fallback
+  const first = range[0]
+  const last = range[1]
+  return { x: first.x, y: first.y, width: last.x - first.x, height: last.y - first.y }
+}
 
 export const fill_rects = (state, rects) => {
+  const renderer = renderer_of(state)
+  if (renderer !== null) {
+    const target = target_of(state)
+    if (target === null) return new Error('dominux: no Vulkan scanout image')
+    for (const item of rects) queue_fill(renderer, target, item.rect ?? item, item.color ?? 0xff000000)
+    return null
+  }
   const ctx = context_of(state)
   if (ctx === null) return new Error('dominux: no Vulkan context')
   for (const item of rects) {
@@ -41,6 +60,24 @@ export const fill_rects = (state, rects) => {
 }
 
 export const composite = (state, ops) => {
+  const renderer = renderer_of(state)
+  if (renderer !== null) {
+    const target = target_of(state)
+    if (target === null) return new Error('dominux: no Vulkan scanout image')
+    for (const op of ops) {
+      if (op.image !== undefined) {
+        const image = op.image
+        renderer.queue({
+          kind: 'image', target, image, op: op.op ?? 'over', color: op.color, mask: op.mask,
+          src: span(op.src, { x: 0, y: 0, width: image.width, height: image.height }),
+          dst: span(op.dst, op.rect ?? { x: 0, y: 0, width: image.width, height: image.height }),
+        })
+      } else {
+        queue_fill(renderer, target, op.rect ?? op, op.color ?? 0xff000000)
+      }
+    }
+    return null
+  }
   const ctx = context_of(state)
   if (ctx === null) return new Error('dominux: no Vulkan context')
   for (const op of ops) {
@@ -110,6 +147,11 @@ const record_blit = async (ctx, shim, op, pipeline) => {
 }
 
 export const present = async (state) => {
+  const renderer = renderer_of(state)
+  if (renderer !== null) {
+    await renderer.flush({ wait: true })
+    return null
+  }
   const ctx = context_of(state)
   const target = target_of(state)
   if (ctx === null) return new Error('dominux: no Vulkan context')

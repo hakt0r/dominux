@@ -1,0 +1,130 @@
+// drawables — image ownership, origins and background painting for windows and pixmaps.
+
+import { EVENT_MASK } from '../protocol/opcodes.js'
+import { expose_event } from '../protocol/events.js'
+import { import_dmabuf } from '../backend/vkimage.js'
+import { DRM_FORMAT_ARGB8888, DRM_FORMAT_XRGB8888 } from '../backend/drm.js'
+import { mark_damage } from './damage.js'
+import { deliver_masked } from './events.js'
+import { absolute_position, is_viewable } from './windows.js'
+import { fill, image as paint_image, renderer_of } from './render_ops.js'
+
+const TILE_LIMIT = 256
+const the_error = (error) => error
+
+const IMAGES = new WeakMap()
+const cached = (record) => record?.image ?? IMAGES.get(record) ?? null
+
+const release = (renderer, record, current) => {
+  if (typeof renderer.free_image === 'function') renderer.free_image(current)
+  if (record.image === current) {
+    record.image = null
+    record.imageWidth = 0
+    record.imageHeight = 0
+  }
+  IMAGES.delete(record)
+}
+
+const remember = (record, image) => {
+  record.image = image
+  record.imageWidth = record.width
+  record.imageHeight = record.height
+  record.importing = false
+  IMAGES.set(record, image)
+  return image
+}
+
+export const drawable_image = (state, record) => {
+  const renderer = renderer_of(state)
+  if (renderer === null || record === null || record === undefined) return null
+  if (!(record.width > 0) || !(record.height > 0)) return null
+  if (record.type === 'pixmap' && record.fd >= 0 && cached(record) === null) {
+    if (record.importing !== true) {
+      record.importing = true
+      image_for_pixmap(state, record).catch(the_error)
+    }
+    return null
+  }
+  const current = cached(record)
+  if (current !== null && record.imageWidth === record.width && record.imageHeight === record.height) return current
+  if (current !== null) release(renderer, record, current)
+  const image = renderer.image(record.width, record.height)
+  if (image === null || image === undefined || image instanceof Error) return null
+  return remember(record, image)
+}
+
+export const image_for_pixmap = async (state, pixmap) => {
+  const renderer = renderer_of(state)
+  if (renderer === null || pixmap === null || pixmap === undefined) return null
+  if (!(pixmap.width > 0) || !(pixmap.height > 0)) return null
+  const current = cached(pixmap)
+  if (current !== null && pixmap.imageWidth === pixmap.width && pixmap.imageHeight === pixmap.height) return current
+  const imported = await import_pixmap_image(state, pixmap)
+  const image = imported ?? renderer.image(pixmap.width, pixmap.height)
+  if (image === null || image === undefined || image instanceof Error) {
+    pixmap.importing = false
+    return null
+  }
+  return remember(pixmap, image)
+}
+
+const import_pixmap_image = async (state, pixmap) => {
+  const ctx = state.backend?.vulkan ?? null
+  if (ctx === null || !(pixmap.fd >= 0)) return null
+  const format = (pixmap.depth ?? 24) === 32 ? DRM_FORMAT_ARGB8888 : DRM_FORMAT_XRGB8888
+  const stride = pixmap.stride > 0 ? pixmap.stride : pixmap.width * 4
+  const imported = await Promise.resolve(import_dmabuf(ctx, pixmap.fd, pixmap.width, pixmap.height, stride, format)).catch(the_error)
+  return imported instanceof Error ? null : imported
+}
+
+export const drawable_origin = (state, record) => {
+  if (record === null || record === undefined) return { x: 0, y: 0 }
+  if (record.type === 'window') return absolute_position(state, record)
+  return { x: 0, y: 0 }
+}
+
+export const drawable_destroy = (state, record) => {
+  if (record === null || record === undefined) return
+  const renderer = renderer_of(state)
+  const current = cached(record)
+  if (renderer !== null && current !== null) release(renderer, record, current)
+  record.importing = false
+}
+
+export const mark_window_damage = (state, record, x, y, width, height) => {
+  if (record === null || record === undefined) return
+  mark_damage(state, record.id, x, y, width, height)
+}
+
+const tile_background = (state, record, pixmap) => {
+  const source = drawable_image(state, pixmap)
+  if (source === null || !(pixmap.width > 0) || !(pixmap.height > 0)) return
+  const columns = Math.ceil(record.width / pixmap.width)
+  const rows = Math.ceil(record.height / pixmap.height)
+  if (columns * rows > TILE_LIMIT) return
+  const src = { x: 0, y: 0, width: pixmap.width, height: pixmap.height }
+  for (let row = 0; row < rows; row++) {
+    for (let column = 0; column < columns; column++) {
+      const dst = { x: column * pixmap.width, y: row * pixmap.height, width: pixmap.width, height: pixmap.height }
+      paint_image(state, record, source, src, dst, 'src')
+    }
+  }
+}
+
+export const window_background = (state, record) => {
+  if (renderer_of(state) === null || record === null || record === undefined || record.type !== 'window') return
+  if (!(record.width > 0) || !(record.height > 0)) return
+  if (drawable_image(state, record) === null) return
+  fill(state, record, { x: 0, y: 0, width: record.width, height: record.height }, record.attributes.backgroundPixel, 'src')
+  const pixmap = state.resources.get(record.attributes.backgroundPixmap)
+  if (pixmap !== null && pixmap !== undefined && pixmap.type === 'pixmap') tile_background(state, record, pixmap)
+  mark_window_damage(state, record, 0, 0, record.width, record.height)
+}
+
+export const notify_mapped = (state, record) => {
+  if (record === null || record === undefined || record.type !== 'window') return 0
+  window_background(state, record)
+  if (!is_viewable(state, record)) return 0
+  return deliver_masked(state, record, EVENT_MASK.Exposure, (client, seq) =>
+    expose_event(seq, { window: record.id, x: 0, y: 0, width: record.width, height: record.height, count: 0 }, client.little))
+}

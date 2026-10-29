@@ -1,0 +1,131 @@
+// submit — one command buffer per flush, one queue submit, one fence wait,
+// plus synchronous image readback.
+
+import { NULL } from '../shim.js'
+import * as V from '../vkstructs.js'
+import { entry, check } from './abi.js'
+import {
+  LAYOUT_UNDEFINED,
+  LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+  LAYOUT_TRANSFER_SRC_OPTIMAL,
+  USAGE_TRANSFER_DST,
+} from './consts.js'
+import { write_buffer_image_copy } from './transfer.js'
+import { create_buffer, free_buffer, read_buffer } from './buffer.js'
+import { record_upload, record_group, group_ops, transition } from './frame.js'
+import { ensure_pipeline } from './record.js'
+import { settle_images } from './images.js'
+
+const FENCE_TIMEOUT = 5000000000n
+
+const write_handle = async (renderer, scratch, value) => {
+  const bytes = new Uint8Array(8)
+  new DataView(bytes.buffer).setBigUint64(0, BigInt(value), true)
+  await renderer.shim.write_bytes(scratch, bytes)
+}
+
+const wait_fence = async (renderer) => {
+  const ctx = renderer.ctx
+  const wait = await entry(ctx, 'vkWaitForFences', 'i32(i64, i32, ptr, i32, i64)')
+  check(await wait(ctx.device, 1, renderer.scratch.fences, 1, FENCE_TIMEOUT), 'vkWaitForFences')
+}
+
+const submit = async (renderer, wait) => {
+  const ctx = renderer.ctx
+  await write_handle(renderer, renderer.scratch.commandBuffers, renderer.commandBuffer)
+  await write_handle(renderer, renderer.scratch.fences, renderer.fence)
+  await V.write_submit_info(renderer.scratch.submit, renderer.scratch.commandBuffers)
+  const resetFences = await entry(ctx, 'vkResetFences', 'i32(i64, i32, ptr)')
+  const queueSubmit = await entry(ctx, 'vkQueueSubmit', 'i32(i64, i32, ptr, i64)')
+  check(await resetFences(ctx.device, 1, renderer.scratch.fences), 'vkResetFences')
+  check(await queueSubmit(ctx.queue, 1, renderer.scratch.submit, renderer.fence), 'vkQueueSubmit')
+  if (wait) await wait_fence(renderer)
+}
+
+export const settle = async (renderer) => {
+  if (!renderer.pending) return
+  await wait_fence(renderer)
+  for (const buffer of renderer.pendingBuffers) await free_buffer(renderer, buffer)
+  renderer.pendingBuffers = []
+  renderer.pending = false
+}
+
+const begin = async (renderer) => {
+  const ctx = renderer.ctx
+  await V.write_command_buffer_begin(renderer.scratch.begin)
+  const reset = await entry(ctx, 'vkResetCommandBuffer', 'i32(i64, i32)')
+  const start = await entry(ctx, 'vkBeginCommandBuffer', 'i32(i64, ptr)')
+  check(await reset(renderer.commandBuffer, 0), 'vkResetCommandBuffer')
+  check(await start(renderer.commandBuffer, renderer.scratch.begin), 'vkBeginCommandBuffer')
+}
+
+const end = async (renderer) => {
+  const finish = await entry(renderer.ctx, 'vkEndCommandBuffer', 'i32(i64)')
+  check(await finish(renderer.commandBuffer), 'vkEndCommandBuffer')
+}
+
+const reset_pool = async (renderer) => {
+  const ctx = renderer.ctx
+  const reset = await entry(ctx, 'vkResetDescriptorPool', 'i32(i64, i64, i32)')
+  check(await reset(ctx.device, renderer.descriptorPool, 0), 'vkResetDescriptorPool')
+}
+
+export const flush_renderer = async (renderer, { wait = true } = {}) => {
+  await settle(renderer)
+  await settle_images(renderer)
+  const ops = renderer.ops
+  renderer.ops = []
+  if (ops.length === 0) return
+  await reset_pool(renderer)
+  const groups = group_ops(ops)
+  for (const group of groups) {
+    for (const op of group.ops) await ensure_pipeline(renderer, op)
+  }
+  await begin(renderer)
+  const cleanup = []
+  for (const op of ops) {
+    if (op.kind === 'upload') await record_upload(renderer, renderer.commandBuffer, op, cleanup)
+  }
+  for (const group of groups) {
+    await record_group(renderer, renderer.commandBuffer, group.target, group.ops, cleanup)
+  }
+  await end(renderer)
+  await submit(renderer, wait)
+  if (wait) {
+    for (const buffer of cleanup) await free_buffer(renderer, buffer)
+    return
+  }
+  renderer.pending = true
+  renderer.pendingBuffers = cleanup
+}
+
+export const readback_image = async (renderer, image, area) => {
+  await flush_renderer(renderer)
+  const ctx = renderer.ctx
+  const width = area?.width ?? image.width
+  const height = area?.height ?? image.height
+  const x = area?.x ?? 0
+  const y = area?.y ?? 0
+  const rowPitch = width * 4
+  const buffer = await create_buffer(renderer, rowPitch * height, USAGE_TRANSFER_DST)
+  const idle = await entry(ctx, 'vkDeviceWaitIdle', 'i32(i64)')
+  check(await idle(ctx.device), 'vkDeviceWaitIdle')
+  const previous = image.layout ?? LAYOUT_UNDEFINED
+  const restore = previous === LAYOUT_UNDEFINED ? LAYOUT_COLOR_ATTACHMENT_OPTIMAL : previous
+  await begin(renderer)
+  await transition(renderer, renderer.commandBuffer, image, LAYOUT_TRANSFER_SRC_OPTIMAL)
+  await write_buffer_image_copy(renderer.scratch.region, {
+    rowLength: 0, x, y, width, height,
+  })
+  const copy = await entry(ctx, 'vkCmdCopyImageToBuffer', 'void(i64, i64, i32, i64, i32, ptr)')
+  await copy(renderer.commandBuffer, image.handle, LAYOUT_TRANSFER_SRC_OPTIMAL, buffer.handle, 1, renderer.scratch.region)
+  await transition(renderer, renderer.commandBuffer, image, restore)
+  await end(renderer)
+  await submit(renderer, true)
+  const bytes = await read_buffer(buffer, rowPitch * height)
+  const out = new Uint8Array(rowPitch * height)
+  out.set(bytes.subarray(0, rowPitch * height))
+  await free_buffer(renderer, buffer)
+  image.layout = restore
+  return out
+}

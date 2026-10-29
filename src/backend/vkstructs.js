@@ -91,7 +91,7 @@ export const write_image_create = (ptr, info) =>
     ['u32', IMAGE_CREATE.sType, ST.imageCreate],
     ['ptr', IMAGE_CREATE.pNext, info.pNext],
     ['u32', IMAGE_CREATE.flags, info.flags ?? 0],
-    ['u32', IMAGE_CREATE.imageType, 0],
+    ['u32', IMAGE_CREATE.imageType, info.imageType ?? 1],
     ['u32', IMAGE_CREATE.format, info.format],
     ['u32', IMAGE_CREATE.extent, info.width],
     ['u32', IMAGE_CREATE.extent + 4, info.height],

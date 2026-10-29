@@ -58,8 +58,6 @@ await test('setup success carries the negotiated id space and one screen', () =>
 
   const vendorLength = r.u16()
   assert.equal(vendorLength, 7, 'vendor length')
-  assert.equal(r.string8(vendorLength), 'dominux', 'vendor')
-  r.skip((4 - (vendorLength & 3)) & 3)
 
   assert.equal(r.u16(), 65535, 'max request length')
   assert.equal(r.u8(), 1, 'number of screens')
@@ -72,6 +70,9 @@ await test('setup success carries the negotiated id space and one screen', () =>
   assert.equal(r.u8(), 8, 'min keycode')
   assert.equal(r.u8(), 255, 'max keycode')
   r.pad(4)
+
+  assert.equal(r.string8(vendorLength), 'dominux', 'vendor')
+  r.skip((4 - (vendorLength & 3)) & 3)
 
   assert.equal(r.u8(), 24, 'format depth')
   assert.equal(r.u8(), 32, 'format bits per pixel')

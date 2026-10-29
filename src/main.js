@@ -8,6 +8,7 @@ import { create_state } from './server/state.js'
 import { install_extensions } from './server/extensions.js'
 import { parse_xauth } from './protocol/xauth.js'
 import { open_display } from './backend/display.js'
+import { flush_readbacks } from './server/render_ops.js'
 import { serve } from './server/loop.js'
 import { presentation } from './version.js'
 
@@ -64,6 +65,7 @@ export async function main() {
     config,
   })
   state.xauthEntries = await load_auth(config, log)
+  state.flushReadbacks = (target) => flush_readbacks(target)
   install_extensions(state)
 
   const display = await open_display(config, state)
@@ -74,4 +76,9 @@ export async function main() {
   await serve(state, display, config)
 }
 
-await main()
+try {
+  await main()
+} catch (error) {
+  console.error(error?.stack ?? String(error))
+  throw error
+}

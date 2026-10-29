@@ -178,6 +178,7 @@ export const serve = async (state, display, config) => {
       display.flush_input?.(state)
       await display.present(state)
       state.damageFlush?.(state)
+      await state.flushReadbacks?.(state)
 
       for (const client of state.clients) {
         if (!client.closed) await flush_client(state, shim, client, buffer)

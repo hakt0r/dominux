@@ -43,7 +43,7 @@ deliberately separated so either can be replaced without touching the protocol.
 | DAMAGE | 5 minor opcodes |
 | XInput2 | 25 minor opcodes (device model, selection, warp, grabs) |
 | DRI3 | 9 minor opcodes (fd passing, pixmap records, fences, modifiers reply) |
-| RENDER | 26 minor opcodes; drawing recorded, damage queued |
+| RENDER | 26 minor opcodes; composites, fills, gradients, glyphs and traps draw through the Vulkan pipeline |
 | PRESENT | 6 minor opcodes |
 | SHAPE | 9 minor opcodes |
 | Composite | 9 minor opcodes |
@@ -56,16 +56,35 @@ deliberately separated so either can be replaced without touching the protocol.
 | XC-MISC | 3 minor opcodes |
 | Xinerama | 6 minor opcodes |
 | X-Resource | 6 minor opcodes |
-| DRM/KMS output | atomic commit and page-flip events implemented |
-| Vulkan | dmabuf import/export implemented; compositor solid-fill/blit only |
-| Text rasterisation | none; glyph requests are parsed and damage is queued |
+| DRM/KMS output | `SETCRTC` modeset on virtio-gpu, dumb-buffer scanout, page-flip event drain |
+| Vulkan | SPIR-V shaders, blend pipelines (over/src/add/in/out/atop/xor), textures, A8 glyph masks, triangle path, dmabuf import/export |
+| Text rasterisation | 8x8 core font plus an A8 RENDER glyph atlas |
+| Compositor | walks the window tree, clips to parents, draws borders and the software cursor into the scanout image |
 | evdev input | key/button/axis translation, XI2 events |
-| Software fallback | none, by design |
+| Software fallback | none: the CPU path only copies the Vulkan result to a dumb framebuffer when dmabuf export is unavailable |
 
-The backend `open_display` path wires DRM/KMS, Vulkan and evdev. The optional
-backend hooks used by RENDER, DRI3 export and MIT-SHM (`composite`, `draw`,
-`text`, `render_node_fd`, `export_pixmap`, `shm_*`) are not all supplied by that
-path; the request layer records state and damage regardless.
+The backend `open_display` path wires DRM/KMS, Vulkan and evdev. The renderer
+lives in `src/backend/vk/`; `src/backend/compositor.js` stacks window images and
+`src/server/render_ops.js` is the only bridge from protocol drawing to GPU ops.
+
+## Verified, not promised
+
+```sh
+# Vulkan 2D pipeline on lavapipe, with a pixel readback assertion
+VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json \
+  jsrex run projects/dominux/scripts/renderer-selftest.js
+
+# boot the tiny kernel on virtio-gpu, run an X11 client, read the scanout
+sh projects/dominux/scripts/vmtest.sh
+```
+
+The VM test ends with a QMP screendump analysed on the host. Last run:
+
+```
+screen 1280x800
+black=944000/1024000 (92.2%) window-red=79552 window-white=448 window-nonblack=80000
+vmtest: PASS
+```
 
 The honest gaps are listed in [`docs/RUNTIME-GAPS.md`](./docs/RUNTIME-GAPS.md).
 

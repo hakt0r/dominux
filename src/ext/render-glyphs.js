@@ -1,0 +1,104 @@
+// render-glyphs — glyph sets, AddGlyphs and the CompositeGlyphs text stream.
+
+import { RENDER_ERROR } from '../protocol/render.js'
+import { read_glyphs, drop_glyphs } from '../server/pictures.js'
+import { upload_glyph, glyph_rect } from '../backend/glyphs.js'
+
+const BAD_ID_CHOICE = 14
+const BAD_GLYPH_SET = RENDER_ERROR.BadGlyphSet
+
+const union = (box, next) => {
+  if (box === null) return { ...next }
+  const right = Math.max(box.x + box.width, next.x + next.width)
+  const bottom = Math.max(box.y + box.height, next.y + next.height)
+  box.x = Math.min(box.x, next.x)
+  box.y = Math.min(box.y, next.y)
+  box.width = right - box.x
+  box.height = bottom - box.y
+  return box
+}
+
+const glyph_id = (r, size) => (size === 1 ? r.u8() : size === 2 ? r.u16() : r.u32())
+
+export const create_glyph_set = (ctx, r) => {
+  const id = r.u32()
+  const format = r.u32()
+  if (ctx.state.resources.has(id)) return ctx.error(BAD_ID_CHOICE, id)
+  ctx.state.resources.set(id, { type: 'glyphset', id, owner: ctx.client.id, format, glyphs: new Map() })
+  return null
+}
+
+export const reference_glyph_set = (ctx, r) => {
+  const id = r.u32()
+  const existing = r.u32()
+  const target = ctx.res(existing, 'glyphset')
+  if (target === null) return ctx.error(BAD_GLYPH_SET, existing)
+  if (ctx.state.resources.has(id)) return ctx.error(BAD_ID_CHOICE, id)
+  ctx.state.resources.set(id, { ...target, id, owner: ctx.client.id, glyphs: target.glyphs })
+  return null
+}
+
+export const free_glyph_set = (ctx, r) => {
+  const id = r.u32()
+  if (ctx.res(id, 'glyphset') === null) return ctx.error(BAD_GLYPH_SET, id)
+  ctx.state.resources.delete(id)
+  return null
+}
+
+export const add_glyphs = (ctx, r) => {
+  const id = r.u32()
+  const glyphset = ctx.res(id, 'glyphset')
+  if (glyphset === null) return ctx.error(BAD_GLYPH_SET, id)
+  const ids = read_glyphs(glyphset, r)
+  for (const gid of ids) upload_glyph(ctx.state, glyphset, gid, glyphset.glyphs.get(gid))
+  return null
+}
+
+export const free_glyphs = (ctx, r) => {
+  const id = r.u32()
+  const glyphset = ctx.res(id, 'glyphset')
+  if (glyphset === null) return ctx.error(BAD_GLYPH_SET, id)
+  drop_glyphs(glyphset, r)
+  return null
+}
+
+export const composite_glyphs = (ctx, r, size, draw) => {
+  const op = r.u8()
+  r.pad(3)
+  const src = r.u32()
+  const dst = r.u32()
+  r.u32()
+  const glyphsetId = r.u32()
+  let penX = r.i16()
+  let penY = r.i16()
+  const glyphset = ctx.res(glyphsetId, 'glyphset')
+  if (glyphset === null) return ctx.error(BAD_GLYPH_SET, glyphsetId)
+  const source = draw.source(ctx, src)
+  const destination = draw.destination(ctx, dst)
+  if (source === null) return ctx.error(RENDER_ERROR.BadPicture, src)
+  if (destination === null) return ctx.error(RENDER_ERROR.BadPicture, dst)
+  let box = null
+  while (r.remaining >= 8) {
+    const length = r.u8()
+    r.skip(3)
+    penX += r.i16()
+    penY += r.i16()
+    const count = length & 0x7f
+    for (let index = 0; index < count; index++) {
+      const id = glyph_id(r, size)
+      const glyph = glyphset.glyphs.get(id)
+      if (glyph === undefined) continue
+      const atlas = glyph_rect(glyphset, id) ?? upload_glyph(ctx.state, glyphset, id, glyph)
+      const boxed = { x: penX + glyph.x, y: penY + glyph.y, width: glyph.width, height: glyph.height }
+      if (atlas !== null && glyph.width > 0 && glyph.height > 0) {
+        draw.glyph(ctx, destination, source, { ...atlas }, boxed, op)
+        box = union(box, boxed)
+      }
+      penX += glyph.xOff
+      penY += glyph.yOff
+    }
+    if ((length & 0x80) === 0) break
+  }
+  if (box !== null) draw.mark(ctx, destination, box)
+  return null
+}

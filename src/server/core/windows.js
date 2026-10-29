@@ -23,6 +23,7 @@ import {
   read_cw_values,
   signed16,
 } from './helpers.js'
+import { drawable_destroy, notify_mapped, window_background } from '../drawables.js'
 
 const CONFIGURE = { X: 1, Y: 2, Width: 4, Height: 8, Border: 16, Sibling: 32, StackMode: 64 }
 
@@ -54,6 +55,7 @@ const create_window = (ctx) => {
     attributes: values,
   })
   if (eventMask !== 0) windows.set_event_mask(window, client, eventMask)
+  window_background(state, window)
   notify_create(state, parent, window)
   return null
 }
@@ -78,6 +80,7 @@ const change_window_attributes = (ctx) => {
     delete values.eventMask
   }
   Object.assign(window.attributes, values)
+  if (values.backgroundPixmap !== undefined || values.backgroundPixel !== undefined) window_background(ctx.state, window)
   return null
 }
 
@@ -111,6 +114,7 @@ const free_window = (state, window) => {
   notify_destroy(state, window)
   free_window_damage(state, window.id)
   free_window_pixmap(state, window)
+  drawable_destroy(state, window)
   const parent = state.resources.get(window.parent)
   if (parent !== undefined && parent !== null) parent.children = parent.children.filter((id) => id !== window.id)
   free_resource(state, window.id)
@@ -162,6 +166,7 @@ const reparent_window = (ctx) => {
   if (is_descendant(state, id, parentId)) return ctx.error(ERROR.Match, id)
   const oldParent = state.resources.get(window.parent) ?? null
   windows.reparent(state, window, parent, x, y)
+  window_background(state, window)
   notify_reparent(state, window, oldParent)
   return null
 }
@@ -178,6 +183,8 @@ const map_window = (ctx) => {
   }
   windows.map_one(state, window)
   notify_map(state, window)
+  window_background(state, window)
+  notify_mapped(state, window)
   return null
 }
 
@@ -191,6 +198,8 @@ const map_subwindows = (ctx) => {
     if (window === undefined || window.mapped) continue
     windows.map_one(state, window)
     notify_map(state, window)
+    window_background(state, window)
+    notify_mapped(state, window)
   }
   return null
 }
@@ -263,6 +272,7 @@ const configure_window = (ctx) => {
   if (values.borderWidth !== undefined) window.borderWidth = values.borderWidth
   if (values.stackMode !== undefined) windows.restack(state, window, values.sibling ?? 0, values.stackMode)
   else if (values.sibling !== undefined) windows.restack(state, window, values.sibling, STACK_MODE.Above)
+  if (values.width !== undefined || values.height !== undefined) window_background(state, window)
   notify_configure(state, window)
   return null
 }

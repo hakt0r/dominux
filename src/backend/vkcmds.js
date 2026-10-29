@@ -92,7 +92,7 @@ export const write_command_pool_create = (ptr, family) =>
   write(ptr, COMMAND_POOL_CREATE.size, [
     ['u32', COMMAND_POOL_CREATE.sType, ST.commandPoolCreate],
     ['ptr', COMMAND_POOL_CREATE.pNext, null],
-    ['u32', COMMAND_POOL_CREATE.flags, 0],
+    ['u32', COMMAND_POOL_CREATE.flags, 0x2],
     ['u32', COMMAND_POOL_CREATE.family, family],
   ])
 

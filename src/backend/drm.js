@@ -10,6 +10,8 @@ import {
   MAP_SHARED,
   DRM_MODE_CONNECTED,
   DRM_MODE_TYPE_PREFERRED,
+  DRM_CLIENT_CAP_UNIVERSAL_PLANES,
+  DRM_CLIENT_CAP_ATOMIC,
   DRM_FORMAT_XRGB8888,
   connector_name,
   error_for,
@@ -139,10 +141,26 @@ const get_encoder = async (fd, id, shim) => {
   return info
 }
 
+const set_client_cap = async (fd, capability, value) => {
+  const shim = await load_shim()
+  const ptr = await shim.alloc(16)
+  const bytes = new Uint8Array(16)
+  const view = new DataView(bytes.buffer)
+  view.setBigUint64(0, BigInt(capability), true)
+  view.setBigUint64(8, BigInt(value), true)
+  await write_bytes(ptr, bytes)
+  const rc = await shim.ioctl(fd, IOCTL.SET_CLIENT_CAP, ptr)
+  await shim.free(ptr)
+  if (rc < 0) throw await error_for(shim, `SET_CLIENT_CAP ${capability}`)
+}
+
 export const open_drm = async (card_path) => {
   const shim = await load_shim()
   const fd = await shim.open_card(card_path)
   if (fd < 0) throw await error_for(shim, `open ${card_path}`)
+  await shim.set_nonblock(fd)
+  await set_client_cap(fd, DRM_CLIENT_CAP_UNIVERSAL_PLANES, 1)
+  await set_client_cap(fd, DRM_CLIENT_CAP_ATOMIC, 1)
   const resources = await get_resources(fd)
   const encoders = []
   for (const id of resources.encoders) encoders.push(await get_encoder(fd, id, shim))
@@ -200,6 +218,32 @@ export const prime_fd_to_handle = async (fd, dmabuf) => {
   const { handle } = await S.read_prime_handle(ptr)
   await shim.free(ptr)
   return handle
+}
+
+export const set_crtc = async (fd, { crtcId, fbId, connectors, mode }) => {
+  const shim = await load_shim()
+  const list = await shim.alloc(Math.max(1, connectors.length) * 4)
+  const bytes = new Uint8Array(connectors.length * 4)
+  const view = new DataView(bytes.buffer)
+  connectors.forEach((id, index) => view.setUint32(index * 4, id, true))
+  await write_bytes(list, bytes)
+  const ptr = await shim.alloc(S.CRTC.size)
+  await S.write_crtc(ptr, {
+    countConnectors: connectors.length,
+    crtcId,
+    fbId,
+    x: 0,
+    y: 0,
+    gammaSize: 0,
+    modeValid: 1,
+    mode,
+    setConnectorsPtr: list,
+  })
+  const rc = await shim.ioctl(fd, IOCTL.SETCRTC, ptr)
+  await shim.free(ptr)
+  await shim.free(list)
+  if (rc < 0) throw await error_for(shim, `SETCRTC ${crtcId}`)
+  return null
 }
 
 export const create_mode_blob = async (fd, mode) => {

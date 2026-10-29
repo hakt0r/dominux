@@ -1,7 +1,7 @@
 #!/bin/sh
 set -u
 
-PATH=/sbin:/usr/sbin:/bin:/usr/bin
+PATH=/bin:/sbin:/usr/bin:/usr/sbin
 export PATH
 umask 022
 
@@ -9,17 +9,33 @@ CONFIG=/etc/dominux.json
 LOG=/var/log/dominux.log
 JSREX=/usr/bin/jsrex
 MAIN=/usr/lib/dominux/src/main.js
+CLIENT=/usr/lib/dominux/scripts/vmclient.js
+WATCH=/usr/lib/dominux/scripts/scanoutwatch.js
+CONSOLE=/dev/console
+
+export LD_LIBRARY_PATH=/usr/lib/dominux
+export VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json
+export VK_DRIVER_FILES=$VK_ICD_FILENAMES
+
+DOMINUX_DISPLAY=:0
+DOMINUX_CARD=/dev/dri/card0
+
+SOCKET=/tmp/.X11-unix/X0
+SERVER_PID=
+CLIENT_PID=
+WATCH_PID=
 
 log() {
     echo "dominux: $*" >>"$LOG"
 }
 
-read_string() {
-    sed -n "s/^[[:space:]]*\"$1\"[[:space:]]*:[[:space:]]*\"\([^\"]*\)\".*/\1/p" "$CONFIG" | sed -n '1p'
+mark() {
+    echo "DOMINUX_MARKER: $*" >"$CONSOLE"
+    echo "DOMINUX_MARKER: $*" >>"$LOG"
 }
 
-read_bool() {
-    sed -n "s/^[[:space:]]*\"$1\"[[:space:]]*:[[:space:]]*\([a-z]*\).*/\1/p" "$CONFIG" | sed -n '1p'
+read_string() {
+    sed -n "s/^[[:space:]]*\"$1\"[[:space:]]*:[[:space:]]*\"\([^\"]*\)\".*/\1/p" "$CONFIG" | sed -n '1p'
 }
 
 mount_one() {
@@ -38,32 +54,18 @@ mount_one -t tmpfs -o mode=1777,nosuid,nodev tmpfs /dev/shm
 mount_one -t tmpfs -o mode=0755,nosuid,nodev tmpfs /run
 mount_one -t tmpfs -o mode=1777,nosuid,nodev tmpfs /tmp
 
-DISPLAY_NAME=:0
-AUTH_FILE=/root/.Xauthority
-NESTED=false
-DOMINUX_CONFIG=$CONFIG
-
 if [ -r "$CONFIG" ]; then
     value=$(read_string display)
-    if [ -n "$value" ]; then DISPLAY_NAME=$value; fi
-    value=$(read_string authFile)
-    if [ -n "$value" ]; then AUTH_FILE=$value; fi
-    value=$(read_bool nested)
-    if [ "$value" = true ]; then NESTED=true; fi
-else
-    log "no $CONFIG; using defaults"
+    if [ -n "$value" ]; then DOMINUX_DISPLAY=$value; fi
+    value=$(read_string card)
+    if [ -n "$value" ]; then DOMINUX_CARD=$value; fi
 fi
-
-DOMINUX_ARGS=$DISPLAY_NAME
-if [ -n "$AUTH_FILE" ]; then
-    DOMINUX_ARGS="$DOMINUX_ARGS -auth $AUTH_FILE"
-fi
-if [ "$NESTED" = true ]; then
-    DOMINUX_ARGS="$DOMINUX_ARGS --nested"
-fi
-export DOMINUX_ARGS DOMINUX_CONFIG
+SOCKET=/tmp/.X11-unix/X${DOMINUX_DISPLAY#:}
 
 power_off() {
+    [ -n "$SERVER_PID" ] && kill "$SERVER_PID" 2>/dev/null
+    [ -n "$CLIENT_PID" ] && kill "$CLIENT_PID" 2>/dev/null
+    [ -n "$WATCH_PID" ] && kill "$WATCH_PID" 2>/dev/null
     log "powering off"
     while :; do
         reboot -f
@@ -75,16 +77,56 @@ trap power_off INT TERM HUP
 
 if [ ! -x "$JSREX" ]; then
     log "missing $JSREX"
+    mark "FAIL missing jsrex"
     power_off
 fi
 
+DOMINUX_ARGS="$DOMINUX_DISPLAY -noauth -card $DOMINUX_CARD -logfile $LOG"
+mark "starting server $DOMINUX_DISPLAY"
 log "starting $JSREX $MAIN -- $DOMINUX_ARGS"
-while :; do
-    ( exec "$JSREX" run "$MAIN" -- $DOMINUX_ARGS ) >>"$LOG" 2>&1
-    status=$?
-    log "server exited with status $status"
-    if [ "$status" -eq 0 ]; then
-        power_off
+"$JSREX" run "$MAIN" -- $DOMINUX_ARGS >"$CONSOLE" 2>&1 &
+SERVER_PID=$!
+
+waited=0
+while [ ! -S "$SOCKET" ] && [ "$waited" -lt 90 ]; do
+    if ! kill -0 "$SERVER_PID" 2>/dev/null; then
+        break
     fi
     sleep 1
+    waited=$((waited + 1))
+done
+
+if [ ! -S "$SOCKET" ]; then
+    log "server did not open $SOCKET within 90s"
+    mark "FAIL server did not listen"
+    tail -n 40 "$LOG" >"$CONSOLE"
+    power_off
+fi
+
+mark "X11_LISTENING $SOCKET"
+
+if [ -x "$JSREX" ] && [ -f "$WATCH" ]; then
+    "$JSREX" run "$WATCH" -- "$DOMINUX_CARD" >>"$LOG" 2>&1 &
+    WATCH_PID=$!
+fi
+
+if [ -f "$CLIENT" ]; then
+    "$JSREX" run "$CLIENT" -- "$SOCKET" >"$CONSOLE" 2>&1 &
+    CLIENT_PID=$!
+else
+    log "missing client $CLIENT"
+fi
+
+while :; do
+    if ! kill -0 "$SERVER_PID" 2>/dev/null; then
+        log "server exited"
+        mark "FAIL server exited"
+        tail -n 40 "$LOG" >"$CONSOLE"
+        power_off
+    fi
+    if [ -n "$CLIENT_PID" ] && ! kill -0 "$CLIENT_PID" 2>/dev/null; then
+        log "client exited"
+        CLIENT_PID=
+    fi
+    sleep 5
 done
