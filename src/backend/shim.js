@@ -11,6 +11,8 @@ const SYMBOLS = Object.freeze({
   free: ['dx_free', 'void(ptr)'],
   mmap: ['dx_mmap', 'ptr(i64, i32, i32, i32, i64)'],
   munmap: ['dx_munmap', 'i32(ptr, i64)'],
+  poke_ptr: ['dx_poke_ptr', 'i32(ptr, i64, ptr)'],
+  peek_ptr: ['dx_peek_ptr', 'ptr(ptr, i64)'],
   open: ['dx_open', 'i32(str, i32, i32)'],
   close: ['dx_close', 'i32(i32)'],
   read: ['dx_read', 'i64(i32, ptr, i64)'],
@@ -64,6 +66,8 @@ const wrapper = (call) => ({
     return is_null(mapped) ? null : mapped
   },
   munmap: (ptr, len) => call.munmap(ptr, to_i64(len)),
+  poke_ptr: async (base, offset, value) => as_number(await call.poke_ptr(base, to_i64(offset), value)),
+  peek_ptr: async (base, offset) => call.peek_ptr(base, to_i64(offset)),
   open: (path, flags, mode) => call.open(path, flags, mode),
   close: (fd) => call.close(fd),
   read: async (fd, ptr, n) => as_number(await call.read(fd, ptr, to_i64(n))),

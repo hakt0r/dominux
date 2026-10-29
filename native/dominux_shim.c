@@ -38,6 +38,28 @@ void *dx_mmap(size_t length, int prot, int flags, int fd, long offset)
 
 int dx_munmap(void *ptr, size_t length) { return munmap(ptr, length); }
 
+int dx_poke_ptr(void *base, size_t offset, void *value)
+{
+    if (base == NULL || value == NULL) {
+        errno = EINVAL;
+        return -1;
+    }
+    memcpy((char *)base + offset, &value, sizeof(value));
+    return 0;
+}
+
+void *dx_peek_ptr(const void *base, size_t offset)
+{
+    void *value;
+
+    if (base == NULL) {
+        errno = EINVAL;
+        return NULL;
+    }
+    memcpy(&value, (const char *)base + offset, sizeof(value));
+    return value;
+}
+
 int dx_open(const char *path, int flags, int mode)
 {
     return open(path, flags, (mode_t)mode);

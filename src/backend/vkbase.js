@@ -1,7 +1,8 @@
 // vkbase — staging helpers for Vulkan structs.
 
-import { isPointer, pointerHandle } from 'rt:ffi'
-import { read_bytes, write_bytes } from './shim.js'
+import { isPointer } from 'rt:ffi'
+import { load_shim, read_bytes, write_bytes } from './shim.js'
+import { poke_fields } from './structs_base.js'
 
 const decoder = new TextDecoder()
 
@@ -26,18 +27,12 @@ export const ST = Object.freeze({
   drmModifierExplicit: 1000158004,
 })
 
-export const addr = (value) => {
-  if (value === null || value === undefined) return 0n
-  if (isPointer(value)) return BigInt(pointerHandle(value))
-  return BigInt(value)
-}
-
 export const put = (view, type, offset, value) => {
   if (type === 'u32') view.setUint32(offset, value ?? 0, true)
   if (type === 'i32') view.setInt32(offset, value ?? 0, true)
   if (type === 'f32') view.setFloat32(offset, value ?? 0, true)
   if (type === 'u64') view.setBigUint64(offset, BigInt(value ?? 0), true)
-  if (type === 'ptr') view.setBigUint64(offset, addr(value), true)
+  if (type === 'ptr') view.setBigUint64(offset, isPointer(value) ? 0n : BigInt(value ?? 0), true)
 }
 
 export const write = async (ptr, size, fields) => {
@@ -45,6 +40,8 @@ export const write = async (ptr, size, fields) => {
   const view = new DataView(bytes.buffer)
   for (const [type, offset, value] of fields) put(view, type, offset, value)
   await write_bytes(ptr, bytes)
+  const pointers = fields.filter(([type]) => type === 'ptr').map(([, offset, value]) => [offset, value])
+  await poke_fields(await load_shim(), ptr, pointers)
   return ptr
 }
 

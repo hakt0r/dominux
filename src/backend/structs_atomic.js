@@ -1,6 +1,7 @@
 // structs_atomic — plane/property/atomic/event/blob layouts for KMS.
 
-import { addr, build, emit, text_at, view_of } from './structs_base.js'
+import { build, emit, poke_fields, text_at, view_of } from './structs_base.js'
+import { load_shim } from './shim.js'
 
 export const GET_PLANE = Object.freeze({
   size: 32,
@@ -46,12 +47,15 @@ export const DRM_EVENT = Object.freeze({ size: 8, type: 0, length: 4 })
 export const PRIME_HANDLE = Object.freeze({ size: 12, handle: 0, flags: 4, fd: 8 })
 export const CREATE_BLOB = Object.freeze({ size: 16, data: 0, length: 8, blobId: 12 })
 
-export const write_get_plane = (ptr, plane) =>
-  emit(ptr, build(GET_PLANE.size, (view) => {
+export const write_get_plane = async (ptr, plane) => {
+  const shim = await load_shim()
+  await emit(ptr, build(GET_PLANE.size, (view) => {
     view.setUint32(GET_PLANE.planeId, plane.planeId ?? 0, true)
     view.setUint32(GET_PLANE.countFormatTypes, plane.countFormatTypes ?? 0, true)
-    view.setBigUint64(GET_PLANE.formatTypePtr, addr(plane.formatTypePtr), true)
   }))
+  await poke_fields(shim, ptr, [[GET_PLANE.formatTypePtr, plane.formatTypePtr]])
+  return ptr
+}
 
 export const read_get_plane = async (ptr) => {
   const view = await view_of(ptr, GET_PLANE.size)
@@ -65,25 +69,33 @@ export const read_get_plane = async (ptr) => {
   }
 }
 
-export const write_plane_res = (ptr, res) =>
-  emit(ptr, build(PLANE_RES.size, (view) => {
-    view.setBigUint64(PLANE_RES.planeIdPtr, addr(res.planeIdPtr), true)
+export const write_plane_res = async (ptr, res) => {
+  const shim = await load_shim()
+  await emit(ptr, build(PLANE_RES.size, (view) => {
     view.setUint32(PLANE_RES.countPlanes, res.countPlanes ?? 0, true)
   }))
+  await poke_fields(shim, ptr, [[PLANE_RES.planeIdPtr, res.planeIdPtr]])
+  return ptr
+}
 
 export const read_plane_res = async (ptr) => {
   const view = await view_of(ptr, PLANE_RES.size)
   return { countPlanes: view.getUint32(PLANE_RES.countPlanes, true) }
 }
 
-export const write_get_property = (ptr, prop) =>
-  emit(ptr, build(GET_PROPERTY.size, (view) => {
-    view.setBigUint64(GET_PROPERTY.valuesPtr, addr(prop.valuesPtr), true)
-    view.setBigUint64(GET_PROPERTY.enumBlobPtr, addr(prop.enumBlobPtr), true)
+export const write_get_property = async (ptr, prop) => {
+  const shim = await load_shim()
+  await emit(ptr, build(GET_PROPERTY.size, (view) => {
     view.setUint32(GET_PROPERTY.propId, prop.propId ?? 0, true)
     view.setUint32(GET_PROPERTY.countValues, prop.countValues ?? 0, true)
     view.setUint32(GET_PROPERTY.countEnumBlobs, prop.countEnumBlobs ?? 0, true)
   }))
+  await poke_fields(shim, ptr, [
+    [GET_PROPERTY.valuesPtr, prop.valuesPtr],
+    [GET_PROPERTY.enumBlobPtr, prop.enumBlobPtr],
+  ])
+  return ptr
+}
 
 export const read_get_property = async (ptr) => {
   const view = await view_of(ptr, GET_PROPERTY.size)
@@ -96,31 +108,41 @@ export const read_get_property = async (ptr) => {
   }
 }
 
-export const write_obj_properties = (ptr, query) =>
-  emit(ptr, build(OBJ_GET_PROPERTIES.size, (view) => {
-    view.setBigUint64(OBJ_GET_PROPERTIES.propsPtr, addr(query.propsPtr), true)
-    view.setBigUint64(OBJ_GET_PROPERTIES.propValuesPtr, addr(query.propValuesPtr), true)
+export const write_obj_properties = async (ptr, query) => {
+  const shim = await load_shim()
+  await emit(ptr, build(OBJ_GET_PROPERTIES.size, (view) => {
     view.setUint32(OBJ_GET_PROPERTIES.countProps, query.countProps ?? 0, true)
     view.setUint32(OBJ_GET_PROPERTIES.objId, query.objId ?? 0, true)
     view.setUint32(OBJ_GET_PROPERTIES.objType, query.objType ?? 0, true)
   }))
+  await poke_fields(shim, ptr, [
+    [OBJ_GET_PROPERTIES.propsPtr, query.propsPtr],
+    [OBJ_GET_PROPERTIES.propValuesPtr, query.propValuesPtr],
+  ])
+  return ptr
+}
 
 export const read_obj_properties = async (ptr) => {
   const view = await view_of(ptr, OBJ_GET_PROPERTIES.size)
   return { countProps: view.getUint32(OBJ_GET_PROPERTIES.countProps, true) }
 }
 
-export const write_atomic = (ptr, atomic) =>
-  emit(ptr, build(ATOMIC.size, (view) => {
+export const write_atomic = async (ptr, atomic) => {
+  const shim = await load_shim()
+  await emit(ptr, build(ATOMIC.size, (view) => {
     view.setUint32(ATOMIC.flags, atomic.flags ?? 0, true)
     view.setUint32(ATOMIC.countObjs, atomic.countObjs ?? 0, true)
-    view.setBigUint64(ATOMIC.objsPtr, addr(atomic.objsPtr), true)
-    view.setBigUint64(ATOMIC.countPropsPtr, addr(atomic.countPropsPtr), true)
-    view.setBigUint64(ATOMIC.propsPtr, addr(atomic.propsPtr), true)
-    view.setBigUint64(ATOMIC.propValuesPtr, addr(atomic.propValuesPtr), true)
     view.setBigUint64(ATOMIC.reserved, 0n, true)
     view.setBigUint64(ATOMIC.userData, BigInt(atomic.userData ?? 0), true)
   }))
+  await poke_fields(shim, ptr, [
+    [ATOMIC.objsPtr, atomic.objsPtr],
+    [ATOMIC.countPropsPtr, atomic.countPropsPtr],
+    [ATOMIC.propsPtr, atomic.propsPtr],
+    [ATOMIC.propValuesPtr, atomic.propValuesPtr],
+  ])
+  return ptr
+}
 
 export const read_drm_event = (view, offset) => ({
   type: view.getUint32(offset + DRM_EVENT.type, true),
@@ -143,11 +165,14 @@ export const read_prime_handle = async (ptr) => {
   }
 }
 
-export const write_create_blob = (ptr, blob) =>
-  emit(ptr, build(CREATE_BLOB.size, (view) => {
-    view.setBigUint64(CREATE_BLOB.data, addr(blob.data), true)
+export const write_create_blob = async (ptr, blob) => {
+  const shim = await load_shim()
+  await emit(ptr, build(CREATE_BLOB.size, (view) => {
     view.setUint32(CREATE_BLOB.length, blob.length ?? 0, true)
   }))
+  await poke_fields(shim, ptr, [[CREATE_BLOB.data, blob.data]])
+  return ptr
+}
 
 export const read_create_blob = async (ptr) => {
   const view = await view_of(ptr, CREATE_BLOB.size)

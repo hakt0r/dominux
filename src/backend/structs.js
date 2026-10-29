@@ -1,7 +1,8 @@
 // structs — DRM card/connector/mode/crtc/framebuffer layouts verified against
 // `make -C native layout`. Plane/property/atomic and input structs are re-exported.
 
-import { addr, build, emit, put_name, text_at, view_of } from './structs_base.js'
+import { build, emit, poke_fields, put_name, text_at, view_of } from './structs_base.js'
+import { load_shim } from './shim.js'
 
 export * from './structs_atomic.js'
 export * from './structs_input.js'
@@ -112,17 +113,22 @@ export const read_pollfd = async (ptr) => {
   }
 }
 
-export const write_card_res = (ptr, res) =>
-  emit(ptr, build(CARD_RES.size, (view) => {
-    view.setBigUint64(CARD_RES.fbPtr, addr(res.fbPtr), true)
-    view.setBigUint64(CARD_RES.crtcPtr, addr(res.crtcPtr), true)
-    view.setBigUint64(CARD_RES.connectorPtr, addr(res.connectorPtr), true)
-    view.setBigUint64(CARD_RES.encoderPtr, addr(res.encoderPtr), true)
+export const write_card_res = async (ptr, res) => {
+  const shim = await load_shim()
+  await emit(ptr, build(CARD_RES.size, (view) => {
     view.setUint32(CARD_RES.countFbs, res.countFbs ?? 0, true)
     view.setUint32(CARD_RES.countCrtcs, res.countCrtcs ?? 0, true)
     view.setUint32(CARD_RES.countConnectors, res.countConnectors ?? 0, true)
     view.setUint32(CARD_RES.countEncoders, res.countEncoders ?? 0, true)
   }))
+  await poke_fields(shim, ptr, [
+    [CARD_RES.fbPtr, res.fbPtr],
+    [CARD_RES.crtcPtr, res.crtcPtr],
+    [CARD_RES.connectorPtr, res.connectorPtr],
+    [CARD_RES.encoderPtr, res.encoderPtr],
+  ])
+  return ptr
+}
 
 export const read_card_res = async (ptr) => {
   const view = await view_of(ptr, CARD_RES.size)
@@ -176,17 +182,22 @@ export const modeinfo_at = (view, base) => ({
 
 export const modeinfo_bytes = (mode) => build(MODEINFO.size, (view, bytes) => fill_modeinfo(view, bytes, 0, mode))
 
-export const write_connector = (ptr, connector) =>
-  emit(ptr, build(CONNECTOR.size, (view) => {
-    view.setBigUint64(CONNECTOR.encodersPtr, addr(connector.encodersPtr), true)
-    view.setBigUint64(CONNECTOR.modesPtr, addr(connector.modesPtr), true)
-    view.setBigUint64(CONNECTOR.propsPtr, addr(connector.propsPtr), true)
-    view.setBigUint64(CONNECTOR.propValuesPtr, addr(connector.propValuesPtr), true)
+export const write_connector = async (ptr, connector) => {
+  const shim = await load_shim()
+  await emit(ptr, build(CONNECTOR.size, (view) => {
     view.setUint32(CONNECTOR.countModes, connector.countModes ?? 0, true)
     view.setUint32(CONNECTOR.countProps, connector.countProps ?? 0, true)
     view.setUint32(CONNECTOR.countEncoders, connector.countEncoders ?? 0, true)
     view.setUint32(CONNECTOR.connectorId, connector.connectorId ?? 0, true)
   }))
+  await poke_fields(shim, ptr, [
+    [CONNECTOR.encodersPtr, connector.encodersPtr],
+    [CONNECTOR.modesPtr, connector.modesPtr],
+    [CONNECTOR.propsPtr, connector.propsPtr],
+    [CONNECTOR.propValuesPtr, connector.propValuesPtr],
+  ])
+  return ptr
+}
 
 export const read_connector = async (ptr) => {
   const view = await view_of(ptr, CONNECTOR.size)
@@ -219,9 +230,9 @@ export const read_encoder = async (ptr) => {
   }
 }
 
-export const write_crtc = (ptr, crtc) =>
-  emit(ptr, build(CRTC.size, (view, bytes) => {
-    view.setBigUint64(CRTC.setConnectorsPtr, addr(crtc.setConnectorsPtr), true)
+export const write_crtc = async (ptr, crtc) => {
+  const shim = await load_shim()
+  await emit(ptr, build(CRTC.size, (view, bytes) => {
     view.setUint32(CRTC.countConnectors, crtc.countConnectors ?? 0, true)
     view.setUint32(CRTC.crtcId, crtc.crtcId ?? 0, true)
     view.setUint32(CRTC.fbId, crtc.fbId ?? 0, true)
@@ -231,6 +242,9 @@ export const write_crtc = (ptr, crtc) =>
     view.setUint32(CRTC.modeValid, crtc.modeValid ?? 0, true)
     fill_modeinfo(view, bytes, CRTC.mode, crtc.mode ?? {})
   }))
+  await poke_fields(shim, ptr, [[CRTC.setConnectorsPtr, crtc.setConnectorsPtr]])
+  return ptr
+}
 
 export const read_crtc = async (ptr) => {
   const view = await view_of(ptr, CRTC.size)

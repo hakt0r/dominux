@@ -7,8 +7,13 @@ const decoder = new TextDecoder()
 
 export const addr = (value) => {
   if (value === null || value === undefined) return 0n
-  if (isPointer(value)) return BigInt(pointerHandle(value))
+  if (isPointer(value)) throw new TypeError('dominux: a pointer cannot be encoded as an address; poke it instead')
   return BigInt(value)
+}
+
+export const poke_fields = async (shim, ptr, fields) => {
+  const live = fields.filter(([, value]) => isPointer(value) && pointerHandle(value) !== 0)
+  await Promise.all(live.map(([offset, value]) => shim.poke_ptr(ptr, offset, value)))
 }
 
 export const emit = async (ptr, bytes) => {

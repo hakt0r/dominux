@@ -13,6 +13,14 @@ void dx_free(void *ptr);
 void *dx_mmap(size_t length, int prot, int flags, int fd, long offset);
 int dx_munmap(void *ptr, size_t length);
 
+/* Write the address of `value` into the pointer-sized field at base+offset.
+   JS holds only opaque handles, so a struct field that the kernel reads as an
+   address is filled here, never by encoding the handle numerically. */
+int dx_poke_ptr(void *base, size_t offset, void *value);
+
+/* Read the pointer-sized field at base+offset back as an opaque address. */
+void *dx_peek_ptr(const void *base, size_t offset);
+
 int dx_open(const char *path, int flags, int mode);
 int dx_close(int fd);
 long dx_read(int fd, void *buf, size_t count);
