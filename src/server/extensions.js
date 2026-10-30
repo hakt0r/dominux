@@ -3,10 +3,26 @@
 import { EXTENSIONS } from '../protocol/extensions.js'
 import { MODULES } from '../ext/index.js'
 
+// DRI3 hands out a render node fd and GLX direct rendering rides on it, so
+// both are only truthful when dominux owns a DRM node itself.
+const OWNS_DRM_NODE = (state) =>
+  state.config.nested !== true && state.config.allowHeadless !== true
+
+const GATE = new Map([
+  ['GLX', OWNS_DRM_NODE],
+  ['DRI3', OWNS_DRM_NODE],
+])
+
+export const advertised = (state, name) => {
+  const when = GATE.get(name)
+  return when === undefined || when(state)
+}
+
 /**
  * Assign majors sequentially from 128 in the order of EXTENSIONS, then verify
  * every module has a matching wire record. A missing module is a startup
- * failure, not a lazy import.
+ * failure, not a lazy import. Majors never move: an unadvertised extension
+ * keeps its opcode out of byMajor so a request for it becomes BadRequest.
  */
 export const install_extensions = (state) => {
   const by_name = new Map(MODULES.map((extension) => [extension.name, extension]))
@@ -24,9 +40,11 @@ export const install_extensions = (state) => {
       firstError: wire.firstError ?? 0,
       extension,
     }
-    by_major.set(major, entry)
-    by_name_entry.set(wire.name, entry)
-    for (const alias of extension.aliases ?? []) by_name_entry.set(alias, entry)
+    if (advertised(state, wire.name)) {
+      by_major.set(major, entry)
+      by_name_entry.set(wire.name, entry)
+      for (const alias of extension.aliases ?? []) by_name_entry.set(alias, entry)
+    }
     major += 1
   }
   state.byMajor = by_major

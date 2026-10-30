@@ -24,6 +24,24 @@ const YIELD_MS = 250
 
 const noop = () => {}
 
+const MAX_TICK_ERRORS = 64
+
+const error_message = (error) => (error instanceof Error ? error.message : String(error))
+
+export const tick_error_reporter = (log) => {
+  const seen = new Set()
+  return function report_tick_error(error) {
+    const message = error_message(error)
+    if (seen.has(message)) return null
+    if (seen.size >= MAX_TICK_ERRORS) seen.delete(seen.values().next().value)
+    seen.add(message)
+    log.error('server', 'tick failed', { message })
+    return null
+  }
+}
+
+export const guard_tick = (report, work) => Promise.resolve().then(work).catch(report)
+
 const outer_box = (state, window) => {
   const origin = absolute_position(state, window)
   const width = window.width + window.borderWidth * 2
@@ -42,12 +60,23 @@ const destroy_window = (state, window, silent = false) => {
 
 const socket_path = (display) => `/tmp/.X11-unix/X${display}`
 
+const lock_pid = (text) => Number.parseInt(text.trim(), 10)
+
+const lock_is_stale = async (lock, text) => {
+  const pid = lock_pid(text)
+  if (!Number.isInteger(pid) || pid <= 0) return true
+  return (await readFile(`/proc/${pid}/cmdline`).catch(() => null)) === null
+}
+
 const prepare_socket = async (config, log, shim) => {
   await mkdir('/tmp/.X11-unix').catch(noop)
   await chmod('/tmp/.X11-unix', 0o1777).catch(noop)
   const lock = `/tmp/.X${config.display}-lock`
   const existing = await readFile(lock, { encoding: 'utf8' }).catch(() => null)
-  if (existing !== null) throw new Error(`dominux: display :${config.display} is already locked (${lock})`)
+  if (existing !== null && !await lock_is_stale(lock, existing)) {
+    throw new Error(`dominux: display :${config.display} is already locked (${lock})`)
+  }
+  if (existing !== null) await remove(socket_path(config.display)).catch(noop)
   const pid = await shim.getpid()
   await writeFile(lock, `${pid}\n`)
   log.debug('server', 'lock acquired', { lock, pid })
@@ -196,6 +225,7 @@ const yield_engine = () => new Promise((resolve) => setTimeout(resolve, 0))
 
 export const serve = async (state, display, config) => {
   const log = create_log(config.logLevel)
+  const report_tick_error = tick_error_reporter(log)
   const shim = await load_shim()
   const { path, lock } = await prepare_socket(config, log, shim)
   const listen_fd = await bind_socket(shim, path, log)
@@ -244,12 +274,12 @@ export const serve = async (state, display, config) => {
         if ((revents & (POLLERR | POLLHUP)) !== 0) client.closed = true
       }
 
-      await display.drain(state)
-      display.flush_input?.(state)
-      pump_repeat(state, Date.now())
-      await display.present(state)
-      state.damageFlush?.(state)
-      await state.flushReadbacks?.(state)
+      await guard_tick(report_tick_error, () => display.drain(state))
+      await guard_tick(report_tick_error, () => display.flush_input?.(state))
+      await guard_tick(report_tick_error, () => pump_repeat(state, Date.now()))
+      await guard_tick(report_tick_error, () => display.present(state))
+      await guard_tick(report_tick_error, () => state.damageFlush?.(state))
+      await guard_tick(report_tick_error, () => state.flushReadbacks?.(state))
 
       for (const client of state.clients) {
         if (!client.closed) await flush_client(state, shim, client, buffer)

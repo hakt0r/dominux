@@ -1,29 +1,12 @@
 // GLX 1.4 — contexts, drawables, FBConfigs and swap-to-present.
 
-import {
-  GLX,
-  GLX_DRAWABLE_TYPE,
-  GLX_RENDER_TYPE_BIT,
-  GLX_FBCONFIG,
-  GLX_STRING,
-  GLX_SWAP_METHOD,
-  GLX_TEXTURE_TARGET,
-  GLX_VISUAL,
-} from '../protocol/glx.js'
+import { GLX, GLX_FBCONFIG, GLX_STRING } from '../protocol/glx.js'
+import { fbconfig_pairs, visual_configs, visual_pairs, visual_words } from './glx-config.js'
 import { queue_present } from '../server/present.js'
 
 const SERVER_MAJOR = 1
 const SERVER_MINOR = 4
 const EXTENSIONS = 'GLX_ARB_create_context GLX_EXT_texture_from_pixmap GLX_MESA_query_renderer'
-const TRUE_COLOR = 4
-const COLOR_BITS = 8
-const ALPHA_BITS = 8
-const BUFFER_SIZE = COLOR_BITS * 3 + ALPHA_BITS
-const STENCIL_BITS = 8
-const VISUAL_PROPERTIES = 40
-const FBCONFIG_ATTRIBS = 44
-const BIND_TO_TEXTURE_TARGETS = GLX_TEXTURE_TARGET.Bit2D | GLX_TEXTURE_TARGET.BitRectangle
-const DRAWABLE_TYPES = GLX_DRAWABLE_TYPE.Window | GLX_DRAWABLE_TYPE.Pixmap | GLX_DRAWABLE_TYPE.Pbuffer
 
 export const extension = {
   name: 'GLX',
@@ -69,71 +52,29 @@ const write_pairs = (w, values) => {
   for (const value of values) w.u32(value)
 }
 
-const VISUAL_PAIRS = [
-  GLX_FBCONFIG.ConfigCaveat, GLX_VISUAL.None, GLX_FBCONFIG.TransparentType, GLX_VISUAL.None,
-  GLX_FBCONFIG.TransparentRedValue, GLX_FBCONFIG.DontCare, GLX_FBCONFIG.TransparentGreenValue, GLX_FBCONFIG.DontCare,
-  GLX_FBCONFIG.TransparentBlueValue, GLX_FBCONFIG.DontCare, GLX_FBCONFIG.TransparentAlphaValue, GLX_FBCONFIG.DontCare,
-  GLX_FBCONFIG.TransparentIndexValue, 0, GLX_FBCONFIG.Samples, 0,
-  GLX_FBCONFIG.SampleBuffers, 0, GLX_FBCONFIG.VisualSelectGroupSgix, 0,
-  0, 0,
-]
-
-const write_visual_config = (w, screen) => {
-  w.u32(screen.rootVisual)
-  w.u32(TRUE_COLOR)
-  w.u32(1)
-  w.u32(COLOR_BITS).u32(COLOR_BITS).u32(COLOR_BITS).u32(ALPHA_BITS)
-  w.u32(0).u32(0).u32(0).u32(0)
-  w.u32(1).u32(0)
-  w.u32(BUFFER_SIZE)
-  w.u32(screen.rootDepth)
-  w.u32(STENCIL_BITS)
-  w.u32(0).u32(0)
-  write_pairs(w, VISUAL_PAIRS)
-}
-
-const fbconfig_pairs = (screen) => [
-  GLX_FBCONFIG.VisualID, screen.rootVisual, GLX_FBCONFIG.FBConfigID, screen.rootVisual,
-  GLX_FBCONFIG.XRenderable, 1, GLX_FBCONFIG.Rgba, 1,
-  GLX_FBCONFIG.RenderType, GLX_RENDER_TYPE_BIT.RGBA, GLX_FBCONFIG.DoubleBuffer, 1,
-  GLX_FBCONFIG.Stereo, 0, GLX_FBCONFIG.BufferSize, BUFFER_SIZE,
-  GLX_FBCONFIG.Level, 0, GLX_FBCONFIG.AuxBuffers, 0,
-  GLX_FBCONFIG.RedSize, COLOR_BITS, GLX_FBCONFIG.GreenSize, COLOR_BITS,
-  GLX_FBCONFIG.BlueSize, COLOR_BITS, GLX_FBCONFIG.AlphaSize, ALPHA_BITS,
-  GLX_FBCONFIG.AccumRedSize, 0, GLX_FBCONFIG.AccumGreenSize, 0,
-  GLX_FBCONFIG.AccumBlueSize, 0, GLX_FBCONFIG.AccumAlphaSize, 0,
-  GLX_FBCONFIG.DepthSize, screen.rootDepth, GLX_FBCONFIG.StencilSize, STENCIL_BITS,
-  GLX_FBCONFIG.XVisualType, GLX_VISUAL.TrueColor, GLX_FBCONFIG.ConfigCaveat, GLX_VISUAL.None,
-  GLX_FBCONFIG.TransparentType, GLX_VISUAL.None, GLX_FBCONFIG.TransparentRedValue, GLX_FBCONFIG.DontCare,
-  GLX_FBCONFIG.TransparentGreenValue, GLX_FBCONFIG.DontCare, GLX_FBCONFIG.TransparentBlueValue, GLX_FBCONFIG.DontCare,
-  GLX_FBCONFIG.TransparentAlphaValue, GLX_FBCONFIG.DontCare, GLX_FBCONFIG.TransparentIndexValue, 0,
-  GLX_FBCONFIG.SwapMethodOml, GLX_SWAP_METHOD.UndefinedOml, GLX_FBCONFIG.Samples, 0,
-  GLX_FBCONFIG.SampleBuffers, 0, GLX_FBCONFIG.VisualSelectGroupSgix, 0,
-  GLX_FBCONFIG.DrawableType, DRAWABLE_TYPES, GLX_FBCONFIG.BindToTextureRgb, 1,
-  GLX_FBCONFIG.BindToTextureRgba, 1, GLX_FBCONFIG.BindToMipmapTexture, 0,
-  GLX_FBCONFIG.BindToTextureTargets, BIND_TO_TEXTURE_TARGETS, GLX_FBCONFIG.YInverted, GLX_FBCONFIG.DontCare,
-  GLX_FBCONFIG.MaxPbufferWidth, screen.width, GLX_FBCONFIG.MaxPbufferHeight, screen.height,
-  GLX_FBCONFIG.MaxPbufferPixels, screen.width * screen.height, GLX_FBCONFIG.OptimalPbufferWidthSgix, 0,
-  GLX_FBCONFIG.OptimalPbufferHeightSgix, 0, 0, 0,
-]
-
-const write_fbconfig = (w, screen) => write_pairs(w, fbconfig_pairs(screen))
-
 const get_fbconfigs = (ctx, r) => {
   r.u32()
   const screen = ctx.state.screen
+  const configs = visual_configs().map((config) => fbconfig_pairs(screen, config))
   return ctx.reply(0, (w) => {
-    w.u32(1).u32(FBCONFIG_ATTRIBS).pad(16)
-    write_fbconfig(w, screen)
+    w.u32(configs.length).u32(configs[0].length / 2).pad(16)
+    for (const pairs of configs) write_pairs(w, pairs)
   })
 }
 
 const get_visual_configs = (ctx, r) => {
   r.u32()
-  const screen = ctx.state.screen
+  const configs = visual_configs()
+  const props = visual_pairs()
+  // The GLX reply calls this field numProps but every client reads it as the
+  // number of words in one visual config: the 18 word prelude plus the pairs.
+  const words = visual_words(configs[0]).length + props.length
   return ctx.reply(0, (w) => {
-    w.u32(1).u32(VISUAL_PROPERTIES).pad(16)
-    write_visual_config(w, screen)
+    w.u32(configs.length).u32(words).pad(16)
+    for (const config of configs) {
+      write_pairs(w, visual_words(config))
+      write_pairs(w, props)
+    }
   })
 }
 

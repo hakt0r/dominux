@@ -6,6 +6,7 @@ import { CURSOR_WIDTH, set_cursor, cursor_from_pixmaps } from '../src/backend/cu
 import { renderer_of } from '../src/server/render_ops.js'
 import { drawable_image } from '../src/server/drawables.js'
 import { create_state } from '../src/server/state.js'
+import { apply_cursor } from '../src/server/core/cursor.js'
 
 const headless = () => {
   const state = create_state({ width: 16, height: 8 })
@@ -93,4 +94,22 @@ await test('a pixmap cursor keeps its hotspot, mask and colours', async () => {
   assert.equal(state.cursor.width, 2, 'the source pixmap sets the width')
   assert.deepEqual([...state.cursorPixels.subarray(0, 4)], [0, 0, 0xff, 0xff], 'masked pixels use the foreground')
   assert.deepEqual([...state.cursorPixels.subarray(12, 16)], [0xff, 0, 0, 0xff], 'alpha-only pixels use the background')
+})
+
+await test('a picture cursor without colours falls back to a named shape', () => {
+  const state = headless()
+  const cursor = { type: 'cursor', kind: 'picture', id: 0x400001, owner: 1, source: 0x200014, x: 3, y: 4 }
+  assert.equal(cursor.fore, undefined, 'the fixture carries no foreground colour')
+  assert.equal(cursor.back, undefined, 'the fixture carries no background colour')
+  assert.doesNotThrow(() => apply_cursor(state, cursor), 'a colourless picture cursor must not throw')
+  assert.ok(state.cursor, 'the cursor becomes active')
+  assert.equal(state.cursor.name, 'default', 'the fallback is a named builtin shape')
+  assert.equal(state.cursor.sourceId, cursor.id, 'the active cursor tracks its resource id')
+})
+
+await test('an unknown cursor record is ignored', () => {
+  const state = headless()
+  const active = state.cursor
+  assert.equal(apply_cursor(state, { type: 'window', id: 0x400002 }), null, 'a non-cursor record is ignored')
+  assert.equal(state.cursor, active, 'the active cursor is unchanged')
 })

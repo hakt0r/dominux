@@ -5,7 +5,6 @@ import {
 } from '../server/pictures.js'
 import { rect } from '../server/regions.js'
 import { fill } from '../server/render_ops.js'
-import { cursor_from_picture } from '../server/core/cursor.js'
 import {
   BAD_DRAWABLE, BAD_PICTURE, blend_of, clip_of, mark, damage_box, drawable_record, mask_layer,
   draw_source, clear, compose_request, component_alpha,
@@ -138,9 +137,7 @@ export const create_cursor = (ctx, r) => {
   const y = r.u16()
   if (ctx.res(source, 'picture') === null) return ctx.error(BAD_PICTURE, source)
   if (ctx.state.resources.has(id)) return ctx.error(BAD_ID_CHOICE, id)
-  const cursor = { type: 'cursor', id, owner: ctx.client.id, source, x, y }
-  ctx.state.resources.set(id, cursor)
-  cursor_from_picture(ctx.state, cursor)
+  ctx.state.resources.set(id, { type: 'cursor', kind: 'picture', id, owner: ctx.client.id, source, x, y })
   return null
 }
 
