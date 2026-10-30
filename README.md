@@ -98,6 +98,28 @@ verification gap, not a rendering gap.
 
 The honest gaps are listed in [`docs/RUNTIME-GAPS.md`](./docs/RUNTIME-GAPS.md).
 
+## Install, launch and update
+
+`dominux` is the user-facing command: a launcher TUI, a minimal installer, an
+updater and a session runner. Published builds live at
+<https://dominux.hktr.de>.
+
+```sh
+curl -fsSL https://dominux.hktr.de/install.sh | sh
+
+dominux                  # launcher TUI
+dominux session          # server + WM + apps
+dominux update           # verify and swap a release
+dominux doctor           # DRM, Vulkan, libraries, install integrity
+dominux service install --now   # systemd user units
+```
+
+The installer verifies the tarball SHA-256 before extracting; `update` does the
+same and keeps the old version on any failure. `--help` works on every command.
+See [`docs/CLI.md`](./docs/CLI.md) for the full surface, the session config, the
+systemd units, the launcher keys and troubleshooting, and
+[`docs/RELEASE.md`](./docs/RELEASE.md) for the auditable build.
+
 ## Run
 
 Inside a jsrex checkout:

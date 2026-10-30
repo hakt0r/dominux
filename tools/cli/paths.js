@@ -78,13 +78,20 @@ export const is_tty = async () => {
 }
 
 export const terminal_size = async () => {
+  const env_size = () => {
+    const rows = Number(env('LINES'))
+    const columns = Number(env('COLUMNS'))
+    return rows > 0 && columns > 0 ? { rows, columns } : null
+  }
   const result = await new Command('stty', {
     args: ['size'],
     stdin: 'inherit',
     stdout: { encoding: 'utf8' },
     stderr: 'null',
   }).output().catch(the_error)
-  if (result instanceof Error || !result.success) return { rows: 24, columns: 80 }
-  const [rows, columns] = String(result.stdout).trim().split(/\s+/).map(Number)
-  return rows > 0 && columns > 0 ? { rows, columns } : { rows: 24, columns: 80 }
+  if (!(result instanceof Error) && result.success) {
+    const [rows, columns] = String(result.stdout).trim().split(/\s+/).map(Number)
+    if (rows > 0 && columns > 0) return { rows, columns }
+  }
+  return env_size() ?? { rows: 24, columns: 80 }
 }

@@ -20,4 +20,4 @@ case ${1:-} in
 esac
 export DOMINUX_ROOT=$prefix
 export LD_LIBRARY_PATH=$prefix/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
-exec "$prefix/bin/jsrex" run "$share/tools/dominux.js" -- "$@"
+exec "$prefix/bin/jsrex" run "$share/tools/dominux.js" "$@"

@@ -181,9 +181,11 @@ const frame_line = (content, size, width, offset) => {
   return `${back(palette.bg)}${padded.replace(/\x1b\[0m/g, `${RESET}${back(palette.bg)}`)}${RESET}`
 }
 const compose = (size) => {
-  const width = Math.max(24, Math.min(size.columns - 2, 110))
-  const offset = Math.max(0, Math.floor((size.columns - width) / 2))
-  const budget = Math.max(6, size.rows - 1)
+  const columns = Math.max(12, Math.min(Number(size.columns) || 80, 1000))
+  const rows = Math.max(6, Math.min(Number(size.rows) || 24, 500))
+  const width = Math.max(12, Math.min(columns - 2, 110))
+  const offset = Math.max(0, Math.floor((columns - width) / 2))
+  const budget = Math.max(6, rows - 1)
   const wide = width >= 92
   const head = []
   if (budget >= 20) {

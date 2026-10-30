@@ -2,6 +2,7 @@
 
 import { args } from 'rt:os'
 import { parse } from './cli/args.js'
+import { help_for } from './cli/help.js'
 import { VERSION, HOMEPAGE_URL, is_tty } from './cli/paths.js'
 
 const COMMANDS = Object.freeze({
@@ -20,7 +21,7 @@ const HELP = `dominux ${VERSION}
 
 usage: dominux [command] [flags]
 
-  (no command)   the launcher TUI (falls back to this help off a terminal)
+  (no command)   the launcher TUI (a plain summary off a terminal)
   session        start the server, the window manager and the session apps
   install        install dominux and its systemd user units
   update         check for, verify and install a newer release
@@ -28,7 +29,7 @@ usage: dominux [command] [flags]
   service        install/enable/start/stop the systemd units
   doctor         inspect the machine and the install
   version        print the version
-  help           this text
+  help [command] this text, or one command's usage
 
 flags: --plain  --json  --yes  --force  --dry-run  --now
 home:  ${HOMEPAGE_URL}
@@ -48,8 +49,9 @@ const report = (module) => {
 }
 
 const dispatch = async (verb, argv, flags) => {
-  if (verb === 'help' || flags.help === true) {
-    console.log(HELP)
+  if (verb === 'help') {
+    const text = help_for(argv[0])
+    console.log(text ?? HELP)
     return 0
   }
   if (verb === 'version' || flags.version === true) {
@@ -61,6 +63,10 @@ const dispatch = async (verb, argv, flags) => {
     console.error(`dominux: unknown command ${verb}`)
     console.error(HELP)
     return 2
+  }
+  if (flags.help === true || flags.h === true || argv[0] === 'help') {
+    console.log(help_for(verb) ?? HELP)
+    return 0
   }
   const module = await load(path)
   if (module instanceof Error) return report(module)

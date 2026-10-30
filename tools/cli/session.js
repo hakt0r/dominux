@@ -1,6 +1,6 @@
 // session — start the server, the window manager and the session apps.
 
-import { readFile, writeFile, appendFile, mkdir, remove } from 'rt:io'
+import { readFile, writeFile, appendFile, mkdir, remove, chmod } from 'rt:io'
 import { Command } from 'rt:process'
 import { onSignal, SIG } from 'rt:os'
 import { effect } from 'rt:signals'
@@ -14,6 +14,8 @@ const the_null = () => null
 
 const CONFIG = `${CONFIG_DIR}/session.json`
 const LOG = `${STATE_DIR}/dominux.log`
+const SESSION_RUNTIME = `${STATE_DIR}/runtime`
+const SESSION_SOCKET = `${SESSION_RUNTIME}/i3/ipc-socket`
 const LOCK = `${STATE_DIR}/session.lock`
 const WAIT_MS = 15000
 const POLL_MS = 100
@@ -105,7 +107,11 @@ const spawn_shell = (command, display) =>
     stdin: 'inherit',
     stdout: 'inherit',
     stderr: 'inherit',
-    env: { DISPLAY: `:${display}` },
+    env: {
+      DISPLAY: `:${display}`,
+      XDG_RUNTIME_DIR: SESSION_RUNTIME,
+      I3SOCK: SESSION_SOCKET,
+    },
   }).spawn()
 
 const kill_quietly = (child, signal = 'SIGTERM') => {
@@ -183,6 +189,10 @@ const launch = async (config, flags) => {
   }
   await write_lock(display)
   console.log(`dominux: listening on :${display} (${LOG})`)
+  await mkdir(SESSION_RUNTIME).catch(the_error)
+  await chmod(SESSION_RUNTIME, 0o700).catch(the_error)
+  await mkdir(`${SESSION_RUNTIME}/i3`).catch(the_error)
+  await remove(SESSION_SOCKET).catch(the_error)
 
   const children = [child]
   if (wm && wm !== 'none') children.push(spawn_shell(wm, display))

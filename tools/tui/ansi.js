@@ -158,7 +158,7 @@ export const createScreen = () => {
   const render = (lines) => {
     if (lines.length === 0) return
     const move = drawn > 0 ? UP(drawn) : HOME
-    const body = lines.map((line) => `${ERASE_LINE}${line}`).join('\n')
+    const body = lines.map((line) => `${ERASE_LINE}${line}\r`).join('\n')
     console.log(`${move}${body}${ERASE_BELOW}`)
     drawn = lines.length
   }
