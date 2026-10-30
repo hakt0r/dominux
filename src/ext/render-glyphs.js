@@ -99,6 +99,8 @@ export const composite_glyphs = (ctx, r, size, draw) => {
     const count = length & 0x7f
     const ids = []
     for (let index = 0; index < count; index++) ids.push(glyph_id(r, size))
+    const padding = (4 - ((count * size) & 3)) & 3
+    if (padding > 0) r.skip(padding)
     for (const id of ids) {
       const glyph = glyphset.glyphs.get(id)
       if (glyph === undefined) continue
@@ -111,7 +113,6 @@ export const composite_glyphs = (ctx, r, size, draw) => {
       penX += glyph.xOff
       penY += glyph.yOff
     }
-    if ((length & 0x80) === 0) break
   }
   if (box !== null) draw.mark(ctx, destinationPicture, box)
   return null

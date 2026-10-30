@@ -11,6 +11,7 @@ import { compose } from './compositor.js'
 import { set_cursor } from './cursor.js'
 import { motion, button, key as key_event } from '../server/input.js'
 import { take_pending } from '../server/damage.js'
+import { scene_signature } from '../server/windows.js'
 import { KEYCODE_MIN, KEYCODE_MAX } from '../server/keymap.js'
 import { load_shim, NULL, read_bytes, write_bytes } from './shim.js'
 
@@ -159,6 +160,7 @@ export const open_nested = async (config, state) => {
   ctx.height = config.height ?? Math.min(ctx.setup.hostHeight, 800)
   ctx.dump = dump_config(ctx.width, ctx.height)
   ctx.calls = 0
+  ctx.signature = null
   ctx.first = true
   ctx.expose = false
   ctx.cursorAt = null
@@ -277,17 +279,25 @@ const present = async (ctx, target) => {
   const pending = take_pending(target)
   const moved = pointer_moved(ctx, target)
   const dump_due = ctx.dump !== null && ctx.calls % ctx.dump.every === 0
-  if (ctx.first !== true && ctx.expose !== true && pending.length === 0 && !moved && !dump_due) return null
-  ctx.first = false
-  ctx.expose = false
-  if (compose(target) !== true) return null
-  const flushed = await Promise.resolve(ctx.renderer.flush({ wait: true })).catch(the_error)
-  if (flushed instanceof Error) return flushed
+  const signature = scene_signature(target)
+  const dirty = ctx.first === true || ctx.expose === true || pending.length > 0 ||
+    moved || signature !== ctx.signature
+  if (!dirty && !dump_due) return null
+  if (dirty) {
+    ctx.signature = signature
+    ctx.first = false
+    ctx.expose = false
+    if (compose(target) !== true) return null
+    const flushed = await Promise.resolve(ctx.renderer.flush({ wait: true })).catch(the_error)
+    if (flushed instanceof Error) return flushed
+  }
   const full = { x: 0, y: 0, width: ctx.width, height: ctx.height }
   const pixels = await Promise.resolve(ctx.renderer.readback(ctx.scanoutImage, full)).catch(the_error)
   if (pixels instanceof Error) return pixels
-  const blitted = await blit(ctx, pixels)
-  if (blitted instanceof Error) return blitted
+  if (dirty) {
+    const blitted = await blit(ctx, pixels)
+    if (blitted instanceof Error) return blitted
+  }
   if (dump_due) await dump_frame(ctx, pixels)
   return null
 }

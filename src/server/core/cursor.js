@@ -1,19 +1,42 @@
-// core/cursor — cursor resources sourced from pixmaps or font glyphs.
+// core/cursor — cursor resources sourced from pixmaps, pictures or font glyphs.
 
 import { CORE, ERROR } from '../../protocol/opcodes.js'
 import { add_resource, client_owns, free_resource } from '../resources.js'
 import { cursor_from_pixmaps, set_cursor } from '../../backend/cursor.js'
 
 const the_error = (error) => error
+const WHITE = { red: 0xffff, green: 0xffff, blue: 0xffff }
 
-const install = (state, cursor) => {
+const GLYPH_SHAPES = new Map([
+  [68, 'default'],
+  [130, 'default'],
+  [152, 'text'],
+  [153, 'text'],
+  [150, 'wait'],
+])
+
+const right = (value) => Math.round((value / 65535) * 255)
+const rgb = (color) => ({ r: right(color.red), g: right(color.green), b: right(color.blue), a: 255 })
+
+const install_pixmaps = (state, cursor) => {
   const source = state.resources.get(cursor.source) ?? null
-  state.cursor = { ...cursor, hotspotX: cursor.x ?? 0, hotspotY: cursor.y ?? 0, width: source?.width ?? 24, height: source?.height ?? 24 }
-  const right = (value) => Math.round((value / 65535) * 255)
-  const fore = (color) => ({ r: right(color.red), g: right(color.green), b: right(color.blue), a: 255 })
-  const back = (color) => ({ r: right(color.red), g: right(color.green), b: right(color.blue), a: 255 })
   const mask = cursor.mask === 0 ? null : state.resources.get(cursor.mask) ?? null
-  cursor_from_pixmaps(state, source, mask, fore(cursor.fore), back(cursor.back), cursor.x ?? 0, cursor.y ?? 0).catch(the_error)
+  state.cursor = { ...cursor, width: source?.width ?? 24, height: source?.height ?? 24 }
+  return cursor_from_pixmaps(state, source, mask, rgb(cursor.fore), rgb(cursor.back), cursor.x ?? 0, cursor.y ?? 0)
+    .catch(the_error)
+}
+
+const install_glyph = (state, cursor) => {
+  set_cursor(state, GLYPH_SHAPES.get(cursor.sourceChar) ?? 'default')
+  state.cursor = { ...state.cursor, id: cursor.id, sourceId: cursor.id }
+  return null
+}
+
+export const apply_cursor = (state, cursor) => {
+  if (cursor === null || cursor === undefined || cursor.type !== 'cursor') return null
+  if (state.cursor?.sourceId === cursor.id) return null
+  if (cursor.sourceChar !== undefined) return install_glyph(state, cursor)
+  return install_pixmaps(state, cursor)
 }
 
 const create_cursor = (ctx) => {
@@ -30,7 +53,6 @@ const create_cursor = (ctx) => {
   if (mask !== 0 && ctx.res(mask, 'pixmap') === null) return ctx.error(ERROR.Pixmap, mask)
   if (!client_owns(client, id) || state.resources.has(id)) return ctx.error(ERROR.IDChoice, id)
   add_resource(state, client, id, { type: 'cursor', source, mask, x, y, fore, back })
-  install(state, state.resources.get(id))
   return null
 }
 
@@ -53,8 +75,9 @@ const create_glyph_cursor = (ctx) => {
 
 const free_cursor = (ctx) => {
   const id = ctx.req.r.u32()
-  if (ctx.res(id, 'cursor') === null) return ctx.error(ERROR.Cursor, id)
-  if (ctx.state.cursor?.id === id) set_cursor(ctx.state, 'default')
+  const cursor = ctx.res(id, 'cursor')
+  if (cursor === null) return ctx.error(ERROR.Cursor, id)
+  if (ctx.state.cursor?.sourceId === id) set_cursor(ctx.state, 'default')
   free_resource(ctx.state, id)
   return null
 }
@@ -68,9 +91,12 @@ const recolor_cursor = (ctx) => {
   if (cursor === null) return ctx.error(ERROR.Cursor, id)
   cursor.fore = fore
   cursor.back = back
-  install(ctx.state, cursor)
+  if (ctx.state.cursor?.sourceId === id) install_pixmaps(ctx.state, cursor)
   return null
 }
+
+export const cursor_from_picture = (state, cursor) =>
+  cursor_from_pixmaps(state, cursor.source, null, WHITE, WHITE, cursor.x ?? 0, cursor.y ?? 0).catch(the_error)
 
 export const CURSOR_HANDLERS = {
   [CORE.CreateCursor]: create_cursor,

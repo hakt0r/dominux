@@ -20,9 +20,37 @@ const outer_of = (window, box) => ({
   height: box.height + window.borderWidth * 2,
 })
 
+const BORDER_TILE_LIMIT = 256
+
+const border_pixmap = (state, window) => {
+  const id = window.attributes.borderPixmap
+  if (!(id > 1)) return null
+  const pixmap = state.resources.get(id)
+  if (pixmap === undefined || pixmap === null || pixmap.type !== 'pixmap') return null
+  return pixmap
+}
+
+const draw_border_tiles = (state, pixmap, image, edge, clip) => {
+  const tileWidth = pixmap.width
+  const tileHeight = pixmap.height
+  if (!(tileWidth > 0) || !(tileHeight > 0)) return
+  const columns = Math.ceil(edge.width / tileWidth)
+  const rows = Math.ceil(edge.height / tileHeight)
+  if (columns * rows > BORDER_TILE_LIMIT) return
+  const src = { x: 0, y: 0, width: tileWidth, height: tileHeight }
+  for (let row = 0; row < rows; row++) {
+    for (let column = 0; column < columns; column++) {
+      const dst = { x: edge.x + column * tileWidth, y: edge.y + row * tileHeight, width: tileWidth, height: tileHeight }
+      paint_image(state, state.backend.scanoutImage, image, src, dst, 'src', { clip })
+    }
+  }
+}
+
 const draw_border = (state, window, box, clip) => {
   const width = window.borderWidth
   if (width <= 0) return
+  const pixmap = border_pixmap(state, window)
+  const image = pixmap === null ? null : drawable_image(state, pixmap)
   const pixel = window.attributes.borderPixel ?? 0
   const edges = [
     { x: box.x - width, y: box.y - width, width: box.width + width * 2, height: width },
@@ -30,7 +58,10 @@ const draw_border = (state, window, box, clip) => {
     { x: box.x - width, y: box.y, width, height: box.height },
     { x: box.x + box.width, y: box.y, width, height: box.height },
   ]
-  for (const edge of edges) fill(state, state.backend.scanoutImage, edge, pixel, 'src', clip)
+  for (const edge of edges) {
+    if (image === null) fill(state, state.backend.scanoutImage, edge, pixel, 'src', clip)
+    else draw_border_tiles(state, pixmap, image, edge, clip)
+  }
 }
 
 const draw_window = (state, window, parentClip) => {
@@ -42,6 +73,7 @@ const draw_window = (state, window, parentClip) => {
   if (clip === null) return
   const content = intersect_rect(box, clip)
   if (content === null) return
+  draw_border(state, window, box, clip)
   const image = drawable_image(state, window)
   if (image === null) {
     fill(state, state.backend.scanoutImage, box, window.attributes.backgroundPixel, 'src', content)

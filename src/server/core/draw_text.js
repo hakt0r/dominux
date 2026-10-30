@@ -1,8 +1,15 @@
-// core/draw_text — PolyText and ImageText requests.
+// core/draw_text — PolyText and ImageText requests against the built-in font.
 
 import { CORE, ERROR } from '../../protocol/opcodes.js'
 import { mark_damage } from '../damage.js'
-import { paint_text8, paint_text16 } from '../render_ops.js'
+import { fill, paint_text8 } from '../render_ops.js'
+
+const CHAR_WIDTH = 8
+const FONT_ASCENT = 11
+const FONT_DESCENT = 3
+const FONT_CHANGE = 255
+const FILL_SOLID = 0
+const FILL_TILED = 1
 
 const resolve = (ctx, drawableId, gcId) => {
   const drawable = ctx.res(drawableId, 'drawable')
@@ -12,9 +19,20 @@ const resolve = (ctx, drawableId, gcId) => {
   return { drawable, gc }
 }
 
-const text_damage = (state, id, x, y, chars) => {
-  if (chars <= 0) return
-  mark_damage(state, id, x, y, chars * 8, 8)
+const text_damage = (state, id, x, y, width, height) =>
+  mark_damage(state, id, x, y - FONT_ASCENT, width, height)
+
+const background_rect = (gc, x, y, chars) => {
+  const style = gc.values.fillStyle
+  if (chars <= 0) return null
+  if (style !== FILL_SOLID && style !== FILL_TILED) return null
+  return { x, y: y - FONT_ASCENT, width: chars * CHAR_WIDTH, height: FONT_ASCENT + FONT_DESCENT }
+}
+
+const paint_image_text = (state, drawable, gc, x, y, chars, bytes, paint) => {
+  const box = background_rect(gc, x, y, chars)
+  if (box !== null) fill(state, drawable, box, gc.values.background ?? 0, 'src')
+  paint(state, drawable, gc, x, y - FONT_ASCENT, bytes)
 }
 
 const read_poly_items = (r, unit) => {
@@ -22,11 +40,11 @@ const read_poly_items = (r, unit) => {
   let chars = 0
   while (r.remaining >= 2) {
     const length = r.u8()
-    if (length === 255) {
+    if (length === FONT_CHANGE) {
       r.skip(4)
       continue
     }
-    const delta = r.u8()
+    const delta = r.i8()
     const bytes = r.take(length * unit)
     items.push({ delta, bytes, chars: length })
     chars += length
@@ -38,12 +56,12 @@ const draw_items = (state, drawable, gc, x, y, items, paint) => {
   let pen = x
   for (const item of items) {
     pen += item.delta
-    if (item.bytes.length > 0) paint(state, drawable, gc, pen, y, item.bytes)
-    pen += item.chars * 8
+    if (item.bytes.length > 0) paint(state, drawable, gc, pen, y - FONT_ASCENT, item.bytes)
+    pen += item.chars * CHAR_WIDTH
   }
 }
 
-const poly_text8 = (ctx) => {
+const poly_text = (ctx, unit, paint) => {
   const r = ctx.req.r
   const drawableId = r.u32()
   const gcId = r.u32()
@@ -51,57 +69,40 @@ const poly_text8 = (ctx) => {
   const y = r.i16()
   const settled = resolve(ctx, drawableId, gcId)
   if (settled.error !== undefined) return settled.error
-  const { items, chars } = read_poly_items(r, 1)
-  text_damage(ctx.state, drawableId, x, y, chars)
-  draw_items(ctx.state, settled.drawable, settled.gc, x, y, items, paint_text8)
+  const { items, chars } = read_poly_items(r, unit)
+  text_damage(ctx.state, drawableId, x, y, chars * CHAR_WIDTH, FONT_ASCENT + FONT_DESCENT)
+  draw_items(ctx.state, settled.drawable, settled.gc, x, y, items, paint)
   return null
 }
 
-const poly_text16 = (ctx) => {
+const image_text = (ctx, unit, paint) => {
   const r = ctx.req.r
+  const length = ctx.req.data
   const drawableId = r.u32()
   const gcId = r.u32()
   const x = r.i16()
   const y = r.i16()
+  const bytes = r.take(length * unit)
   const settled = resolve(ctx, drawableId, gcId)
   if (settled.error !== undefined) return settled.error
-  const { items, chars } = read_poly_items(r, 2)
-  text_damage(ctx.state, drawableId, x, y, chars)
-  draw_items(ctx.state, settled.drawable, settled.gc, x, y, items, paint_text16)
+  text_damage(ctx.state, drawableId, x, y, length * CHAR_WIDTH, FONT_ASCENT + FONT_DESCENT)
+  paint_image_text(ctx.state, settled.drawable, settled.gc, x, y, length, bytes, paint)
   return null
 }
 
-const image_text8 = (ctx) => {
-  const r = ctx.req.r
-  const drawableId = r.u32()
-  const gcId = r.u32()
-  const x = r.i16()
-  const y = r.i16()
-  const length = r.u8()
-  const bytes = r.take(length)
-  r.align()
-  const settled = resolve(ctx, drawableId, gcId)
-  if (settled.error !== undefined) return settled.error
-  text_damage(ctx.state, drawableId, x, y, length)
-  draw_items(ctx.state, settled.drawable, settled.gc, x, y, [{ delta: 0, bytes, chars: length }], paint_text8)
-  return null
+const char2b_bytes = (bytes) => {
+  const out = new Uint8Array(bytes.length >> 1)
+  for (let index = 0; index < out.length; index++) out[index] = bytes[index * 2 + 1]
+  return out
 }
 
-const image_text16 = (ctx) => {
-  const r = ctx.req.r
-  const drawableId = r.u32()
-  const gcId = r.u32()
-  const x = r.i16()
-  const y = r.i16()
-  const length = r.u8()
-  const bytes = r.take(length * 2)
-  r.align()
-  const settled = resolve(ctx, drawableId, gcId)
-  if (settled.error !== undefined) return settled.error
-  text_damage(ctx.state, drawableId, x, y, length)
-  draw_items(ctx.state, settled.drawable, settled.gc, x, y, [{ delta: 0, bytes, chars: length }], paint_text16)
-  return null
-}
+const paint_text16 = (state, drawable, gc, x, y, bytes) =>
+  paint_text8(state, drawable, gc, x, y, char2b_bytes(bytes))
+
+const poly_text8 = (ctx) => poly_text(ctx, 1, paint_text8)
+const poly_text16 = (ctx) => poly_text(ctx, 2, paint_text16)
+const image_text8 = (ctx) => image_text(ctx, 1, paint_text8)
+const image_text16 = (ctx) => image_text(ctx, 2, paint_text16)
 
 export const DRAW_TEXT_HANDLERS = {
   [CORE.PolyText8]: poly_text8,

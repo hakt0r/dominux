@@ -25,6 +25,7 @@ import {
 } from './helpers.js'
 import { drawable_destroy, notify_mapped, window_background } from '../drawables.js'
 import { clear_owner_of } from '../selections.js'
+import { sync_pointer_cursor } from '../input.js'
 
 const CONFIGURE = { X: 1, Y: 2, Width: 4, Height: 8, Border: 16, Sibling: 32, StackMode: 64 }
 
@@ -63,6 +64,7 @@ const create_window = (ctx) => {
   if (eventMask !== 0) windows.set_event_mask(window, client, eventMask)
   window_background(state, window)
   notify_create(state, parent, window)
+  if (values.cursor !== undefined) sync_pointer_cursor(state)
   return null
 }
 
@@ -88,6 +90,7 @@ const change_window_attributes = (ctx) => {
   if (values.backgroundPixmap !== undefined || values.backgroundPixel !== undefined) values.backgroundNone = false
   Object.assign(window.attributes, values)
   if (values.backgroundPixmap !== undefined || values.backgroundPixel !== undefined) window_background(ctx.state, window)
+  if (values.cursor !== undefined) sync_pointer_cursor(ctx.state)
   return null
 }
 
@@ -193,6 +196,7 @@ const map_window = (ctx) => {
   window_background(state, window)
   notify_mapped(state, window)
   if (windows.is_viewable(state, window)) notify_visibility(state, window)
+  sync_pointer_cursor(state)
   return null
 }
 
@@ -210,6 +214,7 @@ const map_subwindows = (ctx) => {
     notify_mapped(state, window)
     if (windows.is_viewable(state, window)) notify_visibility(state, window)
   }
+  sync_pointer_cursor(state)
   return null
 }
 

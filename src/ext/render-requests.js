@@ -5,6 +5,7 @@ import {
 } from '../server/pictures.js'
 import { rect } from '../server/regions.js'
 import { fill } from '../server/render_ops.js'
+import { cursor_from_picture } from '../server/core/cursor.js'
 import {
   BAD_DRAWABLE, BAD_PICTURE, blend_of, clip_of, mark, damage_box, drawable_record, mask_layer,
   draw_source, clear, compose_request, component_alpha,
@@ -133,11 +134,35 @@ export const conical_gradient = gradient_source(read_conical_gradient)
 export const create_cursor = (ctx, r) => {
   const id = r.u32()
   const source = r.u32()
-  const mask = r.u32()
-  const x = r.i16()
-  const y = r.i16()
-  if (ctx.res(source, 'picture') === null || ctx.res(mask, 'picture') === null) return ctx.error(BAD_PICTURE, source)
+  const x = r.u16()
+  const y = r.u16()
+  if (ctx.res(source, 'picture') === null) return ctx.error(BAD_PICTURE, source)
   if (ctx.state.resources.has(id)) return ctx.error(BAD_ID_CHOICE, id)
-  ctx.state.resources.set(id, { type: 'cursor', id, owner: ctx.client.id, source, mask, x, y })
+  const cursor = { type: 'cursor', id, owner: ctx.client.id, source, x, y }
+  ctx.state.resources.set(id, cursor)
+  cursor_from_picture(ctx.state, cursor)
   return null
+}
+
+export const set_picture_filter = (ctx, r) => {
+  const id = r.u32()
+  const length = r.u16()
+  r.pad(2)
+  const name = r.string8(length)
+  r.align()
+  const values = []
+  while (r.remaining >= 4) values.push(r.u32())
+  const picture = ctx.res(id, 'picture')
+  if (picture === null) return ctx.error(BAD_PICTURE, id)
+  picture.values.filter = name
+  picture.values.filterValues = values
+  picture.gradientImage = null
+  picture.gradientMask = null
+  return null
+}
+
+export const query_filters = (ctx, r) => {
+  const drawable = r.u32()
+  if (ctx.res(drawable, 'drawable') === null) return ctx.error(BAD_DRAWABLE, drawable)
+  return ctx.reply(0, (w) => w.u32(0).u32(0).pad(16))
 }

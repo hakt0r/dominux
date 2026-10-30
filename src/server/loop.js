@@ -5,7 +5,9 @@ import { onSignal, SIG } from 'rt:os'
 import { create_log } from '../log.js'
 import { create_client, receive, take_output, keep_remainder, close_client } from './connection.js'
 import { free_resource } from './resources.js'
-import { destroy_subtree } from './windows.js'
+import { absolute_position, destroy_subtree } from './windows.js'
+import { drawable_destroy } from './drawables.js'
+import { mark_damage } from './damage.js'
 import { notify_destroy } from './events.js'
 import { load_shim } from '../backend/shim.js'
 import { repeat_key } from './input.js'
@@ -18,10 +20,20 @@ const MAX_FDS = 16
 
 const noop = () => {}
 
+const outer_box = (state, window) => {
+  const origin = absolute_position(state, window)
+  const width = window.width + window.borderWidth * 2
+  const height = window.height + window.borderWidth * 2
+  return { x: origin.x - window.borderWidth, y: origin.y - window.borderWidth, width, height }
+}
+
 const destroy_window = (state, window, silent = false) => {
+  const box = outer_box(state, window)
   if (!silent) notify_destroy(state, window)
   destroy_subtree(state, window, destroy_window)
+  drawable_destroy(state, window)
   free_resource(state, window.id)
+  mark_damage(state, state.screen.root, box.x, box.y, box.width, box.height)
 }
 
 const socket_path = (display) => `/tmp/.X11-unix/X${display}`
@@ -146,9 +158,18 @@ const fd_block_of = async (shim, fds) => {
   return fd_block_cache.block
 }
 
+const free_client = (state, client) => {
+  const owned = [...state.resources.values()].filter((record) => record.owner === client.id)
+  for (const record of owned) {
+    if (record.type === 'window') destroy_window(state, record)
+    else free_resource(state, record.id)
+  }
+}
+
 const reap = async (state, shim, log) => {
   const closed = state.clients.filter((client) => client.closed)
   for (const client of closed) {
+    free_client(state, client)
     await shim.close(client.fd).catch(noop)
     state.clients = state.clients.filter((other) => other !== client)
     log.debug('client', 'closed', { id: client.id })

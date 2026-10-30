@@ -25,6 +25,15 @@ const release = (renderer, record, current) => {
   IMAGES.delete(record)
 }
 
+const preserve = (renderer, previous, image) => {
+  if (renderer.software !== true) return
+  const width = Math.min(previous.width, image.width)
+  const height = Math.min(previous.height, image.height)
+  if (!(width > 0) || !(height > 0)) return
+  const area = { x: 0, y: 0, width, height }
+  renderer.queue({ kind: 'copy', target: image, image: previous, src: area, dst: area, op: 'src' })
+}
+
 const remember = (record, image) => {
   image.opaque = record.depth !== 32
   record.image = image
@@ -48,9 +57,13 @@ export const drawable_image = (state, record) => {
   }
   const current = cached(record)
   if (current !== null && record.imageWidth === record.width && record.imageHeight === record.height) return current
-  if (current !== null) release(renderer, record, current)
   const image = renderer.image(record.width, record.height)
   if (image === null || image === undefined || image instanceof Error) return null
+  if (current !== null) {
+    preserve(renderer, current, image)
+    release(renderer, record, current)
+    notify_exposed(state, record)
+  }
   return remember(record, image)
 }
 
@@ -122,11 +135,15 @@ export const window_background = (state, record) => {
   mark_window_damage(state, record, 0, 0, record.width, record.height)
 }
 
+const notify_exposed = (state, record) => {
+  if (record === null || record === undefined || record.type !== 'window') return 0
+  if (!is_viewable(state, record)) return 0
+  return deliver_masked(state, record, EVENT_MASK.Exposure, (client, seq) =>
+    expose_event(seq, { window: record.id, x: 0, y: 0, width: record.width, height: record.height, count: 0 }, client.little))
+}
+
 export const notify_mapped = (state, record) => {
   if (record === null || record === undefined || record.type !== 'window') return 0
   window_background(state, record)
-  if (!is_viewable(state, record)) return 0
-  if (record.attributes.backgroundNone !== true) return 0
-  return deliver_masked(state, record, EVENT_MASK.Exposure, (client, seq) =>
-    expose_event(seq, { window: record.id, x: 0, y: 0, width: record.width, height: record.height, count: 0 }, client.little))
+  return notify_exposed(state, record)
 }

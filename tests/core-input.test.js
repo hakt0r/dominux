@@ -69,6 +69,18 @@ await test('XI1 GetDeviceProperty answers with an empty property instead of BadR
   assert.equal(reply[21], 2, 'reply names the queried device')
 })
 
+await test('QueryPointer puts root first and same-screen in the reply data byte', () => {
+  const { state, client } = open_client()
+  const reply = send(state, client, request(CORE.QueryPointer, 0, [...u32(ROOT_WINDOW)])).bytes
+  const view = view_of(reply)
+  assert.equal(reply[0], 1, 'reply type')
+  assert.equal(reply[1], 1, 'same-screen is the data byte')
+  assert.equal(view.getUint32(8, true), ROOT_WINDOW, 'root is the first body field')
+  assert.equal(view.getUint32(12, true), 0, 'no child under the pointer')
+  assert.equal(view.getInt16(16, true), state.input.pointer.x, 'root-x follows')
+  assert.equal(view.getInt16(20, true), state.input.pointer.x, 'win-x matches root-x on the root window')
+})
+
 await test('SendEvent reaches the client that created the destination window', () => {
   const { state, client } = open_client()
   const receiver = create_client(state, 0, 'receiver')

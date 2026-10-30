@@ -74,6 +74,23 @@ export const absolute_position = (state, window) => {
   return { x, y }
 }
 
+export const scene_signature = (state) => {
+  const root = root_window(state)
+  if (root === null || root === undefined) return ''
+  const parts = []
+  const visit = (window) => {
+    if (window === undefined || window === null) return
+    const origin = absolute_position(state, window)
+    parts.push(`${window.id}:${window.mapped === true ? 1 : 0}:${origin.x},${origin.y},${window.width},${window.height},${window.borderWidth}`)
+    for (const child of window.children) visit(state.resources.get(child))
+  }
+  for (const child of root.children) {
+    const window = state.resources.get(child)
+    if (window !== undefined) visit(window)
+  }
+  return parts.join('|')
+}
+
 export const root_of = (state, window) => {
   let current = window
   while (current !== null && current !== undefined && current.parent !== 0) current = state.resources.get(current.parent)

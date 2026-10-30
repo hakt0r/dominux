@@ -3,6 +3,7 @@
 import { XINPUT, XINPUT_EVENT, XINPUT_CLASS, XINPUT_ERROR, XI2_EVENT_MASK } from '../protocol/xinput.js'
 import { generic_event } from '../protocol/events.js'
 import { device_by_id, pointer_window, set_focus, warp, keyboard_mods } from '../server/input.js'
+import { absolute_position } from '../server/windows.js'
 import { KEYCODE_MAX, KEYCODE_MIN, TABLE } from '../server/keymap.js'
 
 const BAD_DEVICE = XINPUT_ERROR.BadDevice
@@ -432,25 +433,36 @@ const write_mods = (w, mods) => {
   w.u32(mods.base).u32(mods.latched).u32(mods.locked).u32(mods.effective)
   w.u8(mods.group).u8(0).u8(0).u8(mods.group)
 }
+const event_detail = (event) => event.type === 'key' ? event.keycode : event.type === 'button' ? event.button : 0
 const device_event_body = (state, event, window, mods) => (w) => {
   const pointer = state.input.pointer
   const x = event.x ?? pointer.x
   const y = event.y ?? pointer.y
+  const origin = absolute_position(state, window)
+  const winX = x - origin.x
+  const winY = y - origin.y
+  const motion = event.type === 'motion'
+  const buttons = event.type === 'key' ? 0 : 1
   w.patch_u16(10, event.deviceid ?? (event.type === 'key' ? 3 : 2))
   w.patch_u32(12, event.time ?? state.time)
-  w.patch_u32(16, event.type === 'key' ? event.keycode : event.button ?? 0)
+  w.patch_u32(16, event_detail(event))
   w.patch_u32(20, state.screen.root)
   w.patch_u32(24, window.id)
   w.patch_u32(28, 0)
-  fp1616(w, event.rootX ?? x)
-  fp1616(w, event.rootY ?? y)
   fp1616(w, x)
   fp1616(w, y)
-  w.u16(1).u16(event.type === 'motion' ? 1 : 0).u16(0).u16(0)
+  fp1616(w, winX)
+  fp1616(w, winY)
+  const sourceid = event.sourceid ?? (event.type === 'key' ? 5 : 4)
+  w.u16(buttons).u16(motion ? 1 : 0).u16(sourceid).u16(0)
   w.u32(0)
   write_mods(w, mods)
-  w.u32(pointer.buttons)
-  if (event.type === 'motion') w.u32(0x3)
+  if (buttons === 1) w.u32(pointer.buttons)
+  if (motion) {
+    w.u32(0x3)
+    fp3232(w, winX)
+    fp3232(w, winY)
+  }
 }
 const raw_event_body = (state, event, kind) => (w) => {
   w.patch_u16(10, event.deviceid ?? (event.type === 'key' ? 3 : 2))
@@ -472,11 +484,13 @@ export const deliver_xi2 = (state, event) => {
     for (const window of chain) {
       const masks = selections.get(`${client.id}:${window.id}`)
       if (masks === undefined || !has_event(masks, kind.bit)) continue
-      client.out.push(generic_event(client.sequence & 0xffff, { extension: entry.major, eventType: kind.type, body: device_event_body(state, event, window, mods) }))
+      client.out.push(generic_event(client.sequence & 0xffff,
+        { extension: entry.major, eventType: kind.type, body: device_event_body(state, event, window, mods) }, client.little))
       break
     }
     if (has_raw_selection(state, client, kind.raw)) {
-      client.out.push(generic_event(client.sequence & 0xffff, { extension: entry.major, eventType: kind.rawType, body: raw_event_body(state, event, kind) }))
+      client.out.push(generic_event(client.sequence & 0xffff,
+        { extension: entry.major, eventType: kind.rawType, body: raw_event_body(state, event, kind) }, client.little))
     }
   }
 }

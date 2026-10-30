@@ -5,6 +5,8 @@ import { XKB_STATE } from '../protocol/xkb.js'
 import { button_event, key_event, motion_event } from '../protocol/events.js'
 import { client_mask } from './events.js'
 import { is_modifier } from './keymap.js'
+import { set_cursor } from '../backend/cursor.js'
+import { apply_cursor } from './core/cursor.js'
 
 const DEFAULT_REPEAT_DELAY = 660
 const DEFAULT_REPEAT_INTERVAL = 40
@@ -166,12 +168,34 @@ const pointer_fields = (state, eventWindow) => {
   }
 }
 
+const xi_notify = (state, event) => {
+  if (typeof state.xiDeliver === 'function') state.xiDeliver(event)
+}
+
+const owned_cursor = (state, window) => {
+  for (let current = window; current !== null && current !== undefined; current = state.resources.get(current.parent)) {
+    if (current.attributes?.cursor !== undefined && current.attributes.cursor !== 0) return current.attributes.cursor
+    if (current.parent === 0) break
+  }
+  return 0
+}
+
+export const sync_pointer_cursor = (state) => {
+  const id = owned_cursor(state, pointer_window(state))
+  if (state.pointerCursor === id) return
+  state.pointerCursor = id
+  if (id === 0) set_cursor(state, 'default')
+  else apply_cursor(state, state.resources.get(id) ?? null)
+}
+
 export const motion = (state, x, y) => {
   state.input.pointer.x = clamp(x, 0, state.screen.width - 1)
   state.input.pointer.y = clamp(y, 0, state.screen.height - 1)
   const window = pointer_window(state)
   deliver_propagating(state, window, EVENT_MASK.PointerMotion | EVENT_MASK.ButtonMotion, (client, target, seq) =>
     motion_event(seq, pointer_fields(state, target), client.little))
+  sync_pointer_cursor(state)
+  xi_notify(state, { type: 'motion', x, y, deviceid: 2 })
 }
 
 export const button = (state, number, pressed) => {
@@ -181,6 +205,7 @@ export const button = (state, number, pressed) => {
   const mask = pressed ? EVENT_MASK.ButtonPress : EVENT_MASK.ButtonRelease
   deliver_propagating(state, window, mask, (client, target, seq) =>
     button_event(pressed ? 4 : 5, seq, { ...pointer_fields(state, target), keycode: number }, client.little))
+  xi_notify(state, { type: 'button', pressed, button: number, deviceid: 2 })
 }
 
 const FOCUS_WINDOW = (state) => {
@@ -205,6 +230,7 @@ const deliver_key = (state, keycode, pressed) => {
   const mask = pressed ? EVENT_MASK.KeyPress : EVENT_MASK.KeyRelease
   deliver_propagating(state, window, mask, (client, target, seq) =>
     key_event(pressed ? 2 : 3, seq, { ...pointer_fields(state, target), keycode }, client.little))
+  xi_notify(state, { type: 'key', pressed, keycode, deviceid: 3 })
 }
 
 const toggle_lock = (keyboard, keycode, pressed) => {
@@ -276,6 +302,7 @@ export const set_focus = (state, focus, revertTo = 0) => {
 export const warp = (state, x, y) => {
   state.input.pointer.x = clamp(x, 0, state.screen.width - 1)
   state.input.pointer.y = clamp(y, 0, state.screen.height - 1)
+  sync_pointer_cursor(state)
 }
 
 const clamp = (value, low, high) => Math.max(low, Math.min(high, value))

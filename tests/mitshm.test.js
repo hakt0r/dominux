@@ -7,6 +7,8 @@ import { create_state } from '../src/server/state.js'
 import { install_extensions } from '../src/server/extensions.js'
 import { create_client, receive, take_output } from '../src/server/connection.js'
 import { free_resource } from '../src/server/resources.js'
+import { drawable_image } from '../src/server/drawables.js'
+import { renderer_of } from '../src/server/render_ops.js'
 import { load_shim } from '../src/backend/shim.js'
 import { request, setup_request, u16, u32, i16 } from './wire.js'
 
@@ -167,6 +169,35 @@ if (shim !== null) {
     assert.deepEqual([...result], [...expected], 'the segment holds the pixels that were drawn')
 
     await deliver(state, client, packet(state, MIT_SHM.Detach, detach_body(shmseg)))
+    await shim.shm_free(shmid)
+  })
+
+  await test('Attach, PutImage and Detach in one flush keep the segment alive for the upload', async () => {
+    const { state, client } = open()
+    const shmid = await shim.shm_new(4096)
+    const shmseg = client.base | 0x138
+    const drawable = client.base | 0x139
+    const source = new Uint8Array([0, 0, 255, 255, 0, 255, 0, 255, 255, 0, 0, 255, 255, 255, 255, 255])
+    await write_segment(shim, shmid, 0, source)
+    add_drawable(state, client, drawable, 2, 2)
+
+    const frames = [
+      packet(state, MIT_SHM.Attach, attach_body(shmseg, shmid)),
+      packet(state, MIT_SHM.PutImage, put_body(drawable, 2, 2, shmseg, 0)),
+      packet(state, MIT_SHM.Detach, detach_body(shmseg)),
+    ]
+    const joined = new Uint8Array(frames.reduce((sum, frame) => sum + frame.length, 0))
+    let offset = 0
+    for (const frame of frames) {
+      joined.set(frame, offset)
+      offset += frame.length
+    }
+    receive(state, client, joined)
+    await settle()
+    assert.equal(take_output(client), null, 'no BadShmSeg when the client detaches right after PutImage')
+    const image = drawable_image(state, state.resources.get(drawable))
+    const pixels = await renderer_of(state).readback(image, { x: 0, y: 0, width: 2, height: 2 })
+    assert.deepEqual([...pixels.subarray(0, 4)], [0, 0, 255, 255], 'the fast path still copies the segment')
     await shim.shm_free(shmid)
   })
 

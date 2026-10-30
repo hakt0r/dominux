@@ -161,16 +161,23 @@ const put_image = (ctx, r) => {
   return null
 }
 const schedule_put = (ctx, record, request) => {
+  const mapping = record.mapping
+  mapping.refs += 1
+  const release = () => {
+    mapping.refs = Math.max(0, mapping.refs - 1)
+    try_unmap(ctx.state, mapping)
+    return null
+  }
   Promise.resolve().then(async () => {
-    const pointer = await mapping_pointer(ctx.state, record.mapping)
+    const pointer = await mapping_pointer(ctx.state, mapping)
     if (pointer === null) return reject(ctx, record.id)
-    if (request.byteOffset + request.length > record.mapping.size) return push_error(ctx, ERROR.Value, request.byteOffset)
+    if (request.byteOffset + request.length > mapping.size) return push_error(ctx, ERROR.Value, request.byteOffset)
     const image = drawable_image(ctx.state, request.target), renderer = renderer_of(ctx.state)
     if (image === null || renderer === null) return null
-    bind_segment(ctx.state, request.target, record.mapping)
+    bind_segment(ctx.state, request.target, mapping)
     mark_damage(ctx.state, request.drawable, request.x, request.y, request.width, request.height)
     return queue_upload(ctx.state, renderer, image, request, pointer)
-  }).catch(the_error)
+  }).then(release, release)
 }
 const pack_bits = (pixels, width, height, planeMask) => {
   const stride = Math.ceil(width / 32) * 4
@@ -224,10 +231,17 @@ const get_image = (ctx, r) => {
   return null
 }
 const schedule_get = (ctx, record, request) => {
+  const mapping = record.mapping
+  mapping.refs += 1
+  const release = () => {
+    mapping.refs = Math.max(0, mapping.refs - 1)
+    try_unmap(ctx.state, mapping)
+    return null
+  }
   Promise.resolve().then(async () => {
-    const pointer = await mapping_pointer(ctx.state, record.mapping)
+    const pointer = await mapping_pointer(ctx.state, mapping)
     if (pointer === null) return reject(ctx, record.id)
-    if (request.offset + request.needed > record.mapping.size) return push_error(ctx, ERROR.Value, request.offset)
+    if (request.offset + request.needed > mapping.size) return push_error(ctx, ERROR.Value, request.offset)
     const pixels = await read_pixels(ctx.state, request.target, request)
     const bytes = encode(pixels, request.width, request.height, request.format, request.planeMask, request.depth)
     const at = await ptr_at(ctx.state, pointer, request.offset)
@@ -235,7 +249,7 @@ const schedule_get = (ctx, record, request) => {
     const wrote = await writeMemory(at, bytes).catch(the_error)
     if (wrote instanceof Error) return reject(ctx, record.id)
     ctx.client.out.push(ctx.reply(request.depth, (w) => w.u32(request.target.visual ?? 0).u32(0).pad(16)))
-  }).catch(the_error)
+  }).then(release, release)
 }
 const create_pixmap = (ctx, r) => {
   const pixmap = r.u32(), drawable = r.u32()
@@ -284,16 +298,24 @@ const attach_fd = (ctx, r) => {
   add_segment(ctx, shmseg, fd_mapping(ctx.state, fd), readOnly)
   return null
 }
+
 const create_segment = (ctx, r) => {
   const shmseg = r.u32(), size = r.u32()
   r.skip(4)
   if (!client_owns(ctx.client, shmseg)) return ctx.error(ERROR.Value, shmseg)
+  if (ctx.state.resources.has(shmseg)) return ctx.error(ERROR.Access, shmseg)
   if (size === 0) return ctx.error(ERROR.Value, shmseg)
   Promise.resolve().then(async () => {
     const shim = await shim_or_null(ctx.state)
     if (shim === null) return push_error(ctx, ERROR.Alloc, shmseg)
     const fd = await shim.memfd_create('dominux-shm', size).catch(the_minus_one)
     if (fd < 0) return push_error(ctx, ERROR.Alloc, shmseg)
+    const server_fd = await shim.open(`/proc/self/fd/${fd}`, 2, 0).catch(the_minus_one)
+    if (server_fd < 0) {
+      await shim.close(fd).catch(the_minus_one)
+      return push_error(ctx, ERROR.Alloc, shmseg)
+    }
+    add_segment(ctx, shmseg, fd_mapping(ctx.state, server_fd), false)
     return ctx.reply_fd(1, fd)
   }).catch(the_error)
   return null

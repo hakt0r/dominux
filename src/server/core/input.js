@@ -26,8 +26,7 @@ const query_pointer = (ctx) => {
   const origin = absolute_position(state, window)
   const winX = pointer.x - origin.x
   const winY = pointer.y - origin.y
-  return ctx.reply(0, (w) => {
-    w.u8(1).pad(3)
+  return ctx.reply(1, (w) => {
     w.u32(root?.id ?? 0).u32(child_at(state, window, winX, winY))
     w.i16(pointer.x).i16(pointer.y).i16(winX).i16(winY)
     w.u16(state_mask(state)).pad(2)
@@ -64,8 +63,8 @@ const translate_coordinates = (ctx) => {
   const to = absolute_position(state, dst)
   const x = from.x + srcX - to.x
   const y = from.y + srcY - to.y
-  return ctx.reply(0, (w) => {
-    w.u8(1).pad(3).u32(child_at(state, dst, x, y)).i16(x).i16(y)
+  return ctx.reply(1, (w) => {
+    w.u32(child_at(state, dst, x, y)).i16(x).i16(y)
   })
 }
 

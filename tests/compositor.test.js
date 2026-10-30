@@ -75,6 +75,24 @@ await test('a child window is clipped to the parent screen bounds', async () => 
   assert.deepEqual([...pixels.subarray(48, 52)], [0x33, 0x22, 0x11, 0xff], 'the visible column is composited')
 })
 
+await test('a window border is drawn on all four edges', async () => {
+  const state = headless_state()
+  const child = attach_child(state, 0x400005, 8, 4)
+  child.borderWidth = 2
+  child.attributes.borderPixel = 0x00ff00
+  const renderer = renderer_of(state)
+  upload(renderer, drawable_image(state, child), 8, 4)
+  assert.equal(compose(state), true, 'compose accepts the software backend')
+  await renderer.flush({ wait: true })
+  const pixels = await scanout(state, renderer, 12, 8)
+  const at = (x, y) => [...pixels.subarray((y * 12 + x) * 4, (y * 12 + x) * 4 + 4)]
+  assert.deepEqual(at(0, 0), [0, 0xff, 0, 0xff], 'top-left border')
+  assert.deepEqual(at(11, 0), [0, 0xff, 0, 0xff], 'top-right border')
+  assert.deepEqual(at(0, 7), [0, 0xff, 0, 0xff], 'bottom-left border')
+  assert.deepEqual(at(11, 7), [0, 0xff, 0, 0xff], 'bottom-right border')
+  assert.deepEqual(at(5, 3), [0x33, 0x22, 0x11, 0xff], 'client content stays inside the border')
+})
+
 await test('copy forwards raw pixels instead of blending the alpha channel', async () => {
   const state = headless_state()
   state.resources.get(state.screen.root).attributes.backgroundPixel = 0x00ffffff
