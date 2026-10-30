@@ -2,18 +2,12 @@
 
 import { CORE, ERROR } from '../../protocol/opcodes.js'
 import { add_resource, client_owns, free_resource } from '../resources.js'
+import { COLOR_NAMES } from '../color-names.js'
 import { read_string } from './helpers.js'
 
-const COLORS = {
-  red: [0xffff, 0, 0],
-  green: [0, 0xffff, 0],
-  blue: [0, 0, 0xffff],
-  white: [0xffff, 0xffff, 0xffff],
-  black: [0, 0, 0],
-  gray: [0x8080, 0x8080, 0x8080],
-  yellow: [0xffff, 0xffff, 0],
-  cyan: [0, 0xffff, 0xffff],
-  magenta: [0xffff, 0, 0xffff],
+const named_color = (name) => {
+  const color = COLOR_NAMES.get(name.toLowerCase())
+  return color === undefined ? null : [color[0] * 0x101, color[1] * 0x101, color[2] * 0x101]
 }
 
 const pixel_of = (red, green, blue) =>
@@ -97,7 +91,6 @@ const alloc_color = (ctx) => {
   return ctx.reply(0, (w) => w.u16(red).u16(green).u16(blue).pad(2).u32(pixel))
 }
 
-const named_color = (name) => COLORS[name.toLowerCase()] ?? null
 
 const alloc_named_color = (ctx) => {
   const r = ctx.req.r
