@@ -32,11 +32,12 @@ const main = async () => {
     return
   }
   const shim = await load_shim()
-  let previous = 0
+  console.log(`DOMINUX_MARKER: SCANOUTWATCH crtc=${crtc}`)
+  let previous = null
   for (;;) {
     const fb = await crtc_fb(shim, display.fd, crtc)
-    if (fb > 0 && fb !== previous) {
-      console.log(`DOMINUX_MARKER: PAGE_FLIP crtc=${crtc} fb=${fb}`)
+    if (previous !== null && fb > 0 && fb !== previous) {
+      console.log(`DOMINUX_MARKER: SCANOUT_FB crtc=${crtc} fb=${fb} from=${previous}`)
     }
     previous = fb
     await new Promise((resolve) => setTimeout(resolve, POLL_MS))

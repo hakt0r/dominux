@@ -3,7 +3,7 @@
 import { test, assert } from 'test:runner'
 import { PRESENT } from '../src/protocol/present.js'
 import { DRI3 } from '../src/protocol/dri3.js'
-import { ERROR } from '../src/protocol/opcodes.js'
+import { CORE, ERROR } from '../src/protocol/opcodes.js'
 import { create_state } from '../src/server/state.js'
 import { install_extensions } from '../src/server/extensions.js'
 import { create_client, receive, take_output } from '../src/server/connection.js'
@@ -12,8 +12,13 @@ import { free_resource } from '../src/server/resources.js'
 import { load_shim } from '../src/backend/shim.js'
 import { request, setup_request, u16, u32, i16 } from './wire.js'
 
+const MASK_CONFIGURE = 1
 const MASK_COMPLETE = 2
 const MASK_ALL = 7
+const CONFIGURE_X = 1
+const CONFIGURE_Y = 2
+const CONFIGURE_WIDTH = 4
+const CONFIGURE_HEIGHT = 8
 const PROT_READ = 1
 const PROT_WRITE = 2
 const MAP_SHARED = 1
@@ -60,6 +65,10 @@ const add_window = (state, client, id, width, height) => {
 }
 
 const select_body = (eid, window, mask) => [...u32(eid), ...u32(window), ...u32(mask)]
+
+const configure_body = (window, mask, values) => [
+  ...u32(window), ...u16(mask), 0, 0, ...values.flatMap((value) => u32(value)),
+]
 
 const pixmap_body = (pixmap, drawable, size, width, height, stride) => [
   ...u32(pixmap), ...u32(drawable), ...u32(size),
@@ -112,6 +121,26 @@ const is_complete = (bytes, offset, extension, eid, window, serial, kind = 0) =>
   assert.equal(view(bytes).getUint32(offset + 12, true), eid, 'eid')
   assert.equal(view(bytes).getUint32(offset + 16, true), window, 'window')
   assert.equal(view(bytes).getUint32(offset + 20, true), serial, 'serial')
+}
+
+const is_configure = (bytes, offset, extension, eid, window, x, y, width, height) => {
+  const data = view(bytes)
+  assert.equal(bytes[offset], 35, 'GenericEvent')
+  assert.equal(bytes[offset + 1], extension, 'extension byte is the Present major opcode')
+  assert.equal(data.getUint32(offset + 4, true), 2, 'ConfigureNotify length is two words')
+  assert.equal(data.getUint16(offset + 8, true), 0, 'evtype ConfigureNotify')
+  assert.equal(data.getUint16(offset + 10, true), 0, 'pad after evtype')
+  assert.equal(data.getUint32(offset + 12, true), eid, 'eid')
+  assert.equal(data.getUint32(offset + 16, true), window, 'window')
+  assert.equal(data.getInt16(offset + 20, true), x, 'x')
+  assert.equal(data.getInt16(offset + 22, true), y, 'y')
+  assert.equal(data.getUint16(offset + 24, true), width, 'width')
+  assert.equal(data.getUint16(offset + 26, true), height, 'height')
+  assert.equal(data.getInt16(offset + 28, true), 0, 'off_x')
+  assert.equal(data.getInt16(offset + 30, true), 0, 'off_y')
+  assert.equal(data.getUint16(offset + 32, true), width, 'pixmap_width')
+  assert.equal(data.getUint16(offset + 34, true), height, 'pixmap_height')
+  assert.equal(data.getUint32(offset + 36, true), 0, 'pixmap_flags')
 }
 
 const is_idle = (bytes, offset, extension, eid, window, serial, pixmap, idleFence) => {
@@ -260,3 +289,27 @@ if (shim !== null) {
     is_error(output, ERROR.Window)
   })
 }
+
+await test('ConfigureWindow emits a Present ConfigureNotify to a selecting client', async () => {
+  const { state, client } = open()
+  const window = add_window(state, client, client.base | 0x1a0, 4, 4)
+  const eid = client.base | 0x1a1
+  await select_input(state, client, eid, window.id, MASK_CONFIGURE)
+  const mask = CONFIGURE_X | CONFIGURE_Y | CONFIGURE_WIDTH | CONFIGURE_HEIGHT
+  const output = await deliver(state, client, request(CORE.ConfigureWindow, 0, configure_body(window.id, mask, [7, 9, 20, 10])))
+  assert.equal(output.bytes.length, 40, 'one 40-byte ConfigureNotify')
+  assert.equal(view(output.bytes).getUint16(2, true), client.sequence & 0xffff, 'sequence')
+  is_configure(output.bytes, 0, major(state, 'PRESENT'), eid, window.id, 7, 9, 20, 10)
+})
+
+await test('ConfigureNotify is not sent to a CompleteNotify-only client', async () => {
+  const { state, client } = open()
+  const window = add_window(state, client, client.base | 0x1b0, 4, 4)
+  const other = create_client(state, 0, 'other')
+  receive(state, other, setup_request())
+  take_output(other)
+  await deliver(state, other, request(major(state, 'PRESENT'), PRESENT.SelectInput, select_body(other.base | 0x1b1, window.id, MASK_COMPLETE)))
+  const mask = CONFIGURE_WIDTH | CONFIGURE_HEIGHT
+  const output = await deliver(state, client, request(CORE.ConfigureWindow, 0, configure_body(window.id, mask, [12, 8])))
+  assert.equal(output, null, 'the CompleteNotify-only client got no ConfigureNotify')
+})

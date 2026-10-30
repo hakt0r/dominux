@@ -367,18 +367,34 @@ Also exported: `COMPOSITE_NAME` (`'Composite'`), `COMPOSITE_VERSION`
 
 | Name | Value | Name | Value |
 | --- | --- | --- | --- |
-| DontCare | 0xffffffff | XVisualType | 0x22 |
-| ConfigCaveat | 0x20 | VisualID | 0x800b |
+| DontCare | 0xffffffff | BufferSize | 0x2 |
+| Level | 0x3 | Rgba | 0x4 |
+| DoubleBuffer | 0x5 | Stereo | 0x6 |
+| AuxBuffers | 0x7 | RedSize | 0x8 |
+| GreenSize | 0x9 | BlueSize | 0xa |
+| AlphaSize | 0xb | DepthSize | 0xc |
+| StencilSize | 0xd | AccumRedSize | 0xe |
+| AccumGreenSize | 0xf | AccumBlueSize | 0x10 |
+| AccumAlphaSize | 0x11 | ConfigCaveat | 0x20 |
+| XVisualType | 0x22 | TransparentType | 0x23 |
+| TransparentIndexValue | 0x24 | TransparentRedValue | 0x25 |
+| TransparentGreenValue | 0x26 | TransparentBlueValue | 0x27 |
+| TransparentAlphaValue | 0x28 | VisualID | 0x800b |
 | Screen | 0x800c | NonConformantConfig | 0x800d |
 | DrawableType | 0x8010 | RenderType | 0x8011 |
 | XRenderable | 0x8012 | FBConfigID | 0x8013 |
 | RGBA | 0x8014 | ColorIndexType | 0x8015 |
 | MaxPbufferWidth | 0x8016 | MaxPbufferHeight | 0x8017 |
-| MaxPbufferPixels | 0x8018 | PreservedContents | 0x801b |
+| MaxPbufferPixels | 0x8018 | OptimalPbufferWidthSgix | 0x8019 |
+| OptimalPbufferHeightSgix | 0x801a | PreservedContents | 0x801b |
 | LargestPbuffer | 0x801c | Width | 0x801d |
 | Height | 0x801e | EventMask | 0x801f |
 | Damaged | 0x8020 | Saved | 0x8021 |
+| VisualSelectGroupSgix | 0x8028 | SwapMethodOml | 0x8060 |
 | SampleBuffers | 0x186a0 | Samples | 0x186a1 |
+| BindToTextureRgb | 0x20d0 | BindToTextureRgba | 0x20d1 |
+| BindToMipmapTexture | 0x20d2 | BindToTextureTargets | 0x20d3 |
+| YInverted | 0x20d4 | | |
 
 ### `GLX_VISUAL`, `GLX_STRING`
 
@@ -395,6 +411,9 @@ Also exported: `COMPOSITE_NAME` (`'Composite'`), `COMPOSITE_VERSION`
 | `GLX_STRING` | Vendor | 0x1 |
 | `GLX_STRING` | Version | 0x2 |
 | `GLX_STRING` | Extensions | 0x3 |
+| `GLX_SWAP_METHOD` | UndefinedOml | 0x8063 |
+| `GLX_TEXTURE_TARGET` | Bit2D | 0x1 |
+| `GLX_TEXTURE_TARGET` | BitRectangle | 0x2 |
 
 ## `src/protocol/mitshm.js`
 

@@ -16,6 +16,7 @@ const POLLIN = 1
 const POLLERR = 8
 const POLLHUP = 16
 const READ_CHUNK = 65536
+const READ_BUDGET = 8
 const MAX_FDS = 16
 const DEFAULT_POLL_MS = 10
 const MAX_POLL_MS = 1000
@@ -101,15 +102,20 @@ const take_fds = async (shim, fd_block) => {
   return fds
 }
 
+// Contract: 0 is EOF and nothing else. -1 is EAGAIN, positive is bytes read;
+// a chunk-limited drain returns its byte count, never a bare 0.
 const maybe_read = async (state, shim, client, buffer, fd_block) => {
-  for (let reads = 0; reads < 8; reads++) {
+  let drained = 0
+  for (let reads = 0; reads < READ_BUDGET; reads++) {
     const got = await shim.recv_fds(client.fd, buffer, READ_CHUNK, fd_block, MAX_FDS)
-    if (got <= 0) return got
+    if (got < 0) return drained > 0 ? drained : -1
+    if (got === 0) return drained > 0 ? drained : 0
     const bytes = await shim.read_bytes(buffer, got)
     const fds = await take_fds(shim, fd_block)
     receive(state, client, bytes, fds)
+    drained += got
   }
-  return 0
+  return drained
 }
 
 const close_fds = async (shim, fds) => {
@@ -231,7 +237,10 @@ export const serve = async (state, display, config) => {
       for (const client of [...state.clients]) {
         const revents = ready.get(client) ?? 0
         if (revents === 0) continue
-        if ((revents & POLLIN) !== 0 && (await maybe_read(state, shim, client, buffer, fd_block)) === 0) client.closed = true
+        if ((revents & POLLIN) !== 0) {
+          const drained = await maybe_read(state, shim, client, buffer, fd_block)
+          if (drained === 0) client.closed = true
+        }
         if ((revents & (POLLERR | POLLHUP)) !== 0) client.closed = true
       }
 

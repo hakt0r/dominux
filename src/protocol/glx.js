@@ -81,8 +81,30 @@ export const GLX_RENDER_TYPE_BIT = Object.freeze({
 
 export const GLX_FBCONFIG = Object.freeze({
   DontCare: 0xffffffff,
-  XVisualType: 0x22,
+  BufferSize: 0x2,
+  Level: 0x3,
+  Rgba: 0x4,
+  DoubleBuffer: 0x5,
+  Stereo: 0x6,
+  AuxBuffers: 0x7,
+  RedSize: 0x8,
+  GreenSize: 0x9,
+  BlueSize: 0xa,
+  AlphaSize: 0xb,
+  DepthSize: 0xc,
+  StencilSize: 0xd,
+  AccumRedSize: 0xe,
+  AccumGreenSize: 0xf,
+  AccumBlueSize: 0x10,
+  AccumAlphaSize: 0x11,
   ConfigCaveat: 0x20,
+  XVisualType: 0x22,
+  TransparentType: 0x23,
+  TransparentIndexValue: 0x24,
+  TransparentRedValue: 0x25,
+  TransparentGreenValue: 0x26,
+  TransparentBlueValue: 0x27,
+  TransparentAlphaValue: 0x28,
   VisualID: 0x800b,
   Screen: 0x800c,
   NonConformantConfig: 0x800d,
@@ -95,6 +117,8 @@ export const GLX_FBCONFIG = Object.freeze({
   MaxPbufferWidth: 0x8016,
   MaxPbufferHeight: 0x8017,
   MaxPbufferPixels: 0x8018,
+  OptimalPbufferWidthSgix: 0x8019,
+  OptimalPbufferHeightSgix: 0x801a,
   PreservedContents: 0x801b,
   LargestPbuffer: 0x801c,
   Width: 0x801d,
@@ -102,8 +126,15 @@ export const GLX_FBCONFIG = Object.freeze({
   EventMask: 0x801f,
   Damaged: 0x8020,
   Saved: 0x8021,
+  VisualSelectGroupSgix: 0x8028,
+  SwapMethodOml: 0x8060,
   SampleBuffers: 0x186a0,
   Samples: 0x186a1,
+  BindToTextureRgb: 0x20d0,
+  BindToTextureRgba: 0x20d1,
+  BindToMipmapTexture: 0x20d2,
+  BindToTextureTargets: 0x20d3,
+  YInverted: 0x20d4,
 })
 
 export const GLX_VISUAL = Object.freeze({
@@ -121,4 +152,13 @@ export const GLX_STRING = Object.freeze({
   Vendor: 0x1,
   Version: 0x2,
   Extensions: 0x3,
+})
+
+export const GLX_SWAP_METHOD = Object.freeze({
+  UndefinedOml: 0x8063,
+})
+
+export const GLX_TEXTURE_TARGET = Object.freeze({
+  Bit2D: 0x1,
+  BitRectangle: 0x2,
 })

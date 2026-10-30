@@ -2,7 +2,7 @@
 
 import { test, assert } from 'test:runner'
 import { renderer_of, copy } from '../src/server/render_ops.js'
-import { drawable_image } from '../src/server/drawables.js'
+import { drawable_image, window_background } from '../src/server/drawables.js'
 import { compose } from '../src/backend/compositor.js'
 import { create_state } from '../src/server/state.js'
 
@@ -39,6 +39,9 @@ const upload = (renderer, image, width, height) =>
     kind: 'upload', image, x: 0, y: 0, width, height, stride: width * 4,
     bytes: client_bytes(width, height),
   })
+
+const upload_pixels = (renderer, image, width, height, bytes) =>
+  renderer.queue({ kind: 'upload', image, x: 0, y: 0, width, height, stride: width * 4, bytes })
 
 const scanout = async (state, renderer, width, height) =>
   renderer.readback(state.backend.scanoutImage, { x: 0, y: 0, width, height })
@@ -108,4 +111,61 @@ await test('copy forwards raw pixels instead of blending the alpha channel', asy
   await renderer.flush({ wait: true })
   const pixels = await scanout(state, renderer, 2, 1)
   assert.deepEqual([...pixels.subarray(0, 4)], [0x33, 0x22, 0x11, 0xff], 'copy ignores source alpha')
+})
+
+await test('the root wallpaper pixmap is tiled across the scanout', async () => {
+  const state = headless_state()
+  const renderer = renderer_of(state)
+  const pixmap = { type: 'pixmap', id: 0x500002, width: 2, height: 2, depth: 24, attributes: {}, children: [] }
+  state.resources.set(pixmap.id, pixmap)
+  const bytes = new Uint8Array([
+    0x10, 0x20, 0x30, 0xff, 0x40, 0x50, 0x60, 0xff,
+    0x70, 0x80, 0x90, 0xff, 0xa0, 0xb0, 0xc0, 0xff,
+  ])
+  upload_pixels(renderer, drawable_image(state, pixmap), 2, 2, bytes)
+  const root = state.resources.get(state.screen.root)
+  root.attributes.backgroundPixmap = pixmap.id
+  window_background(state, root)
+  assert.equal(compose(state), true, 'compose paints the root wallpaper')
+  await renderer.flush({ wait: true })
+  const pixels = await scanout(state, renderer, 4, 3)
+  const at = (x, y) => [...pixels.subarray((y * 4 + x) * 4, (y * 4 + x) * 4 + 4)]
+  assert.deepEqual(at(0, 0), [0x10, 0x20, 0x30, 0xff], 'first tile pixel')
+  assert.deepEqual(at(1, 0), [0x40, 0x50, 0x60, 0xff], 'second tile pixel')
+  assert.deepEqual(at(2, 0), at(0, 0), 'the tile repeats horizontally')
+  assert.deepEqual(at(0, 1), [0x70, 0x80, 0x90, 0xff], 'second tile row')
+  assert.deepEqual(at(0, 2), at(0, 0), 'the tile repeats vertically')
+  assert.deepEqual(at(3, 2), at(1, 0), 'bottom-right tile pixel')
+})
+
+await test('a background pixel change replaces a root wallpaper', async () => {
+  const state = headless_state()
+  const renderer = renderer_of(state)
+  const pixmap = { type: 'pixmap', id: 0x500003, width: 2, height: 1, depth: 24, attributes: {}, children: [] }
+  state.resources.set(pixmap.id, pixmap)
+  upload_pixels(renderer, drawable_image(state, pixmap), 2, 1, new Uint8Array([1, 2, 3, 0xff, 4, 5, 6, 0xff]))
+  const root = state.resources.get(state.screen.root)
+  root.attributes.backgroundPixmap = pixmap.id
+  window_background(state, root)
+  assert.equal(compose(state), true, 'compose paints the root wallpaper')
+  await renderer.flush({ wait: true })
+  const first = await scanout(state, renderer, 4, 1)
+  assert.deepEqual([...first.subarray(0, 4)], [1, 2, 3, 0xff], 'the wallpaper is painted first')
+  root.attributes.backgroundPixel = 0x001500
+  window_background(state, root)
+  assert.equal(compose(state), true, 'compose clears the wallpaper')
+  await renderer.flush({ wait: true })
+  const second = await scanout(state, renderer, 4, 1)
+  assert.deepEqual([...second.subarray(0, 4)], [0x00, 0x15, 0x00, 0xff], 'a pixel-only change replaces the wallpaper')
+})
+
+await test('the root clears to its background pixel when no wallpaper is set', async () => {
+  const state = headless_state()
+  state.resources.get(state.screen.root).attributes.backgroundPixel = 0x001500
+  const renderer = renderer_of(state)
+  assert.equal(compose(state), true, 'compose clears the root backdrop')
+  await renderer.flush({ wait: true })
+  const pixels = await scanout(state, renderer, 16, 8)
+  assert.deepEqual([...pixels.subarray(0, 4)], [0x00, 0x15, 0x00, 0xff], 'the solid background pixel is used')
+  assert.deepEqual([...pixels.subarray((7 * 16 + 15) * 4, (7 * 16 + 15) * 4 + 4)], [0x00, 0x15, 0x00, 0xff], 'the whole screen is the backdrop')
 })

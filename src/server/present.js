@@ -11,6 +11,7 @@ import {
 import { image as paint_image, renderer_of } from './render_ops.js'
 import { image_for_pixmap } from './drawables.js'
 import { mark_damage } from './damage.js'
+import { absolute_position } from './windows.js'
 
 const TWO32 = 0x100000000
 const the_null = () => null
@@ -66,6 +67,14 @@ export const idle_event = (major, sequence, little, record) =>
     w.u32(record.pixmap).u32(record.idleFence)
   })
 
+export const configure_event = (major, sequence, little, record) =>
+  event(major, sequence, PRESENT_EVENT.ConfigureNotify, little, (w) => {
+    w.pad(2).u32(record.eid).u32(record.window)
+    w.i16(record.x).i16(record.y).u16(record.width).u16(record.height)
+    w.i16(record.offX).i16(record.offY)
+    w.u16(record.pixmapWidth).u16(record.pixmapHeight).u32(record.pixmapFlags)
+  })
+
 const notify_complete = (state, window, serial, ust, msc, kind) => {
   const major = present_major(state)
   for (const entry of contexts(state, window, PRESENT_EVENT_MASK.CompleteNotify)) {
@@ -84,6 +93,28 @@ const notify_complete = (state, window, serial, ust, msc, kind) => {
 
 export const notify_msc = (state, window, serial) => {
   notify_complete(state, window, serial, Date.now() * 1000, state.frame ?? 0, PRESENT_COMPLETE_KIND.NotifyMSC)
+  return null
+}
+
+export const notify_configure = (state, window) => {
+  const major = present_major(state)
+  const origin = absolute_position(state, window)
+  const record = {
+    window: window.id,
+    x: origin.x,
+    y: origin.y,
+    width: window.width,
+    height: window.height,
+    offX: 0,
+    offY: 0,
+    pixmapWidth: window.width,
+    pixmapHeight: window.height,
+    pixmapFlags: 0,
+  }
+  for (const entry of contexts(state, window.id, PRESENT_EVENT_MASK.ConfigureNotify)) {
+    const sequence = entry.client.sequence & 0xffff
+    entry.client.out.push(configure_event(major, sequence, entry.client.little, { ...record, eid: entry.eid }))
+  }
   return null
 }
 

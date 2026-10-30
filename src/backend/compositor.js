@@ -2,7 +2,7 @@
 
 import { intersect_rect } from '../server/regions.js'
 import { absolute_position, root_window } from '../server/windows.js'
-import { drawable_image } from '../server/drawables.js'
+import { drawable_image, tile_pixmap } from '../server/drawables.js'
 import { fill, image as paint_image, renderer_of, to_color } from '../server/render_ops.js'
 
 const INPUT_ONLY = 2
@@ -21,6 +21,7 @@ const outer_of = (window, box) => ({
 })
 
 const BORDER_TILE_LIMIT = 256
+const SCREEN_TILE_LIMIT = 16384
 
 const border_pixmap = (state, window) => {
   const id = window.attributes.borderPixmap
@@ -103,6 +104,14 @@ const draw_cursor = (state) => {
   paint_image(state, state.backend.scanoutImage, cursor, { x: 0, y: 0, width, height }, { x, y, width, height }, 'over', opts)
 }
 
+const draw_root_background = (state, root, screen) => {
+  const pixmap = root.backgroundState === undefined
+    ? state.resources.get(root.attributes.backgroundPixmap)
+    : root.backgroundSource
+  if (pixmap === null || pixmap === undefined || pixmap.type !== 'pixmap') return
+  tile_pixmap(state, state.backend.scanoutImage, pixmap, screen, 'src', screen, SCREEN_TILE_LIMIT)
+}
+
 export const compose = (state) => {
   const backend = state.backend
   if (backend === null || backend === undefined) return false
@@ -110,8 +119,9 @@ export const compose = (state) => {
   const scanout = backend.scanoutImage
   const root = root_window(state)
   if (renderer === null || scanout === null || scanout === undefined || root === null || root === undefined) return false
-  renderer.queue({ kind: 'clear', target: scanout, color: to_color(root.attributes.backgroundPixel ?? 0) })
   const screen = { x: 0, y: 0, width: state.screen.width, height: state.screen.height }
+  renderer.queue({ kind: 'clear', target: scanout, color: to_color(root.attributes.backgroundPixel ?? 0) })
+  draw_root_background(state, root, screen)
   for (const child of root.children) draw_window(state, state.resources.get(child), screen)
   draw_cursor(state)
   return true

@@ -92,7 +92,7 @@ export const create_state = ({ width = 1920, height = 1080, mmWidth = 508, mmHei
     screen,
     resources: new Map(),
     clients: [],
-    nextClientId: 0,
+    nextClientId: 1,
     nextClientBase: 0x200000,
     time: Date.now(),
     atoms: create_atoms(),

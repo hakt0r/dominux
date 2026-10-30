@@ -25,13 +25,13 @@ const concat = (parts) => {
 }
 
 export const create_client = (state, fd, peer = '') => {
-  const id = state.nextClientId
-  state.nextClientId += 1
+  const id = state.nextClientId === 0 ? 1 : state.nextClientId
+  state.nextClientId = id + 1
   const client = {
     id,
     fd,
     peer,
-    base: state.nextClientBase * (id + 1),
+    base: state.nextClientBase * id,
     mask: ID_MASK,
     shift: 0,
     next: 0,
@@ -142,7 +142,8 @@ const run_request = (state, client) => {
     reply = dispatch(state, client, request)
   } catch (error) {
     state.lastError = error
-    reply = bad_request(client.sequence, opcode, 0, client.little)
+    const minor = opcode >= 128 ? data : 0
+    reply = bad_request(client.sequence, opcode, minor, client.little)
   }
   if (reply !== null && reply !== undefined) client.out.push(reply)
   return true

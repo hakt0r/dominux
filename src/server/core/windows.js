@@ -26,12 +26,22 @@ import {
 import { drawable_destroy, notify_mapped, window_background } from '../drawables.js'
 import { clear_owner_of } from '../selections.js'
 import { sync_pointer_cursor } from '../input.js'
+import { notify_configure as notify_present_configure } from '../present.js'
 
 const CONFIGURE = { X: 1, Y: 2, Width: 4, Height: 8, Border: 16, Sibling: 32, StackMode: 64 }
 
 const notify_visibility = (state, window) =>
   deliver_masked(state, window, EVENT_MASK.VisibilityChange, (client, seq) =>
     visibility_event(seq, { window: window.id, state: VISIBILITY.Unobscured }, client.little))
+
+const expose_mapped_descendants = (state, window) => {
+  for (const child of window.children) {
+    const record = state.resources.get(child)
+    if (record === undefined || record === null || record.mapped !== true) continue
+    notify_mapped(state, record)
+    expose_mapped_descendants(state, record)
+  }
+}
 
 const create_window = (ctx) => {
   const { state, client, req } = ctx
@@ -195,7 +205,10 @@ const map_window = (ctx) => {
   notify_map(state, window)
   window_background(state, window)
   notify_mapped(state, window)
-  if (windows.is_viewable(state, window)) notify_visibility(state, window)
+  if (windows.is_viewable(state, window)) {
+    expose_mapped_descendants(state, window)
+    notify_visibility(state, window)
+  }
   sync_pointer_cursor(state)
   return null
 }
@@ -212,7 +225,10 @@ const map_subwindows = (ctx) => {
     notify_map(state, window)
     window_background(state, window)
     notify_mapped(state, window)
-    if (windows.is_viewable(state, window)) notify_visibility(state, window)
+    if (windows.is_viewable(state, window)) {
+      expose_mapped_descendants(state, window)
+      notify_visibility(state, window)
+    }
   }
   sync_pointer_cursor(state)
   return null
@@ -287,6 +303,7 @@ const configure_window = (ctx) => {
   if (values.stackMode !== undefined) windows.restack(state, window, values.sibling ?? 0, values.stackMode)
   else if (values.sibling !== undefined) windows.restack(state, window, values.sibling, STACK_MODE.Above)
   notify_configure(state, window)
+  notify_present_configure(state, window)
   return null
 }
 

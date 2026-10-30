@@ -51,7 +51,7 @@ cleanup() {
         kill "$QEMU_PID" 2>/dev/null || true
         wait "$QEMU_PID" 2>/dev/null || true
     fi
-    rm -f "$QMP" "$SCREEN"
+    rm -f "$QMP"
 }
 trap cleanup EXIT
 trap 'exit 129' HUP
@@ -81,6 +81,40 @@ wait_marker() {
 
 count_flips() {
     grep -c "DOMINUX_MARKER: FLIP " "$CONSOLE" 2>/dev/null || true
+}
+
+count_marker() {
+    grep -cF "DOMINUX_MARKER: $1" "$CONSOLE" 2>/dev/null || true
+}
+
+wait_markers() {
+    marker=$1
+    wanted=$2
+    limit=$3
+    waited=0
+    while [ "$waited" -lt "$limit" ]; do
+        count=$(count_marker "$marker")
+        if [ "${count:-0}" -gt "$wanted" ]; then
+            return 0
+        fi
+        if [ -n "$QEMU_PID" ] && ! kill -0 "$QEMU_PID" 2>/dev/null; then
+            return 1
+        fi
+        sleep 1
+        waited=$((waited + 1))
+    done
+    return 1
+}
+
+client_dead() {
+    grep -Fq "DOMINUX_MARKER: CLIENT_EXITED" "$CONSOLE" 2>/dev/null && return 0
+    grep -Fq "DOMINUX_MARKER: FAIL client" "$CONSOLE" 2>/dev/null && return 0
+    return 1
+}
+
+show_client() {
+    echo "----- client markers -----" >&2
+    grep -a "DOMINUX_MARKER: \(CLIENT_ANIM\|CLIENT_ALIVE\|CLIENT_EXITED\|FAIL client\)" "$CONSOLE" 2>/dev/null | tail -n 12 >&2 || true
 }
 
 wait_flips() {
@@ -178,6 +212,16 @@ else
                     fi
                 done
                 step "image is on screen (pixel readback unavailable for the venus dmabuf)"
+                if [ "$STATUS" -eq 0 ] && client_dead; then
+                    step "FAIL: the guest client died before the venus check"
+                    show_client
+                    STATUS=1
+                fi
+                if [ "$STATUS" -eq 0 ] && ! wait_markers "CLIENT_ALIVE" 0 10; then
+                    step "FAIL: the guest client sent no CLIENT_ALIVE heartbeat"
+                    show_client
+                    STATUS=1
+                fi
                 if [ "$STATUS" -eq 0 ]; then
                     step "PASS"
                 fi
@@ -195,10 +239,10 @@ else
                     step "FAIL: expected at least 4 page flips (saw $(count_flips))"
                     STATUS=1
                 fi
-                if wait_marker "PAGE_FLIP" 10; then
-                    grep -F "DOMINUX_MARKER: PAGE_FLIP" "$CONSOLE" | tail -n 1
+                if wait_marker "SCANOUT_FB" 10; then
+                    grep -F "DOMINUX_MARKER: SCANOUT_FB" "$CONSOLE" | tail -n 1
                 else
-                    step "FAIL: no DOMINUX_MARKER: PAGE_FLIP observed"
+                    step "FAIL: the scanout watch saw no primary-plane framebuffer change"
                     STATUS=1
                 fi
             fi
@@ -247,8 +291,14 @@ PY
                 step "warning: QMP pointer injection failed; cursor move unverified"
             fi
         fi
+        if [ "$STATUS" -eq 0 ] && [ "${PRIME:-0}" -eq 0 ] && client_dead; then
+            step "FAIL: the guest client died before the screendump"
+            show_client
+            STATUS=1
+        fi
         if [ "$STATUS" -eq 0 ] && [ "${PRIME:-0}" -eq 0 ]; then
             step "capturing screendump over QMP"
+            ALIVE_BEFORE=$(count_marker "CLIENT_ALIVE")
         if ! python3 - "$QMP" "$SCREEN" <<'PY'
 import json
 import socket
@@ -350,10 +400,24 @@ if white < 10:
 print('screendump contains the red window and text glyphs')
 PY
             then
-                step "PASS"
+                step "screendump contains the red window and text"
             else
                 step "FAIL: screendump analysis rejected the image"
                 STATUS=1
+            fi
+            if [ "$STATUS" -eq 0 ] && client_dead; then
+                step "FAIL: the guest client died during the screendump"
+                show_client
+                STATUS=1
+            fi
+            if [ "$STATUS" -eq 0 ] && ! wait_markers "CLIENT_ALIVE" "${ALIVE_BEFORE:-0}" 10; then
+                step "FAIL: the guest client sent no CLIENT_ALIVE heartbeat after the screendump"
+                show_client
+                STATUS=1
+            fi
+            if [ "$STATUS" -eq 0 ]; then
+                step "client alive after capture: $(count_marker "CLIENT_ALIVE") heartbeats"
+                step "PASS"
             fi
         fi
     fi

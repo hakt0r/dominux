@@ -102,6 +102,7 @@ export const drawable_destroy = (state, record) => {
   const renderer = renderer_of(state)
   const current = cached(record)
   if (renderer !== null && current !== null) release(renderer, record, current)
+  record.backgroundSource = null
   record.importing = false
 }
 
@@ -110,28 +111,47 @@ export const mark_window_damage = (state, record, x, y, width, height) => {
   mark_damage(state, record.id, x, y, width, height)
 }
 
-const tile_background = (state, record, pixmap) => {
+export const tile_pixmap = (state, target, pixmap, area, op = 'src', clip = null, limit = TILE_LIMIT) => {
+  if (pixmap === null || pixmap === undefined) return
   const source = drawable_image(state, pixmap)
   if (source === null || !(pixmap.width > 0) || !(pixmap.height > 0)) return
-  const columns = Math.ceil(record.width / pixmap.width)
-  const rows = Math.ceil(record.height / pixmap.height)
-  if (columns * rows > TILE_LIMIT) return
+  const columns = Math.ceil(area.width / pixmap.width)
+  const rows = Math.ceil(area.height / pixmap.height)
+  if (columns * rows > limit) return
   const src = { x: 0, y: 0, width: pixmap.width, height: pixmap.height }
+  const opts = clip === null ? {} : { clip }
   for (let row = 0; row < rows; row++) {
     for (let column = 0; column < columns; column++) {
-      const dst = { x: column * pixmap.width, y: row * pixmap.height, width: pixmap.width, height: pixmap.height }
-      paint_image(state, record, source, src, dst, 'src')
+      const dst = { x: area.x + column * pixmap.width, y: area.y + row * pixmap.height, width: pixmap.width, height: pixmap.height }
+      paint_image(state, target, source, src, dst, op, opts)
     }
   }
+}
+
+const background_pixmap = (state, record) => {
+  const pixmap = state.resources.get(record.attributes.backgroundPixmap)
+  return pixmap !== null && pixmap !== undefined && pixmap.type === 'pixmap' ? pixmap : null
+}
+
+const background_source = (state, record) => {
+  const previous = record.backgroundState
+  const next = { pixmap: record.attributes.backgroundPixmap, pixel: record.attributes.backgroundPixel }
+  record.backgroundState = next
+  if (previous === undefined || previous.pixmap !== next.pixmap) return background_pixmap(state, record)
+  if (previous.pixel !== next.pixel) return null
+  return record.backgroundSource ?? null
 }
 
 export const window_background = (state, record) => {
   if (renderer_of(state) === null || record === null || record === undefined || record.type !== 'window') return
   if (!(record.width > 0) || !(record.height > 0)) return
-  if (drawable_image(state, record) === null) return
-  fill(state, record, { x: 0, y: 0, width: record.width, height: record.height }, record.attributes.backgroundPixel, 'src')
-  const pixmap = state.resources.get(record.attributes.backgroundPixmap)
-  if (pixmap !== null && pixmap !== undefined && pixmap.type === 'pixmap') tile_background(state, record, pixmap)
+  const image = drawable_image(state, record)
+  if (image === null) return
+  const pixmap = background_source(state, record)
+  const area = { x: 0, y: 0, width: record.width, height: record.height }
+  fill(state, image, area, record.attributes.backgroundPixel, 'src')
+  if (pixmap !== null) tile_pixmap(state, image, pixmap, area)
+  record.backgroundSource = pixmap
   mark_window_damage(state, record, 0, 0, record.width, record.height)
 }
 

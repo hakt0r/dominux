@@ -5,6 +5,7 @@
 import { test, assert } from 'test:runner'
 import { ROOT_WINDOW } from '../src/server/state.js'
 import { CORE, ERROR } from '../src/protocol/opcodes.js'
+import { GLX, GLX_FBCONFIG } from '../src/protocol/glx.js'
 import {
   big_request,
   named_body,
@@ -99,6 +100,41 @@ await test('a client window reports its geometry and disappears on destroy', () 
 
   const gone = assert_reply(send(state, client, request(CORE.GetGeometry, 0, u32(id))), { error: true })
   assert.equal(gone[1], ERROR.Drawable, 'destroyed window is no longer a drawable')
+})
+
+await test('GetVisualConfigs returns the full property list per visual', () => {
+  const { state, client } = open_client()
+  const entry = state.byName.get('GLX')
+  assert.ok(entry !== undefined, 'GLX is registered')
+
+  const reply = assert_reply(send(state, client, request(entry.major, GLX.GetVisualConfigs, u32(0))))
+  const view = view_of(reply)
+  const num_visuals = view.getUint32(8, true)
+  const num_properties = view.getUint32(12, true)
+
+  assert.ok(num_visuals >= 1, 'at least one visual')
+  assert.ok(num_properties >= 1, 'at least one property')
+  assert.equal(view.getUint32(4, true), num_visuals * num_properties, 'reply length covers the property list')
+  assert.equal(reply.length, 32 + 4 * num_visuals * num_properties, 'reply contains every property word')
+  assert.equal(view.getUint32(32, true), state.screen.rootVisual, 'first property word is the visual id')
+})
+
+await test('GetFBConfigs returns every attribute pair per config', () => {
+  const { state, client } = open_client()
+  const entry = state.byName.get('GLX')
+  assert.ok(entry !== undefined, 'GLX is registered')
+
+  const reply = assert_reply(send(state, client, request(entry.major, GLX.GetFBConfigs, u32(0))))
+  const view = view_of(reply)
+  const num_configs = view.getUint32(8, true)
+  const num_attribs = view.getUint32(12, true)
+
+  assert.ok(num_configs >= 1, 'at least one fbconfig')
+  assert.ok(num_attribs >= 1, 'at least one attribute')
+  assert.equal(view.getUint32(4, true), num_configs * num_attribs * 2, 'reply length covers all tag/value pairs')
+  assert.equal(reply.length, 32 + 4 * num_configs * num_attribs * 2, 'reply contains every pair word')
+  assert.equal(view.getUint32(32, true), GLX_FBCONFIG.VisualID, 'first attribute is the visual id tag')
+  assert.equal(view.getUint32(36, true), state.screen.rootVisual, 'first attribute value is the root visual')
 })
 
 await test('a BIG-REQUESTS frame is consumed without closing the connection', () => {

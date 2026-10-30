@@ -20,6 +20,7 @@ const ANIM_FRAMES = 60
 const ANIM_DELAY = 50
 const ANIM_SIZE = 40
 const ANIM_Y = 20
+const ALIVE_MS = 1000
 
 const OP = Object.freeze({
   create_window: 1,
@@ -344,6 +345,36 @@ const prove_pointer = async (shim, fd, buffer, read, root) => {
   mark(`CLIENT_POINTER x=${x} y=${y}`)
 }
 
+const animate = async (shim, fd, buffer, gc, wid) => {
+  mark(`CLIENT_ANIM_START frames=${ANIM_FRAMES}`)
+  let previous = 0
+  let beat = 0
+  for (let step = 0; step < ANIM_FRAMES; step++) {
+    const x = Math.round((step * (WINDOW_WIDTH - ANIM_SIZE)) / (ANIM_FRAMES - 1))
+    const packets = [
+      change_gc(gc, RED), fill_rectangle(wid, gc, previous, ANIM_Y, ANIM_SIZE, ANIM_SIZE),
+      change_gc(gc, WHITE), fill_rectangle(wid, gc, x, ANIM_Y, ANIM_SIZE, ANIM_SIZE),
+    ]
+    for (const packet of packets) await send_all(shim, fd, buffer, packet)
+    previous = x
+    await new Promise((resolve) => setTimeout(resolve, ANIM_DELAY))
+    beat += 1
+    await mark(`CLIENT_ALIVE ${beat}`)
+  }
+  mark(`CLIENT_ANIM_END frames=${ANIM_FRAMES}`)
+  return beat
+}
+
+const keep_alive = async (shim, fd, buffer, beat) => {
+  let alive = beat
+  for (;;) {
+    await new Promise((resolve) => setTimeout(resolve, ALIVE_MS))
+    await send_all(shim, fd, buffer, request(NO_OPERATION, 0, new Uint8Array(0)))
+    alive += 1
+    await mark(`CLIENT_ALIVE ${alive}`)
+  }
+}
+
 const main = async () => {
   const [, ...rest] = args()
   const path = rest[0] ?? '/tmp/.X11-unix/X0'
@@ -379,22 +410,6 @@ const main = async () => {
   const extra = u32(prefix, 4) * 4
   if (extra > 0) await read(extra)
 
-  const animate = async () => {
-    mark(`CLIENT_ANIM_START frames=${ANIM_FRAMES}`)
-    let previous = 0
-    for (let step = 0; step < ANIM_FRAMES; step++) {
-      const x = Math.round((step * (WINDOW_WIDTH - ANIM_SIZE)) / (ANIM_FRAMES - 1))
-      const packets = [
-        change_gc(gc, RED), fill_rectangle(wid, gc, previous, ANIM_Y, ANIM_SIZE, ANIM_SIZE),
-        change_gc(gc, WHITE), fill_rectangle(wid, gc, x, ANIM_Y, ANIM_SIZE, ANIM_SIZE),
-      ]
-      for (const packet of packets) await send_all(shim, fd, buffer, packet)
-      previous = x
-      await new Promise((resolve) => setTimeout(resolve, ANIM_DELAY))
-    }
-    mark(`CLIENT_ANIM_END frames=${ANIM_FRAMES}`)
-  }
-
   const render_major = await prove_render(shim, fd, buffer, read)
   await prove_render_version(shim, fd, buffer, read, render_major)
   await prove_render_ops(shim, fd, buffer, read, render_major, setup, wid)
@@ -403,21 +418,16 @@ const main = async () => {
 
   mark(`CLIENT_DREW window=${wid} gc=${gc} root=${setup.root} screen=${setup.width}x${setup.height}`)
 
-  await animate()
-
-  for (;;) {
-    await new Promise((resolve) => setTimeout(resolve, 1000))
-    await send_all(shim, fd, buffer, request(NO_OPERATION, 0, new Uint8Array(0)))
-  }
+  const beat = await animate(shim, fd, buffer, gc, wid)
+  await keep_alive(shim, fd, buffer, beat)
 }
 
-const process_argv = () => {
-  const raw = globalThis.process?.argv ?? []
-  const index = raw.findIndex((value) => String(value).endsWith('vmclient.js'))
-  return index >= 0 ? raw.slice(index + 1) : raw.slice(1)
-}
-
-main().catch((error) => {
-  mark(`FAIL client ${error.message}`)
+// Awaiting main() is what keeps the engine's loop pinned: a floating promise
+// lets jsrex observe an idle runtime between frames and exit 0 mid-session.
+try {
+  await main()
+} catch (error) {
+  await mark(`FAIL client ${error?.message ?? error}`)
+  console.error(error?.stack ?? error)
   throw error
-})
+}

@@ -62,8 +62,7 @@ const query_version = (ctx) => {
 const read_rect = (r) => rect(r.i16(), r.i16(), r.u16(), r.u16())
 
 const read_rects = (r) => {
-  const count = r.u16()
-  r.skip(2)
+  const count = Math.floor(r.remaining / 8)
   const out = []
   for (let i = 0; i < count; i++) out.push(read_rect(r))
   return out
@@ -149,8 +148,15 @@ const translate_region = (ctx, r) => {
 }
 
 const region_extents = (ctx, r) => {
-  const target = region_of(ctx, r.u32())
-  return ctx.reply(0, (w) => write_extents(w, extents(target?.rectangles ?? [])))
+  const source_id = r.u32()
+  const id = r.u32()
+  const source = region_of(ctx, source_id)
+  const target = region_of(ctx, id)
+  if (source === null) return ctx.error(XFIXES_ERROR.BadRegion, source_id)
+  if (target === null) return ctx.error(XFIXES_ERROR.BadRegion, id)
+  const box = extents(source.rectangles)
+  target.rectangles = box === null ? [] : [box]
+  return null
 }
 
 const fetch_region = (ctx, r) => {
@@ -163,14 +169,18 @@ const fetch_region = (ctx, r) => {
   })
 }
 
+const expanded = (box, { left, right, top, bottom }) =>
+  rect(box.x - left, box.y - top, box.width + left + right, box.height + top + bottom)
+
+const read_expand = (r) => ({ left: r.u16(), right: r.u16(), top: r.u16(), bottom: r.u16() })
+
 const expand_region = (ctx, r) => {
+  const source = region_of(ctx, r.u32())
   const id = r.u32()
   const target = region_of(ctx, id)
-  const dx = r.i16()
-  const dy = r.i16()
-  if (target === null) return ctx.error(XFIXES_ERROR.BadRegion, id)
-  target.rectangles = target.rectangles.map((box) =>
-    rect(box.x - dx, box.y - dy, Math.max(0, box.width + dx * 2), Math.max(0, box.height + dy * 2)))
+  const grow = read_expand(r)
+  if (source === null || target === null) return ctx.error(XFIXES_ERROR.BadRegion, id)
+  target.rectangles = source.rectangles.map((box) => expanded(box, grow))
   return null
 }
 
@@ -193,9 +203,9 @@ const set_window_shape = (ctx, r) => {
 
 const clip_for = (ctx, r, type) => {
   const target = ctx.res(r.u32(), type)
+  const region = region_of(ctx, r.u32())
   const xOrigin = r.i16()
   const yOrigin = r.i16()
-  const region = region_of(ctx, r.u32())
   if (target !== null) target.clip = { xOrigin, yOrigin, rectangles: region?.rectangles ?? [] }
   return null
 }
@@ -215,13 +225,6 @@ const select_selection = (ctx, r) => {
   return null
 }
 
-const selection_mask = (ctx, window, selection) => {
-  let mask = 0
-  for (const entry of selection_table(ctx.state).values()) {
-    if (entry.window === window && entry.selection === selection) mask |= entry.mask
-  }
-  return mask
-}
 
 const select_cursor = (ctx, r) => {
   const window = r.u32()
