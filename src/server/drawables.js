@@ -167,11 +167,46 @@ export const window_background = (state, record) => {
   mark_window_damage(state, record, 0, 0, record.width, record.height)
 }
 
+const intersection = (rect, cut) => {
+  const left = Math.max(rect.x, cut.x)
+  const top = Math.max(rect.y, cut.y)
+  const right = Math.min(rect.x + rect.width, cut.x + cut.width)
+  const bottom = Math.min(rect.y + rect.height, cut.y + cut.height)
+  return right > left && bottom > top ? { left, top, right, bottom } : null
+}
+
+const subtract = (rect, cut) => {
+  const hit = intersection(rect, cut)
+  if (hit === null) return [rect]
+  return [
+    { x: rect.x, y: rect.y, width: rect.width, height: hit.top - rect.y },
+    { x: rect.x, y: hit.bottom, width: rect.width, height: rect.y + rect.height - hit.bottom },
+    { x: rect.x, y: hit.top, width: hit.left - rect.x, height: hit.bottom - hit.top },
+    { x: hit.right, y: hit.top, width: rect.x + rect.width - hit.right, height: hit.bottom - hit.top },
+  ].filter((part) => part.width > 0 && part.height > 0)
+}
+
+const child_box = (child) => ({
+  x: child.x,
+  y: child.y,
+  width: child.width + child.borderWidth * 2,
+  height: child.height + child.borderWidth * 2,
+})
+
+const visible_regions = (state, record) =>
+  record.children.reduce((rects, id) => {
+    const child = state.resources.get(id)
+    return child !== null && child !== undefined && child.mapped === true
+      ? rects.flatMap((rect) => subtract(rect, child_box(child)))
+      : rects
+  }, [{ x: 0, y: 0, width: record.width, height: record.height }])
+
 const notify_exposed = (state, record) => {
   if (record === null || record === undefined || record.type !== 'window') return 0
   if (!is_viewable(state, record)) return 0
-  return deliver_masked(state, record, EVENT_MASK.Exposure, (client, seq) =>
-    expose_event(seq, { window: record.id, x: 0, y: 0, width: record.width, height: record.height, count: 0 }, client.little))
+  return visible_regions(state, record).reduce((count, box) => count +
+    deliver_masked(state, record, EVENT_MASK.Exposure, (client, seq) =>
+      expose_event(seq, { window: record.id, ...box, count: 0 }, client.little)), 0)
 }
 
 export const notify_mapped = (state, record) => {
