@@ -1,0 +1,179 @@
+// layout — the on-disk install layout shared by install, update and doctor.
+
+import { readFile, writeFile, readDir, stat, mkdir, chmod, rename, remove, env } from 'rt:io'
+import { run, run_trimmed } from './exec.js'
+import { sha256_file, file_digests } from './manifest.js'
+import { DATA_DIR } from './paths.js'
+
+export const TREE_ITEMS = Object.freeze(['src', 'scripts', 'tools', 'systemd', 'docs', 'LICENSE', 'README.md'])
+export const MANIFEST_NAME = 'manifest.json'
+
+const HERE = new URL('.', import.meta.url).pathname
+export const SOURCE_SHARE = HERE.replace(/\/tools\/cli\/?$/, '')
+
+const the_error = (error) => error
+const the_null = () => null
+
+export const data_dir = (flags = {}) => flags.prefix ?? DATA_DIR
+
+export const flag_set = (flags, name) =>
+  flags?.[name] === true || Object.prototype.hasOwnProperty.call(flags ?? {}, name)
+export const versions_dir = (prefix) => `${prefix}/versions`
+export const version_root = (prefix, version) => `${prefix}/versions/${version}`
+export const current_link = (prefix) => `${prefix}/current`
+export const share_root = (root) => `${root}/share/dominux`
+export const manifest_file = (root) => `${share_root(root)}/${MANIFEST_NAME}`
+export const bin_link = () => `${env('HOME') ?? '/'}/.local/bin/dominux`
+
+export const root_of_share = (share = SOURCE_SHARE) => share.replace(/\/share\/dominux\/?$/, '')
+
+export const is_directory = async (path) => {
+  const info = await stat_of(path)
+  return !(info instanceof Error) && info.is_dir === true
+}
+
+export const stat_of = (path) => Promise.resolve().then(() => stat(path)).catch(the_error)
+export const list_of = (path) => Promise.resolve().then(() => readDir(path)).catch(the_error)
+
+let self_pid_cache = null
+
+export const self_pid = async () => {
+  if (self_pid_cache !== null) return self_pid_cache
+  const text = await readFile('/proc/self/stat', { encoding: 'utf8' }).catch(the_null)
+  self_pid_cache = text === null ? 0 : Number(String(text).split(' ')[0]) || 0
+  return self_pid_cache
+}
+
+export const exe_path = async () => {
+  const maps = await readFile('/proc/self/maps', { encoding: 'utf8' }).catch(the_null)
+  if (maps !== null) {
+    for (const line of String(maps).split('\n')) {
+      const match = /\s(\/[^\s]+)$/.exec(line)
+      if (match !== null && /(^|\/)jsrex$/.test(match[1])) return match[1]
+    }
+  }
+  const cmdline = await readFile('/proc/self/cmdline', { encoding: 'utf8' }).catch(the_null)
+  const argv0 = cmdline === null ? '' : String(cmdline).split('\0')[0]
+  if (argv0.startsWith('/')) return argv0
+  if (argv0 !== '') {
+    const cwd = await run_trimmed(['pwd'])
+    if (cwd !== null && cwd !== '') return `${cwd}/${argv0.replace(/^\.\//, '')}`
+    return argv0
+  }
+  return env('DOMINUX_JSREX') ?? 'jsrex'
+}
+
+export const pid_alive = async (pid) => {
+  if (!Number.isInteger(pid) || pid <= 0) return false
+  const result = await run(['kill', '-0', String(pid)])
+  return result !== null && !(result instanceof Error) && result.success === true
+}
+
+export const read_lock = async (state_dir) => {
+  const text = await readFile(`${state_dir}/session.lock`, { encoding: 'utf8' }).catch(the_null)
+  if (text === null) return null
+  const value = await Promise.resolve()
+    .then(() => JSON.parse(text))
+    .catch(the_error)
+  return value instanceof Error ? null : value
+}
+
+const mode_of = (mode) => '0' + (mode & 0o777).toString(8).padStart(3, '0')
+
+export const walk = async (root, prefix = '') => {
+  const entries = await list_of(root)
+  if (entries instanceof Error) return []
+  const files = []
+  for (const entry of entries) {
+    const relative = prefix === '' ? entry.name : `${prefix}/${entry.name}`
+    if (entry.kind === 'dir') {
+      files.push(...await walk(entry.path, relative))
+      continue
+    }
+    if (entry.kind !== 'file') continue
+    const info = await stat_of(entry.path)
+    if (info instanceof Error) continue
+    files.push({ path: relative, abs: entry.path, mode: mode_of(info.mode), size: Number(info.size) })
+  }
+  return files
+}
+
+const digest_all = async (files) => {
+  const out = []
+  for (const file of files) {
+    const sha256 = await sha256_file(file.abs).catch(the_error)
+    if (sha256 instanceof Error) continue
+    out.push({ path: file.path, sha256, mode: file.mode, size: file.size })
+  }
+  return out
+}
+
+export const build_manifest = async (root, options = {}) => {
+  const files = await walk(root)
+  return {
+    name: 'dominux',
+    version: options.version ?? 'dev',
+    arch: options.arch ?? (await run_trimmed(['uname', '-m'])) ?? 'unknown',
+    commit: options.commit ?? '',
+    builtAt: options.builtAt ?? new Date().toISOString(),
+    sourceDateEpoch: options.sourceDateEpoch ?? Math.floor(Date.now() / 1000),
+    files: await digest_all(files),
+    tools: options.tools ?? {},
+  }
+}
+
+export const write_manifest = (root, manifest) =>
+  writeFile(manifest_file(root), JSON.stringify(manifest, null, 2) + '\n')
+
+export const read_manifest_at = async (root) => read_manifest_share(share_root(root))
+
+export const read_manifest_share = async (share) => {
+  const text = await readFile(`${share}/${MANIFEST_NAME}`, { encoding: 'utf8' }).catch(the_null)
+  if (text === null) return null
+  const value = await Promise.resolve()
+    .then(() => JSON.parse(text))
+    .catch(the_error)
+  return value instanceof Error ? null : value
+}
+
+export const copy_path = async (from, to) => {
+  const dir = await is_directory(from)
+  if (dir) {
+    await mkdir(to)
+    const entries = await list_of(from)
+    if (entries instanceof Error) return
+    for (const entry of entries) await copy_path(entry.path, `${to}/${entry.name}`)
+    return
+  }
+  const bytes = await readFile(from).catch(the_error)
+  if (bytes instanceof Error) return
+  await writeFile(to, bytes)
+  const info = await stat_of(from)
+  const mode = info instanceof Error ? 0o644 : info.mode & 0o777
+  await chmod(to, mode).catch(the_error)
+}
+
+export const symlink_atomic = async (target, link) => {
+  const tmp = `${link}.tmp-${Date.now()}`
+  await remove(tmp).catch(the_error)
+  const result = await run(['ln', '-s', target, tmp])
+  if (result === null || result instanceof Error || !result.success) return false
+  const moved = await rename(tmp, link).then(() => true, the_error)
+  return moved !== false
+}
+
+export const instantiate = async (prefix, version) => {
+  const ok = await symlink_atomic(`versions/${version}`, current_link(prefix))
+  if (!ok) return false
+  return symlink_atomic(`${prefix}/current/bin/dominux`, bin_link())
+}
+
+export const first_mismatch = async (root, manifest) => {
+  const expected = file_digests(manifest)
+  for (const [path, sha256] of expected) {
+    const actual = await sha256_file(`${root}/${path}`).catch(the_error)
+    if (actual instanceof Error) return { path, expected: sha256, actual: null, missing: true }
+    if (actual !== String(sha256).toLowerCase()) return { path, expected: sha256, actual, missing: false }
+  }
+  return null
+}

@@ -1,0 +1,13 @@
+[Unit]
+Description=dominux Vulkan X11 session
+
+[Service]
+Type=simple
+EnvironmentFile=-%h/.config/dominux/env
+Environment="DOMINUX_ROOT=%h/.local/share/dominux/current"
+ExecStart=%h/.local/share/dominux/current/bin/dominux session --service
+Restart=on-failure
+RestartSec=6s
+
+[Install]
+WantedBy=default.target

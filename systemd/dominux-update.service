@@ -1,0 +1,12 @@
+[Unit]
+Description=dominux release update
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+Environment="DOMINUX_ROOT=%h/.local/share/dominux/current"
+ExecStart=%h/.local/share/dominux/current/bin/dominux update
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,11 @@
+[Unit]
+Description=dominux daily update check
+
+[Timer]
+OnCalendar=daily
+Persistent=true
+RandomizedDelaySec=6h
+Unit=dominux-update.service
+
+[Install]
+WantedBy=timers.target

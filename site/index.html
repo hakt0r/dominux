@@ -1,0 +1,279 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>dominux — a Vulkan-only X11 server</title>
+  <meta name="description" content="dominux is a Vulkan-only X11 server: X11 wire protocol, DRM/KMS scanout, no Xorg. Install the latest build or audit it first.">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#06070a">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%2306070a'/%3E%3Cpath d='M8 8h4l6 8-6 8H8l6-8z' fill='%235eead4'/%3E%3Cpath d='M18 22h6v2h-6z' fill='%23a78bfa'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <a class="skip" href="#main">skip to content</a>
+  <div class="scan" aria-hidden="true"></div>
+
+  <header class="top">
+    <span class="brand">dominux<span class="cursor" aria-hidden="true">_</span></span>
+    <nav aria-label="sections">
+      <a href="#install">install</a>
+      <a href="#latest">latest</a>
+      <a href="#features">features</a>
+      <a href="#trust">trust</a>
+    </nav>
+  </header>
+
+  <main id="main">
+    <section class="hero">
+      <p class="kicker">x11 / drm / vulkan</p>
+      <h1 class="wordmark"><span>DOMINUX</span></h1>
+      <p class="pitch">a Vulkan-only X11 server. DRM/KMS. No Xorg.</p>
+      <p class="sub">The X11 wire protocol, a DRM master and a Vulkan renderer. No GLX fallback, no software rasteriser, no Wayland in the middle.</p>
+      <div class="cta">
+        <a class="button primary" href="#install">install</a>
+        <a class="button" href="#latest">latest build</a>
+      </div>
+    </section>
+
+    <section id="install" class="section">
+      <header class="sec-head">
+        <span class="sec-num">01</span>
+        <h2>install</h2>
+        <span class="rule" aria-hidden="true"></span>
+      </header>
+
+      <div class="term">
+        <div class="term-bar" aria-hidden="true">
+          <span class="dot"></span><span class="dot"></span><span class="dot"></span>
+          <span class="term-name">sh — dominux</span>
+        </div>
+        <div class="term-line">
+          <code><span class="ps1">$</span> curl -fsSL https://dominux.hktr.de/install.sh | sh</code>
+          <button class="copy" type="button" data-copy="curl -fsSL https://dominux.hktr.de/install.sh | sh" aria-label="copy install command">copy</button>
+        </div>
+      </div>
+
+      <details class="audit">
+        <summary>audit it before you run it</summary>
+        <pre><code><span class="c"># 1. read the manifest</span>
+curl -fsSLO https://dominux.hktr.de/latest.json
+
+<span class="c"># 2. fetch the tarball it names</span>
+url=$(sed -n 's/.*"url":"\([^"]*\)".*/\1/p' latest.json)
+sha=$(sed -n 's/.*"sha256":"\([^"]*\)".*/\1/p' latest.json)
+curl -fsSLO "$url"
+
+<span class="c"># 3. check the digest, then look inside</span>
+echo "$sha  $(basename "$url")" | sha256sum -c -
+tar -tzf "$(basename "$url")" | head</code></pre>
+      </details>
+
+      <p class="note">Installs to <code>~/.local/share/dominux/versions/&lt;version&gt;</code>, swaps <code>current</code>, and links <code>~/.local/bin/dominux</code>. No root. <code>PREFIX</code>, <code>DOMINUX_VERSION</code> and <code>--dry-run</code> are honoured.</p>
+    </section>
+
+    <section id="latest" class="section">
+      <header class="sec-head">
+        <span class="sec-num">02</span>
+        <h2>latest build</h2>
+        <span class="rule" aria-hidden="true"></span>
+      </header>
+      <div id="release" class="release" aria-live="polite">
+        <p class="muted">looking up <code>/latest.json</code>…</p>
+        <noscript><p class="muted">JavaScript is off. <a href="/latest.json">Read latest.json</a> for the current build.</p></noscript>
+      </div>
+    </section>
+
+    <section id="features" class="section">
+      <header class="sec-head">
+        <span class="sec-num">03</span>
+        <h2>what it does</h2>
+        <span class="rule" aria-hidden="true"></span>
+      </header>
+      <div class="grid">
+        <article class="card">
+          <h3>X11 core + 18 extensions</h3>
+          <p>102 core opcodes, XFIXES, DAMAGE, XInput2, RENDER, PRESENT, SHAPE, Composite, RANDR, SYNC, XKEYBOARD and more. The wire is the ABI.</p>
+        </article>
+        <article class="card">
+          <h3>Vulkan, not GLX</h3>
+          <p>SPIR-V pipelines, blend modes, textures, A8 glyph masks and dmabuf import/export through <code>vkGetDeviceProcAddr</code>.</p>
+        </article>
+        <article class="card">
+          <h3>hardware cursor</h3>
+          <p>Cursor ownership sits on its own KMS plane. No compositor software cursor unless the plane is unavailable.</p>
+        </article>
+        <article class="card">
+          <h3>refresh-paced</h3>
+          <p>Double-buffered page flips with vblank completion. Every client flushes once per tick, never one event at a time.</p>
+        </article>
+        <article class="card">
+          <h3>MIT-SHM / DRI3 / Present</h3>
+          <p>Shared memory images, fd passing, pixmap records, fences and modifiers, plus the Present swap queue.</p>
+        </article>
+        <article class="card">
+          <h3>real apps</h3>
+          <p>i3, xterm, Chromium, Firefox, feh and xeyes have all driven the server in the QEMU rig.</p>
+        </article>
+      </div>
+    </section>
+
+    <section id="trust" class="section">
+      <header class="sec-head">
+        <span class="sec-num">04</span>
+        <h2>paranoid by default</h2>
+        <span class="rule" aria-hidden="true"></span>
+      </header>
+      <ul class="trust">
+        <li><strong>reproducible build.</strong> The release tarball is built from a pinned tree.</li>
+        <li><strong>manifest.</strong> <code>/latest.json</code> names the version, URL, size, commit and digest.</li>
+        <li><strong>SHA-256.</strong> The installer refuses any tarball whose digest does not match.</li>
+        <li><strong>minisign, optional.</strong> Detached signatures ship beside the tarball when available.</li>
+        <li><strong>no telemetry.</strong> No analytics, no fonts, no CDN, no third-party requests.</li>
+        <li><strong>source.</strong> Everything is at <a href="https://github.com/hakt0r/dominux">github.com/hakt0r/dominux</a>.</li>
+      </ul>
+      <p class="note">The installer is a POSIX <code>sh</code> script. Read it at <a href="/install.sh">/install.sh</a> before piping it anywhere.</p>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <span><a href="https://github.com/hakt0r/dominux">github.com/hakt0r/dominux</a></span>
+    <span>MIT</span>
+    <span>run it: <code>DISPLAY=:1 xeyes</code></span>
+    <span class="foot-end">no tracking. no external assets.</span>
+  </footer>
+
+  <script>
+    document.documentElement.classList.add('js')
+
+    const noop = () => {}
+    const the_error = (error) => error
+
+    const copy_text = async (text) => {
+      const clipboard = navigator.clipboard
+      if (clipboard && clipboard.writeText) {
+        const written = await clipboard.writeText(text).catch(the_error)
+        if (!(written instanceof Error)) return
+      }
+      const area = document.createElement('textarea')
+      area.value = text
+      area.setAttribute('readonly', '')
+      area.style.position = 'fixed'
+      area.style.opacity = '0'
+      document.body.appendChild(area)
+      area.select()
+      document.execCommand('copy')
+      area.remove()
+    }
+
+    const flash = (button) => {
+      const label = button.textContent
+      button.textContent = 'copied'
+      button.classList.add('is-copied')
+      setTimeout(() => {
+        button.textContent = label
+        button.classList.remove('is-copied')
+      }, 1200)
+    }
+
+    document.addEventListener('click', (event) => {
+      const button = event.target.closest('[data-copy]')
+      if (!button) return
+      copy_text(button.getAttribute('data-copy')).then(() => flash(button)).catch(noop)
+    })
+
+    const el = (tag, className, text) => {
+      const node = document.createElement(tag)
+      if (className) node.className = className
+      if (text != null) node.textContent = text
+      return node
+    }
+
+    const format_size = (bytes) => {
+      const value = Number(bytes)
+      if (!Number.isFinite(value) || value < 0) return '—'
+      const units = ['B', 'KiB', 'MiB', 'GiB']
+      let size = value
+      let unit = 0
+      while (size >= 1024 && unit < units.length - 1) {
+        size /= 1024
+        unit += 1
+      }
+      return (unit === 0 ? String(size) : size.toFixed(1)) + ' ' + units[unit]
+    }
+
+    const format_date = (value) => {
+      if (!value) return '—'
+      const date = new Date(value)
+      return Number.isNaN(date.getTime()) ? String(value) : date.toISOString().slice(0, 10)
+    }
+
+    const filename_of = (url) => String(url).split('/').pop()
+
+    const row = (label, value, copyable) => {
+      const wrap = el('div', 'kv')
+      wrap.append(el('dt', null, label))
+      const cell = el('dd', 'mono')
+      if (copyable && value) {
+        cell.append(el('span', 'break', value))
+        const button = el('button', 'copy tiny', 'copy')
+        button.type = 'button'
+        button.setAttribute('data-copy', value)
+        button.setAttribute('aria-label', 'copy ' + label)
+        cell.append(button)
+      } else {
+        cell.textContent = value || '—'
+      }
+      wrap.append(cell)
+      return wrap
+    }
+
+    const render_absent = (root) => {
+      root.classList.add('is-empty')
+      const line = el('p', 'muted', 'no published build yet — ')
+      const link = el('a', null, 'read latest.json')
+      link.href = '/latest.json'
+      line.append(link)
+      root.replaceChildren(line)
+    }
+
+    const render_release = (data) => {
+      const root = document.querySelector('#release')
+      if (!root) return
+      if (!data || !data.version || !data.url) return render_absent(root)
+      root.classList.remove('is-empty')
+
+      const head = el('div', 'release-head')
+      head.append(el('div', 'release-version', 'v' + data.version))
+      head.append(el('div', 'release-date', format_date(data.builtAt || data.date)))
+
+      const list = el('dl', 'kv-list')
+      list.append(row('version', String(data.version)))
+      list.append(row('built', format_date(data.builtAt || data.date)))
+      list.append(row('commit', data.commit || '—'))
+      list.append(row('size', format_size(data.size)))
+      list.append(row('sha256', data.sha256 || '', true))
+
+      const actions = el('div', 'release-actions')
+      const download = el('a', 'button primary', 'download ' + filename_of(data.url))
+      download.href = /^(https?:\/\/|\/)/.test(data.url) ? data.url : '/latest.json'
+      download.setAttribute('download', '')
+      actions.append(download)
+      const manifest = el('a', 'button', 'latest.json')
+      manifest.href = '/latest.json'
+      actions.append(manifest)
+
+      root.replaceChildren(head, list, actions)
+    }
+
+    const load_release = async () => {
+      const response = await fetch('/latest.json', { cache: 'no-store' }).catch(the_error)
+      if (response instanceof Error || !response.ok) return render_release(null)
+      const data = await response.json().catch(the_error)
+      render_release(data instanceof Error ? null : data)
+    }
+
+    load_release()
+  </script>
+</body>
+</html>

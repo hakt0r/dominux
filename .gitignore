@@ -1,5 +1,6 @@
 dist/
 build/
+site/dist/
 *.o
 *.so
 *.so.1

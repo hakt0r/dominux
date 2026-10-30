@@ -1,0 +1,87 @@
+// dominux — the launcher, installer and session control surface.
+
+import { args } from 'rt:os'
+import { parse } from './cli/args.js'
+import { VERSION, HOMEPAGE_URL, is_tty } from './cli/paths.js'
+
+const COMMANDS = Object.freeze({
+  ui: './tui/launcher.js',
+  install: './cli/install.js',
+  update: './cli/update.js',
+  service: './cli/service.js',
+  session: './cli/session.js',
+  doctor: './cli/doctor.js',
+  verify: './cli/update.js',
+  version: null,
+  help: null,
+})
+
+const HELP = `dominux ${VERSION}
+
+usage: dominux [command] [flags]
+
+  (no command)   the launcher TUI (falls back to this help off a terminal)
+  session        start the server, the window manager and the session apps
+  install        install dominux and its systemd user units
+  update         check for, verify and install a newer release
+  verify         check the installed files against the manifest
+  service        install/enable/start/stop the systemd units
+  doctor         inspect the machine and the install
+  version        print the version
+  help           this text
+
+flags: --plain  --json  --yes  --force  --dry-run  --now
+home:  ${HOMEPAGE_URL}
+`
+
+const the_error = (error) => error
+
+const load = async (path) => {
+  const module = await import(path).catch(the_error)
+  return module instanceof Error ? module : module
+}
+
+const report = (module) => {
+  console.error(`dominux: command module missing (${module.message})`)
+  console.error('dominux: the install is incomplete; run `dominux update` or reinstall')
+  return 1
+}
+
+const dispatch = async (verb, argv, flags) => {
+  if (verb === 'help' || flags.help === true) {
+    console.log(HELP)
+    return 0
+  }
+  if (verb === 'version' || flags.version === true) {
+    console.log(VERSION)
+    return 0
+  }
+  const path = COMMANDS[verb]
+  if (path === undefined) {
+    console.error(`dominux: unknown command ${verb}`)
+    console.error(HELP)
+    return 2
+  }
+  const module = await load(path)
+  if (module instanceof Error) return report(module)
+  if (verb === 'verify') return module.verify ? module.verify(argv, flags) : 2
+  if (typeof module.run !== 'function') {
+    console.error(`dominux: ${path} does not export run()`)
+    return 2
+  }
+  return (await module.run(argv, flags)) ?? 0
+}
+
+export const main = async () => {
+  const argv = args().slice(1)
+  const { flags, positional } = parse(argv)
+  const [verb, ...rest] = positional
+  if (verb !== undefined) return dispatch(verb, rest, flags)
+  if (flags.version === true) return dispatch('version', [], flags)
+  if (flags.help === true) return dispatch('help', [], flags)
+  if (await is_tty()) return dispatch('ui', [], flags)
+  return dispatch('ui', [], { ...flags, plain: true })
+}
+
+const code = await main()
+if (code !== 0) throw `dominux: exit ${code}`
