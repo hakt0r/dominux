@@ -9,18 +9,23 @@ the launcher. Arrow keys or j/k move, Enter selects, Esc goes back, q quits,
 flags: --plain`,
   session: `dominux session [flags]
 
-start the X server, wait for its socket, then run the window manager and the
-session apps with DISPLAY set. Configuration lives in
-~/.config/dominux/session.json and is created on first use.
+start the X server, wait for its socket, then run the window manager, the
+session components and the profile apps with DISPLAY set. The profile lives in
+~/.config/dominux/sessions/<name>.json and is created on first use.
 
 flags:
+  --session NAME  session profile (default dominux; see --session-list)
+  --session-list  print the available profiles and exit
   --display N     display number (default 1, first free)
-  --wm NAME       window manager (default i3, "none" to skip)
-  --apps a,b      comma-separated session apps
+  --wm NAME       override the profile window manager ("none" to skip)
+  --apps a,b      override the profile apps
+  --inherit       use the host session for dbus, sound, portals and secrets
+  --bundle        prefer share/dominux/contrib/bundle/<id>/ drop-ins
   --nested        run on the host X display instead of DRM/KMS
   --headless      no output device (software scanout)
   --refresh HZ    pin the frame rate
   --service       keep the server alive when a child exits
+  --plan          print the resolved component plan
   --dry-run       print the exact command line and exit
 
 log: ~/.local/state/dominux/dominux.log`,
@@ -67,7 +72,7 @@ units: dominux.service, dominux-update.service, dominux-update.timer`,
 
 probe the machine: Linux, /dev/dri, video/render groups, the Vulkan loader and
 ICDs, the jsrex/shim libraries, /tmp/.X11-unix, the systemd user manager, the
-install manifest and the session config.
+session components, the install manifest and the session config.
 
 flags: --json    machine-readable output
 
@@ -78,6 +83,23 @@ re-hash the installed tree against share/dominux/manifest.json.
 
 flags: --prefix DIR   verify an explicit install prefix
        --json         machine-readable output`,
+  dm: `dominux dm [verb] [flags]
+
+manage the systemd display manager. The unit runs on /dev/tty1 and hands the
+VT to su for authentication.
+
+verbs: install, enable, make-default, disable, restore, status, uninstall, greeter
+
+flags: --now   restart/restore the manager now
+       --json  machine-readable status
+       --dry-run  print the systemctl/install commands`,
+  bundle: `dominux bundle [list|install] [flags]
+
+list prints the host packages behind a profile's components; install runs the
+detected package manager (apt, dnf, pacman, zypper, apk) with sudo.
+
+flags: --session NAME   profile (default dominux)
+       --dry-run         print the command without running it`,
 })
 
 export const help_for = (verb) => COMMAND_HELP[verb] ?? null

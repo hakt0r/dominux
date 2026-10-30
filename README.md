@@ -108,17 +108,20 @@ updater and a session runner. Published builds live at
 curl -fsSL https://dominux.hktr.de/install.sh | sh
 
 dominux                  # launcher TUI
-dominux session          # server + WM + apps
+dominux session          # server + profile: i3, theme, launcher, terminal, services
+dominux session --plan   # show the resolved component plan
+dominux dm enable --now  # systemd display manager on tty1
 dominux update           # verify and swap a release
-dominux doctor           # DRM, Vulkan, libraries, install integrity
+dominux doctor           # DRM, Vulkan, libraries, components, install integrity
 dominux service install --now   # systemd user units
 ```
 
 The installer verifies the tarball SHA-256 before extracting; `update` does the
 same and keeps the old version on any failure. `--help` works on every command.
 See [`docs/CLI.md`](./docs/CLI.md) for the full surface, the session config, the
-systemd units, the launcher keys and troubleshooting, and
-[`docs/RELEASE.md`](./docs/RELEASE.md) for the auditable build.
+systemd units, the launcher keys and troubleshooting,
+[`docs/BUNDLES.md`](./docs/BUNDLES.md) for the component policy and the display
+manager, and [`docs/RELEASE.md`](./docs/RELEASE.md) for the auditable build.
 
 ## Run
 
@@ -166,8 +169,10 @@ src/backend/    shim, DRM/KMS (drm*.js, structs*.js), Vulkan (vk*.js),
 native/         single C file: mmap/ioctl/socket/SCM_RIGHTS glue and layout probe
 kernel/         tinyconfig fragment
 rootfs/         initramfs init script and /etc/dominux.json
+tools/          the dominux CLI: session profiles, components, dm, TUI
+contrib/        text-only theme assets and the bundle drop-in directory
 scripts/        build-kernel, make-initramfs, run-qemu, check
-docs/           architecture, protocol coverage, constants, backend, runtime gaps
+docs/           architecture, protocol, bundles, backend, runtime gaps
 tests/          codec and fixture tests
 ```
 

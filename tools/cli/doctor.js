@@ -3,6 +3,8 @@
 import { readFile, env } from 'rt:io'
 import { CONFIG_DIR } from './paths.js'
 import { run as spawn, run_text } from './exec.js'
+import { COMPONENTS } from '../session/components.js'
+import { BUILTIN } from '../session/profile.js'
 import {
   SOURCE_SHARE,
   exe_path,
@@ -130,6 +132,25 @@ const session_config = async () => {
     : row('session-config', true, `${CONFIG_DIR}/session.json parsed`)
 }
 
+const has_any = async (names) => {
+  const script = `${names.map((name) => `command -v ${name}`).join('; ')}; true`
+  const result = await run_text(['sh', '-c', script])
+  return result !== null && result.trim() !== ''
+}
+
+const session_components = async () => {
+  const missing = []
+  for (const id of BUILTIN.dominux.components) {
+    if (!await has_any(COMPONENTS[id].binaries)) missing.push(id)
+  }
+  return row(
+    'components',
+    missing.length === 0,
+    missing.length === 0 ? 'launcher, terminal, wm, dbus, sound, portal, secrets present' : `missing: ${missing.join(', ')}`,
+    'run `dominux session --plan`; install the missing packages or use --inherit in a nested session',
+  )
+}
+
 export const checks = async () => {
   const rows = []
   rows.push(await linux())
@@ -140,6 +161,7 @@ export const checks = async () => {
   rows.push(await libraries())
   rows.push(await socket_dir())
   rows.push(await systemd_user())
+  rows.push(await session_components())
   rows.push(await install())
   rows.push(await session_config())
   return rows

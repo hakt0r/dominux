@@ -12,6 +12,8 @@ ESM on the jsrex runtime and reaches the system only through `rt:process`,
 | --- | --- |
 | `ui` (default on a TTY) | `tui/launcher.js` |
 | `session` | `cli/session.js` |
+| `dm` | `cli/dm.js` |
+| `bundle` | `cli/bundle.js` |
 | `install` | `cli/install.js` |
 | `update`, `verify` | `cli/update.js` |
 | `service` | `cli/service.js` |
@@ -40,6 +42,16 @@ TUI modules may import the pure helpers from command modules (for example
   `has`, `succeeded`.
 - `cli/args.js` — `parse(argv) -> { flags, positional }`.
 - `cli/manifest.js` — release manifest shape and `sha256`/`latest.json` reading.
+- `session/components.js` — the component catalog and the pure
+  `inherit → system → bundle → missing` resolver.
+- `session/profile.js` — editable session profiles under
+  `~/.config/dominux/sessions/`.
+- `session/plan.js` — profile + resolved components → argv (no I/O).
+- `session/assets.js` — PATH, bundle, socket and theme probes; wallpaper cache.
+- `session/wallpaper.js` — the generated PPM and setter argv.
+- `session/palette.js` — the one CI colour record.
+- `dm/manager.js` — systemd display-manager install/switch/restore.
+- `dm/greeter.js` — the tty greeter, users and `su` handoff.
 
 ## Layout
 

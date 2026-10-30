@@ -1,24 +1,9 @@
 // theme — the one place for the launcher's colours, glyphs and wordmark.
 
 import { mix, paint } from './ansi.js'
+import { PALETTE } from '../session/palette.js'
 
-export const palette = Object.freeze({
-  bg: '#08080f',
-  surface: '#101018',
-  panel: '#12121d',
-  border: '#2a2a3d',
-  borderActive: '#22d3ee',
-  text: '#e7e7f2',
-  dim: '#7c7c9c',
-  accent: '#22d3ee',
-  violet: '#a78bfa',
-  pink: '#f472b6',
-  good: '#4ade80',
-  warn: '#fbbf24',
-  bad: '#fb7185',
-  selection: '#1b1740',
-  selectedText: '#f8fafc',
-})
+export const palette = PALETTE
 
 export const glyphs = Object.freeze({
   tl: '╔', tr: '╗', bl: '╚', br: '╝', h: '═', v: '║',

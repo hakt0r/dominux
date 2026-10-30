@@ -82,6 +82,7 @@ dist/release/
     share/dominux/tools/
     share/dominux/systemd/
     share/dominux/docs/
+    share/dominux/contrib/                     # theme assets and bundle/ drop-ins
     share/dominux/LICENSE
     share/dominux/README.md
     share/dominux/manifest.json
@@ -89,10 +90,10 @@ dist/release/
     boot/initramfs.cpio.gz                   # only with --rig
 ```
 
-`kernel/`, `build/`, `dist/`, `.git/`, `tests/`, `contrib/` and `rootfs/` are
-never packaged. `scripts/build-release.sh` copies only `src`, `scripts`,
-`tools`, `systemd` and `docs` into `share/dominux/` and drops `__pycache__`,
-`*.pyc` and `*.log` on the way.
+`kernel/`, `build/`, `dist/`, `.git/`, `tests/` and `rootfs/` are never
+packaged. `scripts/build-release.sh` copies `src`, `scripts`, `tools`, `systemd`,
+`docs` and `contrib` into `share/dominux/` and drops `__pycache__`, `*.pyc`
+and `*.log` on the way.
 
 ## Manifest
 

@@ -6,7 +6,9 @@ out only through `rt:process` and writes only under the paths below.
 
 ```
 dominux                  launcher TUI on a terminal, a summary otherwise
-dominux session          start the server, the WM and the session apps
+dominux session          start the server, the WM, the components and the apps
+dominux dm ...           install/switch the systemd display manager
+dominux bundle ...       list/install the host packages for a profile
 dominux install          install this tree into ~/.local
 dominux update           fetch, verify and install a release
 dominux verify           re-hash the installed tree against the manifest
@@ -27,6 +29,9 @@ usage. Flags accept both `--flag value` and `--flag=value`.
 | `~/.local/share/dominux/current` | symlink to the active version |
 | `~/.local/bin/dominux` | symlink to `current/bin/dominux` |
 | `~/.config/dominux/session.json` | session configuration |
+| `~/.config/dominux/sessions/<name>.json` | editable session profiles |
+| `~/.config/dominux/theme/` | editable copies of the bundled theme assets |
+| `/var/lib/dominux/dm.json` | display manager installed by `dominux dm` and the saved previous one |
 | `~/.config/dominux/env` | optional systemd environment file |
 | `~/.local/state/dominux/dominux.log` | server/session log |
 | `~/.local/state/dominux/session.lock` | running session record |
@@ -80,13 +85,16 @@ signature cannot be verified. The build side signs with
 ## Session
 
 ```sh
-dominux session
+dominux session --plan
+dominux session --session minimal
+dominux session --nested
 ```
 
-starts the server, waits for `/tmp/.X11-unix/X<N>`, then runs the window
-manager and the session apps with `DISPLAY` set. Logs go to
-`~/.local/state/dominux/dominux.log`. On first use it writes
-`~/.config/dominux/session.json`:
+starts the server, waits for `/tmp/.X11-unix/X<N>`, then resolves the profile's
+components and runs the window manager, the session services and the apps with
+`DISPLAY` set. Logs go to `~/.local/state/dominux/dominux.log`. On first use it
+writes `~/.config/dominux/session.json` and one editable profile per built-in
+under `~/.config/dominux/sessions/`:
 
 ```json
 {
@@ -95,23 +103,59 @@ manager and the session apps with `DISPLAY` set. Logs go to
   "nested": false,
   "headless": false,
   "refresh": null,
-  "wm": "i3",
-  "apps": [],
+  "session": "dominux",
+  "wm": null,
+  "apps": null,
   "serverArgs": []
 }
 ```
 
-Flags override the file: `--display N`, `--wm NAME` (`none` to skip), `--apps
-a,b`, `--nested` (host X instead of DRM/KMS), `--headless`, `--refresh HZ`,
-`--service` (keep the server alive when a child exits), `--dry-run` (print the
-exact command line).
+Components (`wm`, `launcher`, `terminal`, `dbus`, `sound`, `portal`, `secrets`,
+`wallpaper`) are resolved as **inherit → system → bundle → missing**. Nested
+sessions inherit the host bus and sound server; `--inherit` forces that and
+`--bundle` prefers `share/dominux/contrib/bundle/<id>/`. `--plan` prints the result.
+See [`BUNDLES.md`](./BUNDLES.md).
+
+Flags override the profile: `--session NAME`, `--wm NAME` (`none` to skip),
+`--apps a,b`, `--nested` (host X instead of DRM/KMS), `--headless`,
+`--refresh HZ`, `--service` (keep the server alive when a child exits),
+`--plan` and `--dry-run` (print the exact command line).
 
 The session gives the WM and apps a private `XDG_RUNTIME_DIR`
-(`~/.local/state/dominux/runtime`), so a second i3 on a fresh display cannot
-collide with an IPC socket from another session.
+(`~/.local/state/dominux/runtime`) in a full session, so a second i3 on a fresh
+display cannot collide with an IPC socket from another session. In nested mode
+the host runtime directory is kept and only `I3SOCK` is redirected.
 
 To stop a session, exit the WM or send it `SIGTERM`; its children are
 terminated with it.
+
+## Display manager
+
+```sh
+sudo dominux dm enable --now    # install, disable the old DM, become default
+dominux dm status
+sudo dominux dm disable --now   # restore the previous DM
+sudo dominux dm uninstall
+```
+
+The system unit runs `dominux dm greeter` on `/dev/tty1`. The greeter lists the
+profiles and human users, then hands the VT to `su` for authentication. The
+previous manager is recorded in `/var/lib/dominux/dm.json`; `disable`/`restore`
+re-enable it. Every write goes through `sudo install`; `--dry-run` prints the
+commands.
+
+## Bundles
+
+```sh
+dominux bundle list                 # package names for the default profile
+dominux bundle install --dry-run    # print the package-manager command
+sudo dominux bundle install         # apt/dnf/pacman/zypper/apk install
+sudo dominux bundle install --session minimal
+```
+
+`bundle` never vendors heavy daemons. It maps component ids to the host package
+names and calls the detected manager. The session itself only resolves and
+spawns; see [`BUNDLES.md`](./BUNDLES.md).
 
 ## systemd user units
 

@@ -1,0 +1,70 @@
+/* dominux rofi theme — CI colours, one page, no images. */
+* {
+    bg:        #08080f;
+    surface:   #101018;
+    border:    #2a2a3d;
+    accent:    #22d3ee;
+    violet:    #a78bfa;
+    text:      #e7e7f2;
+    dim:       #7c7c9c;
+    selection: #1b1740;
+    selected:  #f8fafc;
+
+    background-color: @bg;
+    text-color:       @text;
+    border-color:     @border;
+    font:             "monospace 11";
+}
+
+window {
+    width:            42%;
+    border:           2px;
+    border-radius:    10px;
+    border-color:     @accent;
+    background-color: @bg;
+}
+
+inputbar {
+    padding:          8px 12px;
+    background-color: @surface;
+    text-color:       @text;
+}
+
+prompt {
+    text-color: @accent;
+}
+
+entry {
+    placeholder:       "run…";
+    placeholder-color: @dim;
+}
+
+listview {
+    lines:      10;
+    columns:    1;
+    padding:    6px 0;
+    scrollbar:  false;
+}
+
+element {
+    padding:    6px 12px;
+    text-color: @text;
+}
+
+element selected {
+    background-color: @selection;
+    text-color:       @selected;
+}
+
+element-text {
+    vertical-align: 0.5;
+}
+
+mode-switcher {
+    background-color: @surface;
+}
+
+button selected {
+    background-color: @violet;
+    text-color:       @bg;
+}

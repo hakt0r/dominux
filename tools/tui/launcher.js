@@ -4,18 +4,22 @@ import { stat } from 'rt:io'
 import { DATA_DIR, HOMEPAGE_URL, VERSION, is_tty, terminal_size } from '../cli/paths.js'
 import { back, createScreen, fit, paint, panel, padRight, RESET, truncate, visibleWidth, wrap } from './ansi.js'
 import { detail as install_detail, items as INSTALL } from './installer.js'
+import { DM, SESSIONS, dm_detail, sessions_detail } from './menus.js'
+import { plain as plain_summary } from './plain.js'
 import { glyphs, logo, palette, tagline, wordmark } from './theme.js'
 import * as keys from './keys.js'
 
 const MODULES = {
   doctor: () => import('../cli/doctor.js'), update: () => import('../cli/update.js'),
   service: () => import('../cli/service.js'), install: () => import('../cli/install.js'),
-  session: () => import('../cli/session.js'),
+  session: () => import('../cli/session.js'), dm: () => import('../cli/dm.js'),
 }
 
 const BACK = { id: 'back', label: 'Back', hint: 'Return to the launcher menu.' }
 const HOME = Object.freeze([
   { id: 'session', label: 'Start session', hint: 'Hand the terminal to the compositor: a Vulkan-only X11 session on the bare KMS plane. No GL, no legacy.' },
+  { route: 'sessions', label: 'Session profiles', hint: 'Start the default dominux+i3 session or a smaller profile. Each profile is an editable JSON file.' },
+  { route: 'dm', label: 'Display manager', hint: 'Install dominux-dm as the systemd display manager, or switch back to the previous one.' },
   { route: 'install', label: 'Install / Repair', hint: 'Write the runtime into ~/.local/share/dominux, refresh the systemd user units and link ~/.local/bin/dominux.' },
   { route: 'update', label: 'Update', hint: 'Compare the installed build with the release channel, verify the checksum and swap atomically.' },
   { route: 'services', label: 'Services', hint: 'Manage the systemd user units: enable, start, stop and inspect their state.' },
@@ -47,8 +51,9 @@ const HELP = Object.freeze([
 const TITLES = Object.freeze({
   home: ['MENU', 'INSPECT'], update: ['RELEASE', 'RELEASE'], services: ['UNITS', 'UNITS'],
   install: ['INSTALL', 'PLAN'], doctor: ['CHECKS', 'DETAIL'], about: ['ABOUT', 'ABOUT'],
+  sessions: ['PROFILES', 'DETAIL'], dm: ['DISPLAY', 'DETAIL'],
 })
-const VIEWS = Object.freeze({ home: HOME, update: UPDATE, services: SERVICES, install: INSTALL, about: [BACK] })
+const VIEWS = Object.freeze({ home: HOME, update: UPDATE, services: SERVICES, install: INSTALL, about: [BACK], sessions: SESSIONS, dm: DM })
 const state = {
   view: 'home', cursor: 0, status: '', help: false, suspended: false,
   installed: null, doctor: null, doctorNote: '', update: null, updateNote: '', flags: {},
@@ -160,6 +165,8 @@ const DETAILS = {
       : [paint(`${check.ok ? 'PASS' : 'FAIL'} · ${check.name}`, { color: check.ok ? palette.good : palette.bad, bold: true }), ...note(check.detail, width)]
     return [...head, '', kv('result', doctor_text()), ...(state.doctorNote === '' ? [] : [paint(state.doctorNote, { color: palette.warn })])]
   },
+  sessions: (width) => sessions_detail(width, selected()),
+  dm: (width) => dm_detail(width, selected()),
 }
 const detail_of = (width) => (DETAILS[state.view] ?? DETAILS.about)(width)
 const help_rows = () => HELP.map(([binding, what]) => paint(padRight(binding, 12), { color: palette.accent, bold: true }) + paint(what, { color: palette.text }))
@@ -303,6 +310,8 @@ const activate = async (item) => {
   if (item.id === 'quit') return 'quit'
   if (item.route !== undefined) return go(item.route)
   if (item.id === 'back') return go('home')
+  if (item.session !== undefined) return await run_module('session', [], { ...state.flags, session: item.session })
+  if (item.dm !== undefined) return await run_module('dm', [item.dm])
   if (SERVICE_VERBS[item.id] !== undefined) return await run_module('service', [SERVICE_VERBS[item.id]])
   switch (item.id) {
     case 'session': return await start_session()
@@ -360,24 +369,7 @@ const loop = async () => {
     if (await handle(await keys.next()) === true) return 0
   }
 }
-const plain = async () => {
-  const installed = await exists(`${DATA_DIR}/current`)
-  console.log(`dominux ${VERSION} — launcher
-  install    ${installed ? 'present' : 'not detected'} · ${DATA_DIR}/current
-  session    idle · run \`dominux session\`
-  terminal   no tty · the full-screen launcher needs a terminal
-
-commands
-  session    start the server, the window manager and the session apps
-  install    install dominux and its systemd user units
-  update     check for, verify and install a newer release
-  service    install/enable/start/stop the systemd units
-  doctor     inspect the machine and the install
-  help       full usage
-
-home       ${HOMEPAGE_URL}`)
-  return 0
-}
+const plain = async () => plain_summary(await exists(`${DATA_DIR}/current`))
 const interactive = async (flags) => {
   state.flags = flags
   const opened = await keys.open().then(the_null, the_error)

@@ -11,6 +11,8 @@ const COMMANDS = Object.freeze({
   update: './cli/update.js',
   service: './cli/service.js',
   session: './cli/session.js',
+  dm: './cli/dm.js',
+  bundle: './cli/bundle.js',
   doctor: './cli/doctor.js',
   verify: './cli/update.js',
   version: null,
@@ -23,6 +25,8 @@ usage: dominux [command] [flags]
 
   (no command)   the launcher TUI (a plain summary off a terminal)
   session        start the server, the window manager and the session apps
+  dm             install or switch the systemd display manager
+  bundle         list or install the host packages for a session profile
   install        install dominux and its systemd user units
   update         check for, verify and install a newer release
   verify         check the installed files against the manifest

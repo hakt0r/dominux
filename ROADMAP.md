@@ -35,6 +35,9 @@ terminal, a browser, and a toolkit (GTK4/Qt6) with hardware rendering.
 
 ## 1 — daily driver
 
+- [x] editable session profiles with `inherit → system → bundle` components
+- [x] dominux+i3 session, rofi launcher, terminal theme and generated wallpaper
+- [x] systemd display-manager mode with saved-previous restore
 - [ ] `Xephyr`-grade nested mode for development
 - [ ] XTEST input synthesis used by automation
 - [ ] clipboard ownership across seats

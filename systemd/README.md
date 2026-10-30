@@ -10,6 +10,12 @@ units with the real install prefix and writes them under
 | `dominux-update.service` | user | one-shot `dominux update` |
 | `dominux-update.timer` | user | daily trigger with a 6h randomized delay |
 
+`dominux-dm.service` is a **system** unit written directly by
+`dominux dm install`/`enable` to `/etc/systemd/system`. It runs the greeter on
+`/dev/tty1` and is linked as `display-manager.service`; the previous manager is
+recorded in `/var/lib/dominux/dm.json` so `dominux dm disable` can restore it.
+See [`../docs/BUNDLES.md`](../docs/BUNDLES.md).
+
 `%h` is the invoking user's home. `DOMINUX_ROOT` points at the `current` version
 so an update only changes what the next service start sees; a running session is
 never overwritten.

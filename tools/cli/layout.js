@@ -5,7 +5,7 @@ import { run, run_trimmed } from './exec.js'
 import { sha256_file, file_digests } from './manifest.js'
 import { DATA_DIR } from './paths.js'
 
-export const TREE_ITEMS = Object.freeze(['src', 'scripts', 'tools', 'systemd', 'docs', 'LICENSE', 'README.md'])
+export const TREE_ITEMS = Object.freeze(['src', 'scripts', 'tools', 'systemd', 'docs', 'contrib', 'LICENSE', 'README.md'])
 export const MANIFEST_NAME = 'manifest.json'
 
 const HERE = new URL('.', import.meta.url).pathname

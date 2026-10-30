@@ -303,14 +303,14 @@ else
     audit "strip:            skipped (--no-strip)"
 fi
 
-audit "COPY: src scripts tools systemd docs -> share/dominux (excluding build junk)"
-audit "RUN: tar -C $ROOT -cf - --exclude=... src scripts tools systemd docs | tar -C $STAGE/share/dominux -xf -"
+audit "COPY: src scripts tools systemd docs contrib -> share/dominux (excluding build junk)"
+audit "RUN: tar -C $ROOT -cf - --exclude=... src scripts tools systemd docs contrib | tar -C $STAGE/share/dominux -xf -"
 ( cd "$ROOT" && tar -cf - \
     --exclude='*/__pycache__' \
     --exclude='*/__pycache__/*' \
     --exclude='*.pyc' \
     --exclude='*.log' \
-    src scripts tools systemd docs ) | tar -C "$STAGE/share/dominux" -xf -
+    src scripts tools systemd docs contrib ) | tar -C "$STAGE/share/dominux" -xf -
 
 run install -m 0644 "$ROOT/LICENSE" "$STAGE/share/dominux/LICENSE"
 run install -m 0644 "$ROOT/README.md" "$STAGE/share/dominux/README.md"

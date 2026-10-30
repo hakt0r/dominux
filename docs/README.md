@@ -9,6 +9,7 @@ An index of the design and coverage pages in this directory.
 | [`ARCHITECTURE.md`](./ARCHITECTURE.md) | How a tick flows through connection, dispatch, state and the backend, and which file owns what. |
 | [`BACKEND.md`](./BACKEND.md) | The C shim ABI, struct offsets, ioctl numbers, DRM/KMS flow and Vulkan entry points. |
 | [`RUNTIME-GAPS.md`](./RUNTIME-GAPS.md) | Runtime primitives dominux needs, which are resolved, and which are still required. |
+| [`BUNDLES.md`](./BUNDLES.md) | Session profiles, the inherit → system → bundle policy, and the systemd display manager. |
 
 Related top-level pages:
 

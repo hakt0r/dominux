@@ -1,0 +1,196 @@
+// session — unit tests for the env table, profiles, components, the plan and
+// the generated i3/wallpaper assets.
+
+import { test, assert } from 'test:runner'
+import { SESSION_ENV, UNSET_ENV, build_env, env_prefix } from '../tools/session/env.js'
+import { i3_config, i3_config_dir, i3_config_path, i3_argv, i3status_config, wm_basename } from '../tools/session/i3.js'
+import { BUILTIN, normalize_profile, profile_names } from '../tools/session/profile.js'
+import { MODES, COMPONENTS, component_env, package_manager, packages_for, resolve, resolve_all } from '../tools/session/components.js'
+import { launcher_command, terminal_command, wm_command } from '../tools/session/plan.js'
+import { wallpaper_ppm, wallpaper_command, WALLPAPER_WIDTH, WALLPAPER_HEIGHT } from '../tools/session/wallpaper.js'
+
+const keys = (rows) => rows.map((row) => row.key)
+const context = (overrides = {}) => ({ binaries: new Set(), bundle: {}, sockets: new Set(), env: {}, nested: false, ...overrides })
+
+await test('the session env table sets every X11-backend switch', () => {
+  const by_key = Object.fromEntries(SESSION_ENV.map((row) => [row.key, row.value]))
+  assert.equal(by_key.XDG_SESSION_TYPE, 'x11')
+  assert.equal(by_key.XDG_CURRENT_DESKTOP, 'dominux:GNOME')
+  assert.equal(by_key.XDG_SESSION_DESKTOP, 'dominux')
+  assert.equal(by_key.DESKTOP_SESSION, 'dominux')
+  assert.equal(by_key.GDK_BACKEND, 'x11')
+  assert.equal(by_key.QT_QPA_PLATFORM, 'xcb')
+  assert.equal(by_key.SDL_VIDEODRIVER, 'x11')
+  assert.equal(by_key.NO_AT_BRIDGE, '1')
+  assert.equal(by_key.MOZ_ENABLE_WAYLAND, '0')
+})
+
+await test('the unset table drops the host Wayland and startup tokens', () => {
+  assert.deepEqual(keys(UNSET_ENV), ['WAYLAND_DISPLAY', 'XDG_ACTIVATION_TOKEN', 'DESKTOP_STARTUP_ID', 'GDK_SCALE'])
+  for (const row of UNSET_ENV) assert.ok(row.why.length > 0, `${row.key} documents why it is removed`)
+})
+
+await test('build_env overlays the dynamic display, runtime and socket', () => {
+  const env = build_env({ display: 7, runtime: '/run/x', socket: '/run/x/i3/ipc-socket' })
+  assert.equal(env.set.DISPLAY, ':7')
+  assert.equal(env.set.XDG_RUNTIME_DIR, '/run/x')
+  assert.equal(env.set.I3SOCK, '/run/x/i3/ipc-socket')
+  assert.equal(env.set.XDG_SESSION_TYPE, 'x11')
+  assert.deepEqual(env.unset, keys(UNSET_ENV))
+})
+
+await test('a nested session keeps the host runtime and only redirects I3SOCK', () => {
+  const env = build_env({ display: 2, runtime: '/run/private', socket: '/run/private/i3/ipc-socket', nested: true, session: 'minimal' })
+  assert.equal(env.set.XDG_RUNTIME_DIR, undefined)
+  assert.equal(env.set.I3SOCK, '/run/private/i3/ipc-socket')
+  assert.equal(env.set.DOMINUX_NESTED, '1')
+  assert.equal(env.set.DOMINUX_SESSION, 'minimal')
+})
+
+await test('--inherit keeps the host runtime without claiming to be nested', () => {
+  const env = build_env({ display: 3, runtime: '/r', socket: '/r/s', keepRuntime: true })
+  assert.equal(env.set.XDG_RUNTIME_DIR, undefined)
+  assert.equal(env.set.DOMINUX_NESTED, undefined)
+})
+
+await test('build_env merges component and profile env last', () => {
+  const env = build_env({ display: 1, runtime: '/r', socket: '/r/s', extra: { DBUS_SESSION_BUS_ADDRESS: 'unix:path=/r/bus' } })
+  assert.equal(env.set.DBUS_SESSION_BUS_ADDRESS, 'unix:path=/r/bus')
+})
+
+await test('env_prefix deletes every unset key in one env call', () => {
+  assert.equal(
+    env_prefix(['WAYLAND_DISPLAY', 'DESKTOP_STARTUP_ID']),
+    'env -u WAYLAND_DISPLAY -u DESKTOP_STARTUP_ID ',
+  )
+  assert.equal(env_prefix([]), '')
+})
+
+await test('the i3 config is themed, minimal and autostart-free', () => {
+  const config = i3_config()
+  const lines = config.split('\n')
+  assert.ok(lines.includes('set $mod Mod4'), 'a sane mod key')
+  assert.ok(lines.some((line) => line.startsWith('bindsym ')), 'default keybindings')
+  assert.ok(lines.includes('bar {'), 'a bar block')
+  assert.ok(lines.includes('    status_command i3status'), 'the bar runs i3status')
+  assert.ok(lines.includes('    colors {'), 'the bar is themed')
+  assert.ok(lines.includes('gaps inner 8'), 'the compositor gets spacing')
+  assert.ok(!config.includes('--no-startup-id'), 'no startup-id autostart')
+  assert.ok(!lines.some((line) => /^exec(\s|$)/.test(line)), 'no top-level autostart exec')
+})
+
+await test('the i3 config takes the resolved terminal and launcher', () => {
+  const config = i3_config({ terminal: 'alacritty --config-file /t', launcher: 'rofi -show drun' })
+  assert.ok(config.includes('bindsym $mod+Return exec alacritty --config-file /t'))
+  assert.ok(config.includes('bindsym $mod+d exec rofi -show drun'))
+})
+
+await test('i3 paths stay compatible and become per-session', () => {
+  assert.equal(i3_config_dir('/s'), '/s/i3')
+  assert.equal(i3_config_path('/s'), '/s/i3/config')
+  assert.equal(i3_config_dir('/s', 'minimal'), '/s/i3-minimal')
+  assert.deepEqual(i3_argv(i3_config_path('/s')), ['i3', '-c', '/s/i3/config'])
+})
+
+await test('the i3status config uses the CI palette', () => {
+  const config = i3status_config()
+  assert.ok(config.includes('color_good = "#4ade80"'))
+  assert.ok(config.includes('tztime local'))
+})
+
+await test('wm_basename reduces a path and arguments to the program name', () => {
+  assert.equal(wm_basename('i3'), 'i3')
+  assert.equal(wm_basename('/usr/bin/i3'), 'i3')
+  assert.equal(wm_basename('i3 -c /x/config'), 'i3')
+  assert.equal(wm_basename('sway'), 'sway')
+})
+
+await test('built-in profiles name the default dominux session', () => {
+  assert.deepEqual(profile_names(), ['dominux', 'minimal', 'bare'])
+  assert.equal(BUILTIN.dominux.wm, 'i3')
+  assert.ok(BUILTIN.dominux.components.includes('i3') === false, 'components are ids, not commands')
+  assert.ok(BUILTIN.dominux.components.includes('wm'))
+  assert.ok(BUILTIN.dominux.components.includes('secrets'))
+})
+
+await test('normalize_profile dedupes components and keeps apps as strings', () => {
+  const profile = normalize_profile({ components: ['wm', 'wm', 'terminal'], apps: ['xterm', 3] }, 'minimal')
+  assert.deepEqual(profile.components, ['wm', 'terminal'])
+  assert.deepEqual(profile.apps, ['xterm', '3'])
+  assert.equal(profile.name, 'minimal')
+})
+
+await test('a nested session inherits the host bus and sound server', () => {
+  const dbus = resolve(COMPONENTS.dbus, context({
+    nested: true,
+    env: { DBUS_SESSION_BUS_ADDRESS: 'unix:path=/run/user/1000/bus' },
+    binaries: new Set(['dbus-daemon']),
+  }))
+  const sound = resolve(COMPONENTS.sound, context({ nested: true, sockets: new Set(['pipewire-0']) }))
+  assert.equal(dbus.mode, MODES.INHERIT)
+  assert.equal(sound.mode, MODES.INHERIT)
+})
+
+await test('a full session prefers a system binary over a bundle', () => {
+  const entry = resolve(COMPONENTS.wm, context({
+    binaries: new Set(['i3']),
+    bundle: { 'wm/i3': '/bundle/wm/i3' },
+  }))
+  assert.equal(entry.mode, MODES.SYSTEM)
+  assert.equal(entry.binary, 'i3')
+})
+
+await test('--bundle prefers the drop-in and --inherit forces inheritance', () => {
+  const bundled = resolve(COMPONENTS.terminal, context({
+    binaries: new Set(['xterm']),
+    bundle: { 'terminal/st': '/bundle/terminal/st' },
+    prefer: 'bundle',
+  }))
+  const inherited = resolve(COMPONENTS.dbus, context({ prefer: 'inherit' }))
+  assert.equal(bundled.mode, MODES.BUNDLE)
+  assert.equal(bundled.binary, '/bundle/terminal/st')
+  assert.equal(inherited.mode, MODES.INHERIT)
+})
+
+await test('a missing component is reported, not guessed', () => {
+  const resolved = resolve_all(['wm', 'secrets'], context())
+  assert.deepEqual(resolved.map((entry) => entry.mode), [MODES.MISSING, MODES.MISSING])
+})
+
+await test('component_env only names what the session owns', () => {
+  const env = component_env([
+    { id: 'dbus', mode: MODES.SYSTEM },
+    { id: 'sound', mode: MODES.INHERIT },
+  ], '/run/dominux')
+  assert.equal(env.DBUS_SESSION_BUS_ADDRESS, 'unix:path=/run/dominux/bus')
+  assert.equal(env.PIPEWIRE_RUNTIME_DIR, undefined, 'an inherited sound server keeps its own socket')
+})
+
+await test('the plan builds launcher, terminal and wm commands from binaries', () => {
+  const resolved = resolve_all(['wm', 'launcher', 'terminal'], context({ binaries: new Set(['i3', 'rofi', 'alacritty']) }))
+  assert.equal(launcher_command(resolved, '/t'), 'rofi -config "/t/rofi.rasi" -show drun')
+  assert.ok(terminal_command(resolved, '/t').startsWith('alacritty --config-file "/t/alacritty.toml"'))
+  assert.equal(wm_command({ wm: 'i3' }, '/s/i3/config'), 'i3 -c "/s/i3/config"')
+  assert.equal(wm_command({ wm: 'none' }, '/s/i3/config'), null)
+})
+
+await test('package mappings follow the detected package manager', () => {
+  assert.equal(package_manager(new Set(['pacman'])), 'arch')
+  assert.equal(package_manager(new Set(['apt', 'dnf'])), 'debian')
+  assert.ok(packages_for('wm', 'arch').includes('i3-wm'))
+  assert.ok(packages_for('wm', 'fedora').includes('i3'))
+})
+
+await test('the wallpaper PPM is a plain 24-bit image', () => {
+  const bytes = wallpaper_ppm()
+  const header = new TextDecoder().decode(bytes.subarray(0, 16))
+  assert.ok(header.startsWith(`P6\n${WALLPAPER_WIDTH} ${WALLPAPER_HEIGHT}\n255\n`))
+  assert.equal(bytes.length, 15 + WALLPAPER_WIDTH * WALLPAPER_HEIGHT * 3)
+  assert.deepEqual(wallpaper_ppm(), wallpaper_ppm(), 'generation is deterministic')
+})
+
+await test('wallpaper commands cover scaling setters and the xsetroot fallback', () => {
+  assert.deepEqual(wallpaper_command('feh', '/w.ppm'), ['feh', '--no-fehbg', '--bg-fill', '/w.ppm'])
+  assert.deepEqual(wallpaper_command('xsetroot', '/w.ppm'), ['xsetroot', '-solid', '#08080f'])
+  assert.equal(wallpaper_command('unknown', '/w.ppm'), null)
+})
