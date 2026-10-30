@@ -270,6 +270,19 @@ const read_configure = (r, mask) => {
   return values
 }
 
+const configure_state = (state, window) => {
+  const parent = state.resources.get(window.parent)
+  return {
+    x: window.x, y: window.y, width: window.width, height: window.height,
+    borderWidth: window.borderWidth, order: parent?.children?.indexOf(window.id) ?? -1,
+  }
+}
+
+const same_configure = (before, after) =>
+  before.x === after.x && before.y === after.y && before.width === after.width &&
+  before.height === after.height && before.borderWidth === after.borderWidth &&
+  before.order === after.order
+
 const configure_window = (ctx) => {
   const { state } = ctx
   const r = ctx.req.r
@@ -295,6 +308,7 @@ const configure_window = (ctx) => {
       }, client.little))
     return null
   }
+  const before = configure_state(state, window)
   if (values.x !== undefined) window.x = values.x
   if (values.y !== undefined) window.y = values.y
   if (values.width !== undefined) window.width = values.width
@@ -302,6 +316,7 @@ const configure_window = (ctx) => {
   if (values.borderWidth !== undefined) window.borderWidth = values.borderWidth
   if (values.stackMode !== undefined) windows.restack(state, window, values.sibling ?? 0, values.stackMode)
   else if (values.sibling !== undefined) windows.restack(state, window, values.sibling, STACK_MODE.Above)
+  if (same_configure(before, configure_state(state, window))) return null
   notify_configure(state, window)
   notify_present_configure(state, window)
   return null

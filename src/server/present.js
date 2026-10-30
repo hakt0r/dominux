@@ -11,7 +11,6 @@ import {
 import { image as paint_image, renderer_of } from './render_ops.js'
 import { image_for_pixmap } from './drawables.js'
 import { mark_damage } from './damage.js'
-import { absolute_position } from './windows.js'
 
 const TWO32 = 0x100000000
 const the_null = () => null
@@ -98,11 +97,10 @@ export const notify_msc = (state, window, serial) => {
 
 export const notify_configure = (state, window) => {
   const major = present_major(state)
-  const origin = absolute_position(state, window)
   const record = {
     window: window.id,
-    x: origin.x,
-    y: origin.y,
+    x: window.x,
+    y: window.y,
     width: window.width,
     height: window.height,
     offX: 0,

@@ -54,10 +54,10 @@ const is_error = (output, code) => {
   return output
 }
 
-const add_window = (state, client, id, width, height) => {
+const add_window = (state, client, id, width, height, parent = state.screen.root, x = 0, y = 0) => {
   const record = {
-    type: 'window', id, owner: client.id, parent: state.screen.root, children: [],
-    x: 0, y: 0, width, height, borderWidth: 0, depth: 24, mapped: true,
+    type: 'window', id, owner: client.id, parent, children: [],
+    x, y, width, height, borderWidth: 0, depth: 24, mapped: true,
     attributes: { backgroundPixel: 0, eventMasks: new Map() }, properties: new Map(),
   }
   state.resources.set(id, record)
@@ -312,4 +312,42 @@ await test('ConfigureNotify is not sent to a CompleteNotify-only client', async 
   const mask = CONFIGURE_WIDTH | CONFIGURE_HEIGHT
   const output = await deliver(state, client, request(CORE.ConfigureWindow, 0, configure_body(window.id, mask, [12, 8])))
   assert.equal(output, null, 'the CompleteNotify-only client got no ConfigureNotify')
+})
+
+await test('ConfigureNotify carries the parent-relative position', async () => {
+  const { state, client } = open()
+  const parent = add_window(state, client, client.base | 0x1c0, 100, 100)
+  parent.x = 50
+  parent.y = 60
+  const window = add_window(state, client, client.base | 0x1c1, 4, 4, parent.id)
+  const eid = client.base | 0x1c2
+  await select_input(state, client, eid, window.id, MASK_CONFIGURE)
+  const mask = CONFIGURE_X | CONFIGURE_Y | CONFIGURE_WIDTH | CONFIGURE_HEIGHT
+  const output = await deliver(state, client, request(CORE.ConfigureWindow, 0, configure_body(window.id, mask, [7, 9, 140, 90])))
+  assert.equal(output.bytes.length, 40, 'one 40-byte ConfigureNotify')
+  is_configure(output.bytes, 0, major(state, 'PRESENT'), eid, window.id, 7, 9, 140, 90)
+})
+
+await test('a no-op ConfigureWindow emits no ConfigureNotify', async () => {
+  const { state, client } = open()
+  const window = add_window(state, client, client.base | 0x1d0, 4, 4)
+  const eid = client.base | 0x1d1
+  await select_input(state, client, eid, window.id, MASK_CONFIGURE)
+  const mask = CONFIGURE_WIDTH | CONFIGURE_HEIGHT
+  const output = await deliver(state, client, request(CORE.ConfigureWindow, 0, configure_body(window.id, mask, [4, 4])))
+  assert.equal(output, null, 'nothing changed, so no event')
+})
+
+await test('a closed client selector gets no ConfigureNotify and does not crash', async () => {
+  const { state, client } = open()
+  const window = add_window(state, client, client.base | 0x1e0, 4, 4)
+  const other = create_client(state, 0, 'other')
+  receive(state, other, setup_request())
+  take_output(other)
+  await deliver(state, other, request(major(state, 'PRESENT'), PRESENT.SelectInput, select_body(other.base | 0x1e1, window.id, MASK_CONFIGURE)))
+  other.closed = true
+  const mask = CONFIGURE_WIDTH | CONFIGURE_HEIGHT
+  const output = await deliver(state, client, request(CORE.ConfigureWindow, 0, configure_body(window.id, mask, [12, 8])))
+  assert.equal(output, null, 'the owner selected nothing')
+  assert.equal(take_output(other), null, 'the closed selector received nothing')
 })
