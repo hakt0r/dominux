@@ -19,9 +19,5 @@ const route = (state, client, req, ctx) => {
 
 export const dispatch = (state, client, req) => {
   const ctx = make_ctx(state, client, req)
-  const result = route(state, client, req, ctx)
-  const tag = result !== null && result[0] === 0 ? 'ERR' : 'REQ'
-  const value = result !== null && result[0] === 0 ? ` code=${result[1]} value=${(result[4] | (result[5] << 8) | (result[6] << 16) | (result[7] << 24)) >>> 0}` : ''
-  console.log(`${tag} c=${client.id} op=${req.opcode} d=${req.data} seq=${req.seq}${value}`)
-  return result
+  return route(state, client, req, ctx)
 }

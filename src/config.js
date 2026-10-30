@@ -12,6 +12,7 @@ const DEFAULTS = Object.freeze({
   nested: false,
   width: null,
   height: null,
+  refresh: null,
   output: null,
   logLevel: 'info',
   logFile: null,
@@ -29,6 +30,7 @@ const VALUE_FLAGS = new Map([
   ['-config', 'config'],
   ['-output', 'output'],
   ['-card', 'card'],
+  ['-refresh', 'refresh'],
   ['-render-node', 'renderNode'],
 ])
 
@@ -95,6 +97,7 @@ export const merge_config = (fileConfig, argv) => {
   if (merged.displayfd !== null) merged.displayfd = parse_number(merged.displayfd, '-displayfd')
   if (merged.width !== null) merged.width = parse_number(merged.width, 'width')
   if (merged.height !== null) merged.height = parse_number(merged.height, 'height')
+  if (merged.refresh !== null) merged.refresh = parse_number(merged.refresh, '-refresh')
   if (rest.length > 0) merged.extraArgs = rest
   return merged
 }

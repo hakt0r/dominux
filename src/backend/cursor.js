@@ -76,7 +76,11 @@ const upload_cursor = (state, bytes, width, height) => {
   return image
 }
 
+const BITMAP_BYTES = new WeakMap()
+
 const bitmap_bytes = (bitmap) => {
+  const cached = BITMAP_BYTES.get(bitmap)
+  if (cached !== undefined) return cached
   const bytes = new Uint8Array(CURSOR_WIDTH * CURSOR_HEIGHT * 4)
   for (let y = 0; y < CURSOR_HEIGHT; y++) {
     for (let x = 0; x < CURSOR_WIDTH; x++) {
@@ -84,6 +88,7 @@ const bitmap_bytes = (bitmap) => {
       bytes[(y * CURSOR_WIDTH + x) * 4 + 3] = FULL
     }
   }
+  BITMAP_BYTES.set(bitmap, bytes)
   return bytes
 }
 
@@ -92,7 +97,9 @@ const upload = (state) => {
 }
 
 const remember_builtin = (state, shape) => {
-  state.cursorImage = upload_cursor(state, bitmap_bytes(shape.bitmap), CURSOR_WIDTH, CURSOR_HEIGHT)
+  const bytes = bitmap_bytes(shape.bitmap)
+  state.cursorImage = upload_cursor(state, bytes, CURSOR_WIDTH, CURSOR_HEIGHT)
+  state.cursorPixels = bytes
   state.cursorMask = null
   state.cursorHot = { x: shape.hotspotX, y: shape.hotspotY }
 }
@@ -181,9 +188,11 @@ export const cursor_from_pixmaps = async (state, source, mask, fore, back, xhot 
   const bytes = cursor_bytes(source_pixels, mask_pixels, width, height, fore, back, (source_record?.depth ?? 0) >= 24)
   const image = upload_cursor(state, bytes, width, height)
   state.cursorImage = image
+  state.cursorPixels = bytes
   state.cursorMask = null
   state.cursorHot = { x: xhot, y: yhot }
   state.cursor = { ...(state.cursor ?? {}), width, height, hotspotX: xhot, hotspotY: yhot }
+  upload(state)
   return image
 }
 
@@ -240,6 +249,7 @@ const cursor_position = (state) => ({
 const cursor_failed = (state, error) => {
   const cursor = state.backend?.cursorState
   if (cursor !== null && cursor !== undefined) cursor.failed = true
+  if (state.backend !== null && state.backend !== undefined) state.backend.cursorInHardware = false
   state.cursorVisible = true
   console.error(`dominux: hardware cursor disabled: ${error.message}`)
   return null
@@ -327,6 +337,8 @@ export const install_hardware_cursor = (state, plane) => {
   const backend = state.backend
   if (backend === null || backend === undefined) return
   backend.cursorPlane = plane ?? null
+  backend.cursorInHardware = plane !== null && plane !== undefined
+  backend.cursorProxied = false
   backend.cursorState = plane === null || plane === undefined
     ? null
     : { plane, fbId: 0, handle: 0, image: null, width: 0, height: 0, bufferWidth: 0, bufferHeight: 0, x: null, y: null, reload: false, enabled: false, failed: false, reported: false, moved: false, legacy: false, legacyLogged: false }

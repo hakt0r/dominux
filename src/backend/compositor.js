@@ -84,7 +84,11 @@ const draw_window = (state, window, parentClip) => {
   for (const child of window.children) draw_window(state, state.resources.get(child), content)
 }
 
+export const cursor_in_backend = (state) =>
+  state.backend?.cursorInHardware === true || state.backend?.cursorProxied === true
+
 const draw_cursor = (state) => {
+  if (cursor_in_backend(state)) return
   const cursor = state.cursorImage
   if (cursor === null || cursor === undefined || state.cursorVisible === false) return
   const pointer = state.input?.pointer ?? { x: 0, y: 0 }

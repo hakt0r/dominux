@@ -32,6 +32,8 @@ import { extents } from '../server/regions.js'
 
 const COALESCE_LIMIT = 16
 const EINVAL = 22
+const FALLBACK_REFRESH = 60
+const IDLE_POLL_MS = 1000
 const the_error = (error) => error
 
 const apply_screen = (state, width, height, mmWidth, mmHeight) => {
@@ -62,8 +64,9 @@ const headless_display = (config, state) => {
   const height = config.height ?? 800
   const mmWidth = config.mmWidth ?? Math.round((width * 25.4) / 96)
   const mmHeight = config.mmHeight ?? Math.round((height * 25.4) / 96)
+  const refresh = config.refresh > 0 ? config.refresh : FALLBACK_REFRESH
   apply_screen(state, width, height, mmWidth, mmHeight)
-  const mode = { name: 'headless', clock: 0, hdisplay: width, vdisplay: height, vrefresh: 60, flags: 0 }
+  const mode = { name: 'headless', clock: 0, hdisplay: width, vdisplay: height, vrefresh: refresh, flags: 0 }
   const display = {
     width,
     height,
@@ -74,6 +77,7 @@ const headless_display = (config, state) => {
       mmWidth, mmHeight, connected: true, primary: true, mode,
     }],
     poll_fds: [],
+    poll_timeout: () => 1000 / refresh,
     drain: async () => {},
     present: async () => null,
     flush_input: (target) => deliver_xi(target),
@@ -127,6 +131,22 @@ const pointer_of = (state) => {
   const pointer = state.input?.pointer
   return pointer === undefined ? null : { x: Math.round(pointer.x), y: Math.round(pointer.y) }
 }
+
+const drawable_damage = (state) => (state.pendingDamage?.length ?? 0) > 0
+
+const cursor_damaged = (state) => {
+  const pointer = pointer_of(state)
+  if (pointer === null || state.cursorVisible === false) return false
+  if (state.cursor === undefined || state.cursor === null) return false
+  const previous = state.backend.cursorAt ?? null
+  return previous === null || previous.x !== pointer.x || previous.y !== pointer.y
+}
+
+const refresh_of = (mode) => (mode?.vrefresh > 0 ? mode.vrefresh : FALLBACK_REFRESH)
+
+const frame_period = (backend) => 1000 / refresh_of(backend.kms?.mode)
+
+const remaining = (deadline, now) => Math.max(0, (deadline ?? 0) - now)
 
 const cursor_rects = (state) => {
   const backend = state.backend
@@ -281,12 +301,36 @@ const complete_flip = (target, flip) => {
     backend.flipIndex = null
   }
   backend.flipPending = false
+  backend.nextFrameAt = Date.now()
   backend.flipCount = (backend.flipCount ?? 0) + 1
   console.log(`DOMINUX_MARKER: FLIP ${flip.frame}`)
 }
 
 const unmapped = async (shim, backend) => {
   for (const buffer of backend.buffers ?? []) await shim.munmap(buffer.dumb.mapPtr, buffer.dumb.size)
+}
+
+// Compose every tick: copy_rects reads back the renderer's scanout, so the
+// tick's queued draw ops must be flushed before damage is consumed. present_cpu
+// still refuses to flip unless a damage rectangle survived.
+const present_kms = async (target) => {
+  const backend = target.backend
+  if (backend.flipPending === true) return null
+  const renderer = backend.renderer
+  if (renderer === null || renderer === undefined) return null
+  if (backend.modeSet !== true && !drawable_damage(target)) return null
+  const now = Date.now()
+  const result = await compose_and_present(target)
+  if (!(result instanceof Error)) backend.nextFrameAt = now + frame_period(backend)
+  return result
+}
+
+const kms_timeout = (target, now) => {
+  const backend = target.backend
+  if (backend.flipPending === true) return remaining(backend.nextFrameAt, now)
+  if (backend.modeSet !== true) return drawable_damage(target) ? 0 : IDLE_POLL_MS
+  if (!drawable_damage(target) && !cursor_damaged(target)) return IDLE_POLL_MS
+  return remaining(backend.nextFrameAt, now)
 }
 
 export const open_display = async (config = {}, state) => {
@@ -366,14 +410,8 @@ export const open_display = async (config = {}, state) => {
       target.inputEvents = await input.drain(target)
       await target.backend.syncCursor?.()
     },
-    present: async (target) => {
-      const backend = target.backend
-      if (backend?.flipPending === true) return null
-      const renderer = backend?.renderer
-      if (renderer === null || renderer === undefined) return null
-      const result = await compose_and_present(target)
-      return result
-    },
+    present: (target) => present_kms(target),
+    poll_timeout: (target, now) => kms_timeout(target, now),
     flush_input: (target) => deliver_xi(target),
     close: async () => {
       await input.close()
@@ -414,7 +452,9 @@ export const open_display = async (config = {}, state) => {
     flipFallbacks: 0,
     flipPath: null,
     modeSet: false,
+    nextFrameAt: 0,
     cursorAt: null,
+    cursorInHardware: false,
     planeModifiers,
     scanoutModifier: planeModifiers[0] ?? DRM_FORMAT_MOD_LINEAR,
     scanoutModifierApplied: false,

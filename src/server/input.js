@@ -55,11 +55,13 @@ export const device_by_id = (state, id) => state.input.devices.find((device) => 
 
 export const pointer_window = (state) => {
   const root = state.resources.get(state.screen.root)
+  if (root === undefined || root === null) return null
   const { x, y } = state.input.pointer
   return deepest_at(state, root, x, y) ?? root
 }
 
 const deepest_at = (state, window, x, y) => {
+  if (window === undefined || window === null) return null
   for (let i = window.children.length - 1; i >= 0; i--) {
     const child = state.resources.get(window.children[i])
     if (child === undefined || !child.mapped || child.class === 2) continue

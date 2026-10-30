@@ -17,6 +17,9 @@ const POLLERR = 8
 const POLLHUP = 16
 const READ_CHUNK = 65536
 const MAX_FDS = 16
+const DEFAULT_POLL_MS = 10
+const MAX_POLL_MS = 1000
+const YIELD_MS = 250
 
 const noop = () => {}
 
@@ -161,6 +164,7 @@ const fd_block_of = async (shim, fds) => {
 const free_client = (state, client) => {
   const owned = [...state.resources.values()].filter((record) => record.owner === client.id)
   for (const record of owned) {
+    if (record.id === state.screen.root) continue
     if (record.type === 'window') destroy_window(state, record)
     else free_resource(state, record.id)
   }
@@ -176,6 +180,14 @@ const reap = async (state, shim, log) => {
   }
 }
 
+const poll_timeout_of = (display, state, now) => {
+  const requested = display.poll_timeout?.(state, now)
+  if (!Number.isFinite(requested)) return DEFAULT_POLL_MS
+  return Math.max(0, Math.min(MAX_POLL_MS, Math.floor(requested)))
+}
+
+const yield_engine = () => new Promise((resolve) => setTimeout(resolve, 0))
+
 export const serve = async (state, display, config) => {
   const log = create_log(config.logLevel)
   const shim = await load_shim()
@@ -189,14 +201,14 @@ export const serve = async (state, display, config) => {
   const interrupt = onSignal(SIG.SIGINT)
   state.running = true
 
-  const poll_once = async (entries) => {
+  const poll_once = async (entries, timeout) => {
     if (entries.length > poll_capacity) {
       await shim.free(poll_block)
       poll_capacity = Math.max(entries.length * 2, 64)
       poll_block = await shim.alloc(poll_capacity * 8)
     }
     const count = await write_pollfds(shim, poll_block, entries)
-    const ready = await shim.poll(poll_block, entries.length, 10)
+    const ready = await shim.poll(poll_block, entries.length, timeout)
     if (ready <= 0) return new Map()
     const revents = await read_revents(shim, poll_block, entries.length)
     const by_fd = new Map()
@@ -205,11 +217,14 @@ export const serve = async (state, display, config) => {
   }
 
   try {
+    let lastYield = Date.now()
     while (state.running && stop.value === 0 && interrupt.value === 0) {
       const entries = [{ fd: listen_fd, events: POLLIN, key: 'listen' }]
       for (const client of state.clients) entries.push({ fd: client.fd, events: POLLIN, key: client })
       for (const entry of display.poll_fds ?? []) entries.push({ fd: entry.fd, events: POLLIN, key: entry })
-      const ready = await poll_once(entries)
+      const now = Date.now()
+      const timeout = poll_timeout_of(display, state, now)
+      const ready = await poll_once(entries, timeout)
 
       if ((ready.get('listen') ?? 0) & POLLIN) await accept_all(state, shim, listen_fd, log)
 
@@ -231,6 +246,11 @@ export const serve = async (state, display, config) => {
         if (!client.closed) await flush_client(state, shim, client, buffer)
       }
       await reap(state, shim, log)
+
+      if (Date.now() - lastYield >= YIELD_MS) {
+        lastYield = Date.now()
+        await yield_engine()
+      }
     }
   } finally {
     for (const client of [...state.clients]) close_client(state, client, destroy_window)
