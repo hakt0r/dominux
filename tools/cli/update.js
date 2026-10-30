@@ -1,6 +1,6 @@
 // update — fetch latest.json, verify the tarball, swap `current` atomically.
 
-import { mkdir, readFile, writeFile, remove, rename, env } from 'rt:io'
+import { mkdir, readFile, writeFile, remove, rename, env, stat, readDir } from 'rt:io'
 import { VERSION, CACHE_DIR, STATE_DIR } from './paths.js'
 import { sha256, sha256_file, read_latest } from './manifest.js'
 import { run as spawn, run_trimmed, has } from './exec.js'
@@ -115,20 +115,37 @@ const verify_sums = async (stage) => {
   return false
 }
 
+const is_dir = async (path) => {
+  const info = await Promise.resolve().then(() => stat(path)).catch(the_error)
+  return !(info instanceof Error) && info.is_dir === true
+}
+
+const is_file = async (path) => {
+  const info = await Promise.resolve().then(() => stat(path)).catch(the_error)
+  return !(info instanceof Error) && info.is_file === true
+}
+
 const stage_root = async (stage, version) => {
-  const candidate = `${stage}/versions/${version}`
-  const info = await spawn(['test', '-d', candidate])
-  return info !== null && !(info instanceof Error) && info.success ? candidate : null
+  const direct = `${stage}/versions/${version}`
+  if (await is_dir(direct)) return direct
+  if (await is_file(`${stage}/share/dominux/manifest.json`)) return stage
+  const entries = await Promise.resolve().then(() => readDir(stage)).catch(the_error)
+  if (entries instanceof Error) return null
+  for (const entry of entries) {
+    if (entry.kind !== 'dir') continue
+    if (await is_file(`${entry.path}/share/dominux/manifest.json`)) return entry.path
+  }
+  return null
 }
 
 const verify_stage = async (stage, version) => {
-  const sums = await verify_sums(stage)
-  if (sums !== null && sums !== false) return sums
-  if (sums === false) return null
   const root = await stage_root(stage, version)
   if (root === null) return { path: `versions/${version}`, missing: true }
+  const sums = (await verify_sums(root)) ?? (await verify_sums(stage))
+  if (sums !== null && sums !== false) return sums
+  if (sums === false) return null
   const manifest = await read_manifest_at(root)
-  if (manifest === null) return { path: `versions/${version}/share/dominux/manifest.json`, missing: true }
+  if (manifest === null) return { path: 'share/dominux/manifest.json', missing: true }
   return first_mismatch(root, manifest)
 }
 

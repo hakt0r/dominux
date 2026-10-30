@@ -14,6 +14,10 @@ done
 self=$(CDPATH= cd -- "$(dirname -- "$link")" && pwd -P)
 prefix=$(CDPATH= cd -- "$self/.." && pwd -P)
 share=$prefix/share/dominux
+case ${1:-} in
+    --help|-h) set -- help ;;
+    --version) set -- version ;;
+esac
 export DOMINUX_ROOT=$prefix
 export LD_LIBRARY_PATH=$prefix/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
 exec "$prefix/bin/jsrex" run "$share/tools/dominux.js" -- "$@"
