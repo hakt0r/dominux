@@ -10,6 +10,7 @@ import { absolute_position, is_viewable } from './windows.js'
 import { fill, image as paint_image, renderer_of } from './render_ops.js'
 
 const TILE_LIMIT = 256
+export const FILL_TILE_LIMIT = 65536
 const the_error = (error) => error
 
 const IMAGES = new WeakMap()
@@ -111,18 +112,29 @@ export const mark_window_damage = (state, record, x, y, width, height) => {
   mark_damage(state, record.id, x, y, width, height)
 }
 
-export const tile_pixmap = (state, target, pixmap, area, op = 'src', clip = null, limit = TILE_LIMIT) => {
+const aligned = (value, origin, size) => origin + Math.floor((value - origin) / size) * size
+const scaled = (state, target, source, area, op, clip) =>
+  paint_image(state, target, source, { x: 0, y: 0, width: 1, height: 1 }, area, op, clip === null ? {} : { clip })
+
+export const tile_pixmap = (state, target, pixmap, area, op = 'src', clip = null, limit = TILE_LIMIT, origin = null) => {
   if (pixmap === null || pixmap === undefined) return
   const source = drawable_image(state, pixmap)
   if (source === null || !(pixmap.width > 0) || !(pixmap.height > 0)) return
-  const columns = Math.ceil(area.width / pixmap.width)
-  const rows = Math.ceil(area.height / pixmap.height)
+  if (pixmap.width === 1 && pixmap.height === 1) {
+    scaled(state, target, source, area, op, clip)
+    return
+  }
+  const phase = origin ?? { x: 0, y: 0 }
+  const left = aligned(area.x, phase.x, pixmap.width)
+  const top = aligned(area.y, phase.y, pixmap.height)
+  const columns = Math.ceil((area.x + area.width - left) / pixmap.width)
+  const rows = Math.ceil((area.y + area.height - top) / pixmap.height)
   if (columns * rows > limit) return
   const src = { x: 0, y: 0, width: pixmap.width, height: pixmap.height }
   const opts = clip === null ? {} : { clip }
   for (let row = 0; row < rows; row++) {
     for (let column = 0; column < columns; column++) {
-      const dst = { x: area.x + column * pixmap.width, y: area.y + row * pixmap.height, width: pixmap.width, height: pixmap.height }
+      const dst = { x: left + column * pixmap.width, y: top + row * pixmap.height, width: pixmap.width, height: pixmap.height }
       paint_image(state, target, source, src, dst, op, opts)
     }
   }

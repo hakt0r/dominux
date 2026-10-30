@@ -3,7 +3,7 @@
 
 import { reply } from '../protocol/replies.js'
 import { GLYPH_WIDTH, GLYPH_HEIGHT, glyph_rows } from '../backend/font8x8.js'
-import { drawable_image } from './drawables.js'
+import { FILL_TILE_LIMIT, drawable_image, tile_pixmap } from './drawables.js'
 import { install_software } from '../backend/vk/software.js'
 
 const FULL = 255
@@ -11,6 +11,7 @@ const ATLAS_FIRST = 32
 const ATLAS_LAST = 126
 const ATLAS_COLUMNS = 16
 const ARC_STEP = Math.PI / 36
+const FILL_TILED = 1
 const the_error = (error) => error
 
 export const renderer_of = (state) => {
@@ -218,12 +219,30 @@ export const paint_points = (state, drawable, gc, points) => {
   const pixel = foreground(gc)
   for (const point of points) fill(state, drawable, { x: point.x, y: point.y, width: 1, height: 1 }, pixel)
 }
+const gc_values = (gc) => gc?.values ?? gc
+const tile_of = (state, gc) => {
+  const id = gc_values(gc)?.tile
+  if (!(id > 0)) return null
+  const pixmap = state.resources.get(id)
+  return pixmap !== null && pixmap !== undefined && pixmap.type === 'pixmap' ? pixmap : null
+}
+const tiled_fill = (state, drawable, gc, rect) => {
+  const pixmap = tile_of(state, gc)
+  if (pixmap === null) return
+  const values = gc_values(gc)
+  const origin = { x: values.tileStippleXOrigin ?? 0, y: values.tileStippleYOrigin ?? 0 }
+  tile_pixmap(state, drawable, pixmap, rect, 'src', rect, FILL_TILE_LIMIT, origin)
+}
+const filled_rect = (state, drawable, gc, rect) => {
+  if (gc_values(gc)?.fillStyle === FILL_TILED) return tiled_fill(state, drawable, gc, rect)
+  fill(state, drawable, rect, foreground(gc))
+}
 export const paint_rects = (state, drawable, gc, rectangles, filled = true) => {
   const pixel = foreground(gc)
   const width = line_width(gc)
   for (const rect of rectangles) {
     if (filled) {
-      fill(state, drawable, rect, pixel)
+      filled_rect(state, drawable, gc, rect)
       continue
     }
     const edges = [
