@@ -81,6 +81,9 @@ export const ensure_framebuffer = async (renderer, image) => {
 }
 
 const create_view = async (renderer, image) => {
+  if (image.handle === null || image.handle === undefined || BigInt(image.handle) === 0n) {
+    throw new Error('dominux: cannot create a view before the image is allocated')
+  }
   const ctx = renderer.ctx
   const shim = renderer.shim
   const info = await shim.alloc(IMAGE_VIEW_CREATE.size)

@@ -150,7 +150,7 @@ export const copy = (state, target, source, srcRect, dstRect) =>
     const destination = target_of(state, target)
     const origin = target_of(state, source)
     if (destination === null || origin === null) return null
-    return { kind: 'copy', target: destination, image: origin, src: srcRect, dst: dstRect }
+    return { kind: 'copy', target: destination, image: origin, src: srcRect, dst: dstRect, op: 'src' }
   })
 
 const atlas_cell = (code) => {

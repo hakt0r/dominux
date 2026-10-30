@@ -1,14 +1,15 @@
 // MIT-SHM 1.2 — shared-memory segments and their drawable operations.
-
 import { MIT_SHM, MIT_SHM_ERROR } from '../protocol/mitshm.js'
-import { add_resource, next_id } from '../server/resources.js'
-
-import { isPointer, pointerHandle, readMemory } from 'rt:ffi'
+import { ERROR } from '../protocol/opcodes.js'
+import { add_resource, client_owns, free_resource } from '../server/resources.js'
+import { isPointer, pointerHandle, readMemory, writeMemory } from 'rt:ffi'
 import { load_shim } from '../backend/shim.js'
 import { renderer_of } from '../server/render_ops.js'
 import { drawable_image } from '../server/drawables.js'
 import { mark_damage } from '../server/damage.js'
-
+const SHM_READ_WRITE = 0
+const PROT_READ = 1, PROT_WRITE = 2, MAP_SHARED = 1, BPP = 4, XYBITMAP = 1, ZPIXMAP = 2
+const the_null = () => null, the_error = (error) => error, the_minus_one = () => -1
 export const extension = {
   name: 'MIT-SHM',
   handle(ctx) {
@@ -26,135 +27,274 @@ export const extension = {
     }
   },
 }
-
-const segments = (state) => state.shm ?? (state.shm = new Map())
-
+const bad_seg_code = (ctx) => (ctx.extension?.firstError ?? 0) + MIT_SHM_ERROR.BadSeg
+const bad_seg = (ctx, value) => ctx.error(bad_seg_code(ctx), value)
+const push_error = (ctx, code, value) => (ctx.client.out.push(ctx.error(code, value)), null)
+const reject = (ctx, value) => push_error(ctx, bad_seg_code(ctx), value)
 const query_version = (ctx) => {
   const [major, minor] = ctx.extension.version
-  return ctx.reply(1, (w) => { w.u16(major); w.u16(minor); w.u16(0).u16(0).u8(0).pad(15) })
+  return ctx.reply(1, (w) => w.u16(major).u16(minor).u16(0).u16(0).u8(2).pad(15))
 }
-
-const attach = (ctx, r) => {
-  const shmid = r.u32()
-  r.u32()
-  const readOnly = r.u8()
-  segments(ctx.state).set(shmid, { shmid, readOnly: readOnly !== 0, pointer: null, failed: false })
-  return null
-}
-
-const detach = (ctx, r) => {
-  segments(ctx.state).delete(r.u32())
-  return null
-}
-
 const shim_of = (state) => state.shmShim ?? (state.shmShim = Promise.resolve().then(load_shim))
-
-const segment_pointer = async (state, record) => {
-  if (record.pointer !== null || record.failed) return record.pointer
-  const shim = await shim_of(state)
-  const pointer = await shim.shmat(record.shmid).catch(the_null)
-  record.pointer = isPointer(pointer) && pointerHandle(pointer) !== 0 ? pointer : null
-  record.failed = record.pointer === null
-  return record.pointer
+const shim_or_null = (state) => shim_of(state).catch(the_null)
+const live_pointer = (pointer) => isPointer(pointer) && pointerHandle(pointer) !== 0
+const ptr_at = async (state, pointer, offset) => {
+  const at = await shim_or_null(state).then((shim) => shim?.ptr_offset(pointer, offset)).catch(the_null)
+  return live_pointer(at) ? at : null
 }
-
-const the_null = () => null
-
-const schedule_upload = (ctx, record, request) => {
-  const state = ctx.state
-  const shim = shim_of(state)
-  Promise.resolve().then(async () => {
-    const pointer = await segment_pointer(state, record)
-    if (pointer === null) return
-    const stride = request.width * 4
-    const bytes = await readMemory(pointer, request.offset + stride * request.height)
-    if (bytes === null) return
-    const drawable = state.resources.get(request.drawable)
-    const image = drawable === undefined ? null : drawable_image(state, drawable)
-    const renderer = renderer_of(state)
-    if (image === null || renderer === null) return
-    renderer.queue({
-      kind: 'upload', image, x: request.srcX, y: request.srcY, width: request.width, height: request.height,
-      stride, bytes: bytes.subarray(request.offset),
-    })
-    mark_damage(state, request.drawable, request.srcX, request.srcY, request.width, request.height)
-  }).catch(the_null)
+const mapping_for = (state, client, shmid) => {
+  const table = client.shmMappings ?? (client.shmMappings = new Map())
+  const mapping = table.get(shmid) ?? { kind: 'sysv', shmid, size: 0, pointer: null, attaches: 0, refs: 0, errorSent: false }
+  if (table.has(shmid)) return mapping
+  table.set(shmid, mapping)
+  mapping.promise = map_sysv(state, mapping)
+  return mapping
 }
-
-const call_backend = (ctx, method, request) => {
-  const fn = ctx.state.backend?.[method]
-  if (typeof fn !== 'function') return ctx.bad()
-  fn.call(ctx.state.backend, ctx.state, request)
+const map_sysv = async (state, mapping) => {
+  const shim = await shim_or_null(state)
+  if (shim === null) return null
+  const size = await shim.shm_size(mapping.shmid).catch(the_minus_one)
+  const pointer = size > 0 ? await shim.shmat_flags(mapping.shmid, SHM_READ_WRITE).catch(the_null) : null
+  if (!live_pointer(pointer)) return null
+  mapping.size = size, mapping.pointer = pointer
+  if (mapping.attaches === 0 && mapping.refs === 0) try_unmap(state, mapping)
+  return pointer
+}
+const forget_mapping = (client, mapping) => {
+  const table = client.shmMappings
+  if (mapping.kind === 'sysv' && table !== undefined && table.get(mapping.shmid) === mapping) table.delete(mapping.shmid)
+}
+const try_unmap = (state, mapping) => {
+  if (mapping.attaches > 0 || mapping.refs > 0 || mapping.pointer === null) return
+  const pointer = mapping.pointer
+  mapping.pointer = null
+  shim_or_null(state).then((shim) =>
+    shim === null ? null : mapping.kind === 'mmap' ? shim.munmap(pointer, mapping.size) : shim.shmdt(pointer),
+  ).catch(the_null)
+}
+const mapping_pointer = async (state, mapping) =>
+  mapping.pointer !== null || mapping.promise === undefined ? mapping.pointer : mapping.promise.catch(the_null)
+const watch_mapping = (ctx, record) => {
+  record.mapping.promise.then((pointer) => {
+    if (pointer !== null || record.mapping.errorSent) return null
+    record.mapping.errorSent = true
+    if (ctx.state.resources.get(record.id) === record) free_resource(ctx.state, record.id)
+    return reject(ctx, record.id)
+  }).catch(the_error)
+}
+const add_segment = (ctx, shmseg, mapping, readOnly) => {
+  const release = () => {
+    mapping.attaches = Math.max(0, mapping.attaches - 1)
+    forget_mapping(ctx.client, mapping)
+    try_unmap(ctx.state, mapping)
+  }
+  const record = { type: 'segment', id: shmseg, kind: mapping.kind, mapping, readOnly, release }
+  add_resource(ctx.state, ctx.client, shmseg, record)
+  mapping.attaches += 1
+  watch_mapping(ctx, record)
+  return record
+}
+const release_drawable = (state, drawable, mapping) => {
+  if (mapping === undefined || drawable.shmMapping !== mapping) return
+  drawable.shmMapping = undefined
+  mapping.refs = Math.max(0, mapping.refs - 1)
+  try_unmap(state, mapping)
+}
+const bind_segment = (state, drawable, mapping) => {
+  if (drawable.shmMapping === mapping) return
+  release_drawable(state, drawable, drawable.shmMapping)
+  drawable.shmMapping = mapping
+  mapping.refs += 1
+  drawable.release = () => release_drawable(state, drawable, mapping)
+}
+const attach = (ctx, r) => {
+  const shmseg = r.u32(), shmid = r.u32()
+  const readOnly = r.u8() !== 0
+  r.skip(3)
+  if (!client_owns(ctx.client, shmseg)) return ctx.error(ERROR.Value, shmseg)
+  if (ctx.state.resources.has(shmseg)) return ctx.error(ERROR.Access, shmseg)
+  add_segment(ctx, shmseg, mapping_for(ctx.state, ctx.client, shmid), readOnly)
   return null
 }
-
+const detach = (ctx, r) => {
+  const shmseg = r.u32()
+  if (ctx.res(shmseg, 'segment') === null) return bad_seg(ctx, shmseg)
+  free_resource(ctx.state, shmseg)
+  return null
+}
+// Both in-tree renderers accept only Uint8Array uploads, so this path copies the
+// source rect once. A renderer advertising `external_uploads` receives the mapped
+// pointer, offset and stride, letting the Vulkan path stage straight from the segment.
+const queue_upload = async (state, renderer, image, request, pointer) => {
+  const base = { kind: 'upload', image, x: request.x, y: request.y, width: request.width, height: request.height, stride: request.stride }
+  if (renderer.external_uploads === true) {
+    renderer.queue({ ...base, ptr: pointer, offset: request.byteOffset, length: request.length })
+    return
+  }
+  const at = await ptr_at(state, pointer, request.byteOffset)
+  if (at === null) return
+  const bytes = await readMemory(at, request.length).catch(the_error)
+  if (bytes instanceof Error) return
+  renderer.queue({ ...base, bytes })
+}
 const put_image = (ctx, r) => {
   const drawable = r.u32()
-  const gc = r.u32()
-  const width = r.u16()
-  const height = r.u16()
-  const srcX = r.u16()
-  const srcY = r.u16()
-  const srcWidth = r.u16()
-  const srcHeight = r.u16()
-  const sendEvent = r.u8()
-  r.skip(3)
-  const segment = r.u32()
-  const offset = r.u32()
-  const record = segments(ctx.state).get(segment)
-  if (record === undefined) return ctx.error(MIT_SHM_ERROR.BadSeg, segment)
-  schedule_upload(ctx, record, { drawable, width, height, srcX, srcY, offset })
+  r.u32()
+  const totalWidth = r.u16(), totalHeight = r.u16()
+  const srcX = r.u16(), srcY = r.u16(), srcWidth = r.u16(), srcHeight = r.u16()
+  const dstX = r.i16(), dstY = r.i16()
+  const depth = r.u8(), format = r.u8()
+  r.skip(2)
+  const shmseg = r.u32(), offset = r.u32()
+  const target = ctx.res(drawable, 'drawable')
+  if (target === null) return ctx.error(ERROR.Drawable, drawable)
+  const record = ctx.res(shmseg, 'segment')
+  if (record === null) return bad_seg(ctx, shmseg)
+  if (format !== ZPIXMAP || depth !== target.depth) return ctx.error(ERROR.Match, 0)
+  if (srcWidth === 0 || srcHeight === 0 || srcX + srcWidth > totalWidth || srcY + srcHeight > totalHeight)
+    return ctx.error(ERROR.Value, 0)
+  const stride = totalWidth * BPP
+  const byteOffset = offset + srcY * stride + srcX * BPP
+  const length = (srcHeight - 1) * stride + srcWidth * BPP
+  if (record.mapping.size > 0 && byteOffset + length > record.mapping.size) return ctx.error(ERROR.Value, offset)
+  schedule_put(ctx, record, { drawable, target, byteOffset, length, stride, x: dstX, y: dstY, width: srcWidth, height: srcHeight })
   return null
 }
-
+const schedule_put = (ctx, record, request) => {
+  Promise.resolve().then(async () => {
+    const pointer = await mapping_pointer(ctx.state, record.mapping)
+    if (pointer === null) return reject(ctx, record.id)
+    if (request.byteOffset + request.length > record.mapping.size) return push_error(ctx, ERROR.Value, request.byteOffset)
+    const image = drawable_image(ctx.state, request.target), renderer = renderer_of(ctx.state)
+    if (image === null || renderer === null) return null
+    bind_segment(ctx.state, request.target, record.mapping)
+    mark_damage(ctx.state, request.drawable, request.x, request.y, request.width, request.height)
+    return queue_upload(ctx.state, renderer, image, request, pointer)
+  }).catch(the_error)
+}
+const pack_bits = (pixels, width, height, planeMask) => {
+  const stride = Math.ceil(width / 32) * 4
+  const out = new Uint8Array(stride * height)
+  const view = new DataView(pixels.buffer, pixels.byteOffset, pixels.byteLength)
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const value = view.getUint32((y * width + x) * BPP, true)
+      if ((value & planeMask) !== 0) out[y * stride + (x >> 3)] |= 0x80 >> (x & 7)
+    }
+  }
+  return out
+}
+const mask_pixels = (pixels, width, height, planeMask, depth) => {
+  const keep = depth === 32 ? 0xffffffff : 0x00ffffff
+  const out = new Uint8Array(width * height * BPP)
+  const view = new DataView(out.buffer)
+  for (let index = 0; index < width * height; index++) {
+    const at = index * BPP
+    const value = (pixels[at] | (pixels[at + 1] << 8) | (pixels[at + 2] << 16) | (pixels[at + 3] << 24)) >>> 0
+    view.setUint32(at, (value & planeMask & keep) >>> 0, true)
+  }
+  return out
+}
+const encode = (pixels, width, height, format, planeMask, depth) =>
+  format === XYBITMAP ? pack_bits(pixels, width, height, planeMask) : mask_pixels(pixels, width, height, planeMask, depth)
+const read_pixels = async (state, target, rect) => {
+  const image = drawable_image(state, target), renderer = renderer_of(state)
+  const empty = new Uint8Array(rect.width * rect.height * BPP)
+  if (image === null || renderer === null) return empty
+  const pixels = await Promise.resolve(renderer.readback(image, rect)).catch(the_error)
+  return pixels instanceof Error || pixels === null ? empty : pixels
+}
 const get_image = (ctx, r) => {
-  const drawable = r.u32()
-  const x = r.i16()
-  const y = r.i16()
-  const width = r.u16()
-  const height = r.u16()
-  const planeMask = r.u32()
-  const format = r.u8()
+  const drawable = r.u32(), x = r.i16(), y = r.i16()
+  const width = r.u16(), height = r.u16(), planeMask = r.u32(), format = r.u8()
   r.skip(3)
-  const segment = r.u32()
-  const offset = r.u32()
-  return call_backend(ctx, 'shm_get_image', { drawable, x, y, width, height, planeMask, format, segment, offset })
+  const shmseg = r.u32(), offset = r.u32()
+  const target = ctx.res(drawable, 'drawable')
+  if (target === null) return ctx.error(ERROR.Drawable, drawable)
+  const record = ctx.res(shmseg, 'segment')
+  if (record === null) return bad_seg(ctx, shmseg)
+  if (record.readOnly) return ctx.error(ERROR.Access, shmseg)
+  if (format !== XYBITMAP && format !== ZPIXMAP) return ctx.error(ERROR.Match, 0)
+  if (format === ZPIXMAP && target.depth !== 24 && target.depth !== 32) return ctx.error(ERROR.Match, 0)
+  if (!(width > 0) || !(height > 0)) return ctx.error(ERROR.Value, 0)
+  const depth = format === XYBITMAP ? 1 : target.depth
+  const needed = format === XYBITMAP ? Math.ceil(width / 32) * 4 * height : width * height * BPP
+  if (record.mapping.size > 0 && offset + needed > record.mapping.size) return ctx.error(ERROR.Value, offset)
+  schedule_get(ctx, record, { target, x, y, width, height, planeMask, format, depth, offset, needed })
+  return null
 }
-
+const schedule_get = (ctx, record, request) => {
+  Promise.resolve().then(async () => {
+    const pointer = await mapping_pointer(ctx.state, record.mapping)
+    if (pointer === null) return reject(ctx, record.id)
+    if (request.offset + request.needed > record.mapping.size) return push_error(ctx, ERROR.Value, request.offset)
+    const pixels = await read_pixels(ctx.state, request.target, request)
+    const bytes = encode(pixels, request.width, request.height, request.format, request.planeMask, request.depth)
+    const at = await ptr_at(ctx.state, pointer, request.offset)
+    if (at === null) return reject(ctx, record.id)
+    const wrote = await writeMemory(at, bytes).catch(the_error)
+    if (wrote instanceof Error) return reject(ctx, record.id)
+    ctx.client.out.push(ctx.reply(request.depth, (w) => w.u32(request.target.visual ?? 0).u32(0).pad(16)))
+  }).catch(the_error)
+}
 const create_pixmap = (ctx, r) => {
-  const pixmap = r.u32()
-  const drawable = r.u32()
-  const width = r.u16()
-  const height = r.u16()
-  const depth = r.u8()
+  const pixmap = r.u32(), drawable = r.u32()
+  const width = r.u16(), height = r.u16(), depth = r.u8()
   r.skip(3)
-  const segment = r.u32()
-  const offset = r.u32()
-  const record = segments(ctx.state).get(segment)
-  if (record === undefined) return ctx.error(MIT_SHM_ERROR.BadSeg, segment)
-  if (ctx.res(drawable, 'drawable') === null) return ctx.error(9, drawable)
+  const shmseg = r.u32(), offset = r.u32()
+  const record = ctx.res(shmseg, 'segment')
+  if (record === null) return bad_seg(ctx, shmseg)
+  if (ctx.res(drawable, 'drawable') === null) return ctx.error(ERROR.Drawable, drawable)
+  if (!client_owns(ctx.client, pixmap) || ctx.state.resources.has(pixmap)) return ctx.error(ERROR.IDChoice, pixmap)
+  if (!(width > 0) || !(height > 0)) return ctx.error(ERROR.Value, pixmap)
+  if (depth !== 24 && depth !== 32) return ctx.error(ERROR.Match, 0)
+  const length = width * height * BPP
+  if (record.mapping.size > 0 && offset + length > record.mapping.size) return ctx.error(ERROR.Value, offset)
   add_resource(ctx.state, ctx.client, pixmap, { type: 'pixmap', depth, width, height, drawable: true, backend: null })
-  schedule_upload(ctx, record, { drawable: pixmap, width, height, srcX: 0, srcY: 0, offset })
+  const target = ctx.state.resources.get(pixmap)
+  // The renderer owns the pixels, so the segment is a shadow; ShmGetImage flushes it back.
+  target.shm = { mapping: record.mapping, offset }
+  bind_segment(ctx.state, target, record.mapping)
+  schedule_put(ctx, record, { drawable: pixmap, target, byteOffset: offset, length, stride: width * BPP, x: 0, y: 0, width, height })
   return null
 }
-
+const fd_mapping = (state, fd) => {
+  const mapping = { kind: 'mmap', shmid: 0, size: 0, pointer: null, attaches: 0, refs: 0, errorSent: false }
+  mapping.promise = map_fd(state, mapping, fd)
+  return mapping
+}
+const map_fd = async (state, mapping, fd) => {
+  const shim = await shim_or_null(state)
+  if (shim === null) return null
+  const size = await shim.fd_size(fd).catch(the_minus_one)
+  const pointer = size > 0 ? await shim.mmap(size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0).catch(the_null) : null
+  await shim.close(fd).catch(the_minus_one)
+  if (!live_pointer(pointer)) return null
+  mapping.size = size, mapping.pointer = pointer
+  if (mapping.attaches === 0 && mapping.refs === 0) try_unmap(state, mapping)
+  return pointer
+}
 const attach_fd = (ctx, r) => {
-  const segment = r.u32()
-  const readOnly = r.u8()
+  const shmseg = r.u32(), readOnly = r.u8() !== 0
   r.skip(3)
-  segments(ctx.state).set(segment, { fd: true, size: 0, readOnly })
+  if (!client_owns(ctx.client, shmseg)) return ctx.error(ERROR.Value, shmseg)
+  if (ctx.state.resources.has(shmseg)) return ctx.error(ERROR.Access, shmseg)
+  const fd = ctx.req.fds[0]
+  if (fd === undefined) return ctx.error(ERROR.Access, shmseg)
+  add_segment(ctx, shmseg, fd_mapping(ctx.state, fd), readOnly)
   return null
 }
-
 const create_segment = (ctx, r) => {
-  const size = r.u32()
-  const access = r.u8()
-  r.skip(3)
-  const id = next_id(ctx.client)
-  const backend = ctx.state.backend
-  const fromSegment = backend?.create_shm_segment?.(size)
-  const fd = fromSegment ?? backend?.memfd?.(size) ?? undefined
-  segments(ctx.state).set(id, { size, fd, access })
-  ctx.state.resources.set(id, { type: 'segment', id, owner: ctx.client.id, size, fd, access })
-  return ctx.reply(fd === undefined ? 0 : 1, (w) => w.u32(id))
+  const shmseg = r.u32(), size = r.u32()
+  r.skip(4)
+  if (!client_owns(ctx.client, shmseg)) return ctx.error(ERROR.Value, shmseg)
+  if (size === 0) return ctx.error(ERROR.Value, shmseg)
+  Promise.resolve().then(async () => {
+    const shim = await shim_or_null(ctx.state)
+    if (shim === null) return push_error(ctx, ERROR.Alloc, shmseg)
+    const fd = await shim.memfd_create('dominux-shm', size).catch(the_minus_one)
+    if (fd < 0) return push_error(ctx, ERROR.Alloc, shmseg)
+    return ctx.reply_fd(1, fd)
+  }).catch(the_error)
+  return null
 }

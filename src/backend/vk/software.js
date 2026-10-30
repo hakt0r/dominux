@@ -116,6 +116,7 @@ const image_pixel = (op, x, y) => {
   const u = (x + 0.5 - dst.x) / (dst.width || 1)
   const v = (y + 0.5 - dst.y) / (dst.height || 1)
   const texel = sample(op.image, src.x + u * src.width, src.y + v * src.height)
+  if (op.image.opaque === true) texel.a = FULL
   if (op.mask === undefined || op.mask === null) return texel
   const maskSrc = op.maskSrc ?? { x: 0, y: 0, width: op.mask.width, height: op.mask.height }
   const covered = coverage(op.mask, maskSrc.x + u * maskSrc.width, maskSrc.y + v * maskSrc.height)
@@ -271,6 +272,7 @@ const scanout_of = (state, renderer) => {
   const image = create_image(renderer, width, height)
   if (image instanceof Error) return null
   if (root !== undefined && root !== null) {
+    image.opaque = root.depth !== 32
     root.image = image
     root.imageWidth = width
     root.imageHeight = height

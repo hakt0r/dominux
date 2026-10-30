@@ -10,9 +10,9 @@ const finish = (w) => {
   return w.finish()
 }
 
-export const key_event = (type, sequence, { keycode, time, root, event, child, rootX, rootY, eventX, eventY, state, sameScreen = true }, little = true) => {
+export const key_event = (type, sequence, { keycode, time, root, event: target, child, rootX, rootY, eventX, eventY, state, sameScreen = true }, little = true) => {
   const w = event(type, keycode, sequence, little)
-  w.u32(time).u32(root).u32(event).u32(child)
+  w.u32(time).u32(root).u32(target).u32(child)
   w.i16(rootX).i16(rootY).i16(eventX).i16(eventY)
   w.u16(state).u8(sameScreen ? 1 : 0).pad(1)
   return finish(w)
@@ -20,27 +20,27 @@ export const key_event = (type, sequence, { keycode, time, root, event, child, r
 
 export const button_event = (type, sequence, fields, little = true) => key_event(type, sequence, fields, little)
 
-export const motion_event = (sequence, { time, root, event, child, rootX, rootY, eventX, eventY, state, sameScreen = true }, little = true) => {
+export const motion_event = (sequence, { time, root, event: target, child, rootX, rootY, eventX, eventY, state, sameScreen = true }, little = true) => {
   const w = event(EVENT.MotionNotify, 0, sequence, little)
-  w.u32(time).u32(root).u32(event).u32(child)
+  w.u32(time).u32(root).u32(target).u32(child)
   w.i16(rootX).i16(rootY).i16(eventX).i16(eventY)
   w.u16(state).u8(sameScreen ? 1 : 0).pad(1)
   return finish(w)
 }
 
 export const enter_leave_event = (type, sequence, fields, little = true) => {
-  const { detail = NOTIFY_DETAIL.Ancestor, time, root, event, child, rootX, rootY, eventX, eventY, state, mode = NOTIFY_MODE.Normal, sameScreen = true, focus = false } = fields
+  const { detail = NOTIFY_DETAIL.Ancestor, time, root, event: target, child, rootX, rootY, eventX, eventY, state, mode = NOTIFY_MODE.Normal, sameScreen = true, focus = false } = fields
   const w = event(type, detail, sequence, little)
-  w.u32(time).u32(root).u32(event).u32(child)
+  w.u32(time).u32(root).u32(target).u32(child)
   w.i16(rootX).i16(rootY).i16(eventX).i16(eventY)
   w.u16(state).u8(mode).u8((sameScreen ? 1 : 0) | (focus ? 2 : 0))
   w.pad(2)
   return finish(w)
 }
 
-export const focus_event = (type, sequence, { detail, event, mode }, little = true) => {
+export const focus_event = (type, sequence, { detail, event: target, mode }, little = true) => {
   const w = event(type, detail, sequence, little)
-  w.u32(event).u8(mode).pad(3)
+  w.u32(target).u8(mode).pad(3)
   return finish(w)
 }
 

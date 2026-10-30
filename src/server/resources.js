@@ -61,7 +61,7 @@ export const free_resource = (state, id, on_free = null) => {
 export const free_client_resources = (state, client, destroy_window) => {
   const owned = [...state.resources.values()].filter((record) => record.owner === client.id)
   for (const record of owned) {
-    if (record.type === 'window') destroy_window(state, record.id, true)
+    if (record.type === 'window') destroy_window(state, record, true)
     else free_resource(state, record.id)
   }
 }

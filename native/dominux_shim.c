@@ -365,6 +365,63 @@ void *dx_shmat(int shmid)
     return addr;
 }
 
+void *dx_shmat_flags(int shmid, int flags)
+{
+    void *addr = shmat(shmid, NULL, flags);
+    if (addr == (void *)-1)
+        return NULL;
+    return addr;
+}
+
+int dx_shmdt(void *ptr) { return shmdt(ptr); }
+
+long dx_shm_size(int shmid)
+{
+    struct shmid_ds info;
+
+    if (shmctl(shmid, IPC_STAT, &info) < 0)
+        return -1;
+    return (long)info.shm_segsz;
+}
+
+int dx_shm_new(long size)
+{
+    return shmget(IPC_PRIVATE, (size_t)size, IPC_CREAT | 0600);
+}
+
+int dx_shm_free(int shmid) { return shmctl(shmid, IPC_RMID, NULL); }
+
+void *dx_ptr_offset(void *ptr, size_t offset)
+{
+    if (ptr == NULL)
+        return NULL;
+    return (char *)ptr + offset;
+}
+
+long dx_fd_size(int fd)
+{
+    struct stat info;
+
+    if (fstat(fd, &info) < 0)
+        return -1;
+    return (long)info.st_size;
+}
+
+int dx_memfd_create(const char *name, long size)
+{
+    int fd = memfd_create(name == NULL ? "dominux-shm" : name, MFD_CLOEXEC);
+    int saved;
+
+    if (fd < 0)
+        return -1;
+    if (size <= 0 || ftruncate(fd, (off_t)size) == 0)
+        return fd;
+    saved = errno;
+    close(fd);
+    errno = saved;
+    return -1;
+}
+
 int dx_getpid(void) { return (int)getpid(); }
 
 int dx_errno(void) { return errno; }

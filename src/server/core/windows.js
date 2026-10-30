@@ -1,7 +1,7 @@
 // core/windows — the window tree, attributes, mapping and geometry requests.
 
-import { CORE, ERROR, EVENT_MASK, STACK_MODE } from '../../protocol/opcodes.js'
-import { circulate_request_event, configure_request_event } from '../../protocol/events.js'
+import { CORE, ERROR, EVENT_MASK, STACK_MODE, VISIBILITY } from '../../protocol/opcodes.js'
+import { circulate_request_event, configure_request_event, visibility_event } from '../../protocol/events.js'
 import { client_owns, free_resource } from '../resources.js'
 import * as windows from '../windows.js'
 import {
@@ -27,6 +27,10 @@ import { drawable_destroy, notify_mapped, window_background } from '../drawables
 import { clear_owner_of } from '../selections.js'
 
 const CONFIGURE = { X: 1, Y: 2, Width: 4, Height: 8, Border: 16, Sibling: 32, StackMode: 64 }
+
+const notify_visibility = (state, window) =>
+  deliver_masked(state, window, EVENT_MASK.VisibilityChange, (client, seq) =>
+    visibility_event(seq, { window: window.id, state: VISIBILITY.Unobscured }, client.little))
 
 const create_window = (ctx) => {
   const { state, client, req } = ctx
@@ -188,6 +192,7 @@ const map_window = (ctx) => {
   notify_map(state, window)
   window_background(state, window)
   notify_mapped(state, window)
+  if (windows.is_viewable(state, window)) notify_visibility(state, window)
   return null
 }
 
@@ -203,6 +208,7 @@ const map_subwindows = (ctx) => {
     notify_map(state, window)
     window_background(state, window)
     notify_mapped(state, window)
+    if (windows.is_viewable(state, window)) notify_visibility(state, window)
   }
   return null
 }

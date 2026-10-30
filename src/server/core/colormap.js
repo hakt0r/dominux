@@ -122,13 +122,12 @@ const alloc_color_cells = (ctx) => {
   const id = r.u32()
   const colors = r.u16()
   const planes = r.u16()
-  r.u8()
-  r.align()
   const map = ctx.res(id, 'colormap')
   if (map === null) return ctx.error(ERROR.Colormap, id)
   return ctx.reply(0, (w) => {
     w.u16(colors).u16(planes).pad(20)
     for (let i = 0; i < colors; i++) w.u32(i)
+    for (let i = 0; i < planes; i++) w.u32(1 << i)
   })
 }
 
@@ -139,8 +138,6 @@ const alloc_color_planes = (ctx) => {
   r.u16()
   r.u16()
   r.u16()
-  r.u8()
-  r.align()
   const map = ctx.res(id, 'colormap')
   if (map === null) return ctx.error(ERROR.Colormap, id)
   return ctx.reply(0, (w) => {

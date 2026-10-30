@@ -12,6 +12,8 @@ import {
 } from './render-requests.js'
 import { SHAPE_DRAW, GLYPH_DRAW } from './render-paint.js'
 
+const SUB_PIXEL_HORIZONTAL_RGB = 1
+
 export const extension = {
   name: 'RENDER',
   handle(ctx) {
@@ -66,6 +68,7 @@ const query_formats = (ctx) => {
     for (const format of PICT_FORMATS) write_pict_format(w, format)
     w.u32(screen.depths.length).u32(picture_format(screen.rootDepth).id)
     for (const depth of screen.depths) write_pict_depth(w, depth)
+    w.u32(SUB_PIXEL_HORIZONTAL_RGB)
   })
 }
 

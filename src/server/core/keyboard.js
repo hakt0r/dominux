@@ -29,7 +29,7 @@ const broadcast_mapping = (state, request, firstKeycode, count) => {
     if (client.closed) continue
     const w = writer({ little: client.little, size: 32 })
     w.u8(EVENT.MappingNotify).u8(request).u16(client.sequence & 0xffff)
-    w.u8(firstKeycode).u8(count).pad(25)
+    w.u8(firstKeycode).u8(count).pad(26)
     client.out.push(w.finish())
   }
 }
@@ -125,7 +125,7 @@ const get_pointer_control = (ctx) =>
 const set_pointer_mapping = (ctx) => {
   const count = ctx.req.data
   ctx.state.pointerMap = Array.from(ctx.req.r.take(count))
-  return null
+  return ctx.reply(0)
 }
 
 const get_pointer_mapping = (ctx) => {
@@ -152,7 +152,7 @@ const set_modifier_mapping = (ctx) => {
   })
   ctx.state.modifierMap = map
   broadcast_mapping(ctx.state, REQUEST_MODIFIER, 0, 0)
-  return null
+  return ctx.reply(0)
 }
 
 const get_modifier_mapping = (ctx) => {

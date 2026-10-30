@@ -53,7 +53,7 @@ const normalize = (op, target) => {
   const mask = op.mask ?? null
   const details = mask === null ? mask_details(null) : mask_details({ image: mask, rect: op.maskSrc })
   return {
-    mode: mask !== null ? 3 : 1, blend: op.op ?? (copy ? 'src' : 'over'),
+    mode: mask !== null ? 3 : 1, opaque: image.opaque === true ? 8 : 0, blend: op.op ?? (copy ? 'src' : 'over'),
     dst: rect(dst), src: rect(src),
     target: [target.width, target.height, 0, 0],
     srcSize: [image.width, image.height], linear,
@@ -114,7 +114,7 @@ export const record_draw = async (renderer, cmd, op, target, cleanup) => {
   const set = await allocate_set(renderer, texture, mask, spec.linear === 1 ? 'linear' : 'nearest')
   await bind_pipeline(renderer, cmd, await get_pipeline(renderer, spec.blend, { disjoint: true }))
   await bind_set(renderer, cmd, set)
-  await push_constants(renderer, cmd, { ...spec, mode: spec.mode | spec.maskAlpha })
+  await push_constants(renderer, cmd, { ...spec, mode: spec.mode | spec.maskAlpha | (spec.opaque ?? 0) })
   await draw(renderer, cmd, 6)
 }
 

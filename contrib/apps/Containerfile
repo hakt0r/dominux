@@ -1,7 +1,6 @@
 # Application rootfs for the dominux guest.
 #
-#   scripts/apps-rootfs.sh --build              (default: i3 + terminator)
-#   scripts/apps-rootfs.sh --build --chromium    (adds a browser, ~600 MB more)
+#   scripts/apps-rootfs.sh --build              (i3 + terminator + browsers + VLC)
 #
 # The image carries a small X11 userland so dominux can host real clients
 # inside the KMS VM instead of a synthetic test client. Nothing here is linked
@@ -16,9 +15,9 @@ ARG DEBIAN_FRONTEND=noninteractive
 ENV LANG=C.UTF-8 \
     LC_ALL=C.UTF-8
 
-# X11 clients, a window manager, a terminal, fonts and Mesa. imagemagick,
-# extra font families and every non-lavapipe Vulkan driver are deliberately
-# absent: the guest only ever renders through lavapipe/llvmpipe.
+# X11 clients, a window manager, a terminal, both browsers, VLC, fonts and
+# Mesa. imagemagick, extra font families and every non-lavapipe Vulkan driver
+# are deliberately absent: the guest only ever renders through lavapipe/llvmpipe.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         i3-wm \
@@ -46,9 +45,9 @@ RUN apt-get update \
         python3 \
         gir1.2-gtk-3.0 \
         python3-gi \
-    && if [ "$WITH_CHROMIUM" = "1" ]; then \
-        apt-get install -y --no-install-recommends chromium; \
-    fi \
+        chromium \
+        firefox-esr \
+        vlc \
     && rm -rf /var/lib/apt/lists/* /var/cache/apt
 
 # Keep only the software Vulkan driver the guest uses, and drop the pieces no

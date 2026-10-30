@@ -122,12 +122,18 @@ const pump_repeat = (state, now) => {
 const flush_client = async (state, shim, client, buffer) => {
   const output = take_output(client)
   if (output === null) return
-  await shim.write_bytes(buffer, output.bytes)
-  const sent = output.fds.length > 0
-    ? await shim.send_fds(client.fd, buffer, output.bytes.length, await fd_block_of(shim, output.fds), output.fds.length)
-    : await shim.send(client.fd, buffer, output.bytes.length)
+  let sent = 0
+  while (sent < output.bytes.length) {
+    const slice = output.bytes.subarray(sent, sent + READ_CHUNK)
+    await shim.write_bytes(buffer, slice)
+    const written = output.fds.length > 0 && sent === 0
+      ? await shim.send_fds(client.fd, buffer, slice.length, await fd_block_of(shim, output.fds), output.fds.length)
+      : await shim.send(client.fd, buffer, slice.length)
+    if (written <= 0) break
+    sent += written
+  }
   await close_fds(shim, output.fds)
-  if (sent > 0) keep_remainder(client, output.bytes, sent)
+  if (sent > 0 && sent < output.bytes.length) keep_remainder(client, output.bytes, sent)
 }
 
 const fd_block_cache = { block: null }

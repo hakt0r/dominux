@@ -19,6 +19,12 @@ export const extension = {
       case RANDR.SetScreenSize: return set_screen_size(ctx, r)
       case RANDR.GetScreenResources: return screen_resources(ctx, r)
       case RANDR.GetOutputInfo: return output_info(ctx, r)
+      case RANDR.ListOutputProperties: return list_output_properties(ctx, r)
+      case RANDR.QueryOutputProperty: return query_output_property(ctx, r)
+      case RANDR.ConfigureOutputProperty: return null
+      case RANDR.ChangeOutputProperty: return null
+      case RANDR.DeleteOutputProperty: return null
+      case RANDR.GetOutputProperty: return get_output_property(ctx, r)
       case RANDR.GetCrtcInfo: return crtc_info(ctx, r)
       case RANDR.SetCrtcConfig: return set_crtc_config(ctx, r)
       case RANDR.GetCrtcGammaSize: return ctx.reply(0, (w) => w.u16(256).pad(2))
@@ -111,15 +117,53 @@ const output_info = (ctx, r) => {
   const mode = output === undefined ? null : mode_of(ctx.state, output)
   const status = output === undefined ? RANDR_CONNECTION.Disconnected : RANDR_CONNECTION.Connected
   const name = output?.name ?? ''
-  return ctx.reply(status, (w) => {
+  const crtcs = output === undefined ? [] : [output.crtc]
+  const modes = mode === null ? [] : [mode.id]
+  return ctx.reply(0, (w) => {
     w.u32(ctx.state.time).u32(output?.crtc ?? 0).u32(output?.mmWidth ?? 0).u32(output?.mmHeight ?? 0)
     w.u8(status).u8(0)
-    w.u16(output === undefined ? 0 : 1).u16(mode === null ? 0 : 1).u16(0).u16(0).u16(name.length)
-    if (output !== undefined) {
-      w.u32(output.crtc)
-      if (mode !== null) w.u32(mode.id)
-    }
+    w.u16(crtcs.length).u16(modes.length).u16(0).u16(0).u16(name.length)
+    for (const crtc of crtcs) w.u32(crtc)
+    for (const id of modes) w.u32(id)
     w.string8(name)
+  })
+}
+
+const output_of = (state, id) => outputs_of(state).find((output) => output.id === id) ?? null
+
+const list_output_properties = (ctx, r) => {
+  const output = output_of(ctx.state, r.u32())
+  const properties = output?.properties ?? []
+  return ctx.reply(0, (w) => {
+    w.u16(properties.length).pad(22)
+    for (const atom of properties) w.u32(atom)
+  })
+}
+
+const query_output_property = (ctx, r) => {
+  const output = output_of(ctx.state, r.u32())
+  r.u32()
+  return ctx.reply(output === null ? 0 : 1, (w) => {
+    w.u8(0).pad(3)
+    w.u32(0).pad(16)
+  })
+}
+
+const get_output_property = (ctx, r) => {
+  const output = output_of(ctx.state, r.u32())
+  const property = r.u32()
+  r.u32()
+  r.u32()
+  r.u32()
+  const remove = r.u8()
+  r.pad(3)
+  const values = output?.propertyValues?.get?.(property) ?? null
+  if (remove === 1) output?.propertyValues?.delete?.(property)
+  const data = values?.data ?? new Uint8Array(0)
+  return ctx.reply(0, (w) => {
+    w.u32(values?.type ?? 0).u32(0).u32(data.length / Math.max(1, (values?.format ?? 8) / 8))
+    w.u8(values?.format ?? 0).pad(11)
+    w.bytes(data)
   })
 }
 
@@ -182,7 +226,7 @@ const get_panning = (ctx, r) => {
   })
 }
 
-const set_crtc_gamma = (ctx, r) => {
+const set_crtc_gamma = (_ctx, r) => {
   r.u32()
   r.u16()
   r.skip(2)
@@ -217,7 +261,7 @@ const monitors = (ctx, r) => {
     w.u32(ctx.atom('default'))
     w.u8(1).u8(1).u16(outputs.length)
     w.i16(0).i16(0).u16(width).u16(height)
-    w.u32(0).u32(0)
+    w.u32(ctx.state.screen.mmWidth).u32(ctx.state.screen.mmHeight)
     for (const output of outputs) w.u32(output.id)
   })
 }
@@ -258,7 +302,7 @@ const screen_info = (ctx, r) => {
   const output = outputs_of(ctx.state)[0]
   return ctx.reply(RANDR_ROTATION.Rotate0, (w) => {
     w.u32(ctx.state.screen.root).u32(ctx.state.time).u32(ctx.state.time)
-    w.u16(1).u16(0).u16(RANDR_ROTATION.Rotate0).u16(0).u16(1).pad(2)
+    w.u16(1).u16(0).u16(RANDR_ROTATION.Rotate0).u16(0).u16(0).pad(2)
     w.u16(output?.width ?? 0).u16(output?.height ?? 0)
     w.u16(output?.mmWidth ?? 0).u16(output?.mmHeight ?? 0)
   })

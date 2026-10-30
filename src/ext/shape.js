@@ -142,7 +142,7 @@ const select_input = (ctx, r) => {
 const input_selected = (ctx, r) => {
   const window = ctx.res(r.u32(), 'window')
   const enabled = window?.shapeInput?.get(ctx.client.id) ?? false
-  return ctx.reply(enabled ? 1 : 0)
+  return ctx.reply(0, (w) => w.u8(enabled ? 1 : 0).pad(3))
 }
 
 const get_rectangles = (ctx, r) => {

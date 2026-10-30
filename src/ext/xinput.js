@@ -3,13 +3,19 @@
 import { XINPUT, XINPUT_EVENT, XINPUT_CLASS, XINPUT_ERROR, XI2_EVENT_MASK } from '../protocol/xinput.js'
 import { generic_event } from '../protocol/events.js'
 import { device_by_id, pointer_window, set_focus, warp, keyboard_mods } from '../server/input.js'
-import { TABLE } from '../server/keymap.js'
+import { KEYCODE_MAX, KEYCODE_MIN, TABLE } from '../server/keymap.js'
 
 const BAD_DEVICE = XINPUT_ERROR.BadDevice
 const SERVER_MAJOR = 2
 const SERVER_MINOR = 4
 const ALL_DEVICES = 0
 const BUTTONS = 5
+const LEGACY = Object.freeze({
+  ListDeviceProperties: 36,
+  ChangeDeviceProperty: 37,
+  DeleteDeviceProperty: 38,
+  GetDeviceProperty: 39,
+})
 
 export const extension = {
   name: 'XInputExtension',
@@ -42,45 +48,71 @@ export const extension = {
       case XINPUT.XIDeleteProperty: return delete_property(ctx, r)
       case XINPUT.XIGetProperty: return get_property(ctx, r)
       case XINPUT.XIGetSelectedEvents: return get_selected_events(ctx, r)
+      case LEGACY.ListDeviceProperties: return legacy_list_properties(ctx, r)
+      case LEGACY.ChangeDeviceProperty: return legacy_change_property(ctx, r)
+      case LEGACY.DeleteDeviceProperty: return legacy_delete_property(ctx, r)
+      case LEGACY.GetDeviceProperty: return legacy_get_property(ctx, r)
       default: return ctx.bad()
     }
   },
 }
 
 const extension_version = (ctx) =>
-  ctx.reply(0, (w) => w.u8(1).u8(SERVER_MAJOR).u16(SERVER_MINOR))
+  ctx.reply(XINPUT.GetExtensionVersion, (w) => w.u16(SERVER_MAJOR).u16(SERVER_MINOR).u8(1).pad(3))
 
 const query_version = (ctx, r) => {
   r.u16()
   const client_minor = r.u16()
-  return ctx.reply(0, (w) => w.u16(SERVER_MAJOR).u16(Math.min(client_minor, SERVER_MINOR)))
+  return ctx.reply(XINPUT.XIQueryVersion, (w) => w.u16(SERVER_MAJOR).u16(Math.min(client_minor, SERVER_MINOR)))
 }
 const legacy_use_of = (device) => {
   if (device.use === 'master') return device.type === 'keyboard' ? 1 : 0
-  return device.type === 'keyboard' ? 3 : 4
+  return device.type === 'keyboard' ? 3 : 2
 }
 const legacy_type_of = (ctx, device) =>
   ctx.atom(device.type === 'keyboard' ? 'KEYBOARD' : device.type === 'tablet' ? 'TABLET' : 'MOUSE')
+const legacy_class_count = (device) => (device.type === 'keyboard' ? 1 : 2)
+const write_legacy_key = (w) => {
+  const count = TABLE.size
+  w.u8(0).u8(8).u8(KEYCODE_MIN).u8(KEYCODE_MAX).u16(count).pad(2)
+}
+const write_legacy_button = (w, device) => w.u8(1).u8(4).u16(device.buttons ?? BUTTONS)
+const write_legacy_valuator = (w, state) => {
+  w.u8(2).u8(32).u8(2).u8(0).u32(0)
+  w.u32(1).i32(0).i32(state.screen.width)
+  w.u32(1).i32(0).i32(state.screen.height)
+}
+const write_legacy_classes = (w, state, device) => {
+  if (device.type === 'keyboard') return write_legacy_key(w)
+  write_legacy_button(w, device)
+  write_legacy_valuator(w, state)
+}
 const LIST_DEVICES_REPLY_TYPE = 2
 const list_devices = (ctx) => {
   const devices = ctx.state.input.devices
   return ctx.reply(LIST_DEVICES_REPLY_TYPE, (w) => {
     w.u8(devices.length).pad(23)
     for (const device of devices)
-      w.u32(legacy_type_of(ctx, device)).u8(device.id).u8(0).u8(legacy_use_of(device)).u8(0)
-    for (const device of devices) {
-      w.u8(device.name.length).string8(device.name)
-      w.align()
-    }
+      w.u32(legacy_type_of(ctx, device)).u8(device.id).u8(legacy_class_count(device)).u8(legacy_use_of(device)).u8(0)
+    for (const device of devices) write_legacy_classes(w, ctx.state, device)
+    for (const device of devices) w.u8(device.name.length).string8(device.name)
+    w.u8(0)
   })
 }
 const device_request = (ctx, r, reply) => {
   const id = r.u8()
   r.pad(1)
   if (device_by_id(ctx.state, id) === null) return ctx.error(BAD_DEVICE, id)
-  return reply ? ctx.reply(0, () => {}) : null
+  return reply ? ctx.reply(XINPUT.OpenDevice) : null
 }
-const use_of = (device) => (device.use === 'master' ? 0 : 1)
+const use_of = (device) => {
+  if (device.use === 'master') return device.type === 'keyboard' ? 2 : 1
+  return device.type === 'keyboard' ? 4 : 3
+}
+const paired_master = (state, device) =>
+  state.input.devices.find((other) => other.use === 'master' && other.type !== device.type)
+const attachment_of = (state, device) =>
+  device.use === 'master' ? paired_master(state, device)?.id ?? 0 : device.attachment ?? 0
 const fp1616 = (w, value) => w.i32(Math.round(value * 65536))
 const fp3232 = (w, value) => {
   const integral = Math.trunc(value)
@@ -112,13 +144,13 @@ const write_valuator_class = (w, state, device, number) => {
 const write_scroll_class = (w, number, scrollType) => {
   w.u16(XINPUT_CLASS.Scroll).u16(6).u16(0).u16(number)
   w.u16(scrollType).u16(0)
-  fp3232(w, 1)
   w.u32(0)
+  fp3232(w, 1)
 }
 const write_device = (w, state, device) => {
   const name = device.name ?? ''
   const classes = device.type === 'keyboard' ? 1 : 5
-  w.u16(device.id).u16(use_of(device)).u16(device.attachment ?? 0)
+  w.u16(device.id).u16(use_of(device)).u16(attachment_of(state, device))
   w.u16(classes).u16(name.length).u8(device.enabled === false ? 0 : 1).u8(0)
   w.string8(name)
   w.align()
@@ -129,10 +161,17 @@ const write_device = (w, state, device) => {
   write_scroll_class(w, 0, 1)
   write_scroll_class(w, 1, 2)
 }
+const ALL_MASTER = 1
+const masters = (device) => device.use === 'master'
+const selected_devices = (state, requested) => {
+  if (requested === ALL_DEVICES) return state.input.devices
+  if (requested === ALL_MASTER) return state.input.devices.filter(masters)
+  return state.input.devices.filter((device) => device.id === requested)
+}
 const query_device = (ctx, r) => {
   const requested = r.u16()
   r.pad(2)
-  const devices = requested === ALL_DEVICES ? ctx.state.input.devices : ctx.state.input.devices.filter((device) => device.id === requested)
+  const devices = selected_devices(ctx.state, requested)
   return ctx.reply(XINPUT.XIQueryDevice, (w) => {
     w.u16(devices.length).pad(22)
     for (const device of devices) write_device(w, ctx.state, device)
@@ -169,15 +208,10 @@ const query_pointer = (ctx, r) => {
   const winY = pointer.y - (window?.y ?? 0)
   const mods = keyboard_mods(state)
   return ctx.reply(XINPUT.XIQueryPointer, (w) => {
-    w.patch_u32(8, state.screen.root)
-    w.patch_u32(12, 0)
-    w.patch_u32(16, Math.round(pointer.x * 65536))
-    w.patch_u32(20, Math.round(pointer.y * 65536))
-    w.patch_u32(24, Math.round(winX * 65536))
-    w.patch_u32(28, Math.round(winY * 65536))
+    w.u32(state.screen.root).u32(0)
+    fp1616(w, pointer.x).fp1616(w, pointer.y).fp1616(w, winX).fp1616(w, winY)
     w.u8(1).u8(0).u16(1)
-    w.u32(mods.base).u32(mods.latched).u32(mods.locked).u32(mods.effective)
-    w.u8(mods.group).u8(0).u8(0).u8(mods.group)
+    write_mods(w, mods)
     w.u32(pointer.buttons)
   })
 }
@@ -208,9 +242,9 @@ const set_client_pointer = (ctx, r) => {
   table.set(ctx.client.id, deviceid)
   return null
 }
-const get_client_pointer = (ctx, r) => { r.u32(); const table = ctx.state.clientPointer ?? new Map(); return ctx.reply(0, (w) => w.u32(table.get(ctx.client.id) ?? 2)) }
+const get_client_pointer = (ctx, r) => { r.u32(); const table = ctx.state.clientPointer ?? new Map(); return ctx.reply(XINPUT.XIGetClientPointer, (w) => w.u32(table.get(ctx.client.id) ?? 2)) }
 const set_focus_device = (ctx, r) => { const focus = r.u32(); r.skip(8); set_focus(ctx.state, focus); return null }
-const get_focus = (ctx, r) => { r.skip(4); return ctx.reply(0, (w) => w.u32(ctx.state.input.keyboard.focus)) }
+const get_focus = (ctx, r) => { r.skip(4); return ctx.reply(XINPUT.XIGetFocus, (w) => w.u32(ctx.state.input.keyboard.focus)) }
 const grab_device = (ctx, r) => {
   const deviceid = r.u16()
   r.pad(2)
@@ -222,7 +256,7 @@ const grab_device = (ctx, r) => {
   for (let i = 0; i < maskLen; i++) mask.push(r.u32())
   if (device_by_id(ctx.state, deviceid) === null) return ctx.error(BAD_DEVICE, deviceid)
   ctx.state.xiGrab = { deviceid, time, cursor, window, grabMode, pairedMode, ownerEvents, mask }
-  return ctx.reply(0, () => {})
+  return ctx.reply(XINPUT.XIGrabDevice, () => {})
 }
 const ungrab_device = (ctx, r) => { r.skip(4); r.u32(); ctx.state.xiGrab = null; return null }
 const allow_events = (ctx, r) => { r.skip(12); return null }
@@ -238,7 +272,7 @@ const passive_grab = (ctx, r) => {
   const modifiers = []
   for (let i = 0; i < numModifiers; i++) modifiers.push(r.u32())
   ctx.state.xiPassiveGrab = { deviceid, detail, modifiers, grabMode, pairedMode, ownerEvents }
-  return ctx.reply(0, (w) => {
+  return ctx.reply(XINPUT.XIPassiveGrabDevice, (w) => {
     w.u16(numModifiers).pad(22)
     for (const modifier of modifiers) w.u32(modifier)
   })
@@ -269,9 +303,7 @@ const change_property = (ctx, r) => {
   r.align()
   const device = device_by_id(ctx.state, deviceid)
   if (device === null) return ctx.error(BAD_DEVICE, deviceid)
-  const store = properties_of(device)
-  if (type === 0) store.delete(property)
-  else store.set(property, { type, format, mode, data: new Uint8Array(data) })
+  store_property(device, { property, type, format, mode, data })
   return null
 }
 const delete_property = (ctx, r) => {
@@ -292,7 +324,9 @@ const property_slice = (value, offset, length) => {
 }
 const write_property = (w, value, offset, length) => {
   const { unit, slice, after } = property_slice(value, offset, length)
-  w.u32(value?.type ?? 0).u32(after).u32(slice.length / unit).pad(12).bytes(slice)
+  w.u32(value?.type ?? 0).u32(after).u32(slice.length / unit)
+  w.u8(value?.format ?? 0).u8(0).u16(0).u32(0).u32(0)
+  w.bytes(slice)
 }
 const get_property = (ctx, r) => {
   const deviceid = r.u16()
@@ -304,7 +338,66 @@ const get_property = (ctx, r) => {
   const device = device_by_id(ctx.state, deviceid)
   if (device === null) return ctx.error(BAD_DEVICE, deviceid)
   const value = properties_of(device).get(property) ?? null
-  return ctx.reply(value?.format ?? 0, (w) => write_property(w, value, offset, length))
+  return ctx.reply(XINPUT.XIGetProperty, (w) => write_property(w, value, offset, length))
+}
+const legacy_list_properties = (ctx, r) => {
+  const deviceid = r.u8()
+  r.pad(3)
+  const device = device_by_id(ctx.state, deviceid)
+  if (device === null) return ctx.error(BAD_DEVICE, deviceid)
+  const atoms = [...properties_of(device).keys()]
+  return ctx.reply(LEGACY.ListDeviceProperties, (w) => {
+    w.u16(atoms.length).pad(22)
+    for (const atom of atoms) w.u32(atom)
+  })
+}
+const legacy_change_property = (ctx, r) => {
+  const property = r.u32()
+  const type = r.u32()
+  const deviceid = r.u8()
+  const format = r.u8()
+  const mode = r.u8()
+  r.pad(1)
+  const numItems = r.u32()
+  const data = r.take(Math.ceil((numItems * format) / 8))
+  r.align()
+  const device = device_by_id(ctx.state, deviceid)
+  if (device === null) return ctx.error(BAD_DEVICE, deviceid)
+  store_property(device, { property, type, format, mode, data })
+  return null
+}
+const legacy_delete_property = (ctx, r) => {
+  const property = r.u32()
+  const deviceid = r.u8()
+  r.pad(3)
+  const device = device_by_id(ctx.state, deviceid)
+  if (device === null) return ctx.error(BAD_DEVICE, deviceid)
+  properties_of(device).delete(property)
+  return null
+}
+const legacy_get_property = (ctx, r) => {
+  const property = r.u32()
+  r.u32()
+  const offset = r.u32()
+  const length = r.u32()
+  const deviceid = r.u8()
+  const remove = r.u8()
+  r.pad(2)
+  const device = device_by_id(ctx.state, deviceid)
+  if (device === null) return ctx.error(BAD_DEVICE, deviceid)
+  const value = properties_of(device).get(property) ?? null
+  if (remove === 1 && value !== null) properties_of(device).delete(property)
+  return ctx.reply(LEGACY.GetDeviceProperty, (w) => {
+    const { unit, slice, after } = property_slice(value, offset, length)
+    w.u32(value?.type ?? 0).u32(after).u32(slice.length / unit)
+    w.u8(value?.format ?? 0).u8(deviceid).pad(10)
+    w.bytes(slice)
+  })
+}
+const store_property = (device, { property, type, format, mode, data }) => {
+  const store = properties_of(device)
+  if (type === 0) store.delete(property)
+  else store.set(property, { type, format, mode, data: new Uint8Array(data) })
 }
 const get_selected_events = (ctx, r) => {
   const window = r.u32()

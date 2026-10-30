@@ -1,10 +1,27 @@
-// DRI3 1.4 — buffer sharing with the render node and dmabuf import/export.
+// DRI3 1.4 — the render node handle, dma-buf pixmaps and their fences.
 
 import { DRI3 } from '../protocol/dri3.js'
+import { ERROR } from '../protocol/opcodes.js'
 import { import_pixmap } from '../server/pictures.js'
+import { client_owns } from '../server/resources.js'
+import { load_shim, is_null } from '../backend/shim.js'
 
 const SERVER_MAJOR = 1
 const SERVER_MINOR = 4
+const PAGE = 4096
+const PROT_READ = 1
+const PROT_WRITE = 2
+const MAP_SHARED = 1
+const O_RDONLY = 0
+const O_CLOEXEC = 0x80000
+const POLLIN = 1
+const DRM_XRGB8888 = 0x34325258
+const DRM_ARGB8888 = 0x34325241
+const FENCE_SET = Uint8Array.of(1, 0, 0, 0)
+const RENDER_NODES = ['/dev/dri/renderD128', '/dev/dri/renderD129', '/dev/dri/renderD130', '/dev/dri/renderD131']
+const the_null = () => null
+const the_error = (error) => error
+const the_minus_one = () => -1
 
 export const extension = {
   name: 'DRI3',
@@ -12,7 +29,7 @@ export const extension = {
     const r = ctx.req.r
     switch (ctx.req.data) {
       case DRI3.QueryVersion: return query_version(ctx, r)
-      case DRI3.Open: return open(ctx, r)
+      case DRI3.Open: return open(ctx)
       case DRI3.PixmapFromBuffer: return pixmap_from_buffer(ctx, r)
       case DRI3.BufferFromPixmap: return buffer_from_pixmap(ctx, r)
       case DRI3.FenceFromFD: return fence_from_fd(ctx, r)
@@ -20,10 +37,23 @@ export const extension = {
       case DRI3.GetSupportedModifiers: return supported_modifiers(ctx, r)
       case DRI3.PixmapFromBuffers: return pixmap_from_buffers(ctx, r)
       case DRI3.BuffersFromPixmap: return buffers_from_pixmap(ctx, r)
+      case DRI3.SetDRMDeviceInUse: return set_drm_device(ctx, r)
       default: return ctx.bad()
     }
   },
 }
+
+const shim_of = (state) => state.dri3Shim ?? (state.dri3Shim = Promise.resolve().then(load_shim))
+
+const shim_or_null = (state) => shim_of(state).catch(the_null)
+
+const defer = (task) => Promise.resolve().then(task).catch(the_error)
+
+const with_shim = (state, task) =>
+  defer(async () => {
+    const shim = await shim_or_null(state)
+    return shim === null ? null : task(shim)
+  })
 
 const query_version = (ctx, r) => {
   const client_major = r.u32()
@@ -32,63 +62,289 @@ const query_version = (ctx, r) => {
   return ctx.reply(0, (w) => { w.u32(SERVER_MAJOR); w.u32(minor) })
 }
 
-const render_fd = (state) => {
-  const fn = state.backend?.render_node_fd
-  return typeof fn === 'function' ? fn.call(state.backend) : -1
+const open_render_node = async (state) => {
+  const shim = await shim_or_null(state)
+  if (shim === null) return -1
+  const preferred = state.config?.renderNode
+  const paths = preferred === undefined ? RENDER_NODES : [preferred, ...RENDER_NODES]
+  for (const path of paths) {
+    const fd = await shim.open_card(path).catch(the_minus_one)
+    if (fd >= 0) return fd
+  }
+  return -1
 }
 
-const export_fd = (state, pixmap) => {
-  const fn = state.backend?.export_pixmap
-  return typeof fn === 'function' ? fn.call(state.backend, pixmap) : -1
+const open = (ctx) => {
+  defer(async () => {
+    const fd = await open_render_node(ctx.state)
+    if (fd < 0) return ctx.client.out.push(ctx.error(ERROR.Implementation, 0))
+    return ctx.reply_fd(1, fd, () => {})
+  })
+  return null
 }
 
-const open = (ctx, r) => {
-  r.u32()
-  const fd = render_fd(ctx.state)
-  if (fd < 0) return ctx.bad()
-  return ctx.reply_fd(1, fd, () => {})
+const close_fds = (state, fds) => {
+  if (fds.length === 0) return
+  with_shim(state, async (shim) => {
+    for (const fd of fds) await shim.close(fd).catch(the_error)
+    return null
+  })
+}
+
+// One recvmsg can carry the fds of several requests, and the connection hands
+// the whole batch to the first fd-bearing request. Return the surplus to the
+// client queue so the requests that follow still receive their descriptors.
+const claim_fds = (ctx, count) => {
+  const fds = ctx.req.fds ?? []
+  const mine = fds.slice(0, count)
+  if (fds.length > count) ctx.client.fds.unshift(...fds.slice(count))
+  return mine
+}
+
+const adopt = (state, record) => {
+  record.read = () => read_pixmap(state, record)
+  record.release = () => release_pixmap(state, record)
+  return record
+}
+
+const release_pixmap = (state, record) => {
+  if (record.gpu !== undefined && record.gpu !== null && state.dri3Vk !== undefined && state.dri3Vk !== null) {
+    Promise.resolve(state.dri3Vk.renderer.free_image(record.gpu)).catch(the_error)
+    record.gpu = null
+  }
+  with_shim(state, async (shim) => {
+    if (record.dma !== undefined) await shim.munmap(record.dma.pointer, record.dma.span).catch(the_error)
+    record.dma = undefined
+    if (record.fd >= 0) await shim.close(record.fd).catch(the_error)
+    record.fd = -1
+    return null
+  })
+}
+
+const poll_ready = async (shim, fd) => {
+  const block = await shim.alloc(8).catch(the_null)
+  if (block === null) return null
+  const bytes = new Uint8Array(8)
+  const view = new DataView(bytes.buffer)
+  view.setInt32(0, fd, true)
+  view.setInt16(4, POLLIN, true)
+  await shim.write_bytes(block, bytes).catch(the_error)
+  await shim.poll(block, 1, 8).catch(the_error)
+  await shim.free(block).catch(the_error)
+  return null
+}
+
+const map_pixmap = async (shim, record, length) => {
+  await poll_ready(shim, record.fd)
+  const direct = await shim.mmap(length, PROT_READ, MAP_SHARED, record.fd, 0).catch(the_null)
+  return direct === null ? null : { pointer: direct, span: length }
+}
+
+// radv exports swapchain images with AMDGPU_GEM_CREATE_NO_CPU_ACCESS, so the
+// descriptor refuses every mmap. The bytes are only reachable through a GPU
+// copy, using the server's own Vulkan device next to the software compositor.
+const gpu_context = async (state) => {
+  if (state.dri3Vk !== undefined) return state.dri3Vk
+  state.dri3Vk = null
+  const vulkan = await import('../backend/vulkan.js').catch(the_null)
+  const renderers = await import('../backend/vk/renderer.js').catch(the_null)
+  if (vulkan === null || renderers === null) return null
+  const ctx = await vulkan.create_vulkan({}).catch(the_null)
+  if (ctx === null) return null
+  const renderer = await renderers.create_renderer(ctx).catch(the_null)
+  if (renderer === null) {
+    await ctx.destroy().catch(the_error)
+    return null
+  }
+  state.dri3Vk = { module: vulkan, vulkan: ctx, renderer }
+  return state.dri3Vk
+}
+
+const read_gpu = async (state, record) => {
+  const context = await gpu_context(state)
+  if (context === null) return null
+  if (record.gpu === undefined) {
+    const stride = record.stride > 0 ? record.stride : record.width * 4
+    const format = (record.depth ?? 24) === 32 ? DRM_ARGB8888 : DRM_XRGB8888
+    const image = await context.module.import_dmabuf(context.vulkan, record.fd, record.width, record.height, stride, format).catch(the_error)
+    record.gpu = image instanceof Error ? null : image
+  }
+  if (record.gpu === null) return null
+  const area = { x: 0, y: 0, width: record.width, height: record.height }
+  const bytes = await Promise.resolve(context.renderer.readback(record.gpu, area)).catch(the_error)
+  if (bytes instanceof Error || bytes === null || bytes === undefined) return null
+  return { bytes, stride: record.width * 4 }
+}
+
+const read_pixmap = async (state, record) => {
+  if (!(record.fd >= 0)) return null
+  const shim = await shim_or_null(state)
+  if (shim === null) return null
+  const stride = record.stride > 0 ? record.stride : record.width * 4
+  const offset = record.offsets?.[0] ?? 0
+  const length = stride * record.height
+  if (!(length > 0)) return null
+  if (record.dma === undefined) record.dma = await map_pixmap(shim, record, offset + length)
+  if (record.dma !== null && record.dma !== undefined) {
+    const at = await shim.ptr_offset(record.dma.pointer, offset)
+    const bytes = is_null(at) ? null : await shim.read_bytes(at, length).catch(the_error)
+    if (bytes !== null && !(bytes instanceof Error)) return { bytes, stride }
+  }
+  return read_gpu(state, record)
+}
+
+const check = (ctx, spec) => {
+  if (!client_owns(ctx.client, spec.pixmap) || ctx.state.resources.has(spec.pixmap)) {
+    return ctx.error(ERROR.IDChoice, spec.pixmap)
+  }
+  if (ctx.res(spec.drawable, 'drawable') === null) return ctx.error(ERROR.Drawable, spec.drawable)
+  if (!(spec.width > 0) || !(spec.height > 0)) return ctx.error(ERROR.Value, spec.pixmap)
+  if (spec.depth !== 24 && spec.depth !== 32) return ctx.error(ERROR.Match, 0)
+  if (spec.bpp !== 32) return ctx.error(ERROR.Match, 0)
+  if (!(spec.fd >= 0)) return ctx.error(ERROR.Implementation, 0)
+  if (spec.stride < spec.width * 4) return ctx.error(ERROR.Alloc, spec.stride)
+  if (spec.size !== undefined && spec.size > 0 && spec.size < spec.stride * spec.height) {
+    return ctx.error(ERROR.Alloc, spec.size)
+  }
+  return null
+}
+
+const import_buffer = (ctx, spec, fds) => {
+  const failure = check(ctx, spec)
+  if (failure !== null) {
+    close_fds(ctx.state, fds)
+    return failure
+  }
+  adopt(ctx.state, import_pixmap(ctx.state, ctx.client, spec.pixmap, spec))
+  close_fds(ctx.state, fds.slice(1))
+  return null
 }
 
 const pixmap_from_buffer = (ctx, r) => {
   const pixmap = r.u32()
-  r.u32()
-  r.u32()
+  const drawable = r.u32()
+  const size = r.u32()
   const width = r.u16()
   const height = r.u16()
   const stride = r.u16()
   const depth = r.u8()
   const bpp = r.u8()
-  import_pixmap(ctx.state, ctx.client, pixmap, { width, height, stride, depth, bpp, fd: ctx.req.fds?.[0] ?? -1 })
-  return null
+  const fds = claim_fds(ctx, 1)
+  return import_buffer(ctx, {
+    pixmap, drawable, size, width, height, stride, depth, bpp,
+    strides: [stride], offsets: [0], fd: fds[0] ?? -1,
+  }, fds)
+}
+
+const pixmap_from_buffers = (ctx, r) => {
+  const pixmap = r.u32()
+  const drawable = r.u32()
+  const count = r.u8()
+  r.pad(3)
+  const strides = []
+  const offsets = []
+  for (let index = 0; index < count; index++) {
+    strides.push(r.u32())
+    offsets.push(r.u32())
+  }
+  const width = r.u16()
+  const height = r.u16()
+  const depth = r.u8()
+  const bpp = r.u8()
+  r.pad(2)
+  r.skip(8)
+  const stride = strides[0] ?? 0
+  const fds = claim_fds(ctx, Math.max(count, 1))
+  return import_buffer(ctx, {
+    pixmap, drawable, width, height, stride, depth, bpp, strides, offsets,
+    fd: fds[0] ?? -1,
+  }, fds)
+}
+
+const reopen = async (state, fd) => {
+  if (!(fd >= 0)) return -1
+  const shim = await shim_or_null(state)
+  if (shim === null) return -1
+  return shim.open(`/proc/self/fd/${fd}`, O_RDONLY | O_CLOEXEC, 0).catch(the_minus_one)
+}
+
+const geometry = (pixmap) => {
+  const stride = pixmap.stride > 0 ? pixmap.stride : pixmap.width * 4
+  return { stride, size: stride * pixmap.height }
 }
 
 const buffer_from_pixmap = (ctx, r) => {
   const id = r.u32()
-  const pixmap = ctx.res(id, 'pixmap') ?? { width: 0, height: 0, stride: 0, depth: 24, bpp: 32 }
-  const fd = export_fd(ctx.state, id)
-  return ctx.reply_fd(1, fd, (w) => {
-    w.u32((pixmap.stride ?? 0) * (pixmap.height ?? 0))
-    w.u16(pixmap.width ?? 0).u16(pixmap.height ?? 0)
-    w.u16(pixmap.stride ?? 0)
-    w.u8(pixmap.depth ?? 24).u8(pixmap.bpp ?? 32).pad(12)
+  const pixmap = ctx.res(id, 'pixmap')
+  if (pixmap === null) return ctx.error(ERROR.Pixmap, id)
+  defer(async () => {
+    const fd = await reopen(ctx.state, pixmap.fd ?? -1)
+    if (fd < 0) return ctx.client.out.push(ctx.error(ERROR.Implementation, id))
+    const { stride, size } = geometry(pixmap)
+    return ctx.reply_fd(1, fd, (w) => {
+      w.u32(size)
+      w.u16(pixmap.width).u16(pixmap.height).u16(stride)
+      w.u8(pixmap.depth ?? 24).u8(pixmap.bpp ?? 32).pad(12)
+    })
   })
+  return null
+}
+
+const buffers_from_pixmap = (ctx, r) => {
+  const id = r.u32()
+  const pixmap = ctx.res(id, 'pixmap')
+  if (pixmap === null) return ctx.error(ERROR.Pixmap, id)
+  defer(async () => {
+    const fd = await reopen(ctx.state, pixmap.fd ?? -1)
+    if (fd < 0) return ctx.client.out.push(ctx.error(ERROR.Implementation, id))
+    const { stride } = geometry(pixmap)
+    return ctx.reply_fd(1, fd, (w) => {
+      w.u16(pixmap.width).u16(pixmap.height).pad(4)
+      w.u32(0).u32(0)
+      w.u8(pixmap.depth ?? 24).u8(pixmap.bpp ?? 32).pad(6)
+      w.u32(stride).u32(pixmap.offsets?.[0] ?? 0)
+    })
+  })
+  return null
+}
+
+const map_fence = async (state, record, fd) => {
+  const shim = await shim_or_null(state)
+  if (shim === null) return null
+  const pointer = await shim.mmap(PAGE, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0).catch(the_null)
+  await shim.close(fd).catch(the_error)
+  if (pointer === null) return null
+  record.shim = shim
+  record.pointer = pointer
+  return pointer
 }
 
 const fence_from_fd = (ctx, r) => {
   const drawable = r.u32()
   const fence = r.u32()
-  const triggered = r.u8()
+  const triggered = r.u8() !== 0
   r.pad(3)
-  ctx.state.resources.set(fence, { type: 'fence', id: fence, owner: ctx.client.id, drawable, triggered: triggered !== 0, fd: ctx.req.fds?.[0] ?? -1 })
+  const state = ctx.state
+  const fds = claim_fds(ctx, 1)
+  const fd = fds[0] ?? -1
+  if (ctx.res(drawable, 'drawable') === null) {
+    close_fds(state, fds)
+    return ctx.error(ERROR.Drawable, drawable)
+  }
+  if (state.resources.has(fence)) {
+    close_fds(state, fds)
+    return ctx.error(ERROR.IDChoice, fence)
+  }
+  const record = { type: 'fence', id: fence, owner: ctx.client.id, drawable, triggered }
+  state.resources.set(fence, record)
+  if (fd >= 0) record.ready = map_fence(state, record, fd)
   return null
 }
 
 const fd_from_fence = (ctx, r) => {
   r.u32()
-  const fence = r.u32()
-  const fn = ctx.state.backend?.fence_fd
-  const fd = typeof fn === 'function' ? fn.call(ctx.state.backend, fence) : -1
-  return ctx.reply_fd(1, fd, () => {})
+  r.u32()
+  return ctx.error(ERROR.Implementation, 0)
 }
 
 const supported_modifiers = (ctx, r) => {
@@ -99,42 +355,8 @@ const supported_modifiers = (ctx, r) => {
   return ctx.reply(0, (w) => w.u32(0).u32(0).pad(16))
 }
 
-const pixmap_from_buffers = (ctx, r) => {
-  const pixmap = r.u32()
+const set_drm_device = (ctx, r) => {
   r.u32()
-  const count = r.u8()
-  r.pad(3)
-  const strides = []
-  const offsets = []
-  for (let i = 0; i < count; i++) { strides.push(r.u32()); offsets.push(r.u32()) }
-  const width = r.u16()
-  const height = r.u16()
-  const depth = r.u8()
-  const bpp = r.u8()
-  r.pad(2)
-  r.skip(8)
-  import_pixmap(ctx.state, ctx.client, pixmap, {
-    width,
-    height,
-    stride: strides[0] ?? 0,
-    depth,
-    bpp,
-    strides,
-    offsets,
-    fd: ctx.req.fds?.[0] ?? -1,
-  })
+  r.u32()
   return null
-}
-
-const buffers_from_pixmap = (ctx, r) => {
-  const id = r.u32()
-  const pixmap = ctx.res(id, 'pixmap') ?? {}
-  const stride = pixmap.stride ?? 0
-  const size = stride * (pixmap.height ?? 0)
-  return ctx.reply_fd(1, export_fd(ctx.state, id), (w) => {
-    w.u16(pixmap.width ?? 0).u16(pixmap.height ?? 0).pad(4)
-    w.u32(0).u32(0)
-    w.u8(pixmap.depth ?? 24).u8(pixmap.bpp ?? 32).pad(6)
-    w.u32(stride).u32(pixmap.offsets?.[0] ?? 0).u32(size)
-  })
 }

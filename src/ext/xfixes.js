@@ -182,11 +182,12 @@ const set_window_shape = (ctx, r) => {
   const window = ctx.res(r.u32(), 'window')
   const kind = r.u8()
   r.skip(3)
-  r.i16()
-  r.i16()
+  const x = r.i16()
+  const y = r.i16()
   const region = region_of(ctx, r.u32())
   if (window === null) return null
-  shapes_of(window)[kind_name(kind)] = region?.rectangles ?? []
+  const rects = region?.rectangles ?? []
+  shapes_of(window)[kind_name(kind)] = translate(rects, x, y)
   return null
 }
 

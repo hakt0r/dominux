@@ -1,7 +1,9 @@
 // core/input — pointer position, focus, motion history and keymap queries.
 
-import { CORE, ERROR, FOCUS } from '../../protocol/opcodes.js'
+import { CORE, ERROR, EVENT, EVENT_MASK, FOCUS, NOTIFY_DETAIL, NOTIFY_MODE } from '../../protocol/opcodes.js'
+import { focus_event } from '../../protocol/events.js'
 import { state_mask, warp, set_focus } from '../input.js'
+import { deliver_masked } from '../events.js'
 import { absolute_position, root_of } from '../windows.js'
 
 const child_at = (state, window, x, y) => {
@@ -90,6 +92,15 @@ const warp_pointer = (ctx) => {
   return null
 }
 
+const focus_window = (ctx, id) => {
+  if (id === FOCUS.None || id === FOCUS.PointerRoot) return null
+  return ctx.res(id, 'window')
+}
+
+const notify_focus = (state, window, type) =>
+  deliver_masked(state, window, EVENT_MASK.FocusChange, (client, seq) =>
+    focus_event(type, seq, { detail: NOTIFY_DETAIL.Nonlinear, event: window.id, mode: NOTIFY_MODE.Normal }, client.little))
+
 const set_input_focus = (ctx) => {
   const r = ctx.req.r
   const revertTo = ctx.req.data
@@ -97,7 +108,11 @@ const set_input_focus = (ctx) => {
   r.u32()
   if (focus !== FOCUS.None && focus !== FOCUS.PointerRoot && ctx.res(focus, 'window') === null)
     return ctx.error(ERROR.Window, focus)
+  const previous = focus_window(ctx, ctx.state.input.keyboard.focus)
+  const next = focus_window(ctx, focus)
+  if (previous !== null && previous !== next) notify_focus(ctx.state, previous, EVENT.FocusOut)
   set_focus(ctx.state, focus, revertTo)
+  if (next !== null) notify_focus(ctx.state, next, EVENT.FocusIn)
   return null
 }
 

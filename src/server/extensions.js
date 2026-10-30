@@ -26,6 +26,7 @@ export const install_extensions = (state) => {
     }
     by_major.set(major, entry)
     by_name_entry.set(wire.name, entry)
+    for (const alias of extension.aliases ?? []) by_name_entry.set(alias, entry)
     major += 1
   }
   state.byMajor = by_major

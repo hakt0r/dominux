@@ -26,6 +26,7 @@ const release = (renderer, record, current) => {
 }
 
 const remember = (record, image) => {
+  image.opaque = record.depth !== 32
   record.image = image
   record.imageWidth = record.width
   record.imageHeight = record.height

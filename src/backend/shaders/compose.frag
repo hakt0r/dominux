@@ -36,12 +36,15 @@ vec4 fetch(sampler2D s, vec2 uv) {
 void main() {
   uint mode = pc.mode & 3u;
   bool alpha_mask = (pc.mode & 4u) != 0u;
+  bool opaque = (pc.mode & 8u) != 0u;
   if (mode == 0u) {
     out_color = vec4(pc.color.rgb * pc.color.a, pc.color.a);
     return;
   }
   if (mode == 1u) {
-    out_color = fetch(tex, v_uv);
+    vec4 sampled = fetch(tex, v_uv);
+    if (opaque) sampled.a = 1.0;
+    out_color = sampled;
     return;
   }
   vec4 masked = fetch_rect(mask_tex, v_uv, pc.maskSrc, pc.maskSize);
@@ -51,5 +54,6 @@ void main() {
     return;
   }
   vec4 sampled = fetch(tex, v_uv);
+  if (opaque) sampled.a = 1.0;
   out_color = sampled * coverage;
 }

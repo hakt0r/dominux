@@ -1,0 +1,262 @@
+// present — the pixmap copy into the window and its complete/idle events.
+
+import { test, assert } from 'test:runner'
+import { PRESENT } from '../src/protocol/present.js'
+import { DRI3 } from '../src/protocol/dri3.js'
+import { ERROR } from '../src/protocol/opcodes.js'
+import { create_state } from '../src/server/state.js'
+import { install_extensions } from '../src/server/extensions.js'
+import { create_client, receive, take_output } from '../src/server/connection.js'
+import { install_software } from '../src/backend/vk/software.js'
+import { free_resource } from '../src/server/resources.js'
+import { load_shim } from '../src/backend/shim.js'
+import { request, setup_request, u16, u32, i16 } from './wire.js'
+
+const MASK_COMPLETE = 2
+const MASK_ALL = 7
+const PROT_READ = 1
+const PROT_WRITE = 2
+const MAP_SHARED = 1
+const PAGE = 4096
+
+const u8 = (value) => [value & 0xff]
+const the_null = () => null
+const settle = () => new Promise((resolve) => setTimeout(resolve, 50))
+const view = (bytes) => new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+
+const open = () => {
+  const state = create_state({ width: 8, height: 8, config: { noauth: true } })
+  state.backend = { headless: true, display: { poll_fds: [] } }
+  install_extensions(state)
+  install_software(state)
+  const client = create_client(state, 0, 'test')
+  receive(state, client, setup_request())
+  take_output(client)
+  return { state, client }
+}
+
+const major = (state, name) => state.byName.get(name).major
+const deliver = async (state, client, frame, fds = []) => {
+  receive(state, client, frame, fds)
+  await settle()
+  return take_output(client)
+}
+
+const is_error = (output, code) => {
+  assert.ok(output !== null, 'expected an error packet')
+  assert.equal(output.bytes[0], 0, 'packet type is Error')
+  assert.equal(output.bytes[1], code, `error code ${code}`)
+  return output
+}
+
+const add_window = (state, client, id, width, height) => {
+  const record = {
+    type: 'window', id, owner: client.id, parent: state.screen.root, children: [],
+    x: 0, y: 0, width, height, borderWidth: 0, depth: 24, mapped: true,
+    attributes: { backgroundPixel: 0, eventMasks: new Map() }, properties: new Map(),
+  }
+  state.resources.set(id, record)
+  return record
+}
+
+const select_body = (eid, window, mask) => [...u32(eid), ...u32(window), ...u32(mask)]
+
+const pixmap_body = (pixmap, drawable, size, width, height, stride) => [
+  ...u32(pixmap), ...u32(drawable), ...u32(size),
+  ...u16(width), ...u16(height), ...u16(stride), ...u8(24), ...u8(32),
+]
+
+const present_body = (window, pixmap, serial, idleFence = 0, xOffset = 0, yOffset = 0) => [
+  ...u32(window), ...u32(pixmap), ...u32(serial), ...u32(0), ...u32(0),
+  ...i16(xOffset), ...i16(yOffset), ...u32(0), ...u32(0), ...u32(idleFence),
+  ...u32(0), 0, 0, 0, 0,
+  ...u32(0), ...u32(0), ...u32(0), ...u32(0), ...u32(0), ...u32(0),
+]
+
+const present_synced_body = (window, pixmap, serial, xOffset = 0, yOffset = 0) => [
+  ...u32(window), ...u32(pixmap), ...u32(serial), ...u32(0), ...u32(0),
+  ...i16(xOffset), ...i16(yOffset), ...u32(0),
+  ...u32(0), ...u32(0), ...u32(0), ...u32(0), ...u32(0), ...u32(0),
+  ...u32(0), 0, 0, 0, 0,
+  ...u32(0), ...u32(0), ...u32(0), ...u32(0), ...u32(0), ...u32(0),
+]
+
+const notify_msc_body = (window, serial) => [
+  ...u32(window), ...u32(serial), 0, 0, 0, 0,
+  ...u32(0), ...u32(0), ...u32(0), ...u32(0), ...u32(0), ...u32(0),
+]
+
+const import_pixmap = async (state, client, shim, pixmap, drawable, bytes, width, height) => {
+  const stride = width * 4
+  const fd = await shim.memfd_create('present-test', bytes.length)
+  const mapping = await shim.mmap(bytes.length, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0)
+  await shim.write_bytes(mapping, bytes)
+  await shim.munmap(mapping, bytes.length)
+  const body = pixmap_body(pixmap, drawable, bytes.length, width, height, stride)
+  return deliver(state, client, request(major(state, 'DRI3'), DRI3.PixmapFromBuffer, body), [fd])
+}
+
+const select_input = (state, client, eid, window, mask) =>
+  deliver(state, client, request(major(state, 'PRESENT'), PRESENT.SelectInput, select_body(eid, window, mask)))
+
+const present = (state, client, body) =>
+  deliver(state, client, request(major(state, 'PRESENT'), PRESENT.Pixmap, body))
+
+const is_complete = (bytes, offset, extension, eid, window, serial, kind = 0) => {
+  assert.equal(bytes[offset], 35, 'GenericEvent')
+  assert.equal(bytes[offset + 1], extension, 'extension byte is the Present major opcode')
+  assert.equal(view(bytes).getUint32(offset + 4, true), 2, 'CompleteNotify length is two words')
+  assert.equal(view(bytes).getUint16(offset + 8, true), 1, 'evtype CompleteNotify')
+  assert.equal(bytes[offset + 10], kind, 'kind')
+  assert.equal(bytes[offset + 11], 0, 'mode Copy')
+  assert.equal(view(bytes).getUint32(offset + 12, true), eid, 'eid')
+  assert.equal(view(bytes).getUint32(offset + 16, true), window, 'window')
+  assert.equal(view(bytes).getUint32(offset + 20, true), serial, 'serial')
+}
+
+const is_idle = (bytes, offset, extension, eid, window, serial, pixmap, idleFence) => {
+  assert.equal(bytes[offset], 35, 'GenericEvent')
+  assert.equal(bytes[offset + 1], extension, 'extension byte is the Present major opcode')
+  assert.equal(view(bytes).getUint32(offset + 4, true), 0, 'IdleNotify length is zero words')
+  assert.equal(view(bytes).getUint16(offset + 8, true), 2, 'evtype IdleNotify')
+  assert.equal(view(bytes).getUint32(offset + 12, true), eid, 'eid')
+  assert.equal(view(bytes).getUint32(offset + 16, true), window, 'window')
+  assert.equal(view(bytes).getUint32(offset + 20, true), serial, 'serial')
+  assert.equal(view(bytes).getUint32(offset + 24, true), pixmap, 'pixmap')
+  assert.equal(view(bytes).getUint32(offset + 28, true), idleFence, 'idle fence')
+}
+
+const shim = await load_shim().catch(the_null)
+
+if (shim !== null) {
+  await test('PresentPixmap copies the pixmap and emits Complete then Idle', async () => {
+    const { state, client } = open()
+    const window = add_window(state, client, client.base | 0x100, 4, 4)
+    const pixmap = client.base | 0x101
+    const eid = client.base | 0x102
+    const pixels = Uint8Array.from([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16])
+    await select_input(state, client, eid, window.id, MASK_ALL)
+    await import_pixmap(state, client, shim, pixmap, window.id, pixels, 2, 2)
+    const output = await present(state, client, present_body(window.id, pixmap, 77))
+    assert.equal(output.bytes.length, 72, 'one 40-byte CompleteNotify and one 32-byte IdleNotify')
+    is_complete(output.bytes, 0, major(state, 'PRESENT'), eid, window.id, 77)
+    is_idle(output.bytes, 40, major(state, 'PRESENT'), eid, window.id, 77, pixmap, 0)
+    const stored = window.image.pixels
+    assert.deepEqual([...stored.subarray(0, 4)], [1, 2, 3, 255], 'top-left pixel is copied, alpha forced opaque')
+    assert.deepEqual([...stored.subarray(20, 24)], [13, 14, 15, 255], 'bottom-right pixel is copied')
+    free_resource(state, pixmap)
+  })
+
+  await test('PresentPixmapSynced parses syncobjs and copies the pixmap', async () => {
+    const { state, client } = open()
+    const window = add_window(state, client, client.base | 0x108, 4, 4)
+    const pixmap = client.base | 0x109
+    const eid = client.base | 0x10a
+    await select_input(state, client, eid, window.id, MASK_ALL)
+    await import_pixmap(state, client, shim, pixmap, window.id, Uint8Array.from([4, 3, 2, 1]), 1, 1)
+    const body = present_synced_body(window.id, pixmap, 55)
+    const output = await deliver(state, client, request(major(state, 'PRESENT'), PRESENT.PixmapSynced, body))
+    assert.deepEqual([...window.image.pixels.subarray(0, 4)], [4, 3, 2, 255], 'the synced copy lands')
+    is_complete(output.bytes, 0, major(state, 'PRESENT'), eid, window.id, 55)
+    free_resource(state, pixmap)
+  })
+
+  await test('PresentPixmap honours x/y offsets', async () => {
+    const { state, client } = open()
+    const window = add_window(state, client, client.base | 0x110, 4, 4)
+    const pixmap = client.base | 0x111
+    const pixels = Uint8Array.from([50, 60, 70, 80])
+    await import_pixmap(state, client, shim, pixmap, window.id, pixels, 1, 1)
+    await present(state, client, present_body(window.id, pixmap, 1, 0, 2, 1))
+    const stored = window.image.pixels
+    const at = (1 * 4 + 2) * 4
+    assert.deepEqual([...stored.subarray(at, at + 4)], [50, 60, 70, 255], 'the pixmap lands at the offset')
+    assert.deepEqual([...stored.subarray(0, 4)], [0, 0, 0, 0], 'the untouched corner stays clear')
+    free_resource(state, pixmap)
+  })
+
+  await test('the idle fence is triggered after the copy', async () => {
+    const { state, client } = open()
+    const window = add_window(state, client, client.base | 0x120, 2, 2)
+    const pixmap = client.base | 0x121
+    const eid = client.base | 0x122
+    const fence = client.base | 0x123
+    const fd = await shim.memfd_create('present-fence', PAGE)
+    const shared = await shim.mmap(PAGE, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0)
+    await shim.write_bytes(shared, new Uint8Array([0, 0, 0, 0]))
+    await select_input(state, client, eid, window.id, MASK_ALL)
+    await import_pixmap(state, client, shim, pixmap, window.id, Uint8Array.from([1, 2, 3, 4]), 1, 1)
+    const fence_body = [...u32(pixmap), ...u32(fence), 0, 0, 0, 0]
+    await deliver(state, client, request(major(state, 'DRI3'), DRI3.FenceFromFD, fence_body), [fd])
+    const output = await present(state, client, present_body(window.id, pixmap, 9, fence))
+    is_idle(output.bytes, 40, major(state, 'PRESENT'), eid, window.id, 9, pixmap, fence)
+    const word = await shim.read_bytes(shared, 4)
+    assert.deepEqual([...word], [1, 0, 0, 0], 'the client xshmfence is triggered')
+    await shim.munmap(shared, PAGE)
+    free_resource(state, pixmap)
+  })
+
+  await test('NotifyMSC emits a CompleteNotify with kind NotifyMSC', async () => {
+    const { state, client } = open()
+    const window = add_window(state, client, client.base | 0x130, 2, 2)
+    const eid = client.base | 0x131
+    await select_input(state, client, eid, window.id, MASK_COMPLETE)
+    const output = await deliver(state, client, request(major(state, 'PRESENT'), PRESENT.NotifyMSC, notify_msc_body(window.id, 42)))
+    assert.equal(output.bytes.length, 40)
+    is_complete(output.bytes, 0, major(state, 'PRESENT'), eid, window.id, 42, 1)
+  })
+
+  await test('SelectInput with an empty mask removes the context', async () => {
+    const { state, client } = open()
+    const window = add_window(state, client, client.base | 0x140, 2, 2)
+    const pixmap = client.base | 0x141
+    const eid = client.base | 0x142
+    await select_input(state, client, eid, window.id, MASK_ALL)
+    await select_input(state, client, eid, window.id, 0)
+    await import_pixmap(state, client, shim, pixmap, window.id, Uint8Array.from([1, 2, 3, 4]), 1, 1)
+    assert.equal(await present(state, client, present_body(window.id, pixmap, 1)), null)
+    assert.equal(state.presentSelections.has(eid), false, 'the event context is gone')
+    free_resource(state, pixmap)
+  })
+
+  await test('PresentPixmap without a selection copies but emits nothing', async () => {
+    const { state, client } = open()
+    const window = add_window(state, client, client.base | 0x150, 2, 2)
+    const pixmap = client.base | 0x151
+    await import_pixmap(state, client, shim, pixmap, window.id, Uint8Array.from([9, 8, 7, 6]), 1, 1)
+    assert.equal(await present(state, client, present_body(window.id, pixmap, 1)), null)
+    assert.deepEqual([...window.image.pixels.subarray(0, 4)], [9, 8, 7, 255], 'the copy still happens')
+    free_resource(state, pixmap)
+  })
+
+  await test('an unknown window is BadWindow and the connection survives', async () => {
+    const { state, client } = open()
+    const pixmap = client.base | 0x160
+    add_window(state, client, client.base | 0x161, 2, 2)
+    const output = await present(state, client, present_body(client.base | 0x162, pixmap, 1))
+    is_error(output, ERROR.Window)
+    assert.equal(client.closed, false, 'the connection survives')
+  })
+
+  await test('an unknown pixmap is BadPixmap', async () => {
+    const { state, client } = open()
+    const window = add_window(state, client, client.base | 0x170, 2, 2)
+    const output = await present(state, client, present_body(window.id, client.base | 0x171, 1))
+    is_error(output, ERROR.Pixmap)
+  })
+
+  await test('a depth mismatch is BadMatch', async () => {
+    const { state, client } = open()
+    const window = add_window(state, client, client.base | 0x180, 2, 2)
+    const pixmap = client.base | 0x181
+    state.resources.set(pixmap, { type: 'pixmap', id: pixmap, owner: client.id, width: 2, height: 2, depth: 32 })
+    const output = await present(state, client, present_body(window.id, pixmap, 1))
+    is_error(output, ERROR.Match)
+  })
+
+  await test('SelectInput on an unknown window is BadWindow', async () => {
+    const { state, client } = open()
+    const output = await select_input(state, client, client.base | 0x190, client.base | 0x191, MASK_ALL)
+    is_error(output, ERROR.Window)
+  })
+}

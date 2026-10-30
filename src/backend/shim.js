@@ -1,5 +1,5 @@
 // shim — the only consumer of libdominux.so.1. Every wrapper is typed 1:1 with
-// native/dominux_shim.h; sizes and offsets are i64 so pointers stay exact.
+// the exported C surface; sizes and offsets are i64 so pointers stay exact.
 
 import { dlopen, pointer, isPointer, pointerHandle, readMemory, writeMemory } from 'rt:ffi'
 
@@ -11,7 +11,14 @@ const SYMBOLS = Object.freeze({
   free: ['dx_free', 'void(ptr)'],
   mmap: ['dx_mmap', 'ptr(i64, i32, i32, i32, i64)'],
   munmap: ['dx_munmap', 'i32(ptr, i64)'],
-  shmat: ['dx_shmat', 'ptr(i32)'],
+  shmat_flags: ['dx_shmat_flags', 'ptr(i32, i32)'],
+  shmdt: ['dx_shmdt', 'i32(ptr)'],
+  shm_size: ['dx_shm_size', 'i64(i32)'],
+  shm_new: ['dx_shm_new', 'i32(i64)'],
+  shm_free: ['dx_shm_free', 'i32(i32)'],
+  ptr_offset: ['dx_ptr_offset', 'ptr(ptr, i64)'],
+  fd_size: ['dx_fd_size', 'i64(i32)'],
+  memfd_create: ['dx_memfd_create', 'i32(str, i64)'],
   poke_ptr: ['dx_poke_ptr', 'i32(ptr, i64, ptr)'],
   peek_ptr: ['dx_peek_ptr', 'ptr(ptr, i64)'],
   open: ['dx_open', 'i32(str, i32, i32)'],
@@ -67,6 +74,14 @@ const wrapper = (call) => ({
     return is_null(mapped) ? null : mapped
   },
   munmap: (ptr, len) => call.munmap(ptr, to_i64(len)),
+  shmat_flags: (shmid, flags) => call.shmat_flags(shmid, flags),
+  shmdt: (ptr) => call.shmdt(ptr),
+  shm_size: async (shmid) => as_number(await call.shm_size(shmid)),
+  shm_new: async (size) => as_number(await call.shm_new(to_i64(size))),
+  shm_free: (shmid) => call.shm_free(shmid),
+  ptr_offset: (ptr, offset) => call.ptr_offset(ptr, to_i64(offset)),
+  fd_size: async (fd) => as_number(await call.fd_size(fd)),
+  memfd_create: (name, size) => call.memfd_create(name, to_i64(size)),
   poke_ptr: async (base, offset, value) => as_number(await call.poke_ptr(base, to_i64(offset), value)),
   peek_ptr: async (base, offset) => call.peek_ptr(base, to_i64(offset)),
   open: (path, flags, mode) => call.open(path, flags, mode),
@@ -90,8 +105,20 @@ const wrapper = (call) => ({
   getpid: () => call.getpid(),
 })
 
+const LIBRARY_CANDIDATES = ['libdominux.so.1', 'native/libdominux.so.1', 'projects/dominux/native/libdominux.so.1']
+
+const open_library = async () => {
+  let failure = null
+  const remember = (error) => (failure = error, null)
+  for (const candidate of LIBRARY_CANDIDATES) {
+    const library = await dlopen(candidate).catch(remember)
+    if (library !== null) return library
+  }
+  throw failure
+}
+
 const open_shim = async () => {
-  const lib = await dlopen('libdominux.so.1')
+  const lib = await open_library()
   const entries = await Promise.all(Object.entries(SYMBOLS).map((entry) => bind(lib, entry)))
   const call = Object.fromEntries(entries.map(([key, symbol]) => [key, (...args) => symbol.call(...args)]))
   return { lib, ...wrapper(call), read_bytes, write_bytes, cstring }

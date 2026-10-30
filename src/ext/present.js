@@ -1,24 +1,25 @@
 // PRESENT 1.4 — pixmap presentation, MSC notifications and completion events.
 
-import { PRESENT, PRESENT_EVENT, PRESENT_CAPABILITY, PRESENT_COMPLETE_KIND } from '../protocol/present.js'
-import { generic_event } from '../protocol/events.js'
-import { deliver_to_client } from '../server/events.js'
-import { queue_present, take_present, complete_present } from '../server/present.js'
+import { PRESENT, PRESENT_CAPABILITY } from '../protocol/present.js'
+import { ERROR } from '../protocol/opcodes.js'
+import { select_input, present, notify_msc } from '../server/present.js'
 
 const SERVER_MAJOR = 1
 const SERVER_MINOR = 4
+const TWO32 = 0x100000000
 
 export const extension = {
   name: 'PRESENT',
+  aliases: ['Present'],
   handle(ctx) {
     const r = ctx.req.r
     switch (ctx.req.data) {
       case PRESENT.QueryVersion: return query_version(ctx, r)
-      case PRESENT.Pixmap: return present_pixmap(ctx, r)
-      case PRESENT.NotifyMSC: return notify_msc(ctx, r)
-      case PRESENT.SelectInput: return select_input(ctx, r)
-      case PRESENT.QueryCapabilities: return query_capabilities(ctx)
-      case PRESENT.PixmapSynced: return present_pixmap(ctx, r)
+      case PRESENT.Pixmap: return present_pixmap(ctx, r, false)
+      case PRESENT.NotifyMSC: return notify_msc_request(ctx, r)
+      case PRESENT.SelectInput: return select(ctx, r)
+      case PRESENT.QueryCapabilities: return query_capabilities(ctx, r)
+      case PRESENT.PixmapSynced: return present_pixmap(ctx, r, true)
       default: return ctx.bad()
     }
   },
@@ -31,91 +32,90 @@ const query_version = (ctx, r) => {
   return ctx.reply(0, (w) => { w.u32(SERVER_MAJOR); w.u32(minor) })
 }
 
-const query_capabilities = (ctx) =>
-  ctx.reply(0, (w) => w.u32(PRESENT_CAPABILITY.Async | PRESENT_CAPABILITY.Fence | PRESENT_CAPABILITY.UST))
-
-const read_u64 = (r) => ({ low: r.u32(), high: r.u32() })
-
-const split_u64 = (value) => [value >>> 0, Math.floor(value / 0x100000000)]
-
-const complete_event = (ctx, record, kind) => {
-  const entry = ctx.extension
-  const ust = split_u64(ctx.state.time * 1000)
-  const msc = split_u64(ctx.state.frame ?? 0)
-  return generic_event(ctx.client.sequence & 0xffff, {
-    extension: entry.major,
-    eventType: entry.firstEvent + PRESENT_EVENT.CompleteNotify,
-    body: (w) => {
-      w.u32(record.eid).u32(record.window).u32(record.serial)
-      w.u32(ust[0]).u32(ust[1])
-      w.u32(msc[0]).u32(msc[1])
-      w.u8(kind).u8(0).pad(2)
-    },
-  }, ctx.client.little)
+const query_capabilities = (ctx, r) => {
+  r.u32()
+  return ctx.reply(0, (w) => w.u32(PRESENT_CAPABILITY.Async | PRESENT_CAPABILITY.UST))
 }
 
-const idle_event = (ctx, pixmap) => {
-  const entry = ctx.extension
-  return generic_event(ctx.client.sequence & 0xffff, {
-    extension: entry.major,
-    eventType: entry.firstEvent + PRESENT_EVENT.IdleNotify,
-    body: (w) => w.u32(0).u32(0).u32(0).u32(0).u32(pixmap),
-  }, ctx.client.little)
+const read_u64 = (r) => r.u32() + r.u32() * TWO32
+
+const read_notifies = (r) => {
+  const count = Math.floor(r.remaining / 8)
+  const notifies = []
+  for (let index = 0; index < count; index++) notifies.push({ window: r.u32(), serial: r.u32() })
+  return notifies
 }
 
-const emit_complete = (ctx, record, kind) => deliver_to_client(ctx.client, complete_event(ctx, record, kind))
+const read_timing = (r) => ({ targetMsc: read_u64(r), divisor: read_u64(r), remainder: read_u64(r) })
 
-const present_pixmap = (ctx, r) => {
-  const window = r.u32()
-  const pixmap = r.u32()
-  const serial = r.u32()
-  r.u32()
-  r.u32()
+const read_tail = (r) => {
+  const options = r.u32()
+  r.pad(4)
+  return { options, ...read_timing(r), notifies: read_notifies(r) }
+}
+
+const read_synced = (r) => {
+  r.skip(8)
+  const xOffset = r.i16()
+  const yOffset = r.i16()
+  const targetCrtc = r.u32()
+  r.skip(8)
+  r.skip(16)
+  return { xOffset, yOffset, targetCrtc, waitFence: 0, idleFence: 0, ...read_tail(r) }
+}
+
+const read_plain = (r) => {
+  r.skip(8)
   const xOffset = r.i16()
   const yOffset = r.i16()
   const targetCrtc = r.u32()
   const waitFence = r.u32()
   const idleFence = r.u32()
-  const options = r.u32()
-  const targetMsc = read_u64(r)
-  const divisor = read_u64(r)
-  const remainder = read_u64(r)
-  const count = r.u32()
-  const notifies = []
-  for (let i = 0; i < count; i++) notifies.push({ mode: r.u8(), kind: r.u8(), pad: r.u16(), eid: r.u32(), window: r.u32() })
-  const record = { window, pixmap, serial, xOffset, yOffset, targetCrtc, waitFence, idleFence, options, targetMsc, divisor, remainder, notifies }
-  queue_present(ctx.state, record)
-  complete_present(ctx.state, take_present(ctx.state))
-  for (const notify of notifies) {
-    if (notify.kind === PRESENT_COMPLETE_KIND.Pixmap) emit_complete(ctx, { ...record, eid: notify.eid }, notify.kind)
-  }
-  if (idleFence !== 0) deliver_to_client(ctx.client, idle_event(ctx, pixmap))
-  emit_msc(ctx)
+  return { xOffset, yOffset, targetCrtc, waitFence, idleFence, ...read_tail(r) }
+}
+
+const validate = (ctx, window, pixmap) => {
+  const window_record = ctx.res(window, 'window')
+  if (window_record === null) return ctx.error(ERROR.Window, window)
+  const pixmap_record = ctx.res(pixmap, 'pixmap')
+  if (pixmap_record === null) return ctx.error(ERROR.Pixmap, pixmap)
+  if (pixmap_record.depth !== window_record.depth) return ctx.error(ERROR.Match, 0)
   return null
 }
 
-const emit_msc = (ctx) => {
-  const pending = ctx.state.presentMSC
-  if (pending === undefined || pending === null) return
-  emit_complete(ctx, { eid: pending.serial, window: pending.window, serial: pending.serial }, PRESENT_COMPLETE_KIND.NotifyMSC)
-  ctx.state.presentMSC = null
+const present_pixmap = (ctx, r, synced) => {
+  const window = r.u32()
+  const pixmap = r.u32()
+  const serial = r.u32()
+  const timing = synced ? read_synced(r) : read_plain(r)
+  const failure = validate(ctx, window, pixmap)
+  if (failure !== null) return failure
+  return present(ctx.state, {
+    window,
+    pixmap,
+    serial,
+    waitFence: timing.waitFence ?? 0,
+    idleFence: timing.idleFence,
+    ...timing,
+  })
 }
 
-const notify_msc = (ctx, r) => {
+const notify_msc_request = (ctx, r) => {
   const window = r.u32()
   const serial = r.u32()
-  const targetMsc = read_u64(r)
-  const divisor = read_u64(r)
-  const remainder = read_u64(r)
-  ctx.state.presentMSC = { window, serial, targetMsc, divisor, remainder }
-  return null
+  r.pad(4)
+  read_u64(r)
+  read_u64(r)
+  read_u64(r)
+  if (ctx.res(window, 'window') === null) return ctx.error(ERROR.Window, window)
+  return notify_msc(ctx.state, window, serial)
 }
 
-const select_input = (ctx, r) => {
+const select = (ctx, r) => {
   const eid = r.u32()
   const window = r.u32()
   const mask = r.u32()
-  const table = ctx.state.presentSelections ?? (ctx.state.presentSelections = new Map())
-  table.set(`${ctx.client.id}:${window}`, { client: ctx.client.id, eid, window, mask })
-  return null
+  if (ctx.res(window, 'window') === null) return ctx.error(ERROR.Window, window)
+  const failure = select_input(ctx.state, ctx.client, eid, window, mask)
+  return failure === null ? null : ctx.error(failure, eid)
 }

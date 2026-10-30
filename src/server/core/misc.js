@@ -2,6 +2,7 @@
 
 import { CORE, ERROR } from '../../protocol/opcodes.js'
 import { get_resource } from '../resources.js'
+import { client_mask, deliver_to_client } from '../events.js'
 import { read_string } from './helpers.js'
 
 const query_extension = (ctx) => {
@@ -78,6 +79,36 @@ const no_operation = () => null
 
 const grab_pointer = (ctx) => ctx.reply(0)
 
+const grab_keyboard = (ctx) => ctx.reply(0)
+
+const selectors_of = (state, window, mask) =>
+  state.clients.filter((client) => !client.closed && (client_mask(window, client) & mask) !== 0)
+
+const owners_of = (state, window) =>
+  state.clients.filter((client) => !client.closed && client.id === window.owner)
+
+const addressed = (event, destination, client) => {
+  const bytes = new Uint8Array(32)
+  bytes.set(event)
+  const view = new DataView(bytes.buffer)
+  view.setUint16(2, client.sequence & 0xffff, client.little)
+  view.setUint32(4, destination, client.little)
+  return bytes
+}
+
+const send_event = (ctx) => {
+  const { state } = ctx
+  const r = ctx.req.r
+  const destination = r.u32()
+  const mask = r.u32()
+  const window = ctx.res(destination, 'window')
+  if (window === null) return ctx.error(ERROR.Window, destination)
+  const event = r.rest().subarray(0, 32)
+  const targets = mask === 0 ? owners_of(state, window) : selectors_of(state, window, mask)
+  for (const client of targets) deliver_to_client(client, addressed(event, destination, client))
+  return null
+}
+
 export const MISC_HANDLERS = {
   [CORE.QueryExtension]: query_extension,
   [CORE.ListExtensions]: list_extensions,
@@ -89,13 +120,13 @@ export const MISC_HANDLERS = {
   [CORE.SetCloseDownMode]: set_close_down_mode,
   [CORE.NoOperation]: no_operation,
   [CORE.ChangeSaveSet]: no_operation,
-  [CORE.SendEvent]: no_operation,
+  [CORE.SendEvent]: send_event,
   [CORE.GrabServer]: no_operation,
   [CORE.UngrabServer]: no_operation,
   [CORE.GrabButton]: no_operation,
   [CORE.UngrabButton]: no_operation,
   [CORE.ChangeActivePointerGrab]: no_operation,
-  [CORE.GrabKeyboard]: no_operation,
+  [CORE.GrabKeyboard]: grab_keyboard,
   [CORE.UngrabKeyboard]: no_operation,
   [CORE.GrabKey]: no_operation,
   [CORE.UngrabKey]: no_operation,
