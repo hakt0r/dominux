@@ -60,12 +60,18 @@ await host.call('dxwl_subscribe', sink, null)
    the server's own keymap, `wl_pointer` with enter/motion/button/axis, focus
    following the X focus and the pointer. Verified with `xte`: evdev keycodes,
    `dep=1` while Shift is down, button 272, axis -120 for wheel up.
-3. **Not yet.** `xdg_popup` is accepted and ignored (no child windows),
-   `zwp_linux_dmabuf_v1` (`dxwl_buffer_fd` answers -1), `wp_viewporter` /
-   `wp_fractional_scale_v1`, subsurfaces, `xdg-decoration`.
-4. **Not yet.** `wl_data_device` ↔ X selections with INCR, XDND,
-   `zwp_primary_selection`.
-5. **Session — done (0.2.5).** `--wayland` (and `session.json{ wayland: true }`)
+3. **dmabuf, popups, subsurfaces, decoration — done (0.3.0).**
+   `zwp_linux_dmabuf_v1` (linear, plane 0) imported through the DRI3 path with a
+   shm fallback, `wl_subcompositor` painted into the parent with ancestor
+   clipping, real `xdg_popup` as an override-redirect child of the root,
+   `zxdg_decoration_manager_v1` answering server-side (i3 draws the frame), and
+   `wp_viewporter` + `wp_fractional_scale_v1` from `dxwl_surface_scale`.
+4. **Data — done (0.3.0), except drag.** `wl_data_device_manager` v3 both ways:
+   a Wayland selection becomes the X `CLIPBOARD` owner (with INCR), and an X
+   selection is advertised to Wayland clients as `text/plain;charset=utf-8` and
+   `text/plain`. `start_drag` is accepted and ignored; XDND bridging and
+   `zwp_primary_selection` are still open.
+5. **Session — done (0.3.0).** `--wayland` (and `session.json{ wayland: true }`)
    exports `WAYLAND_DISPLAY` / `XDG_SESSION_TYPE=wayland` to the session's apps
    while the WM stays an X11 client.
 
@@ -96,15 +102,26 @@ await host.call('dxwl_subscribe', sink, null)
 | `POINTER` | seat | — | — | — | — |
 | `KEYBOARD` | seat | — | — | — | — |
 | `PING` | surface | serial | — | — | — |
+| `SUBSURFACE` | child | parent | — | — | — |
+| `SUBSURFACE_PLACE` | surface | — | x | y | — |
+| `POPUP` | popup | parent | x | y | — |
+| `POPUP_DONE` | popup | — | — | — | — |
+| `DATA_OFFER` | offer | seat | — | — | mime types, one per line |
+| `DATA_OFFER_DONE` | offer | — | — | — | — |
+| `SELECTION` | offer | — | — | — | — |
+| `DATA_SEND` | source | token | — | — | mime |
+| `DATA_CANCELLED` | source | — | — | — | — |
 | `ERROR` | code | — | — | — | message |
 
 ## Commands
 
 `dxwl_configure`, `dxwl_frame_done`, `dxwl_release_buffer`, `dxwl_close_surface`,
 `dxwl_keyboard_key`, `dxwl_pointer_*`, `dxwl_keyboard_enter/leave`,
-`dxwl_pointer_enter/leave`, `dxwl_output`. Every command returns 0 or a negative
-error; a command for an object the client already destroyed is `-1` and must be
-ignored by the caller.
+`dxwl_pointer_enter/leave`, `dxwl_output`, `dxwl_popup_done`,
+`dxwl_decoration`, `dxwl_surface_scale`, `dxwl_data_read`,
+`dxwl_data_source`, `dxwl_data_supply`, `dxwl_data_source_destroy`,
+`dxwl_selection_offer`. Every command returns 0 or a negative error; a command
+for an object the client already destroyed is `-1` and must be ignored.
 
 ## Testing
 

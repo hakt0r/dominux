@@ -5,7 +5,28 @@ Gate: `target/debug/jsrex test 'projects/dominux/tests/**/*.test.js'` -> **34 fi
 `target/debug/jsrex test 'js/test/**/*.smoke.js'` -> **52 files / 537 tests**.
 `dominux doctor` on host1 is all-green for 0.2.4 (`install` reports `self-contained binary 0.2.4`).
 
-## Latest round (0.2.5, waylandX)
+## Latest round (0.3.0, waylandX complete)
+
+- **dmabuf.** `zwp_linux_dmabuf_v1` (linear, plane 0) with `dxwl_buffer_fd`
+  handing the X side a duplicated plane fd; the mapper imports it through the
+  DRI3 path and falls back to the shm copy when the import is refused.
+- **Popups and subsurfaces.** `xdg_popup` becomes an override-redirect child of
+  the root at parent+offset; subsurfaces paint into the parent window with
+  ancestor clipping. Verified: the client's popup appeared at `120x80+30+40`.
+- **Decoration and scale.** `zxdg_decoration_manager_v1` answers server-side
+  (`mode=2` in the protocol — i3 draws the frame) and
+  `wp_fractional_scale_v1.preferred_scale` follows the session DPI.
+- **Clipboard both ways.** `wl_data_device_manager` v3: `xclip` on the X side
+  read the Wayland client's selection (`WAYLAND-TO-X-HELLO`), and the client
+  read `X-TO-WAYLAND-HELLO` back after `xclip -i`. INCR on the X side. Drag and
+  drop is still a no-op.
+- **`dxwl_dyn_post_event` bug.** The `?` nullable marker consumed an argument
+  slot, so nullable objects (e.g. `data_device.selection`) were marshalled as
+  NULL.
+- Open: drag-and-drop, `zwp_primary_selection`, touch, and a Wayland-shaped
+  `xdg_app_id`→desktop-entry lookup for icons.
+
+## Previous round (0.2.5, waylandX)
 
 - **dominux now speaks Wayland.** A libwayland client connects to
   `$XDG_RUNTIME_DIR/dominux-<display>-wayland`, its `xdg_toplevel` becomes a real

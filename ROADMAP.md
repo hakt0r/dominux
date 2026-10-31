@@ -53,8 +53,9 @@ terminal, a browser, and a toolkit (GTK4/Qt6) with hardware rendering.
 - [ ] GPU process isolation: protocol parsing in one isolate
 - [ ] live migration of a seat between dominux instances
 - [x] wayland clients through a native protocol, not XWayland
-  (0.2.5: surfaces, shm, input, session; dmabuf/data-device next — see
-  [docs/WAYLAND.md](./docs/WAYLAND.md))
+  (0.3.0: surfaces, shm + dmabuf, popups, subsurfaces, input, clipboard,
+  decoration, fractional scale — see [docs/WAYLAND.md](./docs/WAYLAND.md);
+  drag-and-drop and primary-selection protocols are still open)
 
 ## Non-goals
 
