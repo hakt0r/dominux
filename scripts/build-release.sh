@@ -27,6 +27,7 @@ usage: scripts/build-release.sh [options]
   --arch A          target arch label (default: x86_64; must match the host)
   --out DIR         output directory (default: dist/release)
   --rig             also build the kernel and initramfs via the existing scripts
+  --no-runtime      omit bin/jsrex (the standalone CLI/server do not need it)
   --sign            sign the tarball and SHA256SUMS with minisign (fail closed)
   --no-strip        keep debug symbols (larger, less reproducible tarball)
   --allow-dirty     build from a dirty git tree
@@ -86,6 +87,7 @@ VERSION=
 ARCH=x86_64
 OUT=
 RIG=0
+WITH_RUNTIME=1
 SIGN=0
 STRIP=1
 ALLOW_DIRTY=0
@@ -112,6 +114,10 @@ while [ $# -gt 0 ]; do
         --out=*) OUT=${1#--out=}; shift ;;
         --rig)
             RIG=1
+            shift
+            ;;
+        --no-runtime)
+            WITH_RUNTIME=0
             shift
             ;;
         --sign)
@@ -311,6 +317,11 @@ run cp -a "$ROOT/LICENSE" "$ROOT/README.md" "$COMPILE_TREE/"
 run "$STAGE/bin/jsrex" compile "$COMPILE_TREE/scripts/standalone.js" --out "$STAGE/bin/dominux" --root "$COMPILE_TREE"
 run "$STAGE/bin/jsrex" compile "$COMPILE_TREE/src/main.js" --out "$STAGE/bin/dominux-server" --root "$COMPILE_TREE"
 run chmod 0755 "$STAGE/bin/dominux" "$STAGE/bin/dominux-server"
+if [ "$RIG" -eq 1 ]; then WITH_RUNTIME=1; fi
+if [ "$WITH_RUNTIME" -eq 0 ]; then
+    run rm -f "$STAGE/bin/jsrex"
+    audit "runtime:          omitted (--no-runtime)"
+fi
 
 audit "COPY: src scripts tools systemd docs contrib -> share/dominux (excluding build junk)"
 audit "RUN: tar -C $ROOT -cf - --exclude=... src scripts tools systemd docs contrib | tar -C $STAGE/share/dominux -xf -"
@@ -425,7 +436,11 @@ manifest=$STAGE/share/dominux/manifest.json
     printf '  },\n'
     printf '  "layout": {\n'
     printf '    "prefix": ".",\n'
-    printf '    "bin": ["bin/dominux", "bin/dominux-server", "bin/jsrex"],\n'
+    if [ "$WITH_RUNTIME" -eq 1 ]; then
+        printf '    "bin": ["bin/dominux", "bin/dominux-server", "bin/jsrex"],\n'
+    else
+        printf '    "bin": ["bin/dominux", "bin/dominux-server"],\n'
+    fi
     printf '    "lib": ["lib/libdominux.so", "lib/libdominux.so.1"],\n'
     printf '    "share": "share/dominux",\n'
     printf '    "manifest": "share/dominux/manifest.json",\n'
