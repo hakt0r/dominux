@@ -22,8 +22,14 @@ Gate: `target/debug/jsrex test 'projects/dominux/tests/**/*.test.js'` -> **34 fi
   so installs of 0.2.3 still ran 0.1.x/0.2.1. Now `mv -fT` with a fallback, stale `.current.*` reaped,
   and the installer warns when the linked binary reports the wrong version.
 - **The compiler must not live in the compile tree** — it embedded itself and doubled the artifact.
-- **Node bundle limit.** node1 rejected 82 MB; the release is gzipped. `install.sh` and `update` unpack it.
+- **Deploy nodes no longer cap a bundle at 64 MiB.** `js/rt/deploy/bundle.js` default is a 512 MiB
+  sanity bound, `rt:gateway` forwards `maxBytes`/`maxFiles`, and node1's entry names the limit. The
+  runtime on node1 was replaced (`bin/jsrex.bak.20261031c` is the rollback) and a 67 MB bundle now
+  deploys and serves there. The release is still gzipped because 33 MB downloads better than 82 MB,
+  not because of a limit.
 - Live release: 0.2.4, sha256 `5a0bc972…427ef`, https://dominux.hktr.de.
+- node1 runs jsrex `95eb7558`; `jsrex deploy --list --node node1` is the health check, `bin/jsrex.bak.*`
+  are the rollbacks.
 
 Running sessions are not restarted by an install: the lock still showed a 0.2.3 session on :2 after
 0.2.4 was installed, so `dominux session --stop` then start is the switch.
