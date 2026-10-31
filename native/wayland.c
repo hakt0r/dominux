@@ -1,0 +1,1544 @@
+#define _GNU_SOURCE
+
+#include "wayland.h"
+#include "protocol/wl_bind.h"
+#include "protocol/xdg-shell-server-protocol.h"
+
+#include <stddef.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <unistd.h>
+
+#define UNUSED(value) ((void)(value))
+
+#define DXWL_SEAT_ID 1
+#define DXWL_NO_PENDING (-2)
+#define DXWL_PATH_MAX 512
+#define DXWL_NAME_MAX 128
+
+#define DXWL_SEAT_CAPS (WL_SEAT_CAPABILITY_POINTER | WL_SEAT_CAPABILITY_KEYBOARD)
+#define DXWL_FORMATS 2
+#define DXWL_STATES_MAX 2
+#define DXWL_REFRESH_MHZ 60000
+
+struct dxwl_sink {
+    dxwl_event_cb cb;
+    void *user;
+};
+
+struct dxwl_client {
+    int32_t id;
+    struct wl_client *client;
+    struct wl_listener destroy;
+    struct dxwl_client *next;
+};
+
+struct dxwl_pool {
+    struct wl_resource *resource;
+    void *data;
+    size_t size;
+    int references;
+    struct dxwl_pool *next;
+};
+
+struct dxwl_buffer {
+    int32_t id;
+    struct wl_resource *resource;
+    struct dxwl_pool *pool;
+    size_t offset;
+    uint32_t width, height, stride, format;
+    struct dxwl_buffer *next;
+};
+
+struct dxwl_callback {
+    int32_t id;
+    struct wl_resource *resource;
+    int32_t surface;
+    struct dxwl_callback *next;
+};
+
+struct dxwl_surface {
+    int32_t id;
+    struct wl_client *client;
+    int32_t client_id;
+    struct wl_resource *resource;
+    struct wl_resource *xdg_surface;
+    struct wl_resource *toplevel;
+    int32_t pending_buffer;
+    int32_t current_buffer;
+    int dead;
+    struct dxwl_surface *next;
+};
+
+struct dxwl_keyboard {
+    struct wl_resource *resource;
+    struct dxwl_keyboard *next;
+};
+
+struct dxwl_pointer {
+    struct wl_resource *resource;
+    struct dxwl_pointer *next;
+};
+
+struct dxwl_output_resource {
+    struct wl_resource *resource;
+    struct dxwl_output_resource *next;
+};
+
+struct dxwl_seat {
+    int32_t id;
+    struct dxwl_keyboard *keyboards;
+    struct dxwl_pointer *pointers;
+    struct wl_client *keyboard_focus;
+    struct wl_client *pointer_focus;
+};
+
+struct dxwl_host {
+    struct dxwl_sink sink;
+    struct wl_display *display;
+    struct wl_event_loop *loop;
+    struct wl_listener client_created;
+    char socket_path[DXWL_PATH_MAX];
+    struct dxwl_client *clients;
+    struct dxwl_surface *surfaces;
+    struct dxwl_buffer *buffers;
+    struct dxwl_pool *pools;
+    struct dxwl_callback *callbacks;
+    struct dxwl_output_resource *outputs;
+    struct dxwl_seat seat;
+    int32_t next_client;
+    int32_t next_surface;
+    int32_t next_buffer;
+    int32_t next_callback;
+    int32_t out_width;
+    int32_t out_height;
+    int32_t out_scale;
+    char out_name[DXWL_NAME_MAX];
+    char out_make[DXWL_NAME_MAX];
+    char out_model[DXWL_NAME_MAX];
+};
+
+static struct dxwl_host host;
+
+/* --- event sink ----------------------------------------------------------- */
+
+static void set_text(dxwl_event *event, const char *text)
+{
+    size_t index = 0;
+
+    if (text == NULL)
+        return;
+    while (index + 1 < DXWL_TEXT && text[index] != '\0') {
+        char letter = text[index];
+
+        event->text[index] = letter == '\n' || letter == '\r' ? ' ' : letter;
+        index++;
+    }
+    event->text[index] = '\0';
+}
+
+static void emit_record(dxwl_event *event)
+{
+    if (host.sink.cb != NULL)
+        host.sink.cb(host.sink.user, event);
+}
+
+static void emit_event(int32_t type, int32_t a, int32_t b)
+{
+    dxwl_event event;
+
+    memset(&event, 0, sizeof(event));
+    event.type = type;
+    event.a = a;
+    event.b = b;
+    event.fd = -1;
+    emit_record(&event);
+}
+
+static void emit_text(int32_t type, int32_t a, const char *text)
+{
+    dxwl_event event;
+
+    memset(&event, 0, sizeof(event));
+    event.type = type;
+    event.a = a;
+    event.fd = -1;
+    set_text(&event, text);
+    emit_record(&event);
+}
+
+static void emit_buffer(int32_t type, int32_t surface, struct dxwl_buffer *buffer)
+{
+    dxwl_event event;
+
+    memset(&event, 0, sizeof(event));
+    event.type = type;
+    event.a = surface;
+    event.b = buffer == NULL ? -1 : buffer->id;
+    event.fd = -1;
+    if (buffer != NULL) {
+        event.width = buffer->width;
+        event.height = buffer->height;
+        event.stride = buffer->stride;
+        event.format = buffer->format;
+    }
+    emit_record(&event);
+}
+
+static void post_error(struct wl_resource *resource, uint32_t code, const char *message)
+{
+    emit_text(DXWL_EV_ERROR, (int32_t)code, message);
+    wl_resource_post_error(resource, code, "%s", message);
+}
+
+/* --- object tables -------------------------------------------------------- */
+
+static struct dxwl_surface *find_surface(int32_t id)
+{
+    struct dxwl_surface *surface;
+
+    for (surface = host.surfaces; surface != NULL; surface = surface->next)
+        if (surface->id == id && !surface->dead)
+            return surface;
+    return NULL;
+}
+
+static struct dxwl_buffer *find_buffer(int32_t id)
+{
+    struct dxwl_buffer *buffer;
+
+    for (buffer = host.buffers; buffer != NULL; buffer = buffer->next)
+        if (buffer->id == id)
+            return buffer;
+    return NULL;
+}
+
+static struct dxwl_callback *find_callback(int32_t id)
+{
+    struct dxwl_callback *callback;
+
+    for (callback = host.callbacks; callback != NULL; callback = callback->next)
+        if (callback->id == id)
+            return callback;
+    return NULL;
+}
+
+static int32_t client_id_for(struct wl_client *client)
+{
+    struct dxwl_client *entry;
+
+    for (entry = host.clients; entry != NULL; entry = entry->next)
+        if (entry->client == client)
+            return entry->id;
+    return -1;
+}
+
+static void unlink_surface(struct dxwl_surface *surface)
+{
+    struct dxwl_surface **link = &host.surfaces;
+
+    while (*link != NULL && *link != surface)
+        link = &(*link)->next;
+    if (*link != NULL)
+        *link = surface->next;
+    surface->next = NULL;
+}
+
+static void unlink_buffer(struct dxwl_buffer *buffer)
+{
+    struct dxwl_buffer **link = &host.buffers;
+
+    while (*link != NULL && *link != buffer)
+        link = &(*link)->next;
+    if (*link != NULL)
+        *link = buffer->next;
+    buffer->next = NULL;
+}
+
+static void unlink_pool(struct dxwl_pool *pool)
+{
+    struct dxwl_pool **link = &host.pools;
+
+    while (*link != NULL && *link != pool)
+        link = &(*link)->next;
+    if (*link != NULL)
+        *link = pool->next;
+    pool->next = NULL;
+}
+
+static void unlink_callback(struct dxwl_callback *callback)
+{
+    struct dxwl_callback **link = &host.callbacks;
+
+    while (*link != NULL && *link != callback)
+        link = &(*link)->next;
+    if (*link != NULL)
+        *link = callback->next;
+    callback->next = NULL;
+}
+
+static void drop_pool_reference(struct dxwl_pool *pool)
+{
+    if (pool == NULL || --pool->references > 0)
+        return;
+    unlink_pool(pool);
+    if (pool->data != NULL)
+        munmap(pool->data, pool->size);
+    free(pool);
+}
+
+/* --- wl_surface ----------------------------------------------------------- */
+
+static void callback_destroyed(struct wl_resource *resource)
+{
+    struct dxwl_callback *callback = wl_resource_get_user_data(resource);
+
+    if (callback == NULL)
+        return;
+    unlink_callback(callback);
+    free(callback);
+}
+
+static void surface_destroyed(struct wl_resource *resource)
+{
+    struct dxwl_surface *surface = wl_resource_get_user_data(resource);
+    struct dxwl_callback *callback;
+    struct dxwl_callback *next;
+
+    if (surface == NULL)
+        return;
+    if (!surface->dead)
+        emit_event(DXWL_EV_SURFACE_DEL, surface->id, 0);
+    surface->dead = 1;
+    unlink_surface(surface);
+    if (surface->toplevel != NULL)
+        wl_resource_set_user_data(surface->toplevel, NULL);
+    if (surface->xdg_surface != NULL)
+        wl_resource_set_user_data(surface->xdg_surface, NULL);
+    for (callback = host.callbacks; callback != NULL; callback = next) {
+        next = callback->next;
+        if (callback->surface == surface->id)
+            wl_resource_destroy(callback->resource);
+    }
+    free(surface);
+}
+
+static void surface_destroy(struct wl_client *client, struct wl_resource *resource)
+{
+    UNUSED(client);
+    wl_resource_destroy(resource);
+}
+
+static void surface_attach(struct wl_client *client, struct wl_resource *resource,
+                           struct wl_resource *buffer, int32_t x, int32_t y)
+{
+    struct dxwl_surface *surface = wl_resource_get_user_data(resource);
+    struct dxwl_buffer *entry = buffer == NULL ? NULL : wl_resource_get_user_data(buffer);
+
+    UNUSED(client);
+    UNUSED(x);
+    UNUSED(y);
+    if (surface == NULL)
+        return;
+    surface->pending_buffer = entry == NULL ? -1 : entry->id;
+    if (entry != NULL)
+        emit_buffer(DXWL_EV_BUFFER, surface->id, entry);
+}
+
+static void ignore_one_uint(struct wl_client *client, struct wl_resource *resource, uint32_t value)
+{
+    UNUSED(client);
+    UNUSED(resource);
+    UNUSED(value);
+}
+
+static void ignore_four_ints(struct wl_client *client, struct wl_resource *resource,
+                             int32_t a, int32_t b, int32_t c, int32_t d)
+{
+    UNUSED(client);
+    UNUSED(resource);
+    UNUSED(a);
+    UNUSED(b);
+    UNUSED(c);
+    UNUSED(d);
+}
+
+static void surface_frame(struct wl_client *client, struct wl_resource *resource, uint32_t id)
+{
+    struct dxwl_surface *surface = wl_resource_get_user_data(resource);
+    struct dxwl_callback *callback;
+
+    if (surface == NULL)
+        return;
+    callback = calloc(1, sizeof(*callback));
+    if (callback == NULL)
+        return;
+    callback->id = host.next_callback++;
+    callback->surface = surface->id;
+    callback->resource = wl_resource_create(client, &dxwl_iface_callback,
+                                            wl_resource_get_version(resource), id);
+    if (callback->resource == NULL) {
+        free(callback);
+        return;
+    }
+    wl_resource_set_implementation(callback->resource, NULL, callback, callback_destroyed);
+    callback->next = host.callbacks;
+    host.callbacks = callback;
+    emit_event(DXWL_EV_FRAME, surface->id, callback->id);
+}
+
+static void ignore_region(struct wl_client *client, struct wl_resource *resource,
+                          struct wl_resource *region)
+{
+    UNUSED(client);
+    UNUSED(resource);
+    UNUSED(region);
+}
+
+static void surface_commit(struct wl_client *client, struct wl_resource *resource)
+{
+    struct dxwl_surface *surface = wl_resource_get_user_data(resource);
+    struct dxwl_buffer *buffer;
+
+    UNUSED(client);
+    if (surface == NULL)
+        return;
+    if (surface->pending_buffer != DXWL_NO_PENDING)
+        surface->current_buffer = surface->pending_buffer;
+    surface->pending_buffer = DXWL_NO_PENDING;
+    buffer = find_buffer(surface->current_buffer);
+    emit_buffer(DXWL_EV_COMMIT, surface->id, buffer);
+}
+
+static void ignore_one_int(struct wl_client *client, struct wl_resource *resource, int32_t value)
+{
+    UNUSED(client);
+    UNUSED(resource);
+    UNUSED(value);
+}
+
+static const struct wl_surface_interface surface_implementation = {
+    .destroy = surface_destroy,
+    .attach = surface_attach,
+    .damage = ignore_four_ints,
+    .frame = surface_frame,
+    .set_opaque_region = ignore_region,
+    .set_input_region = ignore_region,
+    .commit = surface_commit,
+    .set_buffer_transform = ignore_one_int,
+    .set_buffer_scale = ignore_one_int,
+    .damage_buffer = ignore_four_ints,
+};
+
+/* --- wl_region ------------------------------------------------------------ */
+
+static void region_destroy(struct wl_client *client, struct wl_resource *resource)
+{
+    UNUSED(client);
+    wl_resource_destroy(resource);
+}
+
+static const struct wl_region_interface region_implementation = {
+    .destroy = region_destroy,
+    .add = ignore_four_ints,
+    .subtract = ignore_four_ints,
+};
+
+/* --- wl_compositor -------------------------------------------------------- */
+
+static void compositor_create_surface(struct wl_client *client, struct wl_resource *resource, uint32_t id)
+{
+    struct dxwl_surface *surface = calloc(1, sizeof(*surface));
+
+    if (surface == NULL)
+        return;
+    surface->id = host.next_surface++;
+    surface->client = client;
+    surface->client_id = client_id_for(client);
+    surface->pending_buffer = DXWL_NO_PENDING;
+    surface->current_buffer = -1;
+    surface->resource = wl_resource_create(client, &dxwl_iface_surface,
+                                           wl_resource_get_version(resource), id);
+    if (surface->resource == NULL) {
+        free(surface);
+        return;
+    }
+    wl_resource_set_implementation(surface->resource, &surface_implementation, surface,
+                                   surface_destroyed);
+    surface->next = host.surfaces;
+    host.surfaces = surface;
+    emit_event(DXWL_EV_SURFACE_NEW, surface->id, surface->client_id);
+}
+
+static void compositor_create_region(struct wl_client *client, struct wl_resource *resource, uint32_t id)
+{
+    struct wl_resource *region = wl_resource_create(client, &dxwl_iface_region,
+                                                    wl_resource_get_version(resource), id);
+
+    if (region != NULL)
+        wl_resource_set_implementation(region, &region_implementation, NULL, NULL);
+}
+
+static const struct wl_compositor_interface compositor_implementation = {
+    .create_surface = compositor_create_surface,
+    .create_region = compositor_create_region,
+};
+
+static void bind_compositor(struct wl_client *client, void *data, uint32_t version, uint32_t id)
+{
+    struct wl_resource *resource = wl_resource_create(client, &dxwl_iface_compositor,
+                                                      (int)version, id);
+
+    UNUSED(data);
+    if (resource != NULL)
+        wl_resource_set_implementation(resource, &compositor_implementation, NULL, NULL);
+}
+
+/* --- wl_buffer ------------------------------------------------------------ */
+
+static void buffer_destroyed(struct wl_resource *resource)
+{
+    struct dxwl_buffer *buffer = wl_resource_get_user_data(resource);
+    struct dxwl_surface *surface;
+
+    if (buffer == NULL)
+        return;
+    for (surface = host.surfaces; surface != NULL; surface = surface->next) {
+        if (surface->pending_buffer == buffer->id)
+            surface->pending_buffer = DXWL_NO_PENDING;
+        if (surface->current_buffer == buffer->id)
+            surface->current_buffer = -1;
+    }
+    emit_event(DXWL_EV_BUFFER_GONE, buffer->id, 0);
+    unlink_buffer(buffer);
+    drop_pool_reference(buffer->pool);
+    free(buffer);
+}
+
+static void buffer_destroy(struct wl_client *client, struct wl_resource *resource)
+{
+    UNUSED(client);
+    wl_resource_destroy(resource);
+}
+
+static const struct wl_buffer_interface buffer_implementation = {
+    .destroy = buffer_destroy,
+};
+
+/* --- wl_shm pool and buffers ---------------------------------------------- */
+
+static void pool_destroyed(struct wl_resource *resource)
+{
+    struct dxwl_pool *pool = wl_resource_get_user_data(resource);
+
+    if (pool == NULL)
+        return;
+    pool->resource = NULL;
+    drop_pool_reference(pool);
+}
+
+static void pool_create_buffer(struct wl_client *client, struct wl_resource *resource, uint32_t id,
+                               int32_t offset, int32_t width, int32_t height, int32_t stride,
+                               uint32_t format)
+{
+    struct dxwl_pool *pool = wl_resource_get_user_data(resource);
+    struct dxwl_buffer *buffer;
+
+    if (pool == NULL)
+        return;
+    if (format != WL_SHM_FORMAT_ARGB8888 && format != WL_SHM_FORMAT_XRGB8888) {
+        post_error(resource, WL_SHM_ERROR_INVALID_FORMAT, "unsupported shm format");
+        return;
+    }
+    if (width <= 0 || height <= 0 || stride < width * 4 || offset < 0) {
+        post_error(resource, WL_SHM_ERROR_INVALID_STRIDE, "bad shm buffer");
+        return;
+    }
+    buffer = calloc(1, sizeof(*buffer));
+    if (buffer == NULL)
+        return;
+    buffer->id = host.next_buffer++;
+    buffer->pool = pool;
+    pool->references++;
+    buffer->offset = (size_t)offset;
+    buffer->width = (uint32_t)width;
+    buffer->height = (uint32_t)height;
+    buffer->stride = (uint32_t)stride;
+    buffer->format = format;
+    buffer->resource = wl_resource_create(client, &dxwl_iface_buffer,
+                                          wl_resource_get_version(resource), id);
+    if (buffer->resource == NULL) {
+        drop_pool_reference(pool);
+        free(buffer);
+        return;
+    }
+    wl_resource_set_implementation(buffer->resource, &buffer_implementation, buffer,
+                                   buffer_destroyed);
+    buffer->next = host.buffers;
+    host.buffers = buffer;
+}
+
+static void pool_destroy(struct wl_client *client, struct wl_resource *resource)
+{
+    UNUSED(client);
+    wl_resource_destroy(resource);
+}
+
+static void pool_resize(struct wl_client *client, struct wl_resource *resource, int32_t size)
+{
+    UNUSED(client);
+    UNUSED(resource);
+    UNUSED(size);
+}
+
+static const struct wl_shm_pool_interface pool_implementation = {
+    .create_buffer = pool_create_buffer,
+    .destroy = pool_destroy,
+    .resize = pool_resize,
+};
+
+static void shm_create_pool(struct wl_client *client, struct wl_resource *resource, uint32_t id,
+                            int32_t fd, int32_t size)
+{
+    struct dxwl_pool *pool;
+    void *data;
+
+    if (size <= 0) {
+        close(fd);
+        post_error(resource, WL_SHM_ERROR_INVALID_FD, "empty shm pool");
+        return;
+    }
+    data = mmap(NULL, (size_t)size, PROT_READ, MAP_SHARED, fd, 0);
+    close(fd);
+    if (data == MAP_FAILED) {
+        post_error(resource, WL_SHM_ERROR_INVALID_FD, "shm pool mmap failed");
+        return;
+    }
+    pool = calloc(1, sizeof(*pool));
+    if (pool == NULL) {
+        munmap(data, (size_t)size);
+        return;
+    }
+    pool->data = data;
+    pool->size = (size_t)size;
+    pool->references = 1;
+    pool->resource = wl_resource_create(client, &dxwl_iface_shm_pool,
+                                        wl_resource_get_version(resource), id);
+    if (pool->resource == NULL) {
+        munmap(data, (size_t)size);
+        free(pool);
+        return;
+    }
+    wl_resource_set_implementation(pool->resource, &pool_implementation, pool, pool_destroyed);
+    pool->next = host.pools;
+    host.pools = pool;
+}
+
+static const struct wl_shm_interface shm_implementation = {
+    .create_pool = shm_create_pool,
+};
+
+static void bind_shm(struct wl_client *client, void *data, uint32_t version, uint32_t id)
+{
+    static const uint32_t formats[DXWL_FORMATS] = { WL_SHM_FORMAT_ARGB8888, WL_SHM_FORMAT_XRGB8888 };
+    struct wl_resource *resource = wl_resource_create(client, &dxwl_iface_shm, (int)version, id);
+    int index;
+
+    UNUSED(data);
+    if (resource == NULL)
+        return;
+    wl_resource_set_implementation(resource, &shm_implementation, NULL, NULL);
+    for (index = 0; index < DXWL_FORMATS; index++)
+        wl_shm_send_format(resource, formats[index]);
+}
+
+/* --- wl_seat, wl_keyboard, wl_pointer ------------------------------------- */
+
+static void keyboard_destroyed(struct wl_resource *resource)
+{
+    struct dxwl_keyboard *keyboard = wl_resource_get_user_data(resource);
+    struct dxwl_keyboard **link = &host.seat.keyboards;
+
+    if (keyboard == NULL)
+        return;
+    while (*link != NULL && *link != keyboard)
+        link = &(*link)->next;
+    if (*link != NULL)
+        *link = keyboard->next;
+    free(keyboard);
+}
+
+static void keyboard_release(struct wl_client *client, struct wl_resource *resource)
+{
+    UNUSED(client);
+    wl_resource_destroy(resource);
+}
+
+static const struct wl_keyboard_interface keyboard_implementation = {
+    .release = keyboard_release,
+};
+
+static void pointer_destroyed(struct wl_resource *resource)
+{
+    struct dxwl_pointer *pointer = wl_resource_get_user_data(resource);
+    struct dxwl_pointer **link = &host.seat.pointers;
+
+    if (pointer == NULL)
+        return;
+    while (*link != NULL && *link != pointer)
+        link = &(*link)->next;
+    if (*link != NULL)
+        *link = pointer->next;
+    free(pointer);
+}
+
+static void pointer_set_cursor(struct wl_client *client, struct wl_resource *resource,
+                               uint32_t serial, struct wl_resource *surface, int32_t x, int32_t y)
+{
+    UNUSED(client);
+    UNUSED(resource);
+    UNUSED(serial);
+    UNUSED(surface);
+    UNUSED(x);
+    UNUSED(y);
+}
+
+static void pointer_release(struct wl_client *client, struct wl_resource *resource)
+{
+    UNUSED(client);
+    wl_resource_destroy(resource);
+}
+
+static const struct wl_pointer_interface pointer_implementation = {
+    .set_cursor = pointer_set_cursor,
+    .release = pointer_release,
+};
+
+static void seat_get_pointer(struct wl_client *client, struct wl_resource *resource, uint32_t id)
+{
+    struct dxwl_pointer *pointer = calloc(1, sizeof(*pointer));
+
+    if (pointer == NULL)
+        return;
+    pointer->resource = wl_resource_create(client, &dxwl_iface_pointer,
+                                           wl_resource_get_version(resource), id);
+    if (pointer->resource == NULL) {
+        free(pointer);
+        return;
+    }
+    wl_resource_set_implementation(pointer->resource, &pointer_implementation, pointer,
+                                   pointer_destroyed);
+    pointer->next = host.seat.pointers;
+    host.seat.pointers = pointer;
+    emit_event(DXWL_EV_POINTER, host.seat.id, 0);
+}
+
+static void seat_get_keyboard(struct wl_client *client, struct wl_resource *resource, uint32_t id)
+{
+    struct dxwl_keyboard *keyboard = calloc(1, sizeof(*keyboard));
+
+    if (keyboard == NULL)
+        return;
+    keyboard->resource = wl_resource_create(client, &dxwl_iface_keyboard,
+                                            wl_resource_get_version(resource), id);
+    if (keyboard->resource == NULL) {
+        free(keyboard);
+        return;
+    }
+    wl_resource_set_implementation(keyboard->resource, &keyboard_implementation, keyboard,
+                                   keyboard_destroyed);
+    keyboard->next = host.seat.keyboards;
+    host.seat.keyboards = keyboard;
+    emit_event(DXWL_EV_KEYBOARD, host.seat.id, 0);
+}
+
+static void seat_get_touch(struct wl_client *client, struct wl_resource *resource, uint32_t id)
+{
+    UNUSED(client);
+    UNUSED(id);
+    post_error(resource, WL_SEAT_ERROR_MISSING_CAPABILITY, "touch is not supported");
+}
+
+static void seat_release(struct wl_client *client, struct wl_resource *resource)
+{
+    UNUSED(client);
+    wl_resource_destroy(resource);
+}
+
+static const struct wl_seat_interface seat_implementation = {
+    .get_pointer = seat_get_pointer,
+    .get_keyboard = seat_get_keyboard,
+    .get_touch = seat_get_touch,
+    .release = seat_release,
+};
+
+static void bind_seat(struct wl_client *client, void *data, uint32_t version, uint32_t id)
+{
+    struct wl_resource *resource = wl_resource_create(client, &dxwl_iface_seat, (int)version, id);
+
+    UNUSED(data);
+    if (resource == NULL)
+        return;
+    wl_resource_set_implementation(resource, &seat_implementation, NULL, NULL);
+    wl_seat_send_capabilities(resource, DXWL_SEAT_CAPS);
+    if (version >= WL_SEAT_NAME_SINCE_VERSION)
+        wl_seat_send_name(resource, "seat0");
+    emit_event(DXWL_EV_SEAT, host.seat.id, DXWL_SEAT_CAPS);
+}
+
+/* --- xdg_shell ------------------------------------------------------------ */
+
+static const struct xdg_toplevel_interface toplevel_implementation;
+static const struct xdg_popup_interface popup_implementation;
+static const struct xdg_positioner_interface positioner_implementation;
+
+static void close_xdg_surface(struct wl_resource *resource)
+{
+    struct dxwl_surface *surface = wl_resource_get_user_data(resource);
+
+    if (surface != NULL && surface->xdg_surface == resource)
+        surface->xdg_surface = NULL;
+}
+
+static void xdg_surface_destroy(struct wl_client *client, struct wl_resource *resource)
+{
+    UNUSED(client);
+    wl_resource_destroy(resource);
+}
+
+static void close_toplevel(struct wl_resource *resource)
+{
+    struct dxwl_surface *surface = wl_resource_get_user_data(resource);
+
+    if (surface != NULL && surface->toplevel == resource)
+        surface->toplevel = NULL;
+}
+
+static void xdg_surface_get_toplevel(struct wl_client *client, struct wl_resource *resource, uint32_t id)
+{
+    struct dxwl_surface *surface = wl_resource_get_user_data(resource);
+    struct wl_resource *toplevel;
+
+    if (surface == NULL)
+        return;
+    toplevel = wl_resource_create(client, &xdg_toplevel_interface,
+                                  wl_resource_get_version(resource), id);
+    if (toplevel == NULL)
+        return;
+    surface->toplevel = toplevel;
+    wl_resource_set_implementation(toplevel, &toplevel_implementation, surface, close_toplevel);
+    emit_text(DXWL_EV_TOPLEVEL, surface->id, "");
+}
+
+static void xdg_surface_get_popup(struct wl_client *client, struct wl_resource *resource, uint32_t id,
+                                  struct wl_resource *parent, struct wl_resource *positioner)
+{
+    struct wl_resource *popup = wl_resource_create(client, &xdg_popup_interface,
+                                                   wl_resource_get_version(resource), id);
+
+    UNUSED(parent);
+    UNUSED(positioner);
+    if (popup != NULL)
+        wl_resource_set_implementation(popup, &popup_implementation, NULL, NULL);
+}
+
+static void ignore_surface_rect(struct wl_client *client, struct wl_resource *resource,
+                                int32_t x, int32_t y, int32_t width, int32_t height)
+{
+    UNUSED(client);
+    UNUSED(resource);
+    UNUSED(x);
+    UNUSED(y);
+    UNUSED(width);
+    UNUSED(height);
+}
+
+static void xdg_surface_ack_configure(struct wl_client *client, struct wl_resource *resource,
+                                      uint32_t serial)
+{
+    UNUSED(client);
+    UNUSED(resource);
+    UNUSED(serial);
+}
+
+static const struct xdg_surface_interface xdg_surface_implementation = {
+    .destroy = xdg_surface_destroy,
+    .get_toplevel = xdg_surface_get_toplevel,
+    .get_popup = xdg_surface_get_popup,
+    .set_window_geometry = ignore_surface_rect,
+    .ack_configure = xdg_surface_ack_configure,
+};
+
+static void xdg_wm_base_destroy(struct wl_client *client, struct wl_resource *resource)
+{
+    UNUSED(client);
+    wl_resource_destroy(resource);
+}
+
+static void xdg_wm_base_create_positioner(struct wl_client *client, struct wl_resource *resource,
+                                          uint32_t id)
+{
+    struct wl_resource *positioner = wl_resource_create(client, &xdg_positioner_interface,
+                                                        wl_resource_get_version(resource), id);
+
+    if (positioner != NULL)
+        wl_resource_set_implementation(positioner, &positioner_implementation, NULL, NULL);
+}
+
+static void xdg_wm_base_get_xdg_surface(struct wl_client *client, struct wl_resource *resource,
+                                        uint32_t id, struct wl_resource *surface_resource)
+{
+    struct dxwl_surface *surface = wl_resource_get_user_data(surface_resource);
+    struct wl_resource *xdg_surface;
+
+    if (surface == NULL)
+        return;
+    if (surface->xdg_surface != NULL) {
+        post_error(resource, XDG_WM_BASE_ERROR_ROLE, "surface already has a role");
+        return;
+    }
+    xdg_surface = wl_resource_create(client, &xdg_surface_interface,
+                                     wl_resource_get_version(resource), id);
+    if (xdg_surface == NULL)
+        return;
+    surface->xdg_surface = xdg_surface;
+    wl_resource_set_implementation(xdg_surface, &xdg_surface_implementation, surface,
+                                   close_xdg_surface);
+}
+
+static void xdg_wm_base_pong(struct wl_client *client, struct wl_resource *resource, uint32_t serial)
+{
+    UNUSED(client);
+    UNUSED(resource);
+    emit_event(DXWL_EV_PING, 0, (int32_t)serial);
+}
+
+static const struct xdg_wm_base_interface wm_base_implementation = {
+    .destroy = xdg_wm_base_destroy,
+    .create_positioner = xdg_wm_base_create_positioner,
+    .get_xdg_surface = xdg_wm_base_get_xdg_surface,
+    .pong = xdg_wm_base_pong,
+};
+
+static void bind_wm_base(struct wl_client *client, void *data, uint32_t version, uint32_t id)
+{
+    struct wl_resource *resource = wl_resource_create(client, &xdg_wm_base_interface,
+                                                      (int)version, id);
+
+    UNUSED(data);
+    if (resource != NULL)
+        wl_resource_set_implementation(resource, &wm_base_implementation, NULL, NULL);
+}
+
+static void toplevel_destroy(struct wl_client *client, struct wl_resource *resource)
+{
+    UNUSED(client);
+    wl_resource_destroy(resource);
+}
+
+static void toplevel_set_parent(struct wl_client *client, struct wl_resource *resource,
+                                struct wl_resource *parent)
+{
+    UNUSED(client);
+    UNUSED(resource);
+    UNUSED(parent);
+}
+
+static void toplevel_set_title(struct wl_client *client, struct wl_resource *resource, const char *title)
+{
+    struct dxwl_surface *surface = wl_resource_get_user_data(resource);
+
+    UNUSED(client);
+    if (surface != NULL)
+        emit_text(DXWL_EV_TITLE, surface->id, title);
+}
+
+static void toplevel_set_app_id(struct wl_client *client, struct wl_resource *resource, const char *app_id)
+{
+    struct dxwl_surface *surface = wl_resource_get_user_data(resource);
+
+    UNUSED(client);
+    if (surface != NULL)
+        emit_text(DXWL_EV_TOPLEVEL, surface->id, app_id);
+}
+
+static void ignore_seat_serial_xy(struct wl_client *client, struct wl_resource *resource,
+                                  struct wl_resource *seat, uint32_t serial, int32_t x, int32_t y)
+{
+    UNUSED(client);
+    UNUSED(resource);
+    UNUSED(seat);
+    UNUSED(serial);
+    UNUSED(x);
+    UNUSED(y);
+}
+
+static void ignore_seat_serial(struct wl_client *client, struct wl_resource *resource,
+                               struct wl_resource *seat, uint32_t serial)
+{
+    UNUSED(client);
+    UNUSED(resource);
+    UNUSED(seat);
+    UNUSED(serial);
+}
+
+static void ignore_resize(struct wl_client *client, struct wl_resource *resource,
+                          struct wl_resource *seat, uint32_t serial, uint32_t edges)
+{
+    UNUSED(client);
+    UNUSED(resource);
+    UNUSED(seat);
+    UNUSED(serial);
+    UNUSED(edges);
+}
+
+static void ignore_two_ints(struct wl_client *client, struct wl_resource *resource,
+                            int32_t a, int32_t b)
+{
+    UNUSED(client);
+    UNUSED(resource);
+    UNUSED(a);
+    UNUSED(b);
+}
+
+static void ignore_toplevel_state(struct wl_client *client, struct wl_resource *resource)
+{
+    UNUSED(client);
+    UNUSED(resource);
+}
+
+static void ignore_fullscreen(struct wl_client *client, struct wl_resource *resource,
+                              struct wl_resource *output)
+{
+    UNUSED(client);
+    UNUSED(resource);
+    UNUSED(output);
+}
+
+static const struct xdg_toplevel_interface toplevel_implementation = {
+    .destroy = toplevel_destroy,
+    .set_parent = toplevel_set_parent,
+    .set_title = toplevel_set_title,
+    .set_app_id = toplevel_set_app_id,
+    .show_window_menu = ignore_seat_serial_xy,
+    .move = ignore_seat_serial,
+    .resize = ignore_resize,
+    .set_max_size = ignore_two_ints,
+    .set_min_size = ignore_two_ints,
+    .set_maximized = ignore_toplevel_state,
+    .unset_maximized = ignore_toplevel_state,
+    .set_fullscreen = ignore_fullscreen,
+    .unset_fullscreen = ignore_toplevel_state,
+    .set_minimized = ignore_toplevel_state,
+};
+
+static void popup_destroy(struct wl_client *client, struct wl_resource *resource)
+{
+    UNUSED(client);
+    wl_resource_destroy(resource);
+}
+
+static const struct xdg_popup_interface popup_implementation = {
+    .destroy = popup_destroy,
+    .grab = ignore_seat_serial,
+    .reposition = ignore_seat_serial,
+};
+
+static void positioner_destroy(struct wl_client *client, struct wl_resource *resource)
+{
+    UNUSED(client);
+    wl_resource_destroy(resource);
+}
+
+static const struct xdg_positioner_interface positioner_implementation = {
+    .destroy = positioner_destroy,
+    .set_size = ignore_two_ints,
+    .set_anchor_rect = ignore_four_ints,
+    .set_anchor = ignore_one_uint,
+    .set_gravity = ignore_one_uint,
+    .set_constraint_adjustment = ignore_one_uint,
+    .set_offset = ignore_two_ints,
+};
+
+/* --- wl_output ------------------------------------------------------------ */
+
+static void send_output_info(struct wl_resource *resource)
+{
+    int version = wl_resource_get_version(resource);
+
+    wl_output_send_geometry(resource, 0, 0, 0, 0, WL_OUTPUT_SUBPIXEL_UNKNOWN,
+                            host.out_make, host.out_model, WL_OUTPUT_TRANSFORM_NORMAL);
+    wl_output_send_mode(resource, WL_OUTPUT_MODE_CURRENT | WL_OUTPUT_MODE_PREFERRED,
+                        host.out_width, host.out_height, DXWL_REFRESH_MHZ);
+    if (version >= WL_OUTPUT_SCALE_SINCE_VERSION)
+        wl_output_send_scale(resource, host.out_scale);
+    if (version >= WL_OUTPUT_DONE_SINCE_VERSION)
+        wl_output_send_done(resource);
+}
+
+static void output_release(struct wl_client *client, struct wl_resource *resource)
+{
+    UNUSED(client);
+    wl_resource_destroy(resource);
+}
+
+static const struct wl_output_interface output_implementation = {
+    .release = output_release,
+};
+
+static void output_destroyed(struct wl_resource *resource)
+{
+    struct dxwl_output_resource **link = &host.outputs;
+
+    while (*link != NULL && (*link)->resource != resource)
+        link = &(*link)->next;
+    if (*link != NULL) {
+        struct dxwl_output_resource *dead = *link;
+
+        *link = dead->next;
+        free(dead);
+    }
+}
+
+static void bind_output(struct wl_client *client, void *data, uint32_t version, uint32_t id)
+{
+    struct dxwl_output_resource *entry = calloc(1, sizeof(*entry));
+
+    UNUSED(data);
+    if (entry == NULL)
+        return;
+    entry->resource = wl_resource_create(client, &dxwl_iface_output, (int)version, id);
+    if (entry->resource == NULL) {
+        free(entry);
+        return;
+    }
+    wl_resource_set_implementation(entry->resource, &output_implementation, NULL, output_destroyed);
+    entry->next = host.outputs;
+    host.outputs = entry;
+    send_output_info(entry->resource);
+}
+
+/* --- clients -------------------------------------------------------------- */
+
+static void client_destroyed(struct wl_listener *listener, void *data)
+{
+    struct dxwl_client *entry = (struct dxwl_client *)((char *)listener -
+                                                       offsetof(struct dxwl_client, destroy));
+    struct dxwl_client **link = &host.clients;
+
+    UNUSED(data);
+    while (*link != NULL && *link != entry)
+        link = &(*link)->next;
+    if (*link != NULL)
+        *link = entry->next;
+    emit_event(DXWL_EV_CLIENT_DEL, entry->id, 0);
+    free(entry);
+}
+
+static void client_created(struct wl_listener *listener, void *data)
+{
+    struct dxwl_client *entry = calloc(1, sizeof(*entry));
+
+    UNUSED(listener);
+    if (entry == NULL)
+        return;
+    entry->id = host.next_client++;
+    entry->client = data;
+    entry->destroy.notify = client_destroyed;
+    wl_client_add_destroy_listener(entry->client, &entry->destroy);
+    entry->next = host.clients;
+    host.clients = entry;
+    emit_event(DXWL_EV_CLIENT_ADD, entry->id, 0);
+}
+
+/* --- lifecycle ------------------------------------------------------------ */
+
+static void host_reset(void)
+{
+    dxwl_event_cb cb = host.sink.cb;
+    void *user = host.sink.user;
+
+    if (host.display != NULL)
+        wl_display_destroy(host.display);
+    dxwl_dyn_unload();
+    memset(&host, 0, sizeof(host));
+    host.sink.cb = cb;
+    host.sink.user = user;
+}
+
+static void add_globals(void)
+{
+    wl_global_create(host.display, &dxwl_iface_compositor, 4, NULL, bind_compositor);
+    wl_global_create(host.display, &dxwl_iface_shm, 1, NULL, bind_shm);
+    wl_global_create(host.display, &dxwl_iface_seat, 5, NULL, bind_seat);
+    wl_global_create(host.display, &dxwl_iface_output, 3, NULL, bind_output);
+    wl_global_create(host.display, &xdg_wm_base_interface, 1, NULL, bind_wm_base);
+}
+
+int dxwl_start(const char *name)
+{
+    const char *runtime;
+
+    if (host.display != NULL)
+        return DXWL_OK;
+    if (name == NULL || name[0] == '\0')
+        return DXWL_ERR;
+    if (dxwl_dyn_load() != 0)
+        return DXWL_NO_LIB;
+    host.display = wl_display_create();
+    if (host.display == NULL)
+        goto failed;
+    host.loop = wl_display_get_event_loop(host.display);
+    if (host.loop == NULL)
+        goto failed;
+    runtime = getenv("XDG_RUNTIME_DIR");
+    if (runtime == NULL || runtime[0] == '\0')
+        goto failed;
+    if (snprintf(host.socket_path, sizeof(host.socket_path), "%s/%s", runtime, name) >=
+        (int)sizeof(host.socket_path))
+        goto failed;
+    if (wl_display_add_socket(host.display, name) != 0)
+        goto failed;
+    host.next_client = 1;
+    host.next_surface = 1;
+    host.next_buffer = 1;
+    host.next_callback = 1;
+    host.seat.id = DXWL_SEAT_ID;
+    host.out_width = 1920;
+    host.out_height = 1080;
+    host.out_scale = 1;
+    snprintf(host.out_name, sizeof(host.out_name), "%s", "dominux");
+    snprintf(host.out_make, sizeof(host.out_make), "%s", "dominux");
+    snprintf(host.out_model, sizeof(host.out_model), "%s", "waylandX");
+    host.client_created.notify = client_created;
+    wl_display_add_client_created_listener(host.display, &host.client_created);
+    add_globals();
+    return DXWL_OK;
+
+failed:
+    host_reset();
+    return DXWL_ERR;
+}
+
+int dxwl_subscribe(dxwl_event_cb cb, void *user)
+{
+    host.sink.cb = cb;
+    host.sink.user = user;
+    return DXWL_OK;
+}
+
+const char *dxwl_socket(void)
+{
+    return host.socket_path;
+}
+
+int dxwl_fd(void)
+{
+    if (host.loop == NULL)
+        return -1;
+    return wl_event_loop_get_fd(host.loop);
+}
+
+int dxwl_dispatch(int32_t timeout_ms)
+{
+    int result;
+
+    if (host.loop == NULL || timeout_ms < 0)
+        return DXWL_ERR;
+    result = wl_event_loop_dispatch(host.loop, (int)timeout_ms);
+    wl_display_flush_clients(host.display);
+    return result < 0 ? DXWL_ERR : DXWL_OK;
+}
+
+void dxwl_stop(void)
+{
+    host_reset();
+}
+
+/* --- server -> client ----------------------------------------------------- */
+
+static void push_state(struct wl_array *states, int32_t *slots, size_t *used, int32_t state)
+{
+    if (*used >= DXWL_STATES_MAX)
+        return;
+    slots[*used] = state;
+    *used += 1;
+    states->data = slots;
+    states->size = *used * sizeof(*slots);
+    states->alloc = DXWL_STATES_MAX * sizeof(*slots);
+}
+
+int dxwl_configure(int32_t surface_id, int32_t width, int32_t height, int32_t maximized,
+                   int32_t fullscreen)
+{
+    struct dxwl_surface *surface = find_surface(surface_id);
+    int32_t slots[DXWL_STATES_MAX];
+    struct wl_array states;
+    size_t used = 0;
+    uint32_t serial;
+
+    if (surface == NULL || surface->xdg_surface == NULL || surface->toplevel == NULL)
+        return DXWL_ERR;
+    if (width <= 0 || height <= 0)
+        return DXWL_ERR;
+    memset(&states, 0, sizeof(states));
+    if (maximized)
+        push_state(&states, slots, &used, XDG_TOPLEVEL_STATE_MAXIMIZED);
+    if (fullscreen)
+        push_state(&states, slots, &used, XDG_TOPLEVEL_STATE_FULLSCREEN);
+    xdg_toplevel_send_configure(surface->toplevel, width, height, &states);
+    serial = wl_display_next_serial(host.display);
+    xdg_surface_send_configure(surface->xdg_surface, serial);
+    return DXWL_OK;
+}
+
+int dxwl_frame_done(int32_t surface_id, int32_t callback_id, uint32_t ms)
+{
+    struct dxwl_callback *callback = find_callback(callback_id);
+    struct wl_resource *resource;
+
+    if (callback == NULL || callback->surface != surface_id)
+        return DXWL_ERR;
+    resource = callback->resource;
+    wl_callback_send_done(resource, ms);
+    wl_resource_destroy(resource);
+    return DXWL_OK;
+}
+
+int dxwl_release_buffer(int32_t buffer_id)
+{
+    struct dxwl_buffer *buffer = find_buffer(buffer_id);
+
+    if (buffer == NULL)
+        return DXWL_ERR;
+    wl_buffer_send_release(buffer->resource);
+    return DXWL_OK;
+}
+
+int dxwl_close_surface(int32_t surface_id)
+{
+    struct dxwl_surface *surface = find_surface(surface_id);
+    struct wl_resource *toplevel;
+    struct wl_resource *xdg_surface;
+    struct wl_resource *resource;
+
+    if (surface == NULL)
+        return DXWL_ERR;
+    toplevel = surface->toplevel;
+    xdg_surface = surface->xdg_surface;
+    resource = surface->resource;
+    if (toplevel != NULL)
+        xdg_toplevel_send_close(toplevel);
+    surface->dead = 1;
+    unlink_surface(surface);
+    emit_event(DXWL_EV_SURFACE_DEL, surface->id, 0);
+    if (toplevel != NULL)
+        wl_resource_destroy(toplevel);
+    if (xdg_surface != NULL)
+        wl_resource_destroy(xdg_surface);
+    if (resource != NULL)
+        wl_resource_destroy(resource);
+    return DXWL_OK;
+}
+
+int dxwl_output(int32_t width, int32_t height, int32_t scale, const char *name, const char *make,
+                const char *model)
+{
+    struct dxwl_output_resource *entry;
+
+    if (width <= 0 || height <= 0 || scale <= 0)
+        return DXWL_ERR;
+    host.out_width = width;
+    host.out_height = height;
+    host.out_scale = scale;
+    if (name != NULL)
+        snprintf(host.out_name, sizeof(host.out_name), "%s", name);
+    if (make != NULL)
+        snprintf(host.out_make, sizeof(host.out_make), "%s", make);
+    if (model != NULL)
+        snprintf(host.out_model, sizeof(host.out_model), "%s", model);
+    for (entry = host.outputs; entry != NULL; entry = entry->next)
+        send_output_info(entry->resource);
+    return DXWL_OK;
+}
+
+/* --- input ---------------------------------------------------------------- */
+
+int dxwl_keyboard_enter(int32_t seat_id, int32_t surface_id)
+{
+    struct dxwl_surface *surface = find_surface(surface_id);
+    struct wl_array keys;
+    struct dxwl_keyboard *keyboard;
+    uint32_t serial;
+
+    if (seat_id != host.seat.id || surface == NULL)
+        return DXWL_ERR;
+    host.seat.keyboard_focus = surface->client;
+    serial = wl_display_next_serial(host.display);
+    memset(&keys, 0, sizeof(keys));
+    for (keyboard = host.seat.keyboards; keyboard != NULL; keyboard = keyboard->next)
+        wl_keyboard_send_enter(keyboard->resource, serial, surface->resource, &keys);
+    return DXWL_OK;
+}
+
+int dxwl_keyboard_leave(int32_t seat_id, int32_t surface_id)
+{
+    struct dxwl_surface *surface = find_surface(surface_id);
+    struct dxwl_keyboard *keyboard;
+    uint32_t serial;
+
+    if (seat_id != host.seat.id || surface == NULL)
+        return DXWL_ERR;
+    host.seat.keyboard_focus = NULL;
+    serial = wl_display_next_serial(host.display);
+    for (keyboard = host.seat.keyboards; keyboard != NULL; keyboard = keyboard->next)
+        wl_keyboard_send_leave(keyboard->resource, serial, surface->resource);
+    return DXWL_OK;
+}
+
+int dxwl_keyboard_key(int32_t seat_id, uint32_t time, uint32_t key, uint32_t pressed)
+{
+    struct dxwl_keyboard *keyboard;
+    uint32_t serial;
+    uint32_t state = pressed ? WL_KEYBOARD_KEY_STATE_PRESSED : WL_KEYBOARD_KEY_STATE_RELEASED;
+
+    if (seat_id != host.seat.id)
+        return DXWL_ERR;
+    serial = wl_display_next_serial(host.display);
+    for (keyboard = host.seat.keyboards; keyboard != NULL; keyboard = keyboard->next) {
+        if (host.seat.keyboard_focus == NULL ||
+            wl_resource_get_client(keyboard->resource) == host.seat.keyboard_focus)
+            wl_keyboard_send_key(keyboard->resource, serial, time, key, state);
+    }
+    return DXWL_OK;
+}
+
+int dxwl_keyboard_modifiers(int32_t seat_id, uint32_t depressed, uint32_t latched, uint32_t locked,
+                            uint32_t group)
+{
+    struct dxwl_keyboard *keyboard;
+    uint32_t serial;
+
+    if (seat_id != host.seat.id)
+        return DXWL_ERR;
+    serial = wl_display_next_serial(host.display);
+    for (keyboard = host.seat.keyboards; keyboard != NULL; keyboard = keyboard->next)
+        wl_keyboard_send_modifiers(keyboard->resource, serial, depressed, latched, locked, group);
+    return DXWL_OK;
+}
+
+int dxwl_pointer_enter(int32_t seat_id, int32_t surface_id, int32_t x, int32_t y)
+{
+    struct dxwl_surface *surface = find_surface(surface_id);
+    struct dxwl_pointer *pointer;
+    uint32_t serial;
+
+    if (seat_id != host.seat.id || surface == NULL)
+        return DXWL_ERR;
+    host.seat.pointer_focus = surface->client;
+    serial = wl_display_next_serial(host.display);
+    for (pointer = host.seat.pointers; pointer != NULL; pointer = pointer->next)
+        wl_pointer_send_enter(pointer->resource, serial, surface->resource,
+                              wl_fixed_from_int(x), wl_fixed_from_int(y));
+    return DXWL_OK;
+}
+
+int dxwl_pointer_leave(int32_t seat_id, int32_t surface_id)
+{
+    struct dxwl_surface *surface = find_surface(surface_id);
+    struct dxwl_pointer *pointer;
+    uint32_t serial;
+
+    if (seat_id != host.seat.id || surface == NULL)
+        return DXWL_ERR;
+    host.seat.pointer_focus = NULL;
+    serial = wl_display_next_serial(host.display);
+    for (pointer = host.seat.pointers; pointer != NULL; pointer = pointer->next)
+        wl_pointer_send_leave(pointer->resource, serial, surface->resource);
+    return DXWL_OK;
+}
+
+int dxwl_pointer_motion(int32_t seat_id, uint32_t time, int32_t x, int32_t y)
+{
+    struct dxwl_pointer *pointer;
+
+    if (seat_id != host.seat.id)
+        return DXWL_ERR;
+    for (pointer = host.seat.pointers; pointer != NULL; pointer = pointer->next) {
+        if (host.seat.pointer_focus == NULL ||
+            wl_resource_get_client(pointer->resource) == host.seat.pointer_focus)
+            wl_pointer_send_motion(pointer->resource, time, wl_fixed_from_int(x), wl_fixed_from_int(y));
+    }
+    return DXWL_OK;
+}
+
+int dxwl_pointer_button(int32_t seat_id, uint32_t time, uint32_t button, uint32_t pressed)
+{
+    struct dxwl_pointer *pointer;
+    uint32_t serial;
+    uint32_t state = pressed ? WL_POINTER_BUTTON_STATE_PRESSED : WL_POINTER_BUTTON_STATE_RELEASED;
+
+    if (seat_id != host.seat.id)
+        return DXWL_ERR;
+    serial = wl_display_next_serial(host.display);
+    for (pointer = host.seat.pointers; pointer != NULL; pointer = pointer->next) {
+        if (host.seat.pointer_focus == NULL ||
+            wl_resource_get_client(pointer->resource) == host.seat.pointer_focus)
+            wl_pointer_send_button(pointer->resource, serial, time, button, state);
+    }
+    return DXWL_OK;
+}
+
+int dxwl_pointer_axis(int32_t seat_id, uint32_t time, uint32_t axis, int32_t value)
+{
+    struct dxwl_pointer *pointer;
+
+    if (seat_id != host.seat.id)
+        return DXWL_ERR;
+    for (pointer = host.seat.pointers; pointer != NULL; pointer = pointer->next)
+        wl_pointer_send_axis(pointer->resource, time, axis, wl_fixed_from_int(value));
+    return DXWL_OK;
+}
+
+/* --- buffers -------------------------------------------------------------- */
+
+int dxwl_buffer_copy(int32_t buffer_id, uint8_t *dst, int32_t dst_stride)
+{
+    struct dxwl_buffer *buffer = find_buffer(buffer_id);
+    size_t row;
+
+    if (buffer == NULL || dst == NULL)
+        return -1;
+    if (buffer->pool == NULL || buffer->pool->data == NULL)
+        return -1;
+    if (dst_stride < (int32_t)(buffer->width * 4))
+        return -1;
+    for (row = 0; row < buffer->height; row++) {
+        size_t source = buffer->offset + row * buffer->stride;
+
+        if (source + buffer->width * 4 > buffer->pool->size)
+            break;
+        memcpy(dst + row * (size_t)dst_stride, (const uint8_t *)buffer->pool->data + source,
+               buffer->width * 4);
+    }
+    return DXWL_OK;
+}
+
+int dxwl_buffer_fd(int32_t buffer_id, int32_t *width, int32_t *height, int32_t *stride,
+                   uint32_t *format, int32_t *fd)
+{
+    UNUSED(buffer_id);
+    if (width != NULL)
+        *width = 0;
+    if (height != NULL)
+        *height = 0;
+    if (stride != NULL)
+        *stride = 0;
+    if (format != NULL)
+        *format = 0;
+    if (fd != NULL)
+        *fd = -1;
+    return DXWL_ERR;
+}

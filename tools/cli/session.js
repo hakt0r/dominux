@@ -5,9 +5,9 @@
 import { readFile, writeFile, mkdir, remove, chmod } from 'rt:io'
 import { Command } from 'rt:process'
 import { CONFIG_DIR, STATE_DIR, CACHE_DIR, RUNTIME_DIR, VERSION } from './paths.js'
-import { SOURCE_SHARE, SERVER_BINARY, SHIM_NAME, exe_path, flag_set, lib_dir, read_lock, server_bin, stat_of } from './layout.js'
+import { SOURCE_SHARE, SERVER_BINARY, SHIM_NAME, WAYLAND_LIB, exe_path, find_native, flag_set, lib_dir, read_lock, server_bin, stat_of } from './layout.js'
 import { run_text } from './exec.js'
-import { build_env } from '../session/env.js'
+import { build_env, wayland_display } from '../session/env.js'
 import {
   i3_config,
   i3_config_dir,
@@ -247,10 +247,13 @@ const write_dpi_resources = async (dpi) => {
   await writeFile(DPI_RESOURCES, `Xft.dpi:\t${dpi}\n`)
 }
 
-const print_plan = ({ display, session, profile, resolved, argv, wm, apps, daemons, theme, log, binaries }) => {
+const print_plan = ({ display, session, profile, resolved, argv, wm, apps, daemons, theme, log, binaries, wayland }) => {
   console.log(`session:  ${session} (${profile.label})`)
   console.log(`display:  :${display}`)
   console.log(`server:   ${command_line(argv)}`)
+  if (wayland.active) console.log(`wayland:  on (WAYLAND_DISPLAY=${wayland.name})`)
+  else if (wayland.requested) console.log(`wayland:  off (${WAYLAND_LIB} is missing)`)
+  else console.log('wayland:  off')
   const manager = package_manager(binaries)
   for (const entry of summarize(resolved)) {
     console.log(`component ${entry.id.padEnd(10)} ${entry.mode.padEnd(7)} ${entry.binary ?? ''}`.trimEnd())
@@ -301,6 +304,14 @@ const launch = async (config, flags) => {
     return 1
   }
   const runtime = session_runtime(RUNTIME_ROOT, profile.name, display)
+  const libraries = await lib_dir()
+  const waylandRequested = flag_set(flags, 'wayland') || config.wayland === true
+  const waylandAvailable = waylandRequested && await find_native(WAYLAND_LIB) !== null
+  const waylandActive = waylandRequested && waylandAvailable
+  if (waylandRequested && !waylandAvailable && flag_set(flags, 'wayland')) {
+    console.error(`dominux: --wayland requested but ${WAYLAND_LIB} is missing; continuing with X11 only`)
+  }
+  const wayland = { requested: waylandRequested, active: waylandActive, name: wayland_display(display) }
   const context = await probe_context({
     share: SOURCE_SHARE,
     runtime: RUNTIME_DIR,
@@ -314,14 +325,16 @@ const launch = async (config, flags) => {
   const wm = wm_command(profile, i3_config_path(STATE_DIR, profile.name))
   const extra = session_env(resolved, runtime, profile)
   const keepRuntime = flag_set(flags, 'inherit')
-  const child_env = build_env({ display, runtime, socket: session_socket(runtime), session: profile.name, extra, nested: config.nested === true, keepRuntime })
+  const env_options = { display, runtime, socket: session_socket(runtime), session: profile.name, extra, nested: config.nested === true, keepRuntime }
+  const child_env = build_env({ ...env_options, wayland: wayland.active ? wayland.name : false })
+  const wm_env = wayland.active ? build_env({ ...env_options, wayland: false }) : child_env
   const argv = await server_command(display, config)
   const daemons = daemon_commands(resolved, context.binaries, runtime)
   const theme = theme_commands(resolved, context.binaries, themeDir, await wallpaper_file(CACHE_DIR, SOURCE_SHARE))
   const apps = profile.apps ?? []
 
   if (flags.dryRun || flag_set(flags, 'plan')) {
-    print_plan({ display, session: profile.name, profile, resolved, argv, wm, apps, daemons, theme, log: LOG, binaries: context.binaries })
+    print_plan({ display, session: profile.name, profile, resolved, argv, wm, apps, daemons, theme, log: LOG, binaries: context.binaries, wayland })
     return 0
   }
 
@@ -330,8 +343,12 @@ const launch = async (config, flags) => {
   await install_fonts(SOURCE_SHARE)
   await ensure_wallpaper(CACHE_DIR, SOURCE_SHARE)
   await writeFile(LOG, '')
-  const libraries = await lib_dir()
   const server_env = libraries === null ? {} : { LD_LIBRARY_PATH: libraries, DOMINUX_SHIM: `${libraries}/${SHIM_NAME}` }
+  if (wayland.active) {
+    server_env.DOMINUX_WAYLAND = '1'
+    const runtime_dir = child_env.set.XDG_RUNTIME_DIR
+    if (runtime_dir !== undefined) server_env.XDG_RUNTIME_DIR = runtime_dir
+  }
   const child = new Command(argv[0], {
     args: argv.slice(1),
     env: server_env,
@@ -368,7 +385,7 @@ const launch = async (config, flags) => {
 
   await start_theme(theme, child_env)
   const entries = [{ id: 'server', child, fatal: true, respawn: null, attempts: 0 }, ...daemon_result.entries]
-  if (wm !== null) entries.push({ id: 'wm', child: spawn_shell(wm, child_env), fatal: true, respawn: null, attempts: 0 })
+  if (wm !== null) entries.push({ id: 'wm', child: spawn_shell(wm, wm_env), fatal: true, respawn: null, attempts: 0 })
   for (const app of apps) entries.push({ id: app, child: spawn_shell(app, child_env), fatal: false, respawn: null, attempts: 0 })
   await write_lock(child, display, profile.name, entries.map((entry) => entry.child.pid))
 

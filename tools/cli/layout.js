@@ -110,23 +110,58 @@ export const installed_lib_dir = async () => {
 export const lib_dir = async () => {
   const installed = await installed_lib_dir()
   if (installed !== null) return installed
-  return is_compiled() ? materialize_shim() : null
+  return is_compiled() ? materialize_natives() : null
 }
 
-export const SHIM_NAME = 'libdominux.so.1'
+export const NATIVE_LIBS = Object.freeze([
+  { name: 'libdominux.so.1', aliases: ['libdominux.so'] },
+  { name: 'libdominux-wl.so.1', aliases: ['libdominux-wl.so'] },
+])
+export const SHIM_NAME = NATIVE_LIBS[0].name
+export const WAYLAND_LIB = NATIVE_LIBS[1].name
 
 const same_bytes = (left, right) => left.length === right.length && left.every((value, index) => value === right[index])
+const as_false = () => false
+const as_true = () => true
+const entry_of = (name) => NATIVE_LIBS.find((library) => library.name === name) ?? { name, aliases: [] }
 
-const materialize_shim = async () => {
-  const bytes = await readFile(`${SOURCE_SHARE}/native/${SHIM_NAME}`).catch(the_error)
-  if (bytes instanceof Error) return null
+export const find_native_in = async (dir, name) => {
+  if (dir === null || dir === undefined) return null
+  for (const candidate of [entry_of(name).name, ...entry_of(name).aliases]) {
+    const path = `${dir}/${candidate}`
+    if (!((await stat_of(path)) instanceof Error)) return path
+  }
+  return null
+}
+
+export const find_native = async (name) => {
+  const installed = await find_native_in(await installed_lib_dir(), name)
+  return installed ?? find_native_in(`${SOURCE_SHARE}/native`, name)
+}
+
+const native_bytes = async (library) => {
+  for (const candidate of [library.name, ...library.aliases]) {
+    const bytes = await readFile(`${SOURCE_SHARE}/native/${candidate}`).catch(the_error)
+    if (!(bytes instanceof Error)) return bytes
+  }
+  return null
+}
+
+const materialize_native = async (library, dir) => {
+  const bytes = await native_bytes(library)
+  if (bytes === null) return false
+  const target = `${dir}/${library.name}`
+  const current = await readFile(target).catch(the_error)
+  if (!(current instanceof Error) && same_bytes(current, bytes)) return true
+  await mkdir(dir).catch(the_error)
+  return writeFile(target, bytes).then(as_true, as_false)
+}
+
+const materialize_natives = async () => {
   const exe = await exe_path()
   const dir = `${dirname(dirname(exe))}/lib`
-  const target = `${dir}/${SHIM_NAME}`
-  const current = await readFile(target).catch(the_error)
-  if (!(current instanceof Error) && same_bytes(current, bytes)) return dir
-  await mkdir(dir).catch(the_error)
-  await writeFile(target, bytes).catch(the_error)
+  if (!await materialize_native(NATIVE_LIBS[0], dir)) return null
+  for (const library of NATIVE_LIBS.slice(1)) await materialize_native(library, dir)
   return dir
 }
 

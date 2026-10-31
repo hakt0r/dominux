@@ -10,6 +10,7 @@ import { drawable_destroy } from './drawables.js'
 import { mark_damage } from './damage.js'
 import { notify_destroy } from './events.js'
 import { load_shim } from '../backend/shim.js'
+import { open_wayland } from '../wayland/index.js'
 import { repeat_key } from './input.js'
 
 const POLLIN = 1
@@ -24,6 +25,7 @@ const MAX_POLL_MS = 1000
 const YIELD_MS = 250
 
 const noop = () => {}
+const no_wayland = () => null
 
 const MAX_TICK_ERRORS = 64
 
@@ -234,6 +236,7 @@ export const serve = async (state, display, config) => {
   const log = create_log(config.logLevel)
   const report_tick_error = tick_error_reporter(log)
   const shim = await load_shim()
+  const wayland = await open_wayland(state, config).catch(no_wayland)
   const { path, lock } = await prepare_socket(config, log, shim)
   const listen_fd = await bind_socket(shim, path, log)
   const buffer = await shim.alloc(READ_CHUNK)
@@ -267,6 +270,7 @@ export const serve = async (state, display, config) => {
         entries.push({ fd: client.fd, events: POLLIN | (client.pending.length > 0 ? POLLOUT : 0), key: client })
       }
       for (const entry of display.poll_fds ?? []) entries.push({ fd: entry.fd, events: POLLIN, key: entry })
+      if (wayland !== null) entries.push({ fd: wayland.fd, events: POLLIN, key: 'wayland' })
       const now = Date.now()
       const timeout = Math.min(poll_timeout_of(display, state, now), repeat_timeout(state, now))
       const ready = await poll_once(entries, timeout)
@@ -283,6 +287,7 @@ export const serve = async (state, display, config) => {
         if ((revents & (POLLERR | POLLHUP)) !== 0) client.closed = true
       }
 
+      if (wayland !== null) await guard_tick(report_tick_error, () => wayland.dispatch(state))
       await guard_tick(report_tick_error, () => display.drain(state))
       await guard_tick(report_tick_error, () => display.flush_input?.(state))
       await guard_tick(report_tick_error, () => pump_repeat(state, Date.now()))
@@ -308,6 +313,7 @@ export const serve = async (state, display, config) => {
     await shim.free(fd_block).catch(noop)
     await shim.free(poll_block).catch(noop)
     if (fd_block_cache.block !== null) await shim.free(fd_block_cache.block).catch(noop)
+    if (wayland !== null) await wayland.stop().catch(noop)
     await remove(path).catch(noop)
     await remove(lock).catch(noop)
     await display.close()

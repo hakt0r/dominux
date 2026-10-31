@@ -15,6 +15,7 @@ cp -a "$ROOT/contrib/theme" "$ROOT/contrib/wallpaper" "$ROOT/contrib/apps" "$ROO
 SHIM_SRC=$ROOT/native/libdominux.so.1
 [ -f "$SHIM_SRC" ] || SHIM_SRC=$ROOT/native/libdominux.so
 install -m 0755 "$(readlink -f "$SHIM_SRC")" "$TREE/native/libdominux.so.1"
+install -m 0755 "$(readlink -f "$ROOT/native/libdominux-wl.so.1")" "$TREE/native/libdominux-wl.so.1"
 cp -a "$ROOT/LICENSE" "$ROOT/README.md" "$TREE/"
 
 "$JSREX" compile "$TREE/scripts/standalone.js" --out "$OUT/bin/dominux" --root "$TREE"

@@ -3,6 +3,8 @@
 import { mkdir, chmod, readFile, remove, rename, writeFile, env } from 'rt:io'
 import { VERSION, STATE_DIR } from './paths.js'
 import {
+  NATIVE_LIBS,
+  SHIM_NAME,
   TREE_ITEMS,
   SOURCE_SHARE,
   build_manifest,
@@ -84,14 +86,18 @@ const read_first = async (paths) => {
 }
 
 const copy_library = async (staging, flags) => {
-  const shim = await read_first([`${SOURCE_SHARE}/native/libdominux.so.1`, `${SOURCE_SHARE}/native/libdominux.so`])
-  if (shim === null) {
-    console.warn('dominux: native/libdominux.so.1 not built; run `make -C native` before installing')
-    return
-  }
   if (!flags.dryRun) await mkdir(`${staging}/lib`)
-  say(flags, `copy ${shim.path} -> lib/libdominux.so.1`)
-  if (!flags.dryRun) await writeFile(`${staging}/lib/libdominux.so.1`, shim.bytes)
+  for (const library of NATIVE_LIBS) {
+    const found = await read_first([library.name, ...library.aliases].map((name) => `${SOURCE_SHARE}/native/${name}`))
+    if (found === null) {
+      if (library.name === SHIM_NAME) {
+        console.warn('dominux: native/libdominux.so.1 not built; run `make -C native` before installing')
+      }
+      continue
+    }
+    say(flags, `copy ${found.path} -> lib/${library.name}`)
+    if (!flags.dryRun) await writeFile(`${staging}/lib/${library.name}`, found.bytes)
+  }
 }
 
 const ensure_wrapper = async (staging, flags) => {

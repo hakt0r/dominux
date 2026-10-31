@@ -24,14 +24,25 @@ export const UNSET_ENV = Object.freeze([
   { key: 'GDK_SCALE', why: 'a host HiDPI scale double-scales GTK in the nested server' },
 ])
 
-export const build_env = ({ display, runtime, socket, session, extra, nested = false, keepRuntime = false }) => {
+export const wayland_display = (display) => `dominux-${display}-wayland`
+
+const wayland_on = (wayland) => wayland !== false && wayland !== null && wayland !== undefined
+
+const unset_for = (wayland) =>
+  UNSET_ENV.map(({ key }) => key).filter((key) => !(wayland_on(wayland) && key === 'WAYLAND_DISPLAY'))
+
+export const build_env = ({ display, runtime, socket, session, extra, nested = false, keepRuntime = false, wayland = false }) => {
   const set = Object.fromEntries([...SESSION_ENV, ...THEME_ENV].map(({ key, value }) => [key, value]))
   set.DISPLAY = `:${display}`
   set.I3SOCK = socket
   if (session !== undefined) set.DOMINUX_SESSION = String(session)
   if (nested === true) set.DOMINUX_NESTED = '1'
   if (nested !== true && keepRuntime !== true) set.XDG_RUNTIME_DIR = runtime
-  return { set: { ...set, ...(extra ?? {}) }, unset: UNSET_ENV.map(({ key }) => key) }
+  if (wayland_on(wayland)) {
+    set.XDG_SESSION_TYPE = 'wayland'
+    set.WAYLAND_DISPLAY = typeof wayland === 'string' ? wayland : wayland_display(display)
+  }
+  return { set: { ...set, ...(extra ?? {}) }, unset: unset_for(wayland) }
 }
 
 export const env_prefix = (unset) =>

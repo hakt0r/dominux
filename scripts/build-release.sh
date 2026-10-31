@@ -292,6 +292,10 @@ shim_src=$ROOT/native/libdominux.so.1
 [ -f "$shim_src" ] || die "native shim not built: $ROOT/native/libdominux.so.1"
 shim_real=$(readlink -f "$shim_src" 2>/dev/null || printf '%s' "$shim_src")
 [ -f "$shim_real" ] || die "cannot resolve native shim: $shim_src"
+wl_src=$ROOT/native/libdominux-wl.so.1
+[ -f "$wl_src" ] || die "wayland host not built: $ROOT/native/libdominux-wl.so.1"
+wl_real=$(readlink -f "$wl_src" 2>/dev/null || printf '%s' "$wl_src")
+[ -f "$wl_real" ] || die "cannot resolve wayland host: $wl_src"
 
 NAME="dominux-$VERSION-linux-$ARCH"
 ARTIFACT=$OUT/$NAME
@@ -301,6 +305,7 @@ run mkdir -p "$COMPILE_TREE/contrib" "$COMPILE_TREE/native"
 run cp -a "$ROOT/src" "$ROOT/tools" "$ROOT/scripts" "$ROOT/systemd" "$COMPILE_TREE/"
 run cp -a "$ROOT/contrib/theme" "$ROOT/contrib/wallpaper" "$ROOT/contrib/apps" "$ROOT/contrib/bundle" "$COMPILE_TREE/contrib/"
 run install -m 0755 "$shim_real" "$COMPILE_TREE/native/libdominux.so.1"
+run install -m 0755 "$wl_real" "$COMPILE_TREE/native/libdominux-wl.so.1"
 run cp -a "$ROOT/LICENSE" "$ROOT/README.md" "$COMPILE_TREE/"
 run install -m 0755 "$JSREX_BIN" "$OUT/.jsrex-compiler"
 
