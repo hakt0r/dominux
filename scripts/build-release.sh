@@ -302,19 +302,19 @@ run cp -a "$ROOT/src" "$ROOT/tools" "$ROOT/scripts" "$ROOT/systemd" "$COMPILE_TR
 run cp -a "$ROOT/contrib/theme" "$ROOT/contrib/wallpaper" "$ROOT/contrib/apps" "$ROOT/contrib/bundle" "$COMPILE_TREE/contrib/"
 run install -m 0755 "$shim_real" "$COMPILE_TREE/native/libdominux.so.1"
 run cp -a "$ROOT/LICENSE" "$ROOT/README.md" "$COMPILE_TREE/"
-run install -m 0755 "$JSREX_BIN" "$COMPILE_TREE/.jsrex-compiler"
+run install -m 0755 "$JSREX_BIN" "$OUT/.jsrex-compiler"
 
 if [ "$STRIP" -eq 1 ]; then
     command -v strip >/dev/null 2>&1 || die "strip is not installed (pass --no-strip)"
-    run strip -s "$COMPILE_TREE/.jsrex-compiler"
+    run strip -s "$OUT/.jsrex-compiler"
     audit "strip:            the runtime is stripped before the app is appended"
 else
     audit "strip:            skipped (--no-strip)"
 fi
 
-run "$COMPILE_TREE/.jsrex-compiler" compile "$COMPILE_TREE/scripts/standalone.js" --out "$ARTIFACT" --root "$COMPILE_TREE"
+run "$OUT/.jsrex-compiler" compile "$COMPILE_TREE/scripts/standalone.js" --out "$ARTIFACT" --root "$COMPILE_TREE"
 run chmod 0755 "$ARTIFACT"
-run rm -rf "$COMPILE_TREE"
+run rm -rf "$COMPILE_TREE" "$OUT/.jsrex-compiler"
 [ -s "$ARTIFACT" ] || die "compile did not produce $ARTIFACT"
 
 RIG_TARBALL=
@@ -394,8 +394,8 @@ audit ""
 audit "key commands:"
 audit "  $CARGO build --release --bin jsrex --manifest-path $JSREX_ROOT/Cargo.toml --locked"
 audit "  make -C $ROOT/native"
-audit "  strip -s .jsrex-compiler before compile (payload must stay appended) ($STRIP)"
-audit "  .jsrex-compiler compile scripts/standalone.js --out $ARTIFACT --root .compile-tree"
+audit "  strip -s $OUT/.jsrex-compiler before compile (payload must stay appended) ($STRIP)"
+audit "  $OUT/.jsrex-compiler compile scripts/standalone.js --out $ARTIFACT --root .compile-tree"
 if [ "$SIGN" -eq 1 ]; then
     audit "  minisign -Sm $ARTIFACT -s \$DOMINUX_MINISIGN_KEY"
     audit "  minisign -Sm $SUMS -s \$DOMINUX_MINISIGN_KEY"
