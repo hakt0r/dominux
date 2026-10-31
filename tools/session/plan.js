@@ -16,7 +16,7 @@ export const launcher_command = (resolved, theme_dir) => {
   const entry = index_resolved(resolved).launcher
   if (!present(entry)) return null
   switch (entry.binary) {
-    case 'rofi': return `rofi -config "${theme_dir}/rofi.rasi" -show drun`
+    case 'rofi': return `rofi -config "${theme_dir}/rofi.rasi" -modi drun,run -show run`
     case 'bemenu': return 'bemenu-run'
     case 'fuzzel': return 'fuzzel'
     case 'dmenu': return 'dmenu_run'

@@ -15,6 +15,9 @@ import { ensure_wallpaper, wallpaper_file } from '../tools/session/assets.js'
 
 const keys = (rows) => rows.map((row) => row.key)
 const context = (overrides = {}) => ({ binaries: new Set(), bundle: {}, sockets: new Set(), env: {}, nested: false, ...overrides })
+const top_level_bindings = (config) => config.split('\n')
+  .filter((line) => line.startsWith('bindsym '))
+  .map((line) => line.split(/\s+/).filter((part) => part !== '--release')[1])
 
 await test('the session env table sets every X11-backend switch', () => {
   const by_key = Object.fromEntries(SESSION_ENV.map((row) => [row.key, row.value]))
@@ -97,6 +100,57 @@ await test('the i3 config takes the resolved terminal and launcher', () => {
   const config = i3_config({ terminal: 'alacritty --config-file /t', launcher: 'rofi -show drun' })
   assert.ok(config.includes('bindsym $mod+Return exec alacritty --config-file /t'))
   assert.ok(config.includes('bindsym $mod+d exec rofi -show drun'))
+})
+
+await test('the i3 config ports the vim-ish window bindings', () => {
+  const lines = i3_config().split('\n')
+  for (const binding of [
+    'bindsym $mod+q kill',
+    'bindsym --release $mod+Shift+q exec xkill',
+    'bindsym $mod+Left focus left',
+    'bindsym $mod+Down focus down',
+    'bindsym $mod+Up focus up',
+    'bindsym $mod+Right focus right',
+    'bindsym $mod+Shift+Left move left',
+    'bindsym $mod+Shift+Right move right',
+    'bindsym $mod+h split h',
+    'bindsym $mod+v split v',
+    'bindsym $mod+s layout stacking',
+    'bindsym $mod+w layout tabbed',
+    'bindsym $mod+e layout toggle split',
+    'bindsym $mod+Shift+f floating toggle',
+    'bindsym $mod+space focus mode_toggle',
+    'bindsym $mod+a focus parent',
+    'bindsym $mod+Shift+c reload',
+    'bindsym $mod+Shift+r restart',
+  ]) assert.ok(lines.includes(binding), binding)
+})
+
+await test('the i3 config has a self-contained resize mode', () => {
+  const lines = i3_config().split('\n')
+  const start = lines.indexOf('mode "resize" {')
+  const end = lines.indexOf('}', start)
+  assert.ok(start >= 0 && end > start, 'a resize mode block')
+  assert.ok(lines.includes('bindsym $mod+r mode "resize"'), 'mod+r enters resize')
+  assert.ok(lines.slice(start, end).includes('    bindsym Left resize shrink width 10 px or 10 ppt'))
+  assert.ok(lines.slice(start, end).includes('    bindsym Right resize grow width 10 px or 10 ppt'))
+  assert.ok(lines.slice(start, end).includes('    bindsym Return mode "default"'))
+  assert.ok(lines.slice(start, end).includes('    bindsym Escape mode "default"'))
+  assert.ok(lines.slice(start, end).includes('    bindsym $mod+r mode "default"'), 'mod+r leaves resize')
+})
+
+await test('the i3 config binds ten workspaces with mod+0 for the tenth', () => {
+  const lines = i3_config().split('\n')
+  assert.ok(lines.includes('bindsym $mod+1 workspace number 1'))
+  assert.ok(lines.includes('bindsym $mod+9 workspace number 9'))
+  assert.ok(lines.includes('bindsym $mod+0 workspace number 10'))
+  assert.ok(lines.includes('bindsym $mod+Shift+0 move container to workspace number 10'))
+  assert.equal(lines.filter((line) => line.includes('workspace number')).length, 20, 'ten focus and ten move bindings')
+})
+
+await test('the generated bindings are unique at the top level', () => {
+  const bindings = top_level_bindings(i3_config())
+  assert.equal(new Set(bindings).size, bindings.length, 'no duplicate key binding')
 })
 
 await test('i3 paths stay compatible and become per-session', () => {
@@ -194,7 +248,7 @@ await test('component_env only names what the session owns', () => {
 
 await test('the plan builds launcher, terminal and wm commands from binaries', () => {
   const resolved = resolve_all(['wm', 'launcher', 'terminal'], context({ binaries: new Set(['i3', 'rofi', 'alacritty']) }))
-  assert.equal(launcher_command(resolved, '/t'), 'rofi -config "/t/rofi.rasi" -show drun')
+  assert.equal(launcher_command(resolved, '/t'), 'rofi -config "/t/rofi.rasi" -modi drun,run -show run')
   assert.ok(terminal_command(resolved, '/t').startsWith('alacritty --config-file "/t/alacritty.toml"'))
   assert.equal(wm_command({ wm: 'i3' }, '/s/i3/config'), 'i3 -c "/s/i3/config"')
   assert.equal(wm_command({ wm: 'none' }, '/s/i3/config'), null)

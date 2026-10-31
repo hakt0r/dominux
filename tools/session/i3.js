@@ -5,13 +5,21 @@
 import { PALETTE } from './palette.js'
 import { font_family } from './fonts.js'
 
-export const WORKSPACES = 8
+export const WORKSPACES = 10
 export const BASE_DPI = 96
+
+// The tools the generated config may reference. The session can pass its own
+// probe result; the defaults match the reference desktop (host1), which has all of
+// these in PATH.
+export const DEFAULT_TOOLS = Object.freeze(['i3-nagbar', 'pactl', 'scrot', 'xkill', 'xrandr'])
 
 // Bar height, gaps and borders are pixel metrics, so they follow the panel's
 // DPI; font sizes stay in points and are scaled by Xft.dpi from the session.
 export const dpi_scale = (dpi) => Math.max(1, Math.min(3, (Number(dpi) || BASE_DPI) / BASE_DPI))
 const px = (value, scale) => Math.max(1, Math.round(value * scale))
+
+const has_tool = (tools, name) =>
+  typeof tools?.has === 'function' ? tools.has(name) : (tools ?? []).includes(name)
 
 const colors = (palette) => [
   '    colors {',
@@ -25,23 +33,105 @@ const colors = (palette) => [
   '    }',
 ]
 
-const workspace_bindings = () =>
-  Array.from({ length: WORKSPACES }, (_, index) => {
-    const workspace = index + 1
+const workspace_key = (number) => (number === 10 ? '0' : String(number))
+
+const workspaces = (count = WORKSPACES) =>
+  Array.from({ length: count }, (_, index) => {
+    const number = index + 1
+    const key = workspace_key(number)
     return [
-      `bindsym $mod+${workspace} workspace ${workspace}`,
-      `bindsym $mod+Shift+${workspace} move container to workspace ${workspace}`,
+      `bindsym $mod+${key} workspace number ${number}`,
+      `bindsym $mod+Shift+${key} move container to workspace number ${number}`,
     ]
   }).flat()
 
-const keybindings = (terminal, launcher) => [
+const directions = ['Left', 'Down', 'Up', 'Right']
+
+const focus_bindings = () => [
+  ...directions.map((direction) => `bindsym $mod+${direction} focus ${direction.toLowerCase()}`),
+  ...directions.map((direction) => `bindsym $mod+Shift+${direction} move ${direction.toLowerCase()}`),
+]
+
+const layout_bindings = () => [
+  'bindsym $mod+h split h',
+  'bindsym $mod+v split v',
+  'bindsym $mod+s layout stacking',
+  'bindsym $mod+w layout tabbed',
+  'bindsym $mod+e layout toggle split',
+  'bindsym $mod+Shift+f floating toggle',
+  'bindsym $mod+space focus mode_toggle',
+  'bindsym $mod+a focus parent',
+]
+
+const kill_bindings = (tools) => [
+  'bindsym $mod+q kill',
+  ...(has_tool(tools, 'xkill') ? ['bindsym --release $mod+Shift+q exec xkill'] : []),
+]
+
+const session_bindings = (tools) => [
+  'bindsym $mod+Shift+c reload',
+  'bindsym $mod+Shift+r restart',
+  has_tool(tools, 'i3-nagbar')
+    ? `bindsym $mod+Shift+e exec i3-nagbar -t warning -m 'Exit i3? This ends your X session.' -B 'Yes, exit' 'i3-msg exit'`
+    : 'bindsym $mod+Shift+e exec i3-msg exit',
+]
+
+const media_bindings = (tools) => has_tool(tools, 'pactl') ? [
+  'bindsym XF86AudioRaiseVolume exec pactl set-sink-volume @DEFAULT_SINK@ +5%',
+  'bindsym XF86AudioLowerVolume exec pactl set-sink-volume @DEFAULT_SINK@ -5%',
+  'bindsym XF86AudioMute exec pactl set-sink-mute @DEFAULT_SINK@ toggle',
+  'bindsym XF86AudioMicMute exec pactl set-source-mute @DEFAULT_SOURCE@ toggle',
+] : []
+
+const display_bindings = (tools) => has_tool(tools, 'xrandr') ? [
+  'bindsym XF86Display exec xrandr --auto',
+  'bindsym XF86Explorer exec xrandr --auto',
+] : []
+
+const SCREENSHOTS = Object.freeze({
+  maim: { full: 'maim', region: 'maim -s', window: null },
+  scrot: { full: 'scrot', region: 'scrot -s', window: 'scrot -u' },
+  import: { full: 'import -window root', region: 'import', window: null },
+})
+
+const screenshot_bindings = (tools) => {
+  const tool = ['maim', 'scrot', 'import'].find((name) => has_tool(tools, name))
+  if (tool === undefined) return []
+  const { full, region, window } = SCREENSHOTS[tool]
+  return [
+    `bindsym Print exec ${full}`,
+    ...(region === null ? [] : [`bindsym Shift+Print exec ${region}`]),
+    ...(window === null ? [] : [`bindsym Ctrl+Print exec ${window}`]),
+  ]
+}
+
+const keybindings = (terminal, launcher, tools) => [
   `bindsym $mod+Return exec ${terminal}`,
   `bindsym $mod+d exec ${launcher}`,
-  'bindsym $mod+Shift+q kill',
-  'bindsym $mod+Shift+r restart',
-  'bindsym $mod+Shift+e exec i3-msg exit',
+  ...kill_bindings(tools),
   'bindsym $mod+f fullscreen toggle',
-  ...workspace_bindings(),
+  ...focus_bindings(),
+  ...layout_bindings(),
+  ...workspaces(),
+  ...session_bindings(tools),
+  ...media_bindings(tools),
+  ...display_bindings(tools),
+  ...screenshot_bindings(tools),
+]
+
+const modes = () => [
+  'mode "resize" {',
+  '    bindsym Left resize shrink width 10 px or 10 ppt',
+  '    bindsym Down resize grow height 10 px or 10 ppt',
+  '    bindsym Up resize shrink height 10 px or 10 ppt',
+  '    bindsym Right resize grow width 10 px or 10 ppt',
+  '',
+  '    bindsym Return mode "default"',
+  '    bindsym Escape mode "default"',
+  '    bindsym $mod+r mode "default"',
+  '}',
+  '',
+  'bindsym $mod+r mode "resize"',
 ]
 
 const appearance = (scale) => [
@@ -75,6 +165,7 @@ export const i3_config = (options = {}) => {
   const palette = options.palette ?? PALETTE
   const terminal = options.terminal ?? 'i3-sensible-terminal'
   const launcher = options.launcher ?? 'dmenu_run'
+  const tools = options.tools ?? DEFAULT_TOOLS
   const status = options.status ?? (options.statusConfig === undefined ? 'i3status' : `i3status -c "${options.statusConfig}"`)
   const scale = dpi_scale(options.dpi)
   return [
@@ -82,7 +173,9 @@ export const i3_config = (options = {}) => {
     '',
     `font pango:${font_family} 10`,
     '',
-    ...keybindings(terminal, launcher),
+    ...keybindings(terminal, launcher, tools),
+    '',
+    ...modes(),
     '',
     ...appearance(scale),
     '',
