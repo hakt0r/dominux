@@ -18,7 +18,7 @@ usage() {
 usage: deploy-site.sh [options]
 
   --version V      release version (default: dist/release/latest.json or DOMINUX_VERSION)
-  --tarball PATH   release tarball (default: dist/release/dominux-$VERSION.tar.gz)
+  --tarball PATH   release artifact (default: dist/release/dominux-$VERSION-linux-$ARCH)
   --no-deploy      stage and verify only
   --dry-run        stage and verify, print the push commands, do not deploy
   --node NAME      deploy node (default: node1)
@@ -78,7 +78,8 @@ case "$VERSION" in
 esac
 
 if [ -z "$TARBALL" ]; then
-  TARBALL=$BUILD_RELEASE/dominux-$VERSION.tar.gz
+  ARCH=$(uname -m)
+  TARBALL=$BUILD_RELEASE/dominux-$VERSION-linux-$ARCH
   if [ ! -f "$TARBALL" ] && [ -f "$BUILD_RELEASE/latest.json" ]; then
     MANIFEST_TARBALL=$(json_string url "$BUILD_RELEASE/latest.json")
     if [ -n "$MANIFEST_TARBALL" ]; then
@@ -86,7 +87,8 @@ if [ -z "$TARBALL" ]; then
     fi
   fi
 fi
-[ -f "$TARBALL" ] || die "tarball not found: $TARBALL"
+[ -f "$TARBALL" ] || die "artifact not found: $TARBALL"
+chmod 0755 "$TARBALL"
 command -v sha256sum >/dev/null 2>&1 || die "missing dependency: sha256sum"
 
 TARBALL_NAME=${TARBALL##*/}
@@ -123,6 +125,7 @@ cp "$SITE/install.sh" "$DIST/install.sh"
 cp "$SITE/app/index.js" "$DIST/index.js"
 cp "$TARBALL" "$DIST/releases/$TARBALL_NAME"
 chmod 0644 "$DIST/install.sh"
+chmod 0755 "$DIST/releases/$TARBALL_NAME"
 
 printf '{"version":"%s","url":"%s","sha256":"%s","size":%s,"builtAt":"%s","commit":"%s","notes":"%s"}\n' \
   "$(json_escape "$VERSION")" \
@@ -156,7 +159,7 @@ MANIFEST_VERSION=$(json_string version "$DIST/latest.json")
 
 say ""
 say "  version  $VERSION"
-say "  tarball  $TARBALL_NAME ($SIZE bytes)"
+say "  artifact $TARBALL_NAME ($SIZE bytes)"
 say "  sha256   $SHA"
 say "  url      $URL"
 say "  commit   ${COMMIT:--}"

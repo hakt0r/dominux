@@ -48,10 +48,12 @@ its own location, so the variable is optional. `XDG_*` are honoured.
 curl -fsSL https://dominux.hktr.de/install.sh | sh
 ```
 
-The installer fetches `latest.json`, downloads the tarball, **verifies its
-SHA-256**, extracts it, swaps `current` and links `~/.local/bin/dominux`. It
-needs `curl`, `sha256sum`, `tar` and `find`; it does not need root. Read the
-script at <https://dominux.hktr.de/install.sh> before piping it.
+The installer fetches `latest.json`, downloads the release executable,
+**verifies its SHA-256**, installs it under `versions/<version>/bin/dominux`,
+swaps `current` and links `~/.local/bin/dominux`. It needs `curl` and
+`sha256sum` (`tar`, `find` and `install` only for legacy tarball releases); it
+does not need root. Read the script at
+<https://dominux.hktr.de/install.sh> before piping it.
 
 From a checkout:
 

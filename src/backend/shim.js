@@ -2,6 +2,8 @@
 // the exported C surface; sizes and offsets are i64 so pointers stay exact.
 
 import { dlopen, pointer, isPointer, pointerHandle, readMemory, writeMemory } from 'rt:ffi'
+import { env } from 'rt:io'
+import { Command } from 'rt:process'
 
 export const NULL = pointer(0)
 const MAX_CSTRING = 4096
@@ -107,10 +109,31 @@ const wrapper = (call) => ({
 
 const LIBRARY_CANDIDATES = ['libdominux.so.1', 'native/libdominux.so.1', 'projects/dominux/native/libdominux.so.1']
 
+const the_error = (error) => error
+
+const executable = async () => {
+  const result = await new Command('sh', {
+    args: ['-c', 'readlink -f /proc/$PPID/exe'],
+    stdout: { encoding: 'utf8' },
+  }).output().catch(the_error)
+  if (result instanceof Error || !result.success) return null
+  const path = String(result.stdout ?? '').trim()
+  return path === '' ? null : path
+}
+
+const installed_library = async () => {
+  const exe = await executable()
+  if (exe === null) return null
+  const root = exe.replace(/\/bin\/[^/]+$/, '')
+  return root === exe ? null : `${root}/lib/libdominux.so.1`
+}
+
 const open_library = async () => {
+  const installed = await installed_library()
+  const candidates = [env('DOMINUX_SHIM'), installed, ...LIBRARY_CANDIDATES].filter(Boolean)
   let failure = null
   const remember = (error) => (failure = error, null)
-  for (const candidate of LIBRARY_CANDIDATES) {
+  for (const candidate of candidates) {
     const library = await dlopen(candidate).catch(remember)
     if (library !== null) return library
   }

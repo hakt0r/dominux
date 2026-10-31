@@ -1,9 +1,10 @@
 # Release pipeline
 
 `scripts/build-release.sh` is the only supported way to make a dominux release.
-It builds the jsrex runtime and the native shim, compiles `bin/dominux` and
-`bin/dominux-server` with `jsrex compile`, stages a versioned tree, hashes every
-file, writes a manifest, and packs a reproducible tarball.
+It builds the jsrex runtime and the native shim, embeds them together with the
+whole source tree and `contrib/` assets, and compiles **one** executable with
+`jsrex compile`. That binary is the release: the CLI and the X server
+(`--server`), with nothing to extract beside it.
 
 The script is deliberately boring: POSIX `sh`, `set -eu`, `umask 022`, every
 command traced into `build.log`, every decision and hash written to
@@ -15,7 +16,7 @@ command traced into `build.log`, every decision and hash written to
 sh scripts/build-release.sh                 # normal release
 sh scripts/build-release.sh --rig           # also build kernel + initramfs
 sh scripts/build-release.sh --no-strip      # keep debug symbols
-sh scripts/build-release.sh --sign          # sign tarball + SHA256SUMS
+sh scripts/build-release.sh --sign          # sign binary + SHA256SUMS
 ```
 
 The convenient Makefile targets delegate to the same script:
@@ -23,7 +24,7 @@ The convenient Makefile targets delegate to the same script:
 ```sh
 make release
 make rig
-make standalone        # dist/standalone/bin/{dominux,dominux-server}
+make standalone        # dist/standalone/bin/dominux
 make test
 make install
 make site
@@ -68,16 +69,17 @@ verifier already trusts the key.
 dist/release/
   build.log                                  # full shell xtrace
   audit.log                                  # versions, hashes, commands
-  SHA256SUMS                                 # tarball + every staged file
+  SHA256SUMS                                 # the binary (and the rig tarball)
   SHA256SUMS.minisig                         # with --sign
   latest.json                                # feed for the site
-  dominux-<version>-linux-<arch>.tar.gz
-  dominux-<version>-linux-<arch>.tar.gz.minisig
-  dominux-<version>-linux-<arch>/
-    README.md
-    bin/dominux                              # standalone CLI (jsrex compile)
-    bin/dominux-server                       # standalone X server
-    bin/jsrex                                # stripped runtime (initramfs rig)
+  dominux-<version>-linux-<arch>             # the release executable
+  dominux-<version>-linux-<arch>.minisig     # with --sign
+  dominux-<version>-linux-<arch>-rig.tar.gz  # only with --rig
+```
+
+`install.sh` installs the executable as `versions/<version>/bin/dominux` and
+materialises the embedded native shim into `versions/<version>/lib/`.
+`,
     lib/libdominux.so.1                      # native shim (real file)
     lib/libdominux.so -> libdominux.so.1
     share/dominux/src/
@@ -151,19 +153,18 @@ the link.
 
 ## latest.json
 
-`latest.json` is the small document the site serves; it is not part of the
-tarball:
+`latest.json` is the small document the site serves:
 
 ```json
-{"version":"0.1.0","url":"https://dominux.hktr.de/releases/dominux-0.1.0-linux-x86_64.tar.gz",
+{"version":"0.2.4","url":"https://dominux.hktr.de/releases/dominux-0.2.4-linux-x86_64",
  "sha256":"<hex>","size":123456,"builtAt":"2026-10-30T21:11:33Z",
- "commit":"<40 hex>","notes":"dominux 0.1.0 (x86_64), commit <short>"}
+ "commit":"<40 hex>","notes":"dominux 0.2.4 (x86_64), commit <short>"}
 ```
 
 With `--sign`, two extra keys are added:
 
 ```json
-"minisign":"minisign","sig":"<contents of the tarball .minisig>"
+"minisign":"minisign","sig":"<contents of the binary .minisig>"
 ```
 
 ## What is reproducible
@@ -174,7 +175,8 @@ toolchain produce the same tarball SHA-256:
 - `SOURCE_DATE_EPOCH` defaults to the git commit time and can be overridden.
 - `builtAt` is derived from `SOURCE_DATE_EPOCH`, not the wall clock.
 - `tar` runs with `--sort=name --mtime=@$SOURCE_DATE_EPOCH --owner=0
-  --group=0 --numeric-owner --format=gnu`.
+  --group=0 --numeric-owner --format=gnu` (the plain release is not archived at
+  all; only `--rig` writes a tarball).
 - `gzip -9n` stores no name or timestamp.
 - file entries in the manifest and `SHA256SUMS` are sorted with `LC_ALL=C`.
 
@@ -193,26 +195,19 @@ Caveats:
 ## Verify a release
 
 ```sh
-# 1. fetch the tarball, SHA256SUMS and (optionally) the signature
+# 1. fetch the binary, SHA256SUMS and (optionally) the signature
 cd dist/release
 
-# 2. check every entry, including the tarball
+# 2. check the digest
 sha256sum -c SHA256SUMS
 
 # 3. check the signature with a public key you already trust
-minisign -Vm dominux-<version>-linux-<arch>.tar.gz -p dominux.pub
+minisign -Vm dominux-<version>-linux-<arch> -p dominux.pub
 
-# 4. inspect without installing
-tar -tzf dominux-<version>-linux-<arch>.tar.gz | less
-
-# 5. extract and run the CLI
-mkdir -p /tmp/dominux-release
-tar -C /tmp/dominux-release -xzf dominux-<version>-linux-<arch>.tar.gz
-/tmp/dominux-release/dominux-<version>-linux-<arch>/bin/dominux version
-/tmp/dominux-release/dominux-<version>-linux-<arch>/bin/dominux help
-
-# 6. after an installation, check it against the installed manifest
-dominux verify
+# 4. run it without installing
+chmod 0755 dominux-<version>-linux-<arch>
+./dominux-<version>-linux-<arch> version
+./dominux-<version>-linux-<arch> help
 ```
 
 `bin/dominux` and `bin/dominux-server` are produced by `jsrex compile` from the

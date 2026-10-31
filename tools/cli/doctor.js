@@ -1,7 +1,7 @@
 // doctor — inspect the host and the install without changing anything.
 
 import { readFile, env } from 'rt:io'
-import { CONFIG_DIR, RUNTIME_DIR } from './paths.js'
+import { CONFIG_DIR, RUNTIME_DIR, VERSION } from './paths.js'
 import { run as spawn, run_text } from './exec.js'
 import { MODES, package_manager, packages_for, resolve_all } from '../session/components.js'
 import { BUILTIN } from '../session/profile.js'
@@ -10,6 +10,8 @@ import {
   SOURCE_SHARE,
   exe_path,
   first_mismatch,
+  installed_lib_dir,
+  is_compiled,
   list_of,
   read_manifest_at,
   root_of_share,
@@ -86,17 +88,16 @@ const library_issues = async (path) => {
 
 const libraries = async () => {
   const exe = await exe_path()
-  const version_root = SOURCE_SHARE.replace(/\/share\/dominux\/?$/, '')
-  const shim = [`${SOURCE_SHARE}/native/libdominux.so.1`, `${version_root}/lib/libdominux.so.1`]
+  const dir = await installed_lib_dir()
+  const shim = dir === null ? null : `${dir}/libdominux.so.1`
   const problems = []
   const exe_problem = await library_issues(exe)
   if (exe_problem !== null) problems.push(`${exe}: ${exe_problem}`)
-  for (const path of shim) {
-    if ((await stat_of(path)) instanceof Error) continue
-    const problem = await library_issues(path)
-    if (problem !== null) problems.push(`${path}: ${problem}`)
+  if (shim !== null) {
+    const problem = await library_issues(shim)
+    if (problem !== null) problems.push(`${shim}: ${problem}`)
   }
-  const detail = problems.join('; ') || `${exe} resolved`
+  const detail = problems.join('; ') || (shim === null ? `${exe} resolved` : `${exe} and ${shim} resolved`)
   return row('libraries', problems.length === 0, detail, 'install the missing shared libraries or rebuild native/')
 }
 
@@ -138,6 +139,7 @@ const input_devices = async () => {
 export const is_dev_checkout = (share) => !/\/share\/dominux\/?$/.test(String(share ?? ''))
 
 export const install_check = async (share = SOURCE_SHARE) => {
+  if (is_compiled() && is_dev_checkout(share)) return row('install', true, `self-contained binary ${VERSION}`)
   if (is_dev_checkout(share)) return row('install', true, 'dev checkout (no manifest)')
   const root = root_of_share(share)
   const manifest = await read_manifest_at(root)

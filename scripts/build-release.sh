@@ -2,9 +2,9 @@
 # build-release.sh — reproducible, checksummed dominux release pipeline.
 #
 # Every command is traced into <out>/build.log, the decisions and hashes are
-# written to <out>/audit.log, and the tarball is assembled with fixed mtimes,
-# ownership and a sorted member list so two runs over the same tree produce the
-# same SHA-256.
+# written to <out>/audit.log. The release artifact is one compiled executable:
+# the runtime, the CLI, the server and every asset are inside it, so there is no
+# tree to assemble and nothing to extract before running it.
 set -eu
 umask 022
 
@@ -26,10 +26,10 @@ usage: scripts/build-release.sh [options]
   --version V       release version (default: src/version.js)
   --arch A          target arch label (default: x86_64; must match the host)
   --out DIR         output directory (default: dist/release)
-  --rig             also build the kernel and initramfs via the existing scripts
-  --no-runtime      omit bin/jsrex (the standalone CLI/server do not need it)
-  --sign            sign the tarball and SHA256SUMS with minisign (fail closed)
-  --no-strip        keep debug symbols (larger, less reproducible tarball)
+  --rig             also build a bootable kernel + initramfs tarball alongside
+  --no-runtime      accepted for compatibility; the artifact never ships jsrex
+  --sign            sign the binary and SHA256SUMS with minisign (fail closed)
+  --no-strip        keep debug symbols (larger, less reproducible binary)
   --allow-dirty     build from a dirty git tree
   -h, --help        this text
 
@@ -173,12 +173,13 @@ if [ "$SIGN" -eq 1 ]; then
     [ -f "$DOMINUX_MINISIGN_KEY" ] || die "--sign: key file not found: $DOMINUX_MINISIGN_KEY"
 fi
 
-command -v tar >/dev/null 2>&1 || die "tar is required"
-command -v gzip >/dev/null 2>&1 || die "gzip is required"
 command -v sha256sum >/dev/null 2>&1 || die "sha256sum is required"
 command -v stat >/dev/null 2>&1 || die "stat is required"
-tar --version | sed -n '1p' | grep -q 'GNU tar' || die "GNU tar is required for reproducible archives"
-gzip --version | sed -n '1p' | grep -q 'gzip' || die "gzip is required for reproducible archives"
+if [ "$RIG" -eq 1 ]; then
+    command -v tar >/dev/null 2>&1 || die "tar is required by --rig"
+    command -v gzip >/dev/null 2>&1 || die "gzip is required by --rig"
+    tar --version | sed -n '1p' | grep -q 'GNU tar' || die "GNU tar is required for reproducible archives"
+fi
 [ -f "$JSREX_ROOT/Cargo.toml" ] || die "jsrex workspace not found: $JSREX_ROOT/Cargo.toml"
 [ -f "$ROOT/scripts/standalone.js" ] || die "missing compile entry: $ROOT/scripts/standalone.js"
 
@@ -293,84 +294,44 @@ shim_real=$(readlink -f "$shim_src" 2>/dev/null || printf '%s' "$shim_src")
 [ -f "$shim_real" ] || die "cannot resolve native shim: $shim_src"
 
 NAME="dominux-$VERSION-linux-$ARCH"
-STAGE=$OUT/$NAME
-run rm -rf "$STAGE"
-run mkdir -p "$STAGE/bin" "$STAGE/lib" "$STAGE/share/dominux"
-run install -m 0755 "$JSREX_BIN" "$STAGE/bin/jsrex"
-run install -m 0755 "$shim_real" "$STAGE/lib/libdominux.so.1"
-run ln -s libdominux.so.1 "$STAGE/lib/libdominux.so"
+ARTIFACT=$OUT/$NAME
+COMPILE_TREE=$OUT/.compile-tree
+run rm -rf "$COMPILE_TREE" "$ARTIFACT"
+run mkdir -p "$COMPILE_TREE/contrib" "$COMPILE_TREE/native"
+run cp -a "$ROOT/src" "$ROOT/tools" "$ROOT/scripts" "$ROOT/systemd" "$COMPILE_TREE/"
+run cp -a "$ROOT/contrib/theme" "$ROOT/contrib/wallpaper" "$ROOT/contrib/apps" "$ROOT/contrib/bundle" "$COMPILE_TREE/contrib/"
+run install -m 0755 "$shim_real" "$COMPILE_TREE/native/libdominux.so.1"
+run cp -a "$ROOT/LICENSE" "$ROOT/README.md" "$COMPILE_TREE/"
+run install -m 0755 "$JSREX_BIN" "$COMPILE_TREE/.jsrex-compiler"
 
 if [ "$STRIP" -eq 1 ]; then
     command -v strip >/dev/null 2>&1 || die "strip is not installed (pass --no-strip)"
-    run strip -s "$STAGE/bin/jsrex"
-    run strip -s "$STAGE/lib/libdominux.so.1"
+    run strip -s "$COMPILE_TREE/.jsrex-compiler"
+    audit "strip:            the runtime is stripped before the app is appended"
 else
     audit "strip:            skipped (--no-strip)"
 fi
 
-COMPILE_TREE=$OUT/.compile-tree
+run "$COMPILE_TREE/.jsrex-compiler" compile "$COMPILE_TREE/scripts/standalone.js" --out "$ARTIFACT" --root "$COMPILE_TREE"
+run chmod 0755 "$ARTIFACT"
 run rm -rf "$COMPILE_TREE"
-run mkdir -p "$COMPILE_TREE/contrib"
-run cp -a "$ROOT/src" "$ROOT/tools" "$ROOT/scripts" "$ROOT/systemd" "$COMPILE_TREE/"
-run cp -a "$ROOT/contrib/theme" "$ROOT/contrib/wallpaper" "$ROOT/contrib/apps" "$COMPILE_TREE/contrib/"
-run cp -a "$ROOT/LICENSE" "$ROOT/README.md" "$COMPILE_TREE/"
-run "$STAGE/bin/jsrex" compile "$COMPILE_TREE/scripts/standalone.js" --out "$STAGE/bin/dominux" --root "$COMPILE_TREE"
-run "$STAGE/bin/jsrex" compile "$COMPILE_TREE/src/main.js" --out "$STAGE/bin/dominux-server" --root "$COMPILE_TREE"
-run chmod 0755 "$STAGE/bin/dominux" "$STAGE/bin/dominux-server"
-if [ "$RIG" -eq 1 ]; then WITH_RUNTIME=1; fi
-if [ "$WITH_RUNTIME" -eq 0 ]; then
-    run rm -f "$STAGE/bin/jsrex"
-    audit "runtime:          omitted (--no-runtime)"
-fi
+[ -s "$ARTIFACT" ] || die "compile did not produce $ARTIFACT"
 
-audit "COPY: src scripts tools systemd docs contrib -> share/dominux (excluding build junk)"
-audit "RUN: tar -C $ROOT -cf - --exclude=... src scripts tools systemd docs contrib | tar -C $STAGE/share/dominux -xf -"
-( cd "$ROOT" && tar -cf - \
-    --exclude='*/__pycache__' \
-    --exclude='*/__pycache__/*' \
-    --exclude='*.pyc' \
-    --exclude='*.log' \
-    src scripts tools systemd docs contrib ) | tar -C "$STAGE/share/dominux" -xf -
-
-run install -m 0644 "$ROOT/LICENSE" "$STAGE/share/dominux/LICENSE"
-run install -m 0644 "$ROOT/README.md" "$STAGE/share/dominux/README.md"
-
-if [ "$WITH_RUNTIME" -eq 1 ]; then
-    RUNTIME_NOTE='- runtime:  bin/jsrex (used by the initramfs rig)'
-else
-    RUNTIME_NOTE='- runtime:  omitted (standalone CLI/server only)'
-fi
-
-cat > "$STAGE/README.md" <<EOF
-# dominux $VERSION
-
-Vulkan-only X11 server for Linux, packaged for $ARCH.
-
-- version:  $VERSION
-- arch:     $ARCH
-- commit:   $commit
-- built:    $built_at
-- launcher: bin/dominux (standalone)
-- server:   bin/dominux-server (standalone)
-$RUNTIME_NOTE
-- shim:     lib/libdominux.so.1
-- sources:  share/dominux/
-- docs:     share/dominux/docs/RELEASE.md
-
-Verify with SHA256SUMS and share/dominux/manifest.json.
-EOF
-
-BOOT_JSON='[]'
+RIG_TARBALL=
 if [ "$RIG" -eq 1 ]; then
-    run mkdir -p "$STAGE/boot"
+    run mkdir -p "$OUT/$NAME-rig/bin" "$OUT/$NAME-rig/boot"
+    run install -m 0755 "$ARTIFACT" "$OUT/$NAME-rig/bin/dominux"
     if [ -n "${DOMINUX_KERNEL_SHA256:-}" ]; then
         run sh "$ROOT/scripts/build-kernel.sh" --sha256 "$DOMINUX_KERNEL_SHA256" --out "$ROOT/kernel/out"
     else
         run sh "$ROOT/scripts/build-kernel.sh" --out "$ROOT/kernel/out"
     fi
-    run install -m 0644 "$ROOT/kernel/out/bzImage" "$STAGE/boot/bzImage"
-    run sh "$ROOT/scripts/make-initramfs.sh" --jsrex "$STAGE/bin/jsrex" --out "$STAGE/boot/initramfs.cpio.gz"
-    BOOT_JSON='["boot/bzImage", "boot/initramfs.cpio.gz"]'
+    run install -m 0644 "$ROOT/kernel/out/bzImage" "$OUT/$NAME-rig/boot/bzImage"
+    run sh "$ROOT/scripts/make-initramfs.sh" --jsrex "$JSREX_BIN" --out "$OUT/$NAME-rig/boot/initramfs.cpio.gz"
+    RIG_TARBALL=$OUT/$NAME-rig.tar.gz
+    run rm -f "$RIG_TARBALL"
+    tar -C "$OUT" --sort=name --mtime="@$sde" --owner=0 --group=0 --numeric-owner --format=gnu -cf - "$NAME-rig" | gzip -9n > "$RIG_TARBALL"
+    [ -s "$RIG_TARBALL" ] || die "failed to create $RIG_TARBALL"
     kernel_sidecar=
     for sidecar in "$ROOT"/kernel/cache/*.tar.xz.sha256; do
         [ -f "$sidecar" ] || continue
@@ -382,136 +343,39 @@ if [ "$RIG" -eq 1 ]; then
     fi
 fi
 
-FILES_LIST=$OUT/.release-files
-( cd "$STAGE" && find . \( -type f -o -type l \) -print | LC_ALL=C sort ) > "$FILES_LIST"
-
-files_tmp=$OUT/.release-files.json
-: > "$files_tmp"
-first=1
-while IFS= read -r rel; do
-    rel=${rel#./}
-    path=$STAGE/$rel
-    digest_line=$(sha256sum "$path") || die "sha256sum failed: $rel"
-    digest=${digest_line%% *}
-    size=$(stat -L -c %s "$path") || die "stat failed: $rel"
-    mode=$(stat -L -c %a "$path") || die "stat failed: $rel"
-    case $mode in
-        ???) mode=0$mode ;;
-    esac
-    if [ -L "$path" ]; then
-        target=$(readlink "$path")
-        entry=$(printf '{"path":"%s","sha256":"%s","mode":"%s","size":%s,"type":"symlink","target":"%s"}' \
-            "$(json_escape "$rel")" "$digest" "$mode" "$size" "$(json_escape "$target")")
-    else
-        entry=$(printf '{"path":"%s","sha256":"%s","mode":"%s","size":%s}' \
-            "$(json_escape "$rel")" "$digest" "$mode" "$size")
-    fi
-    if [ "$first" -eq 1 ]; then
-        first=0
-    else
-        printf ',\n' >>"$files_tmp"
-    fi
-    printf '    %s' "$entry" >>"$files_tmp"
-done < "$FILES_LIST"
-
-manifest=$STAGE/share/dominux/manifest.json
-{
-    printf '{\n'
-    printf '  "schema": 1,\n'
-    printf '  "version": "%s",\n' "$(json_escape "$VERSION")"
-    printf '  "arch": "%s",\n' "$(json_escape "$ARCH")"
-    printf '  "commit": "%s",\n' "$commit"
-    if [ "$dirty" -eq 1 ]; then
-        printf '  "dirty": true,\n'
-    else
-        printf '  "dirty": false,\n'
-    fi
-    printf '  "sourceDateEpoch": %s,\n' "$sde"
-    printf '  "builtAt": "%s",\n' "$built_at"
-    printf '  "tools": {\n'
-    printf '    "cargo": "%s",\n' "$(json_escape "$cargo_version")"
-    printf '    "rustc": "%s",\n' "$(json_escape "$rustc_version")"
-    printf '    "cc": "%s",\n' "$(json_escape "$cc_version")"
-    printf '    "ld": "%s",\n' "$(json_escape "$ld_version")"
-    printf '    "git": "%s",\n' "$(json_escape "$git_version")"
-    printf '    "make": "%s",\n' "$(json_escape "$make_version")"
-    printf '    "tar": "%s",\n' "$(json_escape "$tar_version")"
-    printf '    "gzip": "%s",\n' "$(json_escape "$gzip_version")"
-    printf '    "strip": "%s",\n' "$(json_escape "$strip_version")"
-    printf '    "sh": "%s"\n' "$(json_escape "$shell_version")"
-    printf '  },\n'
-    printf '  "layout": {\n'
-    printf '    "prefix": ".",\n'
-    if [ "$WITH_RUNTIME" -eq 1 ]; then
-        printf '    "bin": ["bin/dominux", "bin/dominux-server", "bin/jsrex"],\n'
-    else
-        printf '    "bin": ["bin/dominux", "bin/dominux-server"],\n'
-    fi
-    printf '    "lib": ["lib/libdominux.so", "lib/libdominux.so.1"],\n'
-    printf '    "share": "share/dominux",\n'
-    printf '    "manifest": "share/dominux/manifest.json",\n'
-    printf '    "boot": %s,\n' "$BOOT_JSON"
-    printf '    "readme": "README.md"\n'
-    printf '  },\n'
-    printf '  "files": [\n'
-    cat "$files_tmp"
-    printf '\n  ]\n'
-    printf '}\n'
-} > "$manifest"
-
-if command -v jq >/dev/null 2>&1; then
-    jq -e . "$manifest" >/dev/null || die "generated manifest is not valid JSON"
-fi
-
-TARBALL=$OUT/$NAME.tar.gz
-run rm -f "$TARBALL"
-audit "RUN: tar -C $OUT --sort=name --mtime=@$sde --owner=0 --group=0 --numeric-owner --format=gnu -cf - $NAME | gzip -9n > $TARBALL"
-tar -C "$OUT" --sort=name --mtime="@$sde" --owner=0 --group=0 --numeric-owner --format=gnu -cf - "$NAME" | gzip -9n > "$TARBALL"
-[ -s "$TARBALL" ] || die "failed to create $TARBALL"
-
-tar_digest_line=$(sha256sum "$TARBALL") || die "sha256sum failed: $TARBALL"
-tar_digest=${tar_digest_line%% *}
-tar_size=$(stat -c %s "$TARBALL")
-
-( cd "$STAGE" && find . \( -type f -o -type l \) -print | LC_ALL=C sort ) > "$OUT/.release-sums-files"
+artifact_digest_line=$(sha256sum "$ARTIFACT") || die "sha256sum failed: $ARTIFACT"
+artifact_digest=${artifact_digest_line%% *}
+artifact_size=$(stat -c %s "$ARTIFACT")
 
 SUMS=$OUT/SHA256SUMS
-: > "$SUMS"
-printf '%s  %s\n' "$tar_digest" "$NAME.tar.gz" >>"$SUMS"
-while IFS= read -r rel; do
-    rel=${rel#./}
-    digest_line=$(sha256sum "$STAGE/$rel") || die "sha256sum failed: $rel"
-    digest=${digest_line%% *}
-    printf '%s  %s/%s\n' "$digest" "$NAME" "$rel" >>"$SUMS"
-done < "$OUT/.release-sums-files"
+printf '%s  %s\n' "$artifact_digest" "$NAME" > "$SUMS"
+if [ -n "$RIG_TARBALL" ]; then
+    printf '%s  %s\n' "$(sha256sum "$RIG_TARBALL" | awk '{print $1}')" "${RIG_TARBALL##*/}" >>"$SUMS"
+fi
 
 SIG_JSON=
 if [ "$SIGN" -eq 1 ]; then
-    audit "SIGN:             $TARBALL"
-    run minisign -Sm "$TARBALL" -s "$DOMINUX_MINISIGN_KEY"
+    audit "SIGN:             $ARTIFACT"
+    run minisign -Sm "$ARTIFACT" -s "$DOMINUX_MINISIGN_KEY"
     run minisign -Sm "$SUMS" -s "$DOMINUX_MINISIGN_KEY"
-    [ -f "$TARBALL.minisig" ] || die "--sign: minisign did not write $TARBALL.minisig"
+    [ -f "$ARTIFACT.minisig" ] || die "--sign: minisign did not write $ARTIFACT.minisig"
     [ -f "$SUMS.minisig" ] || die "--sign: minisign did not write $SUMS.minisig"
-    sig_escaped=$(json_escape_multiline < "$TARBALL.minisig")
+    sig_escaped=$(json_escape_multiline < "$ARTIFACT.minisig")
     SIG_JSON=",\"minisign\":\"minisign\",\"sig\":\"$sig_escaped\""
 else
     audit "sign:             skipped"
 fi
 
 LATEST=$OUT/latest.json
-url=https://dominux.hktr.de/releases/$NAME.tar.gz
+url=https://dominux.hktr.de/releases/$NAME
 notes=${DOMINUX_RELEASE_NOTES:-dominux $VERSION ($ARCH), commit $commit}
 printf '{"version":"%s","url":"%s","sha256":"%s","size":%s,"builtAt":"%s","commit":"%s","notes":"%s"%s}\n' \
-    "$(json_escape "$VERSION")" "$(json_escape "$url")" "$tar_digest" "$tar_size" \
+    "$(json_escape "$VERSION")" "$(json_escape "$url")" "$artifact_digest" "$artifact_size" \
     "$built_at" "$commit" "$(json_escape "$notes")" "$SIG_JSON" > "$LATEST"
 
 if command -v jq >/dev/null 2>&1; then
     jq -e . "$LATEST" >/dev/null || die "generated latest.json is not valid JSON"
 fi
-
-file_count=$(wc -l < "$FILES_LIST" | tr -d ' ')
-manifest_digest_line=$(sha256sum "$manifest") || die "sha256sum failed: $manifest"
-manifest_digest=${manifest_digest_line%% *}
 
 audit ""
 audit "audit summary"
@@ -520,13 +384,9 @@ audit "version:          $VERSION"
 audit "arch:             $ARCH"
 audit "commit:           $commit (dirty=$dirty)"
 audit "sourceDateEpoch:  $sde ($built_at)"
-audit "stage:            $STAGE"
-audit "files:            $file_count"
-audit "manifest:         $manifest"
-audit "manifest sha256:  $manifest_digest"
-audit "tarball:          $TARBALL"
-audit "tarball size:     $tar_size bytes"
-audit "tarball sha256:   $tar_digest"
+audit "binary:           $ARTIFACT"
+audit "binary size:      $artifact_size bytes"
+audit "binary sha256:    $artifact_digest"
 audit "sha256sums:       $SUMS"
 audit "latest:           $LATEST"
 audit "build log:        $OUT/build.log"
@@ -534,17 +394,12 @@ audit ""
 audit "key commands:"
 audit "  $CARGO build --release --bin jsrex --manifest-path $JSREX_ROOT/Cargo.toml --locked"
 audit "  make -C $ROOT/native"
-audit "  $STAGE/bin/jsrex compile $COMPILE_TREE/scripts/standalone.js --out $STAGE/bin/dominux --root $COMPILE_TREE"
-audit "  $STAGE/bin/jsrex compile $COMPILE_TREE/src/main.js --out $STAGE/bin/dominux-server --root $COMPILE_TREE"
-audit "  strip -s $STAGE/bin/jsrex before compile (payload must stay appended) ($STRIP)"
-audit "  tar -C $OUT --sort=name --mtime=@$sde --owner=0 --group=0 --numeric-owner --format=gnu -cf - $NAME | gzip -9n"
+audit "  strip -s .jsrex-compiler before compile (payload must stay appended) ($STRIP)"
+audit "  .jsrex-compiler compile scripts/standalone.js --out $ARTIFACT --root .compile-tree"
 if [ "$SIGN" -eq 1 ]; then
-    audit "  minisign -Sm $TARBALL -s \$DOMINUX_MINISIGN_KEY"
+    audit "  minisign -Sm $ARTIFACT -s \$DOMINUX_MINISIGN_KEY"
     audit "  minisign -Sm $SUMS -s \$DOMINUX_MINISIGN_KEY"
 fi
 audit ""
 audit "reproduce with: SOURCE_DATE_EPOCH=$sde sh scripts/build-release.sh"
-audit "tarball: $TARBALL"
-
-rm -f "$FILES_LIST" "$files_tmp" "$OUT/.release-sums-files"
-rm -rf "$COMPILE_TREE"
+audit "binary: $ARTIFACT"

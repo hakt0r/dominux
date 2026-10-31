@@ -1,11 +1,12 @@
 // update — fetch latest.json, verify the tarball, swap `current` atomically.
 
-import { mkdir, readFile, writeFile, remove, rename, env, stat, readDir } from 'rt:io'
+import { mkdir, chmod, readFile, writeFile, remove, rename, env, stat, readDir } from 'rt:io'
 import { VERSION, CACHE_DIR, STATE_DIR } from './paths.js'
 import { sha256, sha256_file, read_latest } from './manifest.js'
 import { run as spawn, run_trimmed, has } from './exec.js'
 import {
   current_link,
+  copy_path,
   data_dir,
   first_mismatch,
   flag_set,
@@ -126,6 +127,7 @@ const is_file = async (path) => {
 }
 
 const stage_root = async (stage, version) => {
+  if (await is_file(`${stage}/bin/dominux`)) return stage
   const direct = `${stage}/versions/${version}`
   if (await is_dir(direct)) return direct
   if (await is_file(`${stage}/share/dominux/manifest.json`)) return stage
@@ -156,6 +158,23 @@ const move = async (from, to) => {
   return result !== null && !(result instanceof Error) && result.success === true
 }
 
+const is_archive = (name) => /\.(tar\.gz|tgz|tar)$/.test(String(name ?? ''))
+
+const artifact_name = (url) => String(url ?? '').split('/').pop().split('?')[0]
+
+const stage_archive = async (stage, archive) => {
+  const extracted = await spawn(['tar', '-xzf', archive, '-C', stage])
+  if (extracted === null || extracted instanceof Error || !extracted.success) {
+    throw new Error(`could not extract ${archive}`)
+  }
+}
+
+const stage_binary = async (stage, archive) => {
+  await mkdir(`${stage}/bin`)
+  await copy_path(archive, `${stage}/bin/dominux`)
+  await chmod(`${stage}/bin/dominux`, 0o755).catch(the_error)
+}
+
 const install_version = async (stage, version, flags) => {
   const prefix = data_dir(flags)
   const target = version_root(prefix, version)
@@ -171,7 +190,7 @@ const install_version = async (stage, version, flags) => {
   await mkdir(versions_dir(prefix))
   await mkdir(`${env('HOME') ?? '/'}/.local/bin`).catch(the_error)
   const root = await stage_root(stage, version)
-  if (root === null) throw new Error(`the tarball has no versions/${version} tree`)
+  if (root === null) throw new Error(`the artifact has no versions/${version} tree`)
   if (!await move(root, target)) {
     await rename(`${target}.old`, target).catch(the_error)
     throw new Error(`could not move the release into ${target}`)
@@ -194,32 +213,34 @@ const perform = async (argv, flags) => {
     console.log(`would: update ${VERSION} -> ${version}`)
     console.log(`would: download ${url}`)
     if (expected) console.log(`would: verify sha256 ${expected}`)
-    console.log(`would: verify the extracted tree`)
+    console.log(`would: verify the artifact against latest.json`)
     console.log(`would: point ${current_link(data_dir(flags))} at versions/${version}`)
     return 0
   }
 
-  if (expected == null) console.warn('dominux: latest.json carries no sha256; relying on the tarball manifest')
+  if (expected == null) console.warn('dominux: latest.json carries no sha256; relying on the artifact signature')
   const bytes = await download(url)
   const actual = await sha256(bytes)
   if (expected !== null && expected.toLowerCase() !== actual) {
     throw new Error(`sha256 mismatch: expected ${expected}, got ${actual}`)
   }
+  const name = artifact_name(url)
   await mkdir(CACHE_DIR)
-  const tarball = `${CACHE_DIR}/dominux-${version}.tar.gz`
-  await writeFile(tarball, bytes)
-  await verify_signature(latest, tarball)
+  const archive = `${CACHE_DIR}/${name}`
+  await writeFile(archive, bytes)
+  await verify_signature(latest, archive)
 
   const stage = `${CACHE_DIR}/stage-${await self_pid()}`
   await remove(stage, { recursive: true }).catch(the_error)
   await mkdir(stage)
-  const extracted = await spawn(['tar', '-xzf', tarball, '-C', stage])
-  if (extracted === null || extracted instanceof Error || !extracted.success) {
-    throw new Error(`could not extract ${tarball}`)
-  }
-  const mismatch = await verify_stage(stage, version)
-  if (mismatch !== null && mismatch !== undefined) {
-    throw new Error(`release verification failed: ${mismatch.path}`)
+  if (is_archive(name)) {
+    await stage_archive(stage, archive)
+    const mismatch = await verify_stage(stage, version)
+    if (mismatch !== null && mismatch !== undefined) {
+      throw new Error(`release verification failed: ${mismatch.path}`)
+    }
+  } else {
+    await stage_binary(stage, archive)
   }
   const target = await install_version(stage, version, flags)
   await remove(stage, { recursive: true }).catch(the_error)

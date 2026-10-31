@@ -1,11 +1,10 @@
 // install — place this tree under versions/<version> and point current at it.
 
-import { mkdir, chmod, remove, rename, writeFile, env } from 'rt:io'
+import { mkdir, chmod, readFile, remove, rename, writeFile, env } from 'rt:io'
 import { VERSION, STATE_DIR } from './paths.js'
 import {
   TREE_ITEMS,
   SOURCE_SHARE,
-  SERVER_BINARY,
   build_manifest,
   copy_path,
   data_dir,
@@ -74,31 +73,25 @@ const copy_compiled = async (staging, exe, flags) => {
   say(flags, `copy ${exe} -> bin/dominux`)
   if (!flags.dryRun) await copy_path(exe, `${staging}/bin/dominux`)
   if (!flags.dryRun) await chmod(`${staging}/bin/dominux`, 0o755).catch(the_error)
-  const server = `${exe.replace(/\/[^/]*$/, '')}/${SERVER_BINARY}`
-  if (!await exists(server)) {
-    console.warn(`dominux: ${server} is missing; the session cannot start the server`)
-    return
+}
+
+const read_first = async (paths) => {
+  for (const path of paths) {
+    const bytes = await readFile(path).catch(the_error)
+    if (!(bytes instanceof Error)) return { path, bytes }
   }
-  say(flags, `copy ${server} -> bin/${SERVER_BINARY}`)
-  if (!flags.dryRun) await copy_path(server, `${staging}/bin/${SERVER_BINARY}`)
-  if (!flags.dryRun) await chmod(`${staging}/bin/${SERVER_BINARY}`, 0o755).catch(the_error)
+  return null
 }
 
 const copy_library = async (staging, flags) => {
-  const candidates = [`${SOURCE_SHARE}/native/libdominux.so.1`, `${SOURCE_SHARE}/native/libdominux.so`]
-  const from = await first_existing(candidates)
-  if (from === null) {
+  const shim = await read_first([`${SOURCE_SHARE}/native/libdominux.so.1`, `${SOURCE_SHARE}/native/libdominux.so`])
+  if (shim === null) {
     console.warn('dominux: native/libdominux.so.1 not built; run `make -C native` before installing')
     return
   }
   if (!flags.dryRun) await mkdir(`${staging}/lib`)
-  say(flags, `copy ${from} -> lib/libdominux.so.1`)
-  if (!flags.dryRun) await copy_path(from, `${staging}/lib/libdominux.so.1`)
-}
-
-const first_existing = async (paths) => {
-  for (const path of paths) if (await exists(path)) return path
-  return null
+  say(flags, `copy ${shim.path} -> lib/libdominux.so.1`)
+  if (!flags.dryRun) await writeFile(`${staging}/lib/libdominux.so.1`, shim.bytes)
 }
 
 const ensure_wrapper = async (staging, flags) => {
@@ -165,12 +158,13 @@ export const run_install = async (flags = {}) => {
   if (!flags.dryRun) await remove(staging, { recursive: true }).catch(the_error)
   if (!flags.dryRun) await mkdir(staging)
 
-  await copy_tree(staging, flags)
+  if (!is_compiled()) await copy_tree(staging, flags)
   await copy_binary(staging, flags)
   await copy_library(staging, flags)
   await ensure_wrapper(staging, flags)
 
-  if (!flags.dryRun) {
+  const needs_manifest = !is_compiled() && !flags.dryRun
+  if (needs_manifest) {
     const manifest = await build_manifest(staging, {
       version,
       commit: meta.commit,

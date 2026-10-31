@@ -24,8 +24,8 @@ directory.
 
 ```json
 {
-  "version": "0.1.0",
-  "url": "https://dominux.hktr.de/releases/dominux-0.1.0.tar.gz",
+  "version": "0.2.4",
+  "url": "https://dominux.hktr.de/releases/dominux-0.2.4-linux-x86_64",
   "sha256": "…64 hex…",
   "size": 12345678,
   "builtAt": "2026-10-30T12:00:00Z",
@@ -36,8 +36,8 @@ directory.
 
 `url` is absolute and is what both the page and the installer download.
 `/SHA256SUMS` is published beside the manifest and carries the same digest.
-The tarball is expected to have a single top-level directory containing
-`bin/dominux`, `lib/` and `share/dominux/`.
+A release is a single executable; the installer runs it, it does not unpack it.
+Legacy `.tar.gz` releases are still accepted by the installer.
 
 ## Install
 
@@ -46,9 +46,9 @@ curl -fsSL https://dominux.hktr.de/install.sh | sh
 ```
 
 The installer resolves `latest.json`, validates the fields, downloads the
-tarball, refuses a SHA-256 mismatch, extracts under
-`~/.local/share/dominux/versions/<version>`, swaps the `current` symlink, and
-links `~/.local/bin/dominux`.
+release, refuses a SHA-256 mismatch, installs it under
+`~/.local/share/dominux/versions/<version>/bin/dominux`, swaps the `current`
+symlink, and links `~/.local/bin/dominux`.
 
 Overrides: `PREFIX`, `DOMINUX_VERSION`, `DOMINUX_HOMEPAGE`, `DOMINUX_URL`,
 `DOMINUX_SHA256`, `DOMINUX_LATEST_URL`, `--dry-run`. No root is required by

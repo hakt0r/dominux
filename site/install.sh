@@ -69,8 +69,6 @@ done
 
 command -v curl >/dev/null 2>&1 || die "missing dependency: curl"
 command -v sha256sum >/dev/null 2>&1 || die "missing dependency: sha256sum"
-command -v tar >/dev/null 2>&1 || die "missing dependency: tar"
-command -v find >/dev/null 2>&1 || die "missing dependency: find"
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/dominux.XXXXXX") || die "cannot create a temporary directory"
 stage=
@@ -157,22 +155,33 @@ fi
 audit verified "$actual"
 
 unpack=$work/unpack
-mkdir -p "$unpack"
-tar -xzf "$archive" -C "$unpack"
-
-first=$(find "$unpack" -mindepth 1 -maxdepth 1 -print | sed -n '1p')
-count=$(find "$unpack" -mindepth 1 -maxdepth 1 -print | wc -l | tr -d ' ')
-if [ "$count" -eq 1 ] && [ -d "$first" ]; then
-  root=$first
-else
-  root=$unpack
-fi
-
-mkdir -p "$VERSIONS_DIR" "$BIN_DIR"
 stage=$VERSIONS_DIR/.staging-${version}-$$
 rm -rf "$stage"
-mv "$root" "$stage"
 
+case "$tarball_name" in
+  *.tar.gz|*.tgz)
+    command -v tar >/dev/null 2>&1 || die "missing dependency: tar"
+    command -v find >/dev/null 2>&1 || die "missing dependency: find"
+    mkdir -p "$unpack"
+    tar -xzf "$archive" -C "$unpack"
+    first=$(find "$unpack" -mindepth 1 -maxdepth 1 -print | sed -n '1p')
+    count=$(find "$unpack" -mindepth 1 -maxdepth 1 -print | wc -l | tr -d ' ')
+    if [ "$count" -eq 1 ] && [ -d "$first" ]; then
+      root=$first
+    else
+      root=$unpack
+    fi
+    mkdir -p "$VERSIONS_DIR"
+    mv "$root" "$stage"
+    ;;
+  *)
+    command -v install >/dev/null 2>&1 || die "missing dependency: install"
+    mkdir -p "$stage/bin"
+    install -m 0755 "$archive" "$stage/bin/dominux"
+    ;;
+esac
+
+mkdir -p "$BIN_DIR"
 target=$VERSIONS_DIR/$version
 rm -rf "$target.old.$$"
 if [ -e "$target" ]; then

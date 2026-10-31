@@ -9,15 +9,14 @@ OUT=${OUT:-$ROOT/dist/standalone}
 TREE=$OUT/.tree
 
 rm -rf "$TREE"
-mkdir -p "$TREE/contrib" "$OUT/bin"
+mkdir -p "$TREE/contrib" "$TREE/native" "$OUT/bin"
 cp -a "$ROOT/src" "$ROOT/tools" "$ROOT/scripts" "$ROOT/systemd" "$TREE/"
-cp -a "$ROOT/contrib/theme" "$ROOT/contrib/wallpaper" "$ROOT/contrib/apps" "$TREE/contrib/"
+cp -a "$ROOT/contrib/theme" "$ROOT/contrib/wallpaper" "$ROOT/contrib/apps" "$ROOT/contrib/bundle" "$TREE/contrib/"
+SHIM_SRC=$ROOT/native/libdominux.so.1
+[ -f "$SHIM_SRC" ] || SHIM_SRC=$ROOT/native/libdominux.so
+install -m 0755 "$(readlink -f "$SHIM_SRC")" "$TREE/native/libdominux.so.1"
 cp -a "$ROOT/LICENSE" "$ROOT/README.md" "$TREE/"
 
 "$JSREX" compile "$TREE/scripts/standalone.js" --out "$OUT/bin/dominux" --root "$TREE"
-"$JSREX" compile "$TREE/src/main.js" --out "$OUT/bin/dominux-server" --root "$TREE"
-chmod 0755 "$OUT/bin/dominux" "$OUT/bin/dominux-server"
+chmod 0755 "$OUT/bin/dominux"
 rm -rf "$TREE"
-
-echo "wrote $OUT/bin/dominux"
-echo "wrote $OUT/bin/dominux-server"

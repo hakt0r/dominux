@@ -1,7 +1,12 @@
-// standalone — the compile entry for the shipped CLI.
+// standalone — the compile entry for the shipped binary.
 //
-// `jsrex compile` drops modules that no static import reaches, while the CLI
-// resolves its verbs dynamically. These imports are the reachability manifest.
+// The release is one executable: it is the CLI, and it is the X server when it
+// is invoked as `dominux-server` or with `--server`. `jsrex compile` drops
+// modules no static import reaches, so these imports are the reachability
+// manifest for both halves.
+
+import { args } from 'rt:os'
+import { boot } from '../src/main.js'
 
 import '../src/version.js'
 import '../tools/cli/args.js'
@@ -18,4 +23,14 @@ import '../tools/cli/session.js'
 import '../tools/cli/update.js'
 import '../tools/tui/launcher.js'
 
-await import('../tools/dominux.js')
+const SERVER_BINARY = 'dominux-server'
+const SERVER_FLAG = '--server'
+
+const named = (argv0, name) => String(argv0 ?? '').split('/').pop() === name
+
+const server_mode = (argv) => named(argv[0], SERVER_BINARY) || argv[1] === SERVER_FLAG
+
+const [argv0, ...rest] = args()
+
+if (server_mode([argv0, ...rest])) await boot(rest)
+else await import('../tools/dominux.js')

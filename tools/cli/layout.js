@@ -101,10 +101,32 @@ export const server_bin = async () => {
   return (await stat_of(candidate)) instanceof Error ? null : candidate
 }
 
-export const lib_dir = async () => {
-  const root = SOURCE_PREFIX ?? root_of_share(SOURCE_SHARE)
-  const dir = `${root}/lib`
+export const installed_lib_dir = async () => {
+  const exe = await exe_path()
+  const dir = `${dirname(dirname(exe))}/lib`
   return (await is_directory(dir)) ? dir : null
+}
+
+export const lib_dir = async () => {
+  const installed = await installed_lib_dir()
+  if (installed !== null) return installed
+  return is_compiled() ? materialize_shim() : null
+}
+
+export const SHIM_NAME = 'libdominux.so.1'
+
+const same_bytes = (left, right) => left.length === right.length && left.every((value, index) => value === right[index])
+
+const materialize_shim = async () => {
+  const bytes = await readFile(`${SOURCE_SHARE}/native/${SHIM_NAME}`).catch(the_error)
+  if (bytes instanceof Error) return null
+  const dir = `${DATA_DIR}/lib`
+  const target = `${dir}/${SHIM_NAME}`
+  const current = await readFile(target).catch(the_error)
+  if (!(current instanceof Error) && same_bytes(current, bytes)) return dir
+  await mkdir(dir).catch(the_error)
+  await writeFile(target, bytes).catch(the_error)
+  return dir
 }
 
 export const pid_alive = async (pid) => {

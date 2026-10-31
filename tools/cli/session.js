@@ -5,7 +5,7 @@
 import { readFile, writeFile, mkdir, remove, chmod } from 'rt:io'
 import { Command } from 'rt:process'
 import { CONFIG_DIR, STATE_DIR, CACHE_DIR, RUNTIME_DIR, VERSION } from './paths.js'
-import { SOURCE_SHARE, SERVER_BINARY, exe_path, flag_set, lib_dir, read_lock, server_bin, stat_of } from './layout.js'
+import { SOURCE_SHARE, SERVER_BINARY, SHIM_NAME, exe_path, flag_set, lib_dir, read_lock, server_bin, stat_of } from './layout.js'
 import { run_text } from './exec.js'
 import { build_env } from '../session/env.js'
 import {
@@ -113,22 +113,30 @@ const ensure_config = async (config, flags) => {
 const quote = (arg) => (/^[A-Za-z0-9_./:@%+=,-]+$/.test(arg) ? arg : `'${arg.replace(/'/g, `'\\''`)}'`)
 const command_line = (argv) => argv.map(quote).join(' ')
 
-const server_argv = (binary, display, config) => {
+const SERVER_FLAG = '--server'
+const RUNTIME_BINARY = 'jsrex'
+
+const server_options = (config) => {
   const options = []
   if (config.noauth !== false) options.push('-noauth')
   if (config.nested) options.push('-nested')
   if (config.headless) options.push('-headless')
   if (config.refresh !== null && config.refresh !== undefined) options.push('-refresh', String(config.refresh))
   for (const arg of config.serverArgs ?? []) options.push(String(arg))
-  return binary === null
-    ? ['run', SERVER_ENTRY, '--', `:${display}`, ...options]
-    : [binary, '--', `:${display}`, ...options]
+  return options
 }
+
+const server_argv = (binary, display, config, marker = []) =>
+  [binary, ...marker, '--', `:${display}`, ...server_options(config)]
+
+const is_runtime = (path) => path.split('/').pop() === RUNTIME_BINARY
 
 const server_command = async (display, config) => {
   const binary = await server_bin()
-  const argv = server_argv(binary, display, config)
-  return binary === null ? [await exe_path(), ...argv] : argv
+  if (binary !== null) return server_argv(binary, display, config)
+  const exe = await exe_path()
+  if (is_runtime(exe)) return [exe, 'run', SERVER_ENTRY, '--', `:${display}`, ...server_options(config)]
+  return server_argv(exe, display, config, [SERVER_FLAG])
 }
 
 const wait_for = async (path, child) => {
@@ -158,7 +166,7 @@ const pid_is_server = async (pid) => {
   const bytes = await readFile(`/proc/${pid}/cmdline`).catch(the_null)
   if (bytes === null) return false
   const command = new TextDecoder().decode(bytes)
-  return command.includes(SERVER_ENTRY) || command.includes(`/${SERVER_BINARY}`)
+  return command.includes(SERVER_ENTRY) || command.includes(`/${SERVER_BINARY}`) || command.includes(SERVER_FLAG)
 }
 
 const stop_session = async () => {
@@ -323,7 +331,7 @@ const launch = async (config, flags) => {
   await ensure_wallpaper(CACHE_DIR, SOURCE_SHARE)
   await writeFile(LOG, '')
   const libraries = await lib_dir()
-  const server_env = libraries === null ? {} : { LD_LIBRARY_PATH: libraries }
+  const server_env = libraries === null ? {} : { LD_LIBRARY_PATH: libraries, DOMINUX_SHIM: `${libraries}/${SHIM_NAME}` }
   const child = new Command(argv[0], {
     args: argv.slice(1),
     env: server_env,

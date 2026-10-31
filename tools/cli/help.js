@@ -43,9 +43,9 @@ flags:
   update: `dominux update [flags]
 dominux verify [flags]
 
-update fetches https://dominux.hktr.de/latest.json, verifies the tarball
-SHA-256 before extracting, verifies the extracted manifest, then swaps
-current/ atomically. verify re-hashes the installed tree.
+update fetches https://dominux.hktr.de/latest.json, verifies the binary
+SHA-256 before installing, then swaps current/ atomically. verify re-hashes
+the installed tree.
 
 flags:
   --check         report only (update)

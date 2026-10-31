@@ -117,8 +117,10 @@ dominux doctor           # DRM, Vulkan, libraries, components, install integrity
 dominux service install --now   # systemd user units
 ```
 
-The installer verifies the tarball SHA-256 before extracting; `update` does the
-same and keeps the old version on any failure. `--help` works on every command.
+The installer verifies the release SHA-256 before installing; `update` does the
+same and keeps the old version on any failure. A release is one self-contained
+executable — the CLI, the X server and every asset (theme, wallpaper, fonts,
+native shim) are inside it. `--help` works on every command.
 See [`docs/CLI.md`](./docs/CLI.md) for the full surface, the session config, the
 systemd units, the launcher keys and troubleshooting,
 [`docs/BUNDLES.md`](./docs/BUNDLES.md) for the component policy and the display
@@ -126,12 +128,13 @@ manager, and [`docs/RELEASE.md`](./docs/RELEASE.md) for the auditable build.
 
 ## Run
 
-The release ships two standalone executables: `bin/dominux` (the CLI) and
-`bin/dominux-server` (the X server). `dominux session` spawns the server binary
-next to the CLI, so the JS tree is only a build input.
+The release ships one standalone executable. It is the CLI, and it is the X
+server when invoked as `--server`; `dominux session` spawns it that way and
+sets `DOMINUX_SHIM`/`LD_LIBRARY_PATH` for the native shim it installs into
+`versions/<v>/lib`. The JS tree is only a build input.
 
 ```sh
-bin/dominux-server -- :1 -auth ~/.Xauthority
+bin/dominux --server -- :1 -auth ~/.Xauthority
 ```
 
 On a TTY with a DRM device it claims the master. The expected deployment is the

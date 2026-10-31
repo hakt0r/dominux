@@ -12,7 +12,13 @@ import { flush_readbacks } from './server/render_ops.js'
 import { serve } from './server/loop.js'
 import { presentation } from './version.js'
 
+const SERVER_FLAG = '--server'
+
 const as_null = () => null
+
+const without_marker = (argv) => (argv[0] === SERVER_FLAG ? argv.slice(1) : argv)
+
+const is_entry = (argv0) => String(argv0 ?? '').endsWith('src/main.js')
 
 const read_json = async (path) => {
   if (path === null) return null
@@ -39,11 +45,10 @@ const banner = (log, config) => {
   log.info('dominux', presentation(), { display: config.display, card: config.card, seat: config.seat })
 }
 
-export async function main() {
-  const [, ...argv] = args()
-  const requested = config_path(argv)
+export async function main(argv) {
+  const requested = config_path(without_marker(argv))
   const fileConfig = await read_json(requested ?? '/etc/dominux.json')
-  const config = merge_config(fileConfig, argv)
+  const config = merge_config(fileConfig, without_marker(argv))
 
   if (config.version === true) {
     console.log(presentation())
@@ -76,9 +81,13 @@ export async function main() {
   await serve(state, display, config)
 }
 
-try {
-  await main()
-} catch (error) {
-  console.error(error?.stack ?? String(error))
-  throw error
+export async function boot(argv = args().slice(1)) {
+  try {
+    await main(argv)
+  } catch (error) {
+    console.error(error?.stack ?? String(error))
+    throw error
+  }
 }
+
+if (is_entry(args()[0])) await boot()
