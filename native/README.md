@@ -38,8 +38,9 @@ it and does not depend on Wayland.
 - Globals: `wl_compositor` v4, `wl_subcompositor` v1, `wl_shm` v1
   (ARGB8888/XRGB8888), `xdg_wm_base` v1, `wl_seat` v5 (pointer+keyboard),
   `wl_output` v3, `zwp_linux_dmabuf_v1` v3, `zxdg_decoration_manager_v1` v1,
-  `wp_viewporter` v1 and `wp_fractional_scale_manager_v1` v1. The object
-  versions follow the protocol headers at build time.
+  `wp_viewporter` v1, `wp_fractional_scale_manager_v1` v1 and
+  `wl_data_device_manager` v3. The object versions follow the protocol headers
+  at build time.
 - `wl_shm` pools are `mmap`ed read-only and kept until the last buffer from the
   pool is destroyed. `dxwl_buffer_copy()` copies `width * 4` bytes per row from
   the buffer stride into the caller's stride; it answers `1` for a dmabuf
@@ -67,6 +68,24 @@ it and does not depend on Wayland.
 - `wp_viewport.set_source`/`set_destination` are accepted. Every surface starts
   at `120` (1.0); `dxwl_surface_scale()` sends `preferred_scale` to the
   surface's `wp_fractional_scale_v1` object when one exists.
+- `wl_data_device_manager` v3 serves the clipboard. A client-owned source that
+  becomes the selection is wrapped in a host offer; `DXWL_EV_DATA_OFFER` carries
+  its newline-separated mimes, `DXWL_EV_DATA_OFFER_DONE` ends the list and
+  `DXWL_EV_SELECTION` names the readable offer. `dxwl_data_read()` creates a
+  pipe, sends `wl_data_source.send` to the client and returns the read end.
+- `dxwl_data_source()` creates a host source for the X side and broadcasts an
+  offer to every data device. A Wayland client that calls `receive` gets a pipe
+  write end; the host keeps it under a token and raises
+  `DXWL_EV_DATA_SEND` (source, token, mime). `dxwl_data_supply()` writes the
+  bytes and frees the token. Tokens outlive a tick and are closed with their
+  source. `dxwl_selection_offer()` re-publishes an existing offer as the
+  selection.
+- `start_drag` is accepted and does nothing this round; `finish`, `set_actions`
+  and `accept` are accepted, and `wl_data_source.cancelled` is reported as
+  `DXWL_EV_DATA_CANCELLED` when a client destroys a source.
+- Offers delivered to clients are never destroyed by the host: when a source
+  goes away the offer resource stays until its client destroys it, because a
+  freed server-side id cannot be reused while the client still reserves it.
 
 Remaining stubs, on purpose:
 

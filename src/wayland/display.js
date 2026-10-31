@@ -27,6 +27,11 @@ const SYMBOLS = Object.freeze([
   ['pointer_button', 'dxwl_pointer_button', 'i32(i32,i32,i32,i32)'],
   ['pointer_axis', 'dxwl_pointer_axis', 'i32(i32,i32,i32,i32)'],
   ['set_keymap', 'dxwl_set_keymap', 'i32(str,i64)'],
+  ['data_read', 'dxwl_data_read', 'i32(i32,str)'],
+  ['data_source', 'dxwl_data_source', 'i32(i32,str)'],
+  ['data_supply', 'dxwl_data_supply', 'i32(i32,ptr,i32)'],
+  ['data_source_destroy', 'dxwl_data_source_destroy', 'i32(i32)'],
+  ['selection_offer', 'dxwl_selection_offer', 'i32(i32,i32)'],
 ])
 
 const the_error = (error) => error

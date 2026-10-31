@@ -8,6 +8,9 @@
 #include "protocol/xdg-decoration-unstable-v1-server-protocol.h"
 #include "protocol/xdg-shell-server-protocol.h"
 
+#include <errno.h>
+#include <fcntl.h>
+#include <signal.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -24,6 +27,8 @@
 #define DXWL_NAME_MAX 128
 
 #define DXWL_SEAT_CAPS (WL_SEAT_CAPABILITY_POINTER | WL_SEAT_CAPABILITY_KEYBOARD)
+#define DXWL_MIME_COUNT 16
+#define DXWL_MIME_LEN 128
 #define DXWL_FORMATS 2
 #define DXWL_STATES_MAX 2
 #define DXWL_REFRESH_MHZ 60000
@@ -146,6 +151,38 @@ struct dxwl_seat {
     size_t keymap_len;
 };
 
+struct dxwl_data_source {
+    int32_t id;
+    int32_t seat;
+    int host;
+    struct wl_client *client;
+    struct wl_resource *resource;
+    char mimes[DXWL_MIME_COUNT][DXWL_MIME_LEN];
+    int mime_count;
+    struct dxwl_data_source *next;
+};
+
+struct dxwl_data_offer {
+    int32_t id;
+    int32_t source;
+    struct wl_client *client;
+    struct wl_resource *resource;
+    struct wl_resource *device;
+    struct dxwl_data_offer *next;
+};
+
+struct dxwl_data_device {
+    struct wl_client *client;
+    struct wl_resource *resource;
+    struct dxwl_data_device *next;
+};
+
+struct dxwl_data_token {
+    int32_t token;
+    int fd;
+    struct dxwl_data_token *next;
+};
+
 struct dxwl_host {
     struct dxwl_sink sink;
     struct wl_display *display;
@@ -158,6 +195,12 @@ struct dxwl_host {
     struct dxwl_pool *pools;
     struct dxwl_callback *callbacks;
     struct dxwl_output_resource *outputs;
+    struct dxwl_data_source *sources;
+    struct dxwl_data_offer *offers;
+    struct dxwl_data_device *devices;
+    struct dxwl_data_token *tokens;
+    int32_t current_source;
+    int32_t selection_offer;
     dxwl_event events[DXWL_EVENT_SLOTS];
     int32_t next_event;
     struct dxwl_seat seat;
@@ -165,6 +208,9 @@ struct dxwl_host {
     int32_t next_surface;
     int32_t next_buffer;
     int32_t next_callback;
+    int32_t next_source;
+    int32_t next_offer;
+    int32_t next_token;
     int32_t out_width;
     int32_t out_height;
     int32_t out_scale;
@@ -176,6 +222,9 @@ struct dxwl_host {
 static struct dxwl_host host;
 
 static void popup_closed(struct dxwl_surface *surface);
+static void clear_data_state(void);
+static void bind_data_device_manager(struct wl_client *client, void *data, uint32_t version,
+                                     uint32_t id);
 
 /* --- event sink ----------------------------------------------------------- */
 
@@ -244,6 +293,26 @@ static void emit_text(int32_t type, int32_t a, const char *text)
     event.a = a;
     event.fd = -1;
     set_text(&event, text);
+    emit_record(&event);
+}
+
+/* Mime lists are newline separated on the wire, so they bypass set_text(). */
+static void emit_mime_event(int32_t type, int32_t a, int32_t b, const char *text)
+{
+    dxwl_event event;
+    size_t index = 0;
+
+    memset(&event, 0, sizeof(event));
+    event.type = type;
+    event.a = a;
+    event.b = b;
+    event.fd = -1;
+    if (text != NULL)
+        while (index + 1 < DXWL_TEXT && text[index] != '\0') {
+            event.text[index] = text[index];
+            index++;
+        }
+    event.text[index] = '\0';
     emit_record(&event);
 }
 
@@ -2032,6 +2101,7 @@ static void host_reset(void)
 
     if (host.display != NULL)
         wl_display_destroy(host.display);
+    clear_data_state();
     free(host.seat.keymap);
     dxwl_dyn_unload();
     memset(&host, 0, sizeof(host));
@@ -2052,6 +2122,8 @@ static void add_globals(void)
                      bind_fractional_scale);
     wl_global_create(host.display, &zxdg_decoration_manager_v1_interface, 1, NULL, bind_decoration);
     wl_global_create(host.display, &zwp_linux_dmabuf_v1_interface, 3, NULL, bind_dmabuf);
+    wl_global_create(host.display, &dxwl_iface_data_device_manager, 3, NULL,
+                     bind_data_device_manager);
 }
 
 int dxwl_start(const char *name)
@@ -2064,6 +2136,7 @@ int dxwl_start(const char *name)
         return DXWL_ERR;
     if (dxwl_dyn_load() != 0)
         return DXWL_NO_LIB;
+    signal(SIGPIPE, SIG_IGN);
     host.display = wl_display_create();
     if (host.display == NULL)
         goto failed;
@@ -2082,6 +2155,9 @@ int dxwl_start(const char *name)
     host.next_surface = 1;
     host.next_buffer = 1;
     host.next_callback = 1;
+    host.next_source = 1;
+    host.next_offer = 1;
+    host.next_token = 1;
     host.seat.id = DXWL_SEAT_ID;
     host.out_width = 1920;
     host.out_height = 1080;
@@ -2440,6 +2516,666 @@ int dxwl_pointer_axis(int32_t seat_id, uint32_t time, uint32_t axis, int32_t val
         return DXWL_ERR;
     for (pointer = host.seat.pointers; pointer != NULL; pointer = pointer->next)
         wl_pointer_send_axis(pointer->resource, time, axis, wl_fixed_from_int(value));
+    return DXWL_OK;
+}
+
+/* --- wl_data_device_manager / wl_data_source / wl_data_offer --------------- */
+
+static const struct wl_data_source_interface source_implementation;
+static const struct wl_data_offer_interface offer_implementation;
+static const struct wl_data_device_interface device_implementation;
+static const struct wl_data_device_manager_interface manager_implementation;
+
+static void broadcast_selection(void);
+
+static struct dxwl_data_source *find_source(int32_t id)
+{
+    struct dxwl_data_source *source;
+
+    for (source = host.sources; source != NULL; source = source->next)
+        if (source->id == id)
+            return source;
+    return NULL;
+}
+
+static struct dxwl_data_offer *find_offer(int32_t id)
+{
+    struct dxwl_data_offer *offer;
+
+    for (offer = host.offers; offer != NULL; offer = offer->next)
+        if (offer->id == id)
+            return offer;
+    return NULL;
+}
+
+static struct dxwl_data_token *find_token(int32_t token)
+{
+    struct dxwl_data_token *entry;
+
+    for (entry = host.tokens; entry != NULL; entry = entry->next)
+        if (entry->token == token)
+            return entry;
+    return NULL;
+}
+
+static void unlink_source(struct dxwl_data_source *source)
+{
+    struct dxwl_data_source **link = &host.sources;
+
+    while (*link != NULL && *link != source)
+        link = &(*link)->next;
+    if (*link != NULL)
+        *link = source->next;
+    source->next = NULL;
+}
+
+static void unlink_offer(struct dxwl_data_offer *offer)
+{
+    struct dxwl_data_offer **link = &host.offers;
+
+    while (*link != NULL && *link != offer)
+        link = &(*link)->next;
+    if (*link != NULL)
+        *link = offer->next;
+    offer->next = NULL;
+}
+
+static void unlink_device(struct dxwl_data_device *device)
+{
+    struct dxwl_data_device **link = &host.devices;
+
+    while (*link != NULL && *link != device)
+        link = &(*link)->next;
+    if (*link != NULL)
+        *link = device->next;
+    device->next = NULL;
+}
+
+static void unlink_token(struct dxwl_data_token *entry)
+{
+    struct dxwl_data_token **link = &host.tokens;
+
+    while (*link != NULL && *link != entry)
+        link = &(*link)->next;
+    if (*link != NULL)
+        *link = entry->next;
+    entry->next = NULL;
+}
+
+static void free_offer(struct dxwl_data_offer *offer)
+{
+    unlink_offer(offer);
+    free(offer);
+}
+
+static int source_add_mime(struct dxwl_data_source *source, const char *mime)
+{
+    int index;
+
+    if (mime == NULL || mime[0] == '\0')
+        return DXWL_ERR;
+    for (index = 0; index < source->mime_count; index++)
+        if (strcmp(source->mimes[index], mime) == 0)
+            return DXWL_OK;
+    if (source->mime_count >= DXWL_MIME_COUNT)
+        return DXWL_ERR;
+    snprintf(source->mimes[source->mime_count], DXWL_MIME_LEN, "%s", mime);
+    source->mime_count++;
+    return DXWL_OK;
+}
+
+static void source_add_mimes(struct dxwl_data_source *source, const char *text)
+{
+    const char *start = text;
+
+    if (text == NULL)
+        return;
+    for (;;) {
+        const char *end = strchr(start, '\n');
+        size_t length = end == NULL ? strlen(start) : (size_t)(end - start);
+        char mime[DXWL_MIME_LEN];
+
+        if (length >= DXWL_MIME_LEN)
+            length = DXWL_MIME_LEN - 1;
+        if (length > 0) {
+            memcpy(mime, start, length);
+            mime[length] = '\0';
+            source_add_mime(source, mime);
+        }
+        if (end == NULL)
+            break;
+        start = end + 1;
+    }
+}
+
+static void source_join_mimes(struct dxwl_data_source *source, char *out, size_t size)
+{
+    size_t used = 0;
+    int index;
+
+    for (index = 0; index < source->mime_count; index++) {
+        size_t length = strlen(source->mimes[index]);
+        size_t extra = (index == 0 ? 0 : 1) + length;
+
+        if (used + extra + 1 > size)
+            break;
+        if (index > 0)
+            out[used++] = '\n';
+        memcpy(out + used, source->mimes[index], length);
+        used += length;
+    }
+    out[used] = '\0';
+}
+
+static struct dxwl_data_offer *offer_new(struct wl_client *client, struct wl_resource *device,
+                                         int32_t source_id)
+{
+    struct dxwl_data_offer *offer = calloc(1, sizeof(*offer));
+
+    if (offer == NULL)
+        return NULL;
+    offer->id = host.next_offer++;
+    offer->source = source_id;
+    offer->client = client;
+    offer->device = device;
+    offer->next = host.offers;
+    host.offers = offer;
+    return offer;
+}
+
+static struct dxwl_data_token *token_new(int fd)
+{
+    struct dxwl_data_token *entry = calloc(1, sizeof(*entry));
+
+    if (entry == NULL)
+        return NULL;
+    entry->token = host.next_token++;
+    entry->fd = fd;
+    entry->next = host.tokens;
+    host.tokens = entry;
+    return entry;
+}
+
+static void offer_destroyed(struct wl_resource *resource)
+{
+    struct dxwl_data_offer *offer = wl_resource_get_user_data(resource);
+
+    if (offer == NULL)
+        return;
+    unlink_offer(offer);
+    free(offer);
+}
+
+static void source_destroyed(struct wl_resource *resource)
+{
+    struct dxwl_data_source *source = wl_resource_get_user_data(resource);
+
+    if (source == NULL)
+        return;
+    unlink_source(source);
+    if (host.selection_offer != 0) {
+        struct dxwl_data_offer *offer = find_offer(host.selection_offer);
+
+        if (offer != NULL && offer->source == source->id) {
+            free_offer(offer);
+            host.selection_offer = 0;
+        }
+    }
+    if (host.current_source == source->id) {
+        host.current_source = 0;
+        broadcast_selection();
+        emit_event(DXWL_EV_SELECTION, 0, host.seat.id);
+    }
+    emit_event(DXWL_EV_DATA_CANCELLED, source->id, 0);
+    free(source);
+}
+
+static void source_offer(struct wl_client *client, struct wl_resource *resource, const char *mime)
+{
+    struct dxwl_data_source *source = wl_resource_get_user_data(resource);
+
+    UNUSED(client);
+    if (source != NULL)
+        source_add_mime(source, mime);
+}
+
+static void source_destroy(struct wl_client *client, struct wl_resource *resource)
+{
+    UNUSED(client);
+    wl_resource_destroy(resource);
+}
+
+static void source_set_actions(struct wl_client *client, struct wl_resource *resource,
+                               uint32_t dnd_actions)
+{
+    UNUSED(client);
+    UNUSED(resource);
+    UNUSED(dnd_actions);
+}
+
+static const struct wl_data_source_interface source_implementation = {
+    .offer = source_offer,
+    .destroy = source_destroy,
+    .set_actions = source_set_actions,
+};
+
+static void offer_accept(struct wl_client *client, struct wl_resource *resource, uint32_t serial,
+                         const char *mime_type)
+{
+    UNUSED(client);
+    UNUSED(resource);
+    UNUSED(serial);
+    UNUSED(mime_type);
+}
+
+static void offer_receive(struct wl_client *client, struct wl_resource *resource,
+                          const char *mime_type, int32_t fd)
+{
+    struct dxwl_data_offer *offer = wl_resource_get_user_data(resource);
+    struct dxwl_data_source *source;
+    struct dxwl_data_token *token;
+
+    UNUSED(client);
+    if (offer == NULL) {
+        close(fd);
+        return;
+    }
+    source = find_source(offer->source);
+    if (source == NULL || mime_type == NULL) {
+        close(fd);
+        return;
+    }
+    if (source->host) {
+        token = token_new(fd);
+        if (token == NULL) {
+            close(fd);
+            return;
+        }
+        emit_mime_event(DXWL_EV_DATA_SEND, source->id, token->token, mime_type);
+        return;
+    }
+    if (source->resource == NULL) {
+        close(fd);
+        return;
+    }
+    wl_data_source_send_send(source->resource, mime_type, fd);
+    close(fd);
+}
+
+static void offer_destroy_request(struct wl_client *client, struct wl_resource *resource)
+{
+    UNUSED(client);
+    wl_resource_destroy(resource);
+}
+
+static void offer_finish(struct wl_client *client, struct wl_resource *resource)
+{
+    UNUSED(client);
+    UNUSED(resource);
+}
+
+static void offer_set_actions(struct wl_client *client, struct wl_resource *resource,
+                              uint32_t dnd_actions, uint32_t preferred_action)
+{
+    UNUSED(client);
+    UNUSED(resource);
+    UNUSED(dnd_actions);
+    UNUSED(preferred_action);
+}
+
+static const struct wl_data_offer_interface offer_implementation = {
+    .accept = offer_accept,
+    .receive = offer_receive,
+    .destroy = offer_destroy_request,
+    .finish = offer_finish,
+    .set_actions = offer_set_actions,
+};
+
+static void send_selection_to_device(struct dxwl_data_device *device)
+{
+    struct dxwl_data_source *source = find_source(host.current_source);
+    struct dxwl_data_offer *offer;
+    int index;
+
+    if (source == NULL) {
+        wl_data_device_send_selection(device->resource, NULL);
+        return;
+    }
+    offer = offer_new(device->client, device->resource, source->id);
+    if (offer == NULL)
+        return;
+    offer->resource = wl_resource_create(device->client, &dxwl_iface_data_offer,
+                                         wl_resource_get_version(device->resource), 0);
+    if (offer->resource == NULL) {
+        free_offer(offer);
+        return;
+    }
+    wl_resource_set_implementation(offer->resource, &offer_implementation, offer, offer_destroyed);
+    wl_data_device_send_data_offer(device->resource, offer->resource);
+    for (index = 0; index < source->mime_count; index++)
+        wl_data_offer_send_offer(offer->resource, source->mimes[index]);
+    wl_data_device_send_selection(device->resource, offer->resource);
+}
+
+static void broadcast_selection(void)
+{
+    struct dxwl_data_device *device;
+
+    for (device = host.devices; device != NULL; device = device->next)
+        send_selection_to_device(device);
+}
+
+static void device_destroyed(struct wl_resource *resource)
+{
+    struct dxwl_data_device *device = wl_resource_get_user_data(resource);
+    struct dxwl_data_offer *offer;
+
+    if (device == NULL)
+        return;
+    unlink_device(device);
+    offer = host.offers;
+    while (offer != NULL) {
+        struct dxwl_data_offer *next = offer->next;
+
+        if (offer->device == resource && offer->resource != NULL)
+            wl_resource_destroy(offer->resource);
+        offer = next;
+    }
+    free(device);
+}
+
+static void device_start_drag(struct wl_client *client, struct wl_resource *resource,
+                              struct wl_resource *source, struct wl_resource *origin,
+                              struct wl_resource *icon, uint32_t serial)
+{
+    UNUSED(client);
+    UNUSED(resource);
+    UNUSED(source);
+    UNUSED(origin);
+    UNUSED(icon);
+    UNUSED(serial);
+}
+
+static void device_set_selection(struct wl_client *client, struct wl_resource *resource,
+                                 struct wl_resource *source_resource, uint32_t serial)
+{
+    struct dxwl_data_source *source = source_resource == NULL ? NULL :
+                                     wl_resource_get_user_data(source_resource);
+    struct dxwl_data_offer *offer;
+    char text[DXWL_TEXT];
+
+    UNUSED(client);
+    UNUSED(resource);
+    UNUSED(serial);
+    if (source != NULL && source->host)
+        return;
+    if (host.selection_offer != 0) {
+        offer = find_offer(host.selection_offer);
+        if (offer != NULL)
+            free_offer(offer);
+        host.selection_offer = 0;
+    }
+    host.current_source = source == NULL ? 0 : source->id;
+    broadcast_selection();
+    if (source == NULL) {
+        emit_event(DXWL_EV_SELECTION, 0, host.seat.id);
+        return;
+    }
+    offer = offer_new(source->client, NULL, source->id);
+    if (offer == NULL)
+        return;
+    host.selection_offer = offer->id;
+    source_join_mimes(source, text, sizeof(text));
+    emit_mime_event(DXWL_EV_DATA_OFFER, offer->id, host.seat.id, text);
+    emit_event(DXWL_EV_DATA_OFFER_DONE, offer->id, 0);
+    emit_event(DXWL_EV_SELECTION, offer->id, host.seat.id);
+}
+
+static void device_release(struct wl_client *client, struct wl_resource *resource)
+{
+    UNUSED(client);
+    wl_resource_destroy(resource);
+}
+
+static const struct wl_data_device_interface device_implementation = {
+    .start_drag = device_start_drag,
+    .set_selection = device_set_selection,
+    .release = device_release,
+};
+
+static void manager_create_data_source(struct wl_client *client, struct wl_resource *resource,
+                                       uint32_t id)
+{
+    struct dxwl_data_source *source = calloc(1, sizeof(*source));
+
+    if (source == NULL) {
+        wl_resource_post_no_memory(resource);
+        return;
+    }
+    source->resource = wl_resource_create(client, &dxwl_iface_data_source,
+                                          wl_resource_get_version(resource), id);
+    if (source->resource == NULL) {
+        free(source);
+        wl_resource_post_no_memory(resource);
+        return;
+    }
+    source->id = host.next_source++;
+    source->seat = host.seat.id;
+    source->host = 0;
+    source->client = client;
+    wl_resource_set_implementation(source->resource, &source_implementation, source,
+                                   source_destroyed);
+    source->next = host.sources;
+    host.sources = source;
+}
+
+static void manager_get_data_device(struct wl_client *client, struct wl_resource *resource,
+                                    uint32_t id, struct wl_resource *seat_resource)
+{
+    struct dxwl_data_device *device = calloc(1, sizeof(*device));
+
+    UNUSED(seat_resource);
+    if (device == NULL) {
+        wl_resource_post_no_memory(resource);
+        return;
+    }
+    device->resource = wl_resource_create(client, &dxwl_iface_data_device,
+                                          wl_resource_get_version(resource), id);
+    if (device->resource == NULL) {
+        free(device);
+        wl_resource_post_no_memory(resource);
+        return;
+    }
+    device->client = client;
+    wl_resource_set_implementation(device->resource, &device_implementation, device,
+                                   device_destroyed);
+    device->next = host.devices;
+    host.devices = device;
+    send_selection_to_device(device);
+}
+
+static void manager_release(struct wl_client *client, struct wl_resource *resource)
+{
+    UNUSED(client);
+    wl_resource_destroy(resource);
+}
+
+static const struct wl_data_device_manager_interface manager_implementation = {
+    .create_data_source = manager_create_data_source,
+    .get_data_device = manager_get_data_device,
+    .release = manager_release,
+};
+
+static void bind_data_device_manager(struct wl_client *client, void *data, uint32_t version,
+                                     uint32_t id)
+{
+    struct wl_resource *resource = wl_resource_create(client, &dxwl_iface_data_device_manager,
+                                                      (int)version, id);
+
+    UNUSED(data);
+    if (resource == NULL)
+        return;
+    wl_resource_set_implementation(resource, &manager_implementation, NULL, NULL);
+}
+
+static void drop_offers_of(int32_t source_id)
+{
+    struct dxwl_data_offer *offer = host.offers;
+
+    while (offer != NULL) {
+        struct dxwl_data_offer *next = offer->next;
+
+        if (offer->source == source_id) {
+            if (offer->resource == NULL) {
+                unlink_offer(offer);
+                free(offer);
+            } else {
+                /* The client still owns its wl_data_offer object; retiring the
+                 * source must not free a resource id the client has not
+                 * destroyed itself. */
+                offer->source = 0;
+            }
+        }
+        offer = next;
+    }
+}
+
+static void clear_data_state(void)
+{
+    while (host.tokens != NULL) {
+        struct dxwl_data_token *entry = host.tokens;
+
+        unlink_token(entry);
+        close(entry->fd);
+        free(entry);
+    }
+    while (host.sources != NULL) {
+        struct dxwl_data_source *source = host.sources;
+
+        unlink_source(source);
+        free(source);
+    }
+    while (host.offers != NULL) {
+        struct dxwl_data_offer *offer = host.offers;
+
+        unlink_offer(offer);
+        free(offer);
+    }
+    host.current_source = 0;
+    host.selection_offer = 0;
+}
+
+int dxwl_data_read(int32_t offer_id, const char *mime)
+{
+    struct dxwl_data_offer *offer = find_offer(offer_id);
+    struct dxwl_data_source *source;
+    int fds[2];
+
+    if (offer == NULL || mime == NULL)
+        return DXWL_ERR;
+    source = find_source(offer->source);
+    if (source == NULL || source->host || source->resource == NULL)
+        return DXWL_ERR;
+    if (pipe2(fds, O_CLOEXEC) != 0)
+        return DXWL_ERR;
+    wl_data_source_send_send(source->resource, mime, fds[1]);
+    close(fds[1]);
+    return fds[0];
+}
+
+int dxwl_data_source(int32_t seat_id, const char *mimes)
+{
+    struct dxwl_data_source *source;
+
+    if (seat_id != host.seat.id)
+        return DXWL_ERR;
+    source = calloc(1, sizeof(*source));
+    if (source == NULL)
+        return DXWL_ERR;
+    source->id = host.next_source++;
+    source->seat = seat_id;
+    source->host = 1;
+    source_add_mimes(source, mimes);
+    source->next = host.sources;
+    host.sources = source;
+    host.current_source = source->id;
+    broadcast_selection();
+    return source->id;
+}
+
+int dxwl_data_supply(int32_t token, const char *data, int32_t len)
+{
+    struct dxwl_data_token *entry = find_token(token);
+    const char *cursor = data;
+    int32_t left = len;
+    int result = DXWL_OK;
+
+    if (entry == NULL)
+        return DXWL_ERR;
+    unlink_token(entry);
+    if (left < 0 || (cursor == NULL && left > 0)) {
+        close(entry->fd);
+        free(entry);
+        return DXWL_ERR;
+    }
+    while (left > 0) {
+        ssize_t written = write(entry->fd, cursor, (size_t)left);
+
+        if (written < 0) {
+            if (errno == EINTR)
+                continue;
+            result = DXWL_ERR;
+            break;
+        }
+        cursor += written;
+        left -= (int32_t)written;
+    }
+    close(entry->fd);
+    free(entry);
+    return result;
+}
+
+int dxwl_data_source_destroy(int32_t source_id)
+{
+    struct dxwl_data_source *source = find_source(source_id);
+
+    if (source == NULL)
+        return DXWL_ERR;
+    if (!source->host) {
+        if (source->resource != NULL)
+            wl_resource_destroy(source->resource);
+        return DXWL_OK;
+    }
+    if (host.current_source == source_id) {
+        host.current_source = 0;
+        broadcast_selection();
+    }
+    if (host.selection_offer != 0) {
+        struct dxwl_data_offer *offer = find_offer(host.selection_offer);
+
+        if (offer != NULL && offer->source == source_id) {
+            free_offer(offer);
+            host.selection_offer = 0;
+        }
+    }
+    drop_offers_of(source_id);
+    unlink_source(source);
+    free(source);
+    return DXWL_OK;
+}
+
+int dxwl_selection_offer(int32_t seat_id, int32_t offer_id)
+{
+    struct dxwl_data_offer *offer = find_offer(offer_id);
+    struct dxwl_data_source *source;
+
+    if (seat_id != host.seat.id || offer == NULL)
+        return DXWL_ERR;
+    source = find_source(offer->source);
+    if (source == NULL)
+        return DXWL_ERR;
+    host.current_source = source->id;
+    broadcast_selection();
     return DXWL_OK;
 }
 

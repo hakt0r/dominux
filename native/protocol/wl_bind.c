@@ -25,6 +25,10 @@ struct wl_interface dxwl_iface_seat;
 struct wl_interface dxwl_iface_pointer;
 struct wl_interface dxwl_iface_keyboard;
 struct wl_interface dxwl_iface_output;
+struct wl_interface dxwl_iface_data_device_manager;
+struct wl_interface dxwl_iface_data_device;
+struct wl_interface dxwl_iface_data_source;
+struct wl_interface dxwl_iface_data_offer;
 
 static void *wl_handle;
 
@@ -99,6 +103,10 @@ static int bind_interfaces(void)
     INTERFACE(pointer)
     INTERFACE(keyboard)
     INTERFACE(output)
+    INTERFACE(data_device_manager)
+    INTERFACE(data_device)
+    INTERFACE(data_source)
+    INTERFACE(data_offer)
     return 0;
 }
 
@@ -171,7 +179,8 @@ void dxwl_dyn_post_event(struct wl_resource *resource, uint32_t opcode, ...)
     signature = interface->events[opcode].signature;
     va_start(ap, opcode);
     while (*signature != '\0' && count < DXWL_MAX_ARGS) {
-        if (*signature < '0' || *signature > '9')
+        if (*signature == 'i' || *signature == 'u' || *signature == 'f' || *signature == 's' ||
+            *signature == 'o' || *signature == 'n' || *signature == 'a' || *signature == 'h')
             args[count++] = take_argument(&ap, *signature);
         signature++;
     }

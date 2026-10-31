@@ -1,6 +1,7 @@
 // index — the public waylandX entry point. Opt-in, and never fatal.
 
 import { env } from 'rt:io'
+import { create_data_bridge } from './data.js'
 import { open_display } from './display.js'
 import { build_keymap } from './keymap.js'
 import { create_seat } from './seat.js'
@@ -30,22 +31,31 @@ export const open_wayland = async (state, config = {}) => {
   const commands = await open_commands(library).catch(the_null)
   if (commands === null) return null
   const mapper = create_surface_mapper(state, commands)
+  let data = null
   const forward = typeof config.onEvent === 'function' ? config.onEvent : noop
   const on_event = async (event) => {
+    data?.handle(event)
     await Promise.resolve().then(() => forward(event)).catch(noop)
     const failed = await Promise.resolve().then(() => mapper.handle(event)).catch(the_error)
     if (failed instanceof Error) console.error('dominux: wayland event failed:', failed.stack ?? failed)
   }
   const display = await open_display(name, on_event, { library }).catch(the_null)
   if (display === null) return null
+  data = create_data_bridge(state, { call: display.call })
   state.waylandSurfaces = mapper.surfaces
+  state.waylandData = data
   const seat = create_seat({ call: display.call })
   state.waylandSeat = seat
   await display.set_keymap(build_keymap(state))
   const dispatch = async (target) => {
     await display.dispatch()
+    await data.sync()
     await mapper.sync(target ?? state)
   }
   const present = () => mapper.present()
-  return { fd: display.fd, dispatch, present, stop: display.stop, seat }
+  const stop = async () => {
+    if (data !== null) await data.stop().catch(noop)
+    await display.stop()
+  }
+  return { fd: display.fd, dispatch, present, stop, seat, data }
 }

@@ -29,6 +29,10 @@ extern struct wl_interface dxwl_iface_seat;
 extern struct wl_interface dxwl_iface_pointer;
 extern struct wl_interface dxwl_iface_keyboard;
 extern struct wl_interface dxwl_iface_output;
+extern struct wl_interface dxwl_iface_data_device_manager;
+extern struct wl_interface dxwl_iface_data_device;
+extern struct wl_interface dxwl_iface_data_source;
+extern struct wl_interface dxwl_iface_data_offer;
 
 struct dxwl_api {
     struct wl_display *(*display_create)(void);
