@@ -98,8 +98,14 @@ const change_window_attributes = (ctx) => {
     delete values.eventMask
   }
   if (values.backgroundPixmap !== undefined || values.backgroundPixel !== undefined) values.backgroundNone = false
+  const previousPixel = window.attributes.backgroundPixel
+  const previousPixmap = window.attributes.backgroundPixmap
   Object.assign(window.attributes, values)
-  if (values.backgroundPixmap !== undefined || values.backgroundPixel !== undefined) window_background(ctx.state, window)
+  const backgroundChanged = previousPixel !== window.attributes.backgroundPixel ||
+    previousPixmap !== window.attributes.backgroundPixmap
+  if ((values.backgroundPixmap !== undefined || values.backgroundPixel !== undefined) && backgroundChanged) {
+    window_background(ctx.state, window)
+  }
   if (values.cursor !== undefined) sync_pointer_cursor(ctx.state)
   return null
 }
