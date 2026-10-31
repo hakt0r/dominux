@@ -2,6 +2,7 @@
 // session probes, this module decides, and the session spawns.
 
 import { MODES, by_id as index_resolved, component_env } from './components.js'
+import { font_family } from './fonts.js'
 import { wallpaper_command } from './wallpaper.js'
 
 const present = (entry) => entry !== undefined && entry.mode !== MODES.MISSING
@@ -29,7 +30,7 @@ export const terminal_command = (resolved, theme_dir) => {
   switch (entry.binary) {
     case 'alacritty': return `alacritty --config-file "${theme_dir}/alacritty.toml"`
     case 'kitty': return `kitty --config "${theme_dir}/kitty.conf"`
-    case 'xterm': return "xterm -fa 'monospace' -fs 11"
+    case 'xterm': return `xterm -fa '${font_family}' -fs 11`
     case 'urxvt': return 'urxvt'
     default: return binary(entry)
   }

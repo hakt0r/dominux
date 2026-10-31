@@ -101,7 +101,8 @@ The honest gaps are listed in [`docs/RUNTIME-GAPS.md`](./docs/RUNTIME-GAPS.md).
 ## Install, launch and update
 
 `dominux` is the user-facing command: a launcher TUI, a minimal installer, an
-updater and a session runner. Published builds live at
+updater and a session runner. It is compiled into a standalone executable with
+`jsrex compile`; no `jsrex run` is involved at runtime. Published builds live at
 <https://dominux.hktr.de>.
 
 ```sh
@@ -125,10 +126,12 @@ manager, and [`docs/RELEASE.md`](./docs/RELEASE.md) for the auditable build.
 
 ## Run
 
-Inside a jsrex checkout:
+The release ships two standalone executables: `bin/dominux` (the CLI) and
+`bin/dominux-server` (the X server). `dominux session` spawns the server binary
+next to the CLI, so the JS tree is only a build input.
 
 ```sh
-jsrex run projects/dominux/src/main.js -- :1 -auth ~/.Xauthority
+bin/dominux-server -- :1 -auth ~/.Xauthority
 ```
 
 On a TTY with a DRM device it claims the master. The expected deployment is the
@@ -137,6 +140,14 @@ initramfs made by `scripts/make-initramfs.sh`.
 ```sh
 DISPLAY=:1 xeyes
 DISPLAY=:1 glxgears     # GLX handshake; swap enters the present queue
+```
+
+Inside a jsrex checkout, build the artifacts and run them:
+
+```sh
+make standalone            # dist/standalone/bin/{dominux,dominux-server}
+dist/standalone/bin/dominux doctor
+jsrex run projects/dominux/src/main.js -- :1 -auth ~/.Xauthority   # dev only
 ```
 
 ## Run the smoke

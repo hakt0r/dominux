@@ -7,12 +7,44 @@ import { DATA_DIR } from './paths.js'
 
 export const TREE_ITEMS = Object.freeze(['src', 'scripts', 'tools', 'systemd', 'docs', 'contrib', 'LICENSE', 'README.md'])
 export const MANIFEST_NAME = 'manifest.json'
+export const SERVER_BINARY = 'dominux-server'
 
+const EMBEDDED_URL = 'file:///__jsrex__'
 const HERE = new URL('.', import.meta.url).pathname
-export const SOURCE_SHARE = HERE.replace(/\/tools\/cli\/?$/, '')
 
 const the_error = (error) => error
 const the_null = () => null
+
+const dirname = (path) => path.replace(/\/[^/]*$/, '')
+
+const url_root = () => HERE.replace(/\/tools\/cli\/?$/, '')
+const share_from_root = (root) => `${root}/share/dominux`
+
+export const is_compiled = () => String(import.meta.url).startsWith(EMBEDDED_URL)
+
+const proc_exe = async () => {
+  const pid = await self_pid()
+  const target = pid > 0 ? await run_trimmed(['readlink', '-f', `/proc/${pid}/exe`]) : null
+  if (target !== null && target !== '') return target
+  const maps = await readFile('/proc/self/maps', { encoding: 'utf8' }).catch(the_null)
+  if (maps === null) return null
+  for (const line of String(maps).split('\n')) {
+    const match = /\s(\/[^\s]+)$/.exec(line)
+    if (match !== null) return match[1].replace(/ \(deleted\)$/, '')
+  }
+  return null
+}
+
+const resolve_source = async () => {
+  const prefix = env('DOMINUX_ROOT')
+  if (prefix !== null && prefix !== '') return { prefix, share: share_from_root(prefix) }
+  if (!is_compiled()) return { prefix: null, share: url_root() }
+  const exe = await proc_exe()
+  const root = exe === null ? null : dirname(dirname(exe))
+  const info = root === null ? null : await stat_of(share_from_root(root))
+  if (info === null || info instanceof Error) return { prefix: null, share: url_root() }
+  return { prefix: root, share: share_from_root(root) }
+}
 
 export const data_dir = (flags = {}) => flags.prefix ?? DATA_DIR
 
@@ -44,14 +76,14 @@ export const self_pid = async () => {
   return self_pid_cache
 }
 
+const SOURCE = await resolve_source()
+
+export const SOURCE_SHARE = SOURCE.share
+export const SOURCE_PREFIX = SOURCE.prefix
+
 export const exe_path = async () => {
-  const maps = await readFile('/proc/self/maps', { encoding: 'utf8' }).catch(the_null)
-  if (maps !== null) {
-    for (const line of String(maps).split('\n')) {
-      const match = /\s(\/[^\s]+)$/.exec(line)
-      if (match !== null && /(^|\/)jsrex$/.test(match[1])) return match[1]
-    }
-  }
+  const exe = await proc_exe()
+  if (exe !== null) return exe
   const cmdline = await readFile('/proc/self/cmdline', { encoding: 'utf8' }).catch(the_null)
   const argv0 = cmdline === null ? '' : String(cmdline).split('\0')[0]
   if (argv0.startsWith('/')) return argv0
@@ -61,6 +93,18 @@ export const exe_path = async () => {
     return argv0
   }
   return env('DOMINUX_JSREX') ?? 'jsrex'
+}
+
+export const server_bin = async () => {
+  const exe = await exe_path()
+  const candidate = `${dirname(exe)}/${SERVER_BINARY}`
+  return (await stat_of(candidate)) instanceof Error ? null : candidate
+}
+
+export const lib_dir = async () => {
+  const root = SOURCE_PREFIX ?? root_of_share(SOURCE_SHARE)
+  const dir = `${root}/lib`
+  return (await is_directory(dir)) ? dir : null
 }
 
 export const pid_alive = async (pid) => {

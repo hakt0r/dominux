@@ -1,14 +1,17 @@
 # packaging
 
-`packaging/dominux` is the `bin/dominux` wrapper shipped in every release. It
-is POSIX `sh`, resolves symlinks (so a link in `~/.local/bin` works), derives
-the release prefix from its own location, exports `DOMINUX_ROOT` and
-`LD_LIBRARY_PATH`, then execs:
+`scripts/build-release.sh` builds two standalone executables with
+`jsrex compile` and installs them into the release:
 
-```sh
-"$prefix/bin/jsrex" run "$prefix/share/dominux/tools/dominux.js" -- "$@"
-```
+| Artifact | Entry | Embeds |
+| --- | --- | --- |
+| `bin/dominux` | `scripts/standalone.js` | `tools/`, `scripts/`, `systemd/`, `src/version.js`, `contrib/theme`, `contrib/wallpaper` |
+| `bin/dominux-server` | `src/main.js` | `src/` |
 
-The runtime is the only dependency; the wrapper contains no install logic.
-`scripts/build-release.sh` installs it with mode `0755` and records its hash in
-`share/dominux/manifest.json`.
+Neither needs `jsrex run` or the JS tree at runtime. When the binary sits next
+to `share/dominux` (a release tree or an installed version) it uses that tree
+for `contrib` assets, the manifest and the systemd units; otherwise it reads
+them from the embedded copy.
+
+`bin/jsrex` is still shipped for the initramfs rig (`--rig`), but the desktop
+path is the compiled binaries.

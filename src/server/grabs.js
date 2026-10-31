@@ -1,18 +1,26 @@
-// grabs — passive key and button grabs. A grab is consulted before ordinary
-// focus delivery; without it a window manager never sees its mod-key bindings.
+// grabs — passive key and button grabs plus the active grabs a toolkit takes
+// while a menu or dialog owns input. An active grab is consulted before passive
+// grabs and ordinary focus delivery; without it a menu never sees its keys.
 //
 // Matching follows the X rule that Lock and Mod2 (Caps Lock and Num Lock) are
 // ignored, so a grab keeps working with either key latched.
 
+import { GRAB_STATUS } from '../protocol/opcodes.js'
 import { key_event } from '../protocol/events.js'
 import { deliver_to_client } from './events.js'
+import { is_viewable } from './windows.js'
 
 export const ANY_KEY = 0
 export const ANY_BUTTON = 0
 export const ANY_MODIFIER = 0x8000
 const IGNORED_MODIFIERS = 0x02 | 0x10
+const HALF_RANGE = 0x80000000
 
-export const create_grabs = () => ({ keys: [], buttons: [], key: null, button: null })
+export const create_grabs = () => ({
+  keys: [], buttons: [], key: null, button: null,
+  keyboard: null, pointer: null,
+  lastKeyboardTime: 0, lastPointerTime: 0,
+})
 
 const store = (state) => state.input.grabs ?? (state.input.grabs = create_grabs())
 
@@ -117,6 +125,105 @@ export const ungrab_button = (state, { client, window, code, modifiers }) => {
       (code === ANY_BUTTON || grab.code === code) &&
       (modifiers === ANY_MODIFIER || grab.modifiers === modifiers)))
 }
+
+const grabbed_window = (state, id) => {
+  const record = record_of(state, id)
+  return record === null || record.type !== 'window' ? null : record
+}
+
+const still_held = (state, grab) =>
+  grab !== null && live(grab) && grabbed_window(state, grab.window) !== null
+
+export const active_keyboard = (state) => {
+  const grabs = store(state)
+  if (!still_held(state, grabs.keyboard)) grabs.keyboard = null
+  return grabs.keyboard
+}
+
+export const active_pointer = (state) => {
+  const grabs = store(state)
+  if (!still_held(state, grabs.pointer)) grabs.pointer = null
+  return grabs.pointer
+}
+
+// X times are 32-bit milliseconds and may wrap, so ordering uses half-range
+// distance rather than a plain comparison.
+const at_or_after = (later, earlier) =>
+  (((later >>> 0) - (earlier >>> 0)) >>> 0) < HALF_RANGE
+
+const server_time = (state) => Math.max(state.time, Date.now()) >>> 0
+
+const time_allowed = (state, time, last) =>
+  time === 0 || (at_or_after(time, last) && at_or_after(server_time(state), time))
+
+const grab_time = (state, time) => (time === 0 ? state.time >>> 0 : time >>> 0)
+
+const viewable = (state, id) => {
+  const window = grabbed_window(state, id)
+  return window !== null && is_viewable(state, window)
+}
+
+export const grab_keyboard = (state, { client, window, ownerEvents, pointerMode, keyboardMode, time }) => {
+  if (!viewable(state, window)) return GRAB_STATUS.NotViewable
+  const grabs = store(state)
+  const held = active_keyboard(state)
+  if (held !== null && held.client !== client) return GRAB_STATUS.AlreadyGrabbed
+  if (!time_allowed(state, time, grabs.lastKeyboardTime)) return GRAB_STATUS.InvalidTime
+  grabs.keyboard = {
+    client, window, ownerEvents: ownerEvents !== 0, pointerMode, keyboardMode,
+    time: grab_time(state, time), confineTo: 0,
+  }
+  grabs.key = null
+  grabs.lastKeyboardTime = grabs.keyboard.time
+  return GRAB_STATUS.Success
+}
+
+export const grab_pointer = (state, {
+  client, window, ownerEvents, eventMask, pointerMode, keyboardMode, confineTo, cursor, time,
+}) => {
+  if (!viewable(state, window)) return GRAB_STATUS.NotViewable
+  const grabs = store(state)
+  const held = active_pointer(state)
+  if (held !== null && held.client !== client) return GRAB_STATUS.AlreadyGrabbed
+  if (!time_allowed(state, time, grabs.lastPointerTime)) return GRAB_STATUS.InvalidTime
+  const grab = {
+    client, window, ownerEvents: ownerEvents !== 0, eventMask, pointerMode, keyboardMode,
+    time: grab_time(state, time), confineTo, cursor,
+  }
+  grabs.pointer = grab
+  grabs.button = null
+  grabs.lastPointerTime = grab.time
+  return GRAB_STATUS.Success
+}
+
+const release_allowed = (grab, client, time) =>
+  grab.client === client && (time === 0 || at_or_after(time, grab.time))
+
+export const ungrab_keyboard = (state, { client, time }) => {
+  const grabs = store(state)
+  const held = active_keyboard(state)
+  if (held !== null && release_allowed(held, client, time)) grabs.keyboard = null
+}
+
+export const ungrab_pointer = (state, { client, time }) => {
+  const grabs = store(state)
+  const held = active_pointer(state)
+  if (held !== null && release_allowed(held, client, time)) grabs.pointer = null
+}
+
+export const change_active_pointer = (state, { client, cursor, eventMask, time }) => {
+  const held = active_pointer(state)
+  if (held === null || held.client !== client) return
+  held.cursor = cursor
+  held.eventMask = eventMask
+  if (time !== 0) held.time = time >>> 0
+}
+
+export const grabbed_key = (state, grab, keycode, pressed, stateMask) =>
+  send(state, grab, pressed ? 2 : 3, keycode, stateMask)
+
+export const grabbed_button = (state, grab, code, pressed, stateMask) =>
+  send(state, grab, pressed ? 4 : 5, code, stateMask)
 
 export const claim_key = (state, { code, pressed, modifiers, focus, stateMask }) => {
   const grabs = store(state)

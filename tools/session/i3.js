@@ -3,6 +3,7 @@
 // status command without touching the key bindings.
 
 import { PALETTE } from './palette.js'
+import { font_family } from './fonts.js'
 
 export const WORKSPACES = 8
 export const BASE_DPI = 96
@@ -79,7 +80,7 @@ export const i3_config = (options = {}) => {
   return [
     `set $mod ${options.mod ?? 'Mod4'}`,
     '',
-    'font pango:monospace 10',
+    `font pango:${font_family} 10`,
     '',
     ...keybindings(terminal, launcher),
     '',

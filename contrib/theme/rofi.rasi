@@ -33,7 +33,7 @@
     background-color: @bg;
     text-color:       @text;
     border-color:     @border;
-    font:             "monospace 11";
+    font:             "SauceCodePro Nerd Font Mono 11";
 }
 
 window {

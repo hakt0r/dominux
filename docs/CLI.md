@@ -1,8 +1,9 @@
 # dominux CLI, launcher and session
 
 `dominux` is the user-facing command: a launcher TUI, an installer, an updater,
-a session runner and a doctor. It is plain ESM on the jsrex runtime; it shells
-out only through `rt:process` and writes only under the paths below.
+a session runner and a doctor. It is built with `jsrex compile` into a
+standalone executable; it shells out only through `rt:process` and writes only
+under the paths below.
 
 ```
 dominux                  launcher TUI on a terminal, a summary otherwise
@@ -38,8 +39,8 @@ usage. Flags accept both `--flag value` and `--flag=value`.
 | `~/.local/state/dominux/runtime` | private `XDG_RUNTIME_DIR` for the WM/apps |
 | `~/.cache/dominux` | downloaded tarballs and staging |
 
-`DOMINUX_ROOT` points at a prefix; the wrapper sets it for you. `XDG_*` are
-honoured.
+`DOMINUX_ROOT` points at a prefix; a compiled binary discovers the prefix from
+its own location, so the variable is optional. `XDG_*` are honoured.
 
 ## Install
 
@@ -55,7 +56,9 @@ script at <https://dominux.hktr.de/install.sh> before piping it.
 From a checkout:
 
 ```sh
-jsrex run tools/dominux.js install --yes
+make standalone
+dist/standalone/bin/dominux install --yes
+jsrex run tools/dominux.js install --yes   # source-tree fallback
 ```
 
 `--prefix DIR`, `--system` (units in the system scope), `--no-service` and

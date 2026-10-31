@@ -5,12 +5,14 @@ import { VERSION, STATE_DIR } from './paths.js'
 import {
   TREE_ITEMS,
   SOURCE_SHARE,
+  SERVER_BINARY,
   build_manifest,
   copy_path,
   data_dir,
   exe_path,
   flag_set,
   instantiate,
+  is_compiled,
   pid_alive,
   read_lock,
   read_manifest_share,
@@ -55,15 +57,31 @@ const copy_tree = async (staging, flags) => {
 
 const copy_binary = async (staging, flags) => {
   const exe = await exe_path()
-  if (!flags.dryRun) await mkdir(`${staging}/bin`)
   const from = await stat_of(exe)
   if (from instanceof Error) {
-    console.warn(`dominux: jsrex binary not found at ${exe}; the install cannot start`)
+    console.warn(`dominux: runtime binary not found at ${exe}; the install cannot start`)
     return
   }
+  if (is_compiled()) return copy_compiled(staging, exe, flags)
+  if (!flags.dryRun) await mkdir(`${staging}/bin`)
   say(flags, `copy ${exe} -> bin/jsrex`)
   if (!flags.dryRun) await copy_path(exe, `${staging}/bin/jsrex`)
   if (!flags.dryRun) await chmod(`${staging}/bin/jsrex`, 0o755).catch(the_error)
+}
+
+const copy_compiled = async (staging, exe, flags) => {
+  if (!flags.dryRun) await mkdir(`${staging}/bin`)
+  say(flags, `copy ${exe} -> bin/dominux`)
+  if (!flags.dryRun) await copy_path(exe, `${staging}/bin/dominux`)
+  if (!flags.dryRun) await chmod(`${staging}/bin/dominux`, 0o755).catch(the_error)
+  const server = `${exe.replace(/\/[^/]*$/, '')}/${SERVER_BINARY}`
+  if (!await exists(server)) {
+    console.warn(`dominux: ${server} is missing; the session cannot start the server`)
+    return
+  }
+  say(flags, `copy ${server} -> bin/${SERVER_BINARY}`)
+  if (!flags.dryRun) await copy_path(server, `${staging}/bin/${SERVER_BINARY}`)
+  if (!flags.dryRun) await chmod(`${staging}/bin/${SERVER_BINARY}`, 0o755).catch(the_error)
 }
 
 const copy_library = async (staging, flags) => {
@@ -84,6 +102,7 @@ const first_existing = async (paths) => {
 }
 
 const ensure_wrapper = async (staging, flags) => {
+  if (is_compiled()) return
   const path = `${staging}/bin/dominux`
   if (await exists(path)) return
   say(flags, 'write bin/dominux wrapper')

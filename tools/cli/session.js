@@ -5,7 +5,7 @@
 import { readFile, writeFile, mkdir, remove, chmod } from 'rt:io'
 import { Command } from 'rt:process'
 import { CONFIG_DIR, STATE_DIR, CACHE_DIR, RUNTIME_DIR, VERSION } from './paths.js'
-import { SOURCE_SHARE, exe_path, flag_set, stat_of, read_lock } from './layout.js'
+import { SOURCE_SHARE, SERVER_BINARY, exe_path, flag_set, lib_dir, read_lock, server_bin, stat_of } from './layout.js'
 import { run_text } from './exec.js'
 import { build_env } from '../session/env.js'
 import {
@@ -29,6 +29,7 @@ import {
   wm_command,
 } from '../session/plan.js'
 import { ensure_theme, ensure_wallpaper, theme_dir, theme_source, wallpaper_file } from '../session/assets.js'
+import { install_fonts } from '../session/fonts.js'
 import { probe_context } from '../session/probe.js'
 import { session_runtime, session_socket } from '../session/runtime.js'
 
@@ -112,14 +113,22 @@ const ensure_config = async (config, flags) => {
 const quote = (arg) => (/^[A-Za-z0-9_./:@%+=,-]+$/.test(arg) ? arg : `'${arg.replace(/'/g, `'\\''`)}'`)
 const command_line = (argv) => argv.map(quote).join(' ')
 
-const server_argv = (exe, display, config) => {
-  const argv = [exe, 'run', SERVER_ENTRY, '--', `:${display}`]
-  if (config.noauth !== false) argv.push('-noauth')
-  if (config.nested) argv.push('-nested')
-  if (config.headless) argv.push('-headless')
-  if (config.refresh !== null && config.refresh !== undefined) argv.push('-refresh', String(config.refresh))
-  for (const arg of config.serverArgs ?? []) argv.push(String(arg))
-  return argv
+const server_argv = (binary, display, config) => {
+  const options = []
+  if (config.noauth !== false) options.push('-noauth')
+  if (config.nested) options.push('-nested')
+  if (config.headless) options.push('-headless')
+  if (config.refresh !== null && config.refresh !== undefined) options.push('-refresh', String(config.refresh))
+  for (const arg of config.serverArgs ?? []) options.push(String(arg))
+  return binary === null
+    ? ['run', SERVER_ENTRY, '--', `:${display}`, ...options]
+    : [binary, '--', `:${display}`, ...options]
+}
+
+const server_command = async (display, config) => {
+  const binary = await server_bin()
+  const argv = server_argv(binary, display, config)
+  return binary === null ? [await exe_path(), ...argv] : argv
 }
 
 const wait_for = async (path, child) => {
@@ -148,7 +157,8 @@ const write_lock = async (server, display, session, pids = []) => {
 const pid_is_server = async (pid) => {
   const bytes = await readFile(`/proc/${pid}/cmdline`).catch(the_null)
   if (bytes === null) return false
-  return new TextDecoder().decode(bytes).includes(SERVER_ENTRY)
+  const command = new TextDecoder().decode(bytes)
+  return command.includes(SERVER_ENTRY) || command.includes(`/${SERVER_BINARY}`)
 }
 
 const stop_session = async () => {
@@ -297,8 +307,7 @@ const launch = async (config, flags) => {
   const extra = session_env(resolved, runtime, profile)
   const keepRuntime = flag_set(flags, 'inherit')
   const child_env = build_env({ display, runtime, socket: session_socket(runtime), session: profile.name, extra, nested: config.nested === true, keepRuntime })
-  const exe = await exe_path()
-  const argv = server_argv(exe, display, config)
+  const argv = await server_command(display, config)
   const daemons = daemon_commands(resolved, context.binaries, runtime)
   const theme = theme_commands(resolved, context.binaries, themeDir, await wallpaper_file(CACHE_DIR, SOURCE_SHARE))
   const apps = profile.apps ?? []
@@ -310,10 +319,14 @@ const launch = async (config, flags) => {
 
   await ensure_config(config, flags)
   await ensure_session_assets(profile, runtime)
+  await install_fonts(SOURCE_SHARE)
   await ensure_wallpaper(CACHE_DIR, SOURCE_SHARE)
   await writeFile(LOG, '')
+  const libraries = await lib_dir()
+  const server_env = libraries === null ? {} : { LD_LIBRARY_PATH: libraries }
   const child = new Command(argv[0], {
     args: argv.slice(1),
+    env: server_env,
     stdin: 'inherit',
     stdout: 'piped',
     stderr: 'piped',

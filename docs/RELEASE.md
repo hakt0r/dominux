@@ -1,8 +1,9 @@
 # Release pipeline
 
 `scripts/build-release.sh` is the only supported way to make a dominux release.
-It builds the jsrex runtime and the native shim, stages a versioned tree,
-hashes every file, writes a manifest, and packs a reproducible tarball.
+It builds the jsrex runtime and the native shim, compiles `bin/dominux` and
+`bin/dominux-server` with `jsrex compile`, stages a versioned tree, hashes every
+file, writes a manifest, and packs a reproducible tarball.
 
 The script is deliberately boring: POSIX `sh`, `set -eu`, `umask 022`, every
 command traced into `build.log`, every decision and hash written to
@@ -22,6 +23,7 @@ The convenient Makefile targets delegate to the same script:
 ```sh
 make release
 make rig
+make standalone        # dist/standalone/bin/{dominux,dominux-server}
 make test
 make install
 make site
@@ -73,8 +75,9 @@ dist/release/
   dominux-<version>-linux-<arch>.tar.gz.minisig
   dominux-<version>-linux-<arch>/
     README.md
-    bin/dominux                              # POSIX wrapper
-    bin/jsrex                                # stripped runtime
+    bin/dominux                              # standalone CLI (jsrex compile)
+    bin/dominux-server                       # standalone X server
+    bin/jsrex                                # stripped runtime (initramfs rig)
     lib/libdominux.so.1                      # native shim (real file)
     lib/libdominux.so -> libdominux.so.1
     share/dominux/src/
@@ -122,7 +125,7 @@ and `*.log` on the way.
   },
   "layout": {
     "prefix": ".",
-    "bin": ["bin/dominux", "bin/jsrex"],
+    "bin": ["bin/dominux", "bin/dominux-server", "bin/jsrex"],
     "lib": ["lib/libdominux.so", "lib/libdominux.so.1"],
     "share": "share/dominux",
     "manifest": "share/dominux/manifest.json",
@@ -130,6 +133,8 @@ and `*.log` on the way.
     "readme": "README.md"
   },
   "files": [
+    { "path": "bin/dominux", "sha256": "<hex>", "mode": "0755", "size": 123456 },
+    { "path": "bin/dominux-server", "sha256": "<hex>", "mode": "0755", "size": 123456 },
     { "path": "bin/jsrex", "sha256": "<hex>", "mode": "0755", "size": 123456 },
     { "path": "lib/libdominux.so", "sha256": "<hex>", "mode": "0755",
       "size": 12345, "type": "symlink", "target": "libdominux.so.1" }
@@ -210,8 +215,10 @@ tar -C /tmp/dominux-release -xzf dominux-<version>-linux-<arch>.tar.gz
 dominux verify
 ```
 
-`bin/dominux` resolves its own path through symlinks, so it works when
-`~/.local/bin/dominux` points into `~/.local/share/dominux/current/bin/dominux`.
+`bin/dominux` and `bin/dominux-server` are produced by `jsrex compile` from the
+staged source tree, so they carry their own modules and need neither `jsrex run`
+nor a `share/dominux` copy to start. `bin/jsrex` remains for the `--rig`
+initramfs, which boots the runtime directly.
 
 ## Trust boundary
 

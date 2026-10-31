@@ -4,7 +4,15 @@ import { EVENT_MASK, FOCUS } from '../protocol/opcodes.js'
 import { XKB_STATE } from '../protocol/xkb.js'
 import { button_event, key_event, motion_event } from '../protocol/events.js'
 import { client_mask } from './events.js'
-import { claim_button, claim_key, create_grabs } from './grabs.js'
+import {
+  active_keyboard,
+  active_pointer,
+  claim_button,
+  claim_key,
+  create_grabs,
+  grabbed_button,
+  grabbed_key,
+} from './grabs.js'
 import { is_modifier } from './keymap.js'
 import { set_cursor } from '../backend/cursor.js'
 import { apply_cursor } from './core/cursor.js'
@@ -202,10 +210,16 @@ export const motion = (state, x, y) => {
   xi_notify(state, { type: 'motion', x, y, deviceid: 2 })
 }
 
-export const button = (state, number, pressed) => {
-  const bit = 1 << (number - 1)
-  state.input.pointer.buttons = pressed ? state.input.pointer.buttons | bit : state.input.pointer.buttons & ~bit
-  const window = pointer_window(state)
+const active_button_wins = (state, number, pressed, window) => {
+  const grab = active_pointer(state)
+  if (grab === null) return false
+  if (grab.ownerEvents && window !== null && window.owner === grab.client.id) return false
+  grabbed_button(state, grab, number, pressed, state_mask(state))
+  return true
+}
+
+const route_button = (state, window, number, pressed) => {
+  if (active_button_wins(state, number, pressed, window)) return
   const claimed = claim_button(state, {
     code: number,
     pressed,
@@ -213,11 +227,16 @@ export const button = (state, number, pressed) => {
     focus: window,
     stateMask: state_mask(state),
   })
-  if (!claimed) {
-    const mask = pressed ? EVENT_MASK.ButtonPress : EVENT_MASK.ButtonRelease
-    deliver_propagating(state, window, mask, (client, target, seq) =>
-      button_event(pressed ? 4 : 5, seq, { ...pointer_fields(state, target), keycode: number }, client.little))
-  }
+  if (claimed) return
+  const mask = pressed ? EVENT_MASK.ButtonPress : EVENT_MASK.ButtonRelease
+  deliver_propagating(state, window, mask, (client, target, seq) =>
+    button_event(pressed ? 4 : 5, seq, { ...pointer_fields(state, target), keycode: number }, client.little))
+}
+
+export const button = (state, number, pressed) => {
+  const bit = 1 << (number - 1)
+  state.input.pointer.buttons = pressed ? state.input.pointer.buttons | bit : state.input.pointer.buttons & ~bit
+  route_button(state, pointer_window(state), number, pressed)
   xi_notify(state, { type: 'button', pressed, button: number, deviceid: 2 })
 }
 
@@ -274,6 +293,16 @@ const apply_modifier = (state, keycode, pressed) => {
   if (changed !== 0 && typeof state.xkbNotifyState === 'function') state.xkbNotifyState(state, changed, keycode)
 }
 
+const active_key_wins = (state, keycode, pressed) => {
+  const grab = active_keyboard(state)
+  if (grab === null) return false
+  const focus = FOCUS_WINDOW(state)
+  if (grab.ownerEvents && focus !== null && focus.owner === grab.client.id) return false
+  grabbed_key(state, grab, keycode, pressed, state_mask(state))
+  xi_notify(state, { type: 'key', pressed, keycode, deviceid: 3 })
+  return true
+}
+
 export const key = (state, keycode, pressed) => {
   const keyboard = state.input.keyboard
   keyboard.keycode = keycode
@@ -286,6 +315,7 @@ export const key = (state, keycode, pressed) => {
     state.input.keysDown.delete(keycode)
     state.input.repeatTimers.delete(keycode)
   }
+  if (active_key_wins(state, keycode, pressed)) return
   const claimed = claim_key(state, {
     code: keycode,
     pressed,
@@ -297,8 +327,8 @@ export const key = (state, keycode, pressed) => {
 }
 
 export const repeat_key = (state, keycode) => {
-  deliver_key(state, keycode, true)
-  deliver_key(state, keycode, false)
+  if (!active_key_wins(state, keycode, true)) deliver_key(state, keycode, true)
+  if (!active_key_wins(state, keycode, false)) deliver_key(state, keycode, false)
 }
 
 export const set_repeat = (state, delay, interval) => {

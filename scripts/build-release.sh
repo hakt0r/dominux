@@ -174,7 +174,7 @@ command -v stat >/dev/null 2>&1 || die "stat is required"
 tar --version | sed -n '1p' | grep -q 'GNU tar' || die "GNU tar is required for reproducible archives"
 gzip --version | sed -n '1p' | grep -q 'gzip' || die "gzip is required for reproducible archives"
 [ -f "$JSREX_ROOT/Cargo.toml" ] || die "jsrex workspace not found: $JSREX_ROOT/Cargo.toml"
-[ -f "$ROOT/packaging/dominux" ] || die "missing wrapper: $ROOT/packaging/dominux"
+[ -f "$ROOT/scripts/standalone.js" ] || die "missing compile entry: $ROOT/scripts/standalone.js"
 
 AUDIT_LOG=$OUT/audit.log
 : > "$AUDIT_LOG"
@@ -290,7 +290,6 @@ NAME="dominux-$VERSION-linux-$ARCH"
 STAGE=$OUT/$NAME
 run rm -rf "$STAGE"
 run mkdir -p "$STAGE/bin" "$STAGE/lib" "$STAGE/share/dominux"
-run install -m 0755 "$ROOT/packaging/dominux" "$STAGE/bin/dominux"
 run install -m 0755 "$JSREX_BIN" "$STAGE/bin/jsrex"
 run install -m 0755 "$shim_real" "$STAGE/lib/libdominux.so.1"
 run ln -s libdominux.so.1 "$STAGE/lib/libdominux.so"
@@ -302,6 +301,16 @@ if [ "$STRIP" -eq 1 ]; then
 else
     audit "strip:            skipped (--no-strip)"
 fi
+
+COMPILE_TREE=$OUT/.compile-tree
+run rm -rf "$COMPILE_TREE"
+run mkdir -p "$COMPILE_TREE/contrib"
+run cp -a "$ROOT/src" "$ROOT/tools" "$ROOT/scripts" "$ROOT/systemd" "$COMPILE_TREE/"
+run cp -a "$ROOT/contrib/theme" "$ROOT/contrib/wallpaper" "$ROOT/contrib/apps" "$COMPILE_TREE/contrib/"
+run cp -a "$ROOT/LICENSE" "$ROOT/README.md" "$COMPILE_TREE/"
+run "$STAGE/bin/jsrex" compile "$COMPILE_TREE/scripts/standalone.js" --out "$STAGE/bin/dominux" --root "$COMPILE_TREE"
+run "$STAGE/bin/jsrex" compile "$COMPILE_TREE/src/main.js" --out "$STAGE/bin/dominux-server" --root "$COMPILE_TREE"
+run chmod 0755 "$STAGE/bin/dominux" "$STAGE/bin/dominux-server"
 
 audit "COPY: src scripts tools systemd docs contrib -> share/dominux (excluding build junk)"
 audit "RUN: tar -C $ROOT -cf - --exclude=... src scripts tools systemd docs contrib | tar -C $STAGE/share/dominux -xf -"
@@ -324,8 +333,9 @@ Vulkan-only X11 server for Linux, packaged for $ARCH.
 - arch:     $ARCH
 - commit:   $commit
 - built:    $built_at
-- runtime:  bin/jsrex
-- launcher: bin/dominux
+- launcher: bin/dominux (standalone)
+- server:   bin/dominux-server (standalone)
+- runtime:  bin/jsrex (used by the initramfs rig)
 - shim:     lib/libdominux.so.1
 - sources:  share/dominux/
 - docs:     share/dominux/docs/RELEASE.md
@@ -415,7 +425,7 @@ manifest=$STAGE/share/dominux/manifest.json
     printf '  },\n'
     printf '  "layout": {\n'
     printf '    "prefix": ".",\n'
-    printf '    "bin": ["bin/dominux", "bin/jsrex"],\n'
+    printf '    "bin": ["bin/dominux", "bin/dominux-server", "bin/jsrex"],\n'
     printf '    "lib": ["lib/libdominux.so", "lib/libdominux.so.1"],\n'
     printf '    "share": "share/dominux",\n'
     printf '    "manifest": "share/dominux/manifest.json",\n'
@@ -503,7 +513,9 @@ audit ""
 audit "key commands:"
 audit "  $CARGO build --release --bin jsrex --manifest-path $JSREX_ROOT/Cargo.toml --locked"
 audit "  make -C $ROOT/native"
-audit "  strip -s $STAGE/bin/jsrex ($STRIP)"
+audit "  $STAGE/bin/jsrex compile $COMPILE_TREE/scripts/standalone.js --out $STAGE/bin/dominux --root $COMPILE_TREE"
+audit "  $STAGE/bin/jsrex compile $COMPILE_TREE/src/main.js --out $STAGE/bin/dominux-server --root $COMPILE_TREE"
+audit "  strip -s $STAGE/bin/jsrex before compile (payload must stay appended) ($STRIP)"
 audit "  tar -C $OUT --sort=name --mtime=@$sde --owner=0 --group=0 --numeric-owner --format=gnu -cf - $NAME | gzip -9n"
 if [ "$SIGN" -eq 1 ]; then
     audit "  minisign -Sm $TARBALL -s \$DOMINUX_MINISIGN_KEY"
@@ -514,3 +526,4 @@ audit "reproduce with: SOURCE_DATE_EPOCH=$sde sh scripts/build-release.sh"
 audit "tarball: $TARBALL"
 
 rm -f "$FILES_LIST" "$files_tmp" "$OUT/.release-sums-files"
+rm -rf "$COMPILE_TREE"

@@ -2,18 +2,32 @@
 // delivery, which is how a window manager sees its Mod4 bindings.
 
 import { test, assert } from 'test:runner'
-import { create_state } from '../src/server/state.js'
-import { grab_key, ungrab_key, ANY_MODIFIER } from '../src/server/grabs.js'
-import { key } from '../src/server/input.js'
+import { create_state, ROOT_WINDOW } from '../src/server/state.js'
+import { CORE, EVENT_MASK, GRAB_STATUS } from '../src/protocol/opcodes.js'
+import {
+  active_keyboard,
+  active_pointer,
+  grab_key,
+  grab_keyboard,
+  grab_pointer,
+  ungrab_key,
+  ungrab_keyboard,
+  ungrab_pointer,
+  ANY_MODIFIER,
+} from '../src/server/grabs.js'
+import { button, key } from '../src/server/input.js'
+import { create_client } from '../src/server/connection.js'
+import { create_window } from '../src/server/windows.js'
+import { open_client, request, send, u16, u32 } from './wire.js'
 
 const MOD4 = 0x40
 const KEY_D = 40
 
 const client = () => ({ id: 2, closed: false, sequence: 7, little: true, out: [] })
 
-const window_record = (state, id, parent) => {
+const window_record = (state, id, parent, owner = 2) => {
   const record = {
-    type: 'window', id, owner: 2, parent, children: [],
+    type: 'window', id, owner, parent, children: [],
     x: 0, y: 0, width: 16, height: 8, borderWidth: 0, depth: 24,
     class: 1, mapped: true, attributes: { eventMasks: new Map() },
   }
@@ -71,4 +85,129 @@ await test('a grab on an unrelated window does not activate', () => {
   state.input.keyboard.mod4 = true
   key(state, KEY_D, true)
   assert.equal(holder.out.length, 0, 'the grab window is not an ancestor of the focus')
+})
+
+const KEYS = EVENT_MASK.KeyPress | EVENT_MASK.KeyRelease
+const BUTTONS = EVENT_MASK.ButtonPress | EVENT_MASK.ButtonRelease
+
+const focused_clients = () => {
+  const state = create_state({ width: 16, height: 8 })
+  const focus_owner = client()
+  const holder = { ...client(), id: 3 }
+  state.clients.push(focus_owner, holder)
+  const focus = window_record(state, 0x200001, state.screen.root, focus_owner.id)
+  focus.attributes.eventMasks.set(focus_owner.id, KEYS | BUTTONS)
+  state.input.keyboard.focus = focus.id
+  return { state, focus_owner, holder, focus }
+}
+
+const hold_keyboard = (state, holder) =>
+  grab_keyboard(state, { client: holder, window: state.screen.root, ownerEvents: false, pointerMode: 1, keyboardMode: 1, time: 0 })
+
+await test('an active keyboard grab captures a key that focus routing would deliver elsewhere', () => {
+  const { state, focus_owner, holder } = focused_clients()
+  assert.equal(hold_keyboard(state, holder), GRAB_STATUS.Success, 'the grab is installed')
+  key(state, KEY_D, true)
+  assert.deepEqual(event_of(holder.out[0]), { type: 2, keycode: KEY_D }, 'the grabbing client saw the press')
+  assert.equal(focus_owner.out.length, 0, 'the focused client saw nothing')
+  key(state, KEY_D, false)
+  assert.deepEqual(event_of(holder.out[1]), { type: 3, keycode: KEY_D }, 'the grabbing client saw the release')
+  assert.equal(focus_owner.out.length, 0, 'the focus still saw nothing')
+})
+
+await test('UngrabKeyboard restores ordinary focus routing', () => {
+  const { state, focus_owner, holder } = focused_clients()
+  hold_keyboard(state, holder)
+  ungrab_keyboard(state, { client: holder, time: 0 })
+  assert.equal(active_keyboard(state), null, 'the grab is gone')
+  key(state, KEY_D, true)
+  assert.equal(holder.out.length, 0, 'the former grab owner saw nothing')
+  assert.deepEqual(event_of(focus_owner.out[0]), { type: 2, keycode: KEY_D }, 'the focus got the key')
+})
+
+await test('a disconnected client\'s active grab is dropped instead of freezing input', () => {
+  const { state, focus_owner, holder } = focused_clients()
+  hold_keyboard(state, holder)
+  holder.closed = true
+  key(state, KEY_D, true)
+  assert.equal(active_keyboard(state), null, 'the dead grab was dropped')
+  assert.equal(holder.out.length, 0, 'nobody was delivered to')
+  assert.deepEqual(event_of(focus_owner.out[0]), { type: 2, keycode: KEY_D }, 'focus routing resumed')
+})
+
+await test('GrabKeyboard refuses an unmapped window and a future time', () => {
+  const { state, holder } = focused_clients()
+  const unmapped = window_record(state, 0x200002, state.screen.root, holder.id)
+  unmapped.mapped = false
+  const hidden = grab_keyboard(state, { client: holder, window: unmapped.id, ownerEvents: false, pointerMode: 1, keyboardMode: 1, time: 0 })
+  assert.equal(hidden, GRAB_STATUS.NotViewable, 'an unviewable grab window is refused')
+  const future = grab_keyboard(state, { client: holder, window: state.screen.root, ownerEvents: false, pointerMode: 1, keyboardMode: 1, time: (state.time + 60000) >>> 0 })
+  assert.equal(future, GRAB_STATUS.InvalidTime, 'a time past the server clock is refused')
+})
+
+await test('an active pointer grab receives a button that focus routing would deliver elsewhere', () => {
+  const { state, focus_owner, holder } = focused_clients()
+  const status = grab_pointer(state, {
+    client: holder, window: state.screen.root, ownerEvents: false, eventMask: BUTTONS,
+    pointerMode: 1, keyboardMode: 1, confineTo: 0, cursor: 0, time: 0,
+  })
+  assert.equal(status, GRAB_STATUS.Success, 'the grab is installed')
+  button(state, 1, true)
+  assert.deepEqual(event_of(holder.out[0]), { type: 4, keycode: 1 }, 'the grabbing client saw the press')
+  assert.equal(focus_owner.out.length, 0, 'the focused client saw nothing')
+  ungrab_pointer(state, { client: holder, time: 0 })
+  assert.equal(active_pointer(state), null, 'the grab is gone')
+  button(state, 1, false)
+  assert.deepEqual(event_of(focus_owner.out[0]), { type: 5, keycode: 1 }, 'the focus got the release')
+})
+
+const extra_client = (state) => {
+  const extra = create_client(state, 0, 'extra')
+  extra.setupDone = true
+  return extra
+}
+
+const keyboard_body = (window, time) => [...u32(window), ...u32(time), 1, 1, 0, 0]
+
+const keyboard_status = (state, client, window = ROOT_WINDOW, time = 0) =>
+  send(state, client, request(CORE.GrabKeyboard, 0, keyboard_body(window, time))).bytes[1]
+
+const ungrab_keyboard_request = (state, client) =>
+  send(state, client, request(CORE.UngrabKeyboard, 0, [...u32(0)]))
+
+await test('GrabKeyboard replies Success, then AlreadyGrabbed to another client', () => {
+  const { state, client } = open_client()
+  const other = extra_client(state)
+  assert.equal(keyboard_status(state, client), GRAB_STATUS.Success, 'the first grab wins')
+  assert.equal(keyboard_status(state, other), GRAB_STATUS.AlreadyGrabbed, 'a second client is refused')
+  ungrab_keyboard_request(state, other)
+  assert.equal(keyboard_status(state, other), GRAB_STATUS.AlreadyGrabbed, 'only the owner may release')
+  ungrab_keyboard_request(state, client)
+  assert.equal(keyboard_status(state, other), GRAB_STATUS.Success, 'the next client may grab after the owner releases')
+})
+
+await test('GrabKeyboard rejects an unviewable window over the wire', () => {
+  const { state, client } = open_client()
+  const window = create_window(state, client, state.resources.get(ROOT_WINDOW), client.base | 1, {
+    x: 0, y: 0, width: 4, height: 4, borderWidth: 0, depth: 24, windowClass: 1, visual: 0x21, attributes: {},
+  })
+  assert.equal(keyboard_status(state, client, window.id), GRAB_STATUS.NotViewable, 'unmapped windows cannot be grabbed')
+})
+
+const pointer_body = (window, time) => [
+  ...u32(window), ...u16(EVENT_MASK.ButtonPress), 1, 1, ...u32(0), ...u32(0), ...u32(time),
+]
+
+const pointer_status = (state, client, time = 0) =>
+  send(state, client, request(CORE.GrabPointer, 1, pointer_body(ROOT_WINDOW, time))).bytes[1]
+
+await test('GrabPointer replies success and UngrabPointer only honours its owner', () => {
+  const { state, client } = open_client()
+  const other = extra_client(state)
+  assert.equal(pointer_status(state, client), GRAB_STATUS.Success, 'the first pointer grab wins')
+  assert.equal(pointer_status(state, other), GRAB_STATUS.AlreadyGrabbed, 'a second client is refused')
+  send(state, other, request(CORE.UngrabPointer, 0, [...u32(0)]))
+  assert.equal(pointer_status(state, other), GRAB_STATUS.AlreadyGrabbed, 'a non-owner cannot release it')
+  send(state, client, request(CORE.UngrabPointer, 0, [...u32(0)]))
+  assert.equal(pointer_status(state, other), GRAB_STATUS.Success, 'the owner released it')
 })

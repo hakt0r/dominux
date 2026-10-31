@@ -3,7 +3,17 @@
 import { CORE, ERROR } from '../../protocol/opcodes.js'
 import { get_resource } from '../resources.js'
 import { client_mask, deliver_to_client } from '../events.js'
-import { grab_button, grab_key, ungrab_button, ungrab_key } from '../grabs.js'
+import {
+  change_active_pointer,
+  grab_button,
+  grab_key,
+  grab_keyboard,
+  grab_pointer,
+  ungrab_button,
+  ungrab_key,
+  ungrab_keyboard,
+  ungrab_pointer,
+} from '../grabs.js'
 import { read_string } from './helpers.js'
 
 const query_extension = (ctx) => {
@@ -78,9 +88,56 @@ const set_close_down_mode = (ctx) => {
 
 const no_operation = () => null
 
-const grab_pointer = (ctx) => ctx.reply(0)
+const grab_pointer_request = (ctx) => {
+  const r = ctx.req.r
+  const ownerEvents = ctx.req.data
+  const window = r.u32()
+  const eventMask = r.u16()
+  const pointerMode = r.u8()
+  const keyboardMode = r.u8()
+  const confineTo = r.u32()
+  const cursor = r.u32()
+  const time = r.u32()
+  if (ctx.res(window, 'window') === null) return ctx.error(ERROR.Window, window)
+  if (confineTo !== 0 && ctx.res(confineTo, 'window') === null) return ctx.error(ERROR.Window, confineTo)
+  const status = grab_pointer(ctx.state, {
+    client: ctx.client, window, ownerEvents, eventMask, pointerMode, keyboardMode, confineTo, cursor, time,
+  })
+  return ctx.reply(status)
+}
 
-const grab_keyboard = (ctx) => ctx.reply(0)
+const ungrab_pointer_request = (ctx) => {
+  ungrab_pointer(ctx.state, { client: ctx.client, time: ctx.req.r.u32() })
+  return null
+}
+
+const change_active_pointer_grab = (ctx) => {
+  const r = ctx.req.r
+  const cursor = r.u32()
+  const time = r.u32()
+  const eventMask = r.u16()
+  r.pad(2)
+  change_active_pointer(ctx.state, { client: ctx.client, cursor, eventMask, time })
+  return null
+}
+
+const grab_keyboard_request = (ctx) => {
+  const r = ctx.req.r
+  const ownerEvents = ctx.req.data
+  const window = r.u32()
+  const time = r.u32()
+  const pointerMode = r.u8()
+  const keyboardMode = r.u8()
+  r.pad(2)
+  if (ctx.res(window, 'window') === null) return ctx.error(ERROR.Window, window)
+  const status = grab_keyboard(ctx.state, { client: ctx.client, window, ownerEvents, pointerMode, keyboardMode, time })
+  return ctx.reply(status)
+}
+
+const ungrab_keyboard_request = (ctx) => {
+  ungrab_keyboard(ctx.state, { client: ctx.client, time: ctx.req.r.u32() })
+  return null
+}
 
 const grab_key_request = (ctx) => {
   const r = ctx.req.r
@@ -174,12 +231,12 @@ export const MISC_HANDLERS = {
   [CORE.UngrabServer]: no_operation,
   [CORE.GrabButton]: grab_button_request,
   [CORE.UngrabButton]: ungrab_button_request,
-  [CORE.ChangeActivePointerGrab]: no_operation,
-  [CORE.GrabKeyboard]: grab_keyboard,
-  [CORE.UngrabKeyboard]: no_operation,
+  [CORE.ChangeActivePointerGrab]: change_active_pointer_grab,
+  [CORE.GrabKeyboard]: grab_keyboard_request,
+  [CORE.UngrabKeyboard]: ungrab_keyboard_request,
   [CORE.GrabKey]: grab_key_request,
   [CORE.UngrabKey]: ungrab_key_request,
   [CORE.AllowEvents]: no_operation,
-  [CORE.GrabPointer]: grab_pointer,
-  [CORE.UngrabPointer]: no_operation,
+  [CORE.GrabPointer]: grab_pointer_request,
+  [CORE.UngrabPointer]: ungrab_pointer_request,
 }
