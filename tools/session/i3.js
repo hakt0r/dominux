@@ -34,13 +34,30 @@ const workspace_bindings = () =>
     ]
   }).flat()
 
+const DIRECTIONS = ['Left', 'Down', 'Up', 'Right']
+
+const focus_bindings = () => DIRECTIONS.flatMap((direction) => [
+  `bindsym $mod+${direction} focus ${direction.toLowerCase()}`,
+  `bindsym $mod+Shift+${direction} move ${direction.toLowerCase()}`,
+])
+
+const media_bindings = () => [
+  'bindsym XF86AudioRaiseVolume exec pactl set-sink-volume @DEFAULT_SINK@ +5%',
+  'bindsym XF86AudioLowerVolume exec pactl set-sink-volume @DEFAULT_SINK@ -5%',
+  'bindsym XF86AudioMute exec pactl set-sink-mute @DEFAULT_SINK@ toggle',
+  'bindsym XF86AudioMicMute exec pactl set-source-mute @DEFAULT_SOURCE@ toggle',
+]
+
 const keybindings = (terminal, launcher) => [
   `bindsym $mod+Return exec ${terminal}`,
   `bindsym $mod+d exec ${launcher}`,
-  'bindsym $mod+Shift+q kill',
+  'bindsym $mod+q kill',
+  'bindsym --release $mod+Shift+q exec xkill',
   'bindsym $mod+Shift+r restart',
   'bindsym $mod+Shift+e exec i3-msg exit',
   'bindsym $mod+f fullscreen toggle',
+  ...focus_bindings(),
+  ...media_bindings(),
   ...workspace_bindings(),
 ]
 
