@@ -187,10 +187,24 @@ rm -rf "$target.old.$$"
 if [ -d "$DATA_DIR/current" ] && [ ! -L "$DATA_DIR/current" ]; then
   die "$DATA_DIR/current is a directory; refusing to replace it"
 fi
+for stray in "$DATA_DIR"/.current.* "$VERSIONS_DIR"/*/.current.*; do
+  if [ -L "$stray" ] || [ -e "$stray" ]; then
+    rm -f "$stray"
+  fi
+done
+current=$DATA_DIR/current
 current_tmp=$DATA_DIR/.current.$$
 ln -sfn "versions/$version" "$current_tmp"
-mv -f "$current_tmp" "$DATA_DIR/current"
-ln -sfn "$DATA_DIR/current/bin/dominux" "$BIN_DIR/dominux"
+mv -fT "$current_tmp" "$current" 2>/dev/null || {
+  rm -f "$current"
+  mv -f "$current_tmp" "$current"
+}
+ln -sfn "$current/bin/dominux" "$BIN_DIR/dominux"
+
+reported=$("$BIN_DIR/dominux" version 2>/dev/null | sed -n '1p')
+if [ "$reported" != "$version" ]; then
+  say "warning: $BIN_DIR/dominux reports '${reported:-nothing}', expected $version" >&2
+fi
 
 say ""
 say "installed dominux $version"

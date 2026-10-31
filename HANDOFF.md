@@ -6,6 +6,12 @@ Gate: `target/debug/jsrex test 'projects/dominux/tests/**/*.test.js'` -> **34 fi
 
 ## Latest round (0.2.3, deployed)
 
+- **The installer no longer leaves `current` behind.** `mv -f tmp current` dereferenced the `current`
+  symlink (it points at a directory), so the temp link landed *inside* the old version tree and
+  `current` stayed on the previous release — an install of 0.2.3 still ran 0.2.1. The link is now
+  replaced with `mv -fT` (falling back to `rm` + `mv`), stale `.current.*` links are reaped, and the
+  installer reports if the linked binary's `version` disagrees with what it installed.
+
 - **Idle is silent and input is immediate.** The prime scanout called SETCRTC for every damaged frame
   (~9 ms), and the loop composed on a timer. It now modesets once, composes only on drawable/cursor
   damage, and polls at the next key-repeat deadline. Measured on host1: **0 user+sys ticks over 10 s idle**
