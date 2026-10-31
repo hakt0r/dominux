@@ -14,6 +14,7 @@
 #define UNUSED(value) ((void)(value))
 
 #define DXWL_SEAT_ID 1
+#define DXWL_EVENT_SLOTS 256
 #define DXWL_NO_PENDING (-2)
 #define DXWL_PATH_MAX 512
 #define DXWL_NAME_MAX 128
@@ -93,6 +94,8 @@ struct dxwl_seat {
     struct dxwl_pointer *pointers;
     struct wl_client *keyboard_focus;
     struct wl_client *pointer_focus;
+    char *keymap;
+    size_t keymap_len;
 };
 
 struct dxwl_host {
@@ -107,6 +110,8 @@ struct dxwl_host {
     struct dxwl_pool *pools;
     struct dxwl_callback *callbacks;
     struct dxwl_output_resource *outputs;
+    dxwl_event events[DXWL_EVENT_SLOTS];
+    int32_t next_event;
     struct dxwl_seat seat;
     int32_t next_client;
     int32_t next_surface;
@@ -139,10 +144,19 @@ static void set_text(dxwl_event *event, const char *text)
     event->text[index] = '\0';
 }
 
+/* rt:ffi delivers callbacks after dxwl_dispatch returns, so an event must
+ * outlive the emitting stack frame. Keep a ring the JS side drains every tick;
+ * one dispatch cannot realistically emit more than 256 events. */
 static void emit_record(dxwl_event *event)
 {
-    if (host.sink.cb != NULL)
-        host.sink.cb(host.sink.user, event);
+    dxwl_event *stored;
+
+    if (host.sink.cb == NULL)
+        return;
+    stored = &host.events[host.next_event];
+    host.next_event = (host.next_event + 1) % DXWL_EVENT_SLOTS;
+    *stored = *event;
+    host.sink.cb(host.sink.user, stored);
 }
 
 static void emit_event(int32_t type, int32_t a, int32_t b)
@@ -735,6 +749,32 @@ static void seat_get_pointer(struct wl_client *client, struct wl_resource *resou
     emit_event(DXWL_EV_POINTER, host.seat.id, 0);
 }
 
+static void send_keymap(struct dxwl_keyboard *keyboard)
+{
+    void *map;
+    int fd;
+
+    if (host.seat.keymap == NULL || host.seat.keymap_len == 0)
+        return;
+    fd = memfd_create("dominux-keymap", MFD_CLOEXEC);
+    if (fd < 0)
+        return;
+    if (ftruncate(fd, (off_t)host.seat.keymap_len) != 0) {
+        close(fd);
+        return;
+    }
+    map = mmap(NULL, host.seat.keymap_len, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    if (map == MAP_FAILED) {
+        close(fd);
+        return;
+    }
+    memcpy(map, host.seat.keymap, host.seat.keymap_len);
+    munmap(map, host.seat.keymap_len);
+    wl_keyboard_send_keymap(keyboard->resource, WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1, fd,
+                            (uint32_t)host.seat.keymap_len);
+    close(fd);
+}
+
 static void seat_get_keyboard(struct wl_client *client, struct wl_resource *resource, uint32_t id)
 {
     struct dxwl_keyboard *keyboard = calloc(1, sizeof(*keyboard));
@@ -751,6 +791,7 @@ static void seat_get_keyboard(struct wl_client *client, struct wl_resource *reso
                                    keyboard_destroyed);
     keyboard->next = host.seat.keyboards;
     host.seat.keyboards = keyboard;
+    send_keymap(keyboard);
     emit_event(DXWL_EV_KEYBOARD, host.seat.id, 0);
 }
 
@@ -1162,6 +1203,7 @@ static void host_reset(void)
 
     if (host.display != NULL)
         wl_display_destroy(host.display);
+    free(host.seat.keymap);
     dxwl_dyn_unload();
     memset(&host, 0, sizeof(host));
     host.sink.cb = cb;
@@ -1366,6 +1408,25 @@ int dxwl_output(int32_t width, int32_t height, int32_t scale, const char *name, 
 
 /* --- input ---------------------------------------------------------------- */
 
+int dxwl_set_keymap(const char *text, size_t len)
+{
+    struct dxwl_keyboard *keyboard;
+    char *copy;
+
+    if (text == NULL || len == 0)
+        return DXWL_ERR;
+    copy = malloc(len);
+    if (copy == NULL)
+        return DXWL_ERR;
+    memcpy(copy, text, len);
+    free(host.seat.keymap);
+    host.seat.keymap = copy;
+    host.seat.keymap_len = len;
+    for (keyboard = host.seat.keyboards; keyboard != NULL; keyboard = keyboard->next)
+        send_keymap(keyboard);
+    return DXWL_OK;
+}
+
 int dxwl_keyboard_enter(int32_t seat_id, int32_t surface_id)
 {
     struct dxwl_surface *surface = find_surface(surface_id);
@@ -1378,8 +1439,10 @@ int dxwl_keyboard_enter(int32_t seat_id, int32_t surface_id)
     host.seat.keyboard_focus = surface->client;
     serial = wl_display_next_serial(host.display);
     memset(&keys, 0, sizeof(keys));
-    for (keyboard = host.seat.keyboards; keyboard != NULL; keyboard = keyboard->next)
-        wl_keyboard_send_enter(keyboard->resource, serial, surface->resource, &keys);
+    for (keyboard = host.seat.keyboards; keyboard != NULL; keyboard = keyboard->next) {
+        if (wl_resource_get_client(keyboard->resource) == surface->client)
+            wl_keyboard_send_enter(keyboard->resource, serial, surface->resource, &keys);
+    }
     return DXWL_OK;
 }
 
@@ -1393,8 +1456,10 @@ int dxwl_keyboard_leave(int32_t seat_id, int32_t surface_id)
         return DXWL_ERR;
     host.seat.keyboard_focus = NULL;
     serial = wl_display_next_serial(host.display);
-    for (keyboard = host.seat.keyboards; keyboard != NULL; keyboard = keyboard->next)
-        wl_keyboard_send_leave(keyboard->resource, serial, surface->resource);
+    for (keyboard = host.seat.keyboards; keyboard != NULL; keyboard = keyboard->next) {
+        if (wl_resource_get_client(keyboard->resource) == surface->client)
+            wl_keyboard_send_leave(keyboard->resource, serial, surface->resource);
+    }
     return DXWL_OK;
 }
 
@@ -1439,9 +1504,11 @@ int dxwl_pointer_enter(int32_t seat_id, int32_t surface_id, int32_t x, int32_t y
         return DXWL_ERR;
     host.seat.pointer_focus = surface->client;
     serial = wl_display_next_serial(host.display);
-    for (pointer = host.seat.pointers; pointer != NULL; pointer = pointer->next)
-        wl_pointer_send_enter(pointer->resource, serial, surface->resource,
-                              wl_fixed_from_int(x), wl_fixed_from_int(y));
+    for (pointer = host.seat.pointers; pointer != NULL; pointer = pointer->next) {
+        if (wl_resource_get_client(pointer->resource) == surface->client)
+            wl_pointer_send_enter(pointer->resource, serial, surface->resource,
+                                  wl_fixed_from_int(x), wl_fixed_from_int(y));
+    }
     return DXWL_OK;
 }
 
@@ -1455,8 +1522,10 @@ int dxwl_pointer_leave(int32_t seat_id, int32_t surface_id)
         return DXWL_ERR;
     host.seat.pointer_focus = NULL;
     serial = wl_display_next_serial(host.display);
-    for (pointer = host.seat.pointers; pointer != NULL; pointer = pointer->next)
-        wl_pointer_send_leave(pointer->resource, serial, surface->resource);
+    for (pointer = host.seat.pointers; pointer != NULL; pointer = pointer->next) {
+        if (wl_resource_get_client(pointer->resource) == surface->client)
+            wl_pointer_send_leave(pointer->resource, serial, surface->resource);
+    }
     return DXWL_OK;
 }
 

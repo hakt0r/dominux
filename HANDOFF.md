@@ -5,7 +5,27 @@ Gate: `target/debug/jsrex test 'projects/dominux/tests/**/*.test.js'` -> **34 fi
 `target/debug/jsrex test 'js/test/**/*.smoke.js'` -> **52 files / 537 tests**.
 `dominux doctor` on host1 is all-green for 0.2.4 (`install` reports `self-contained binary 0.2.4`).
 
-## Latest round (0.2.4, deployed)
+## Latest round (0.2.5, waylandX)
+
+- **dominux now speaks Wayland.** A libwayland client connects to
+  `$XDG_RUNTIME_DIR/dominux-<display>-wayland`, its `xdg_toplevel` becomes a real
+  X window that i3 manages, `wl_shm` commits are copied into the window, and
+  `xdg_surface.configure` follows the X size. Verified: `"waylandX hello"` in
+  `xwininfo`, its `0xFF3366CC` buffer at the right pixels in `import`.
+- **Input reaches it.** `wl_keyboard` carries an XKB keymap built from the
+  server's own keymap; `wl_pointer` gets enter/motion/button/axis. `xte` on the
+  X side produced `key 30`, `dep=1` for Shift, button 272, axis -120.
+- **`rt:ffi` gained callbacks.** `lib.callback(sig, fn)` hands a C trampoline to
+  native code and delivers recorded invocations to the handler. The trampolines
+  are a fixed pool (no libffi) and delivery is one tick later — the engine holds
+  `OpState` for the whole body of an op, so a native call cannot nest back into
+  JS. Listeners work; comparators (`qsort`) do not.
+- **Enter/leave are per client.** The host was sending surface objects to every
+  client's keyboard/pointer; a second client made libwayland log a protocol bug.
+- Still open: `xdg_popup` is accepted and ignored, no dmabuf, no data-device
+  (clipboard/DnD), no subsurfaces, no xdg-decoration or fractional scale.
+
+## Previous round (0.2.4, single binary)
 
 - **A release is one binary.** `build-release.sh` compiles `scripts/standalone.js` once and ships
   `dominux-<version>-linux-<arch>.gz` (33 MB): runtime, CLI, server, source tree, `contrib/` fonts,

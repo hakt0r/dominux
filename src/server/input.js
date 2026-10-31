@@ -20,6 +20,31 @@ import { apply_cursor } from './core/cursor.js'
 const DEFAULT_REPEAT_DELAY = 660
 const DEFAULT_REPEAT_INTERVAL = 40
 
+const wayland_seat = (state) => state.waylandSeat ?? null
+
+const wayland_modifiers = (state) => {
+  const seat = wayland_seat(state)
+  if (seat === null) return
+  const mods = keyboard_mods(state)
+  seat.modifiers(mods.base, mods.latched, mods.locked, mods.group)
+}
+
+const wayland_focus = (state, window) => {
+  const seat = wayland_seat(state)
+  if (seat === null) return
+  const before = seat.keyboard_surface()
+  seat.focus_window(state, window)
+  const after = seat.keyboard_surface()
+  if (after !== before && after !== null) wayland_modifiers(state)
+}
+
+const wayland_pointer = (state) => {
+  const seat = wayland_seat(state)
+  if (seat === null) return
+  seat.pointer_at(state, state.input.pointer.x, state.input.pointer.y)
+  if (state.input.keyboard.focus === FOCUS.PointerRoot) wayland_focus(state, pointer_window(state))
+}
+
 export const create_input = (screen) => ({
   pointer: {
     x: Math.floor(screen.width / 2),
@@ -208,6 +233,7 @@ export const motion = (state, x, y) => {
     motion_event(seq, pointer_fields(state, target), client.little))
   sync_pointer_cursor(state)
   xi_notify(state, { type: 'motion', x, y, deviceid: 2 })
+  wayland_pointer(state)
 }
 
 const active_button_wins = (state, number, pressed, window) => {
@@ -238,6 +264,7 @@ export const button = (state, number, pressed) => {
   state.input.pointer.buttons = pressed ? state.input.pointer.buttons | bit : state.input.pointer.buttons & ~bit
   route_button(state, pointer_window(state), number, pressed)
   xi_notify(state, { type: 'button', pressed, button: number, deviceid: 2 })
+  wayland_seat(state)?.button(number, pressed)
 }
 
 const FOCUS_WINDOW = (state) => {
@@ -291,6 +318,7 @@ const apply_modifier = (state, keycode, pressed) => {
   const after = keyboard_mods(state)
   const changed = changed_mask(before, after)
   if (changed !== 0 && typeof state.xkbNotifyState === 'function') state.xkbNotifyState(state, changed, keycode)
+  if (changed !== 0) wayland_modifiers(state)
 }
 
 const active_key_wins = (state, keycode, pressed) => {
@@ -315,6 +343,7 @@ export const key = (state, keycode, pressed) => {
     state.input.keysDown.delete(keycode)
     state.input.repeatTimers.delete(keycode)
   }
+  wayland_seat(state)?.key(keycode, pressed)
   if (active_key_wins(state, keycode, pressed)) return
   const claimed = claim_key(state, {
     code: keycode,
@@ -347,6 +376,7 @@ export const set_leds = (state, mask) => {
 export const set_focus = (state, focus, revertTo = 0) => {
   state.input.keyboard.focus = focus
   state.input.keyboard.revertTo = revertTo
+  wayland_focus(state, FOCUS_WINDOW(state))
 }
 
 export const warp = (state, x, y) => {

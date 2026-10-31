@@ -52,7 +52,9 @@ terminal, a browser, and a toolkit (GTK4/Qt6) with hardware rendering.
 - [ ] network transparency (the X11 TCP transport, not a proxy)
 - [ ] GPU process isolation: protocol parsing in one isolate
 - [ ] live migration of a seat between dominux instances
-- [ ] wayland clients through a native protocol, not XWayland
+- [x] wayland clients through a native protocol, not XWayland
+  (0.2.5: surfaces, shm, input, session; dmabuf/data-device next — see
+  [docs/WAYLAND.md](./docs/WAYLAND.md))
 
 ## Non-goals
 

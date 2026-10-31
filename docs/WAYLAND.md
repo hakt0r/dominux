@@ -49,22 +49,25 @@ await host.call('dxwl_subscribe', sink, null)
 
 ## Milestones
 
-1. **Socket and surfaces.** `wl_display`, `wl_compositor`, `wl_shm`,
+1. **Socket and surfaces — done (0.2.5).** `wl_display`, `wl_compositor`, `wl_shm`,
    `xdg_wm_base`, `wl_seat`, `wl_output`. An `xdg_toplevel` becomes an X window,
-   `wl_shm` commits are copied into its pixmap, `wl_buffer.release` fires after
+   `wl_shm` commits are copied into its drawable, `wl_buffer.release` fires after
    the copy, `xdg_surface.configure` follows the X window size, and frame
-   callbacks are tied to the compositor's present. Verified with
-   `weston-simple-shm` (or `foot`/`gtk4-demo`).
-2. **Input.** `wl_keyboard` (keymap fd from libxkbcommon over the server's
-   keymap), `wl_pointer`, focus follows the X focus/pointer window.
-3. **Buffers and pacing.** `zwp_linux_dmabuf_v1` imported through the DRI3 path
-   (zero copy), `wp_viewporter` + `wp_fractional_scale_v1`, subsurface as child
-   windows, `xdg-decoration` so i3's frame is what the client sees.
-4. **Data.** `wl_data_device` ↔ X selections with INCR, XDND bridge,
+   callbacks complete on present. Verified with a libwayland client: the window
+   appeared in the X tree as `"waylandX hello"` and its `0xFF3366CC` buffer
+   showed up at the right pixels.
+2. **Input — done (0.2.5).** `wl_keyboard` with a real XKB keymap generated from
+   the server's own keymap, `wl_pointer` with enter/motion/button/axis, focus
+   following the X focus and the pointer. Verified with `xte`: evdev keycodes,
+   `dep=1` while Shift is down, button 272, axis -120 for wheel up.
+3. **Not yet.** `xdg_popup` is accepted and ignored (no child windows),
+   `zwp_linux_dmabuf_v1` (`dxwl_buffer_fd` answers -1), `wp_viewporter` /
+   `wp_fractional_scale_v1`, subsurfaces, `xdg-decoration`.
+4. **Not yet.** `wl_data_device` ↔ X selections with INCR, XDND,
    `zwp_primary_selection`.
-5. **Session.** `--wayland` (and `dominux.session.json{ wayland: true }`) puts
-   `$WAYLAND_DISPLAY`/`XDG_SESSION_TYPE=wayland` in the child environment while
-   the session stays an X11 session for the WM.
+5. **Session — done (0.2.5).** `--wayland` (and `session.json{ wayland: true }`)
+   exports `WAYLAND_DISPLAY` / `XDG_SESSION_TYPE=wayland` to the session's apps
+   while the WM stays an X11 client.
 
 ## Non-goals
 

@@ -17,6 +17,16 @@ const SYMBOLS = Object.freeze([
   ['fd', 'dxwl_fd', 'i32()'],
   ['dispatch', 'dxwl_dispatch', 'i32(i32)'],
   ['stop', 'dxwl_stop', 'void()'],
+  ['keyboard_enter', 'dxwl_keyboard_enter', 'i32(i32,i32)'],
+  ['keyboard_leave', 'dxwl_keyboard_leave', 'i32(i32,i32)'],
+  ['keyboard_key', 'dxwl_keyboard_key', 'i32(i32,i32,i32,i32)'],
+  ['keyboard_modifiers', 'dxwl_keyboard_modifiers', 'i32(i32,i32,i32,i32,i32)'],
+  ['pointer_enter', 'dxwl_pointer_enter', 'i32(i32,i32,i32,i32)'],
+  ['pointer_leave', 'dxwl_pointer_leave', 'i32(i32,i32)'],
+  ['pointer_motion', 'dxwl_pointer_motion', 'i32(i32,i32,i32,i32)'],
+  ['pointer_button', 'dxwl_pointer_button', 'i32(i32,i32,i32,i32)'],
+  ['pointer_axis', 'dxwl_pointer_axis', 'i32(i32,i32,i32,i32)'],
+  ['set_keymap', 'dxwl_set_keymap', 'i32(str,i64)'],
 ])
 
 const the_error = (error) => error
@@ -104,5 +114,11 @@ export const open_display = async (name, on_event = noop, { library = LIBRARY } 
     await close()
   }
   const socket = await read_socket(symbols.socket)
-  return { fd, socket, dispatch, stop }
+  const call = (name, ...args) => {
+    const symbol = symbols[name]
+    if (symbol === undefined) return 0
+    return symbol.call(...args)
+  }
+  const set_keymap = (text) => Promise.resolve(call('set_keymap', text, text.length + 1)).catch(noop)
+  return { fd, socket, dispatch, stop, call, set_keymap }
 }
