@@ -2,7 +2,7 @@
 // editable profile. Host pieces are inherited in nested mode; otherwise the
 // session prefers a system binary, then a drop-in under share/dominux/contrib/bundle.
 
-import { readFile, writeFile, mkdir, remove, chmod, env } from 'rt:io'
+import { readFile, writeFile, mkdir, remove, chmod } from 'rt:io'
 import { Command } from 'rt:process'
 import { CONFIG_DIR, STATE_DIR, CACHE_DIR, RUNTIME_DIR, VERSION } from './paths.js'
 import { SOURCE_SHARE, exe_path, flag_set, stat_of, read_lock } from './layout.js'
@@ -17,7 +17,7 @@ import {
 } from '../session/i3.js'
 import { spawn_shell, supervise, pump, kill_quietly } from '../session/children.js'
 import { DEFAULT_SESSION, ensure_profiles, list_profiles, read_profile } from '../session/profile.js'
-import { COMPONENTS, MODES, package_manager, packages_for, resolve_all } from '../session/components.js'
+import { MODES, package_manager, packages_for, resolve_all } from '../session/components.js'
 import {
   daemon_commands,
   launcher_command,
@@ -27,16 +27,9 @@ import {
   theme_commands,
   wm_command,
 } from '../session/plan.js'
-import {
-  bundle_binaries,
-  ensure_theme,
-  ensure_wallpaper,
-  path_binaries,
-  present_sockets,
-  theme_dir,
-  theme_source,
-} from '../session/assets.js'
-import { wallpaper_path } from '../session/wallpaper.js'
+import { ensure_theme, ensure_wallpaper, theme_dir, theme_source, wallpaper_file } from '../session/assets.js'
+import { probe_context } from '../session/probe.js'
+import { session_runtime, session_socket } from '../session/runtime.js'
 
 const SERVER_ENTRY = `${SOURCE_SHARE}/src/main.js`
 
@@ -45,8 +38,7 @@ const the_null = () => null
 
 const CONFIG = `${CONFIG_DIR}/session.json`
 const LOG = `${STATE_DIR}/dominux.log`
-const SESSION_RUNTIME = `${STATE_DIR}/runtime`
-const SESSION_SOCKET = `${SESSION_RUNTIME}/i3/ipc-socket`
+const RUNTIME_ROOT = `${STATE_DIR}/runtime`
 const LOCK = `${STATE_DIR}/session.lock`
 const WAIT_MS = 15000
 const POLL_MS = 100
@@ -73,7 +65,23 @@ const release_display = async (display) => {
 
 const exists = async (path) => !((await stat_of(path)) instanceof Error)
 
-const occupied = async (display) => (await exists(socket_of(display))) || (await exists(display_lock(display)))
+const lock_pid = async (display) => {
+  const text = await readFile(display_lock(display), { encoding: 'utf8' }).catch(the_null)
+  if (text === null) return null
+  const pid = Number.parseInt(text.trim(), 10)
+  return Number.isInteger(pid) && pid > 0 ? pid : null
+}
+
+const occupied = async (display) => {
+  const pid = await lock_pid(display)
+  if (pid === null) {
+    await release_display(display)
+    return false
+  }
+  if (!((await stat_of(`/proc/${pid}/cmdline`)) instanceof Error)) return true
+  await release_display(display)
+  return false
+}
 
 const find_display = async (start) => {
   for (let display = start; display < start + 100; display++) {
@@ -128,8 +136,8 @@ const tail = async (lines = 20) => {
   return text.trimEnd().split('\n').slice(-lines).join('\n')
 }
 
-const write_lock = async (server, display, session) => {
-  const lock = { pid: server.pid, version: VERSION, display, session, startedAt: new Date().toISOString() }
+const write_lock = async (server, display, session, pids = []) => {
+  const lock = { pid: server.pid, version: VERSION, display, session, pids, startedAt: new Date().toISOString() }
   await writeFile(LOCK, JSON.stringify(lock) + '\n')
 }
 
@@ -148,6 +156,7 @@ const stop_session = async () => {
     return 0
   }
   const result = await new Command('kill', { args: ['-TERM', String(pid)] }).status().catch(the_error)
+  for (const child of lock.pids ?? []) await new Command('kill', { args: ['-TERM', String(child)] }).status().catch(the_error)
   await remove(LOCK).catch(the_error)
   if (result instanceof Error) {
     console.error(`dominux: could not stop the session (${result.message})`)
@@ -169,44 +178,31 @@ const profile_for = async (config, flags) => {
   return profile
 }
 
-const probe_context = async (nested, flags) => {
-  const components = Object.keys(COMPONENTS)
-  const binaries = await path_binaries(env('PATH'))
-  const bundle = await bundle_binaries(SOURCE_SHARE, components)
-  const sockets = await present_sockets(RUNTIME_DIR, ['bus', 'pipewire-0', 'pulse/native'])
-  const inheritedBus = sockets.has('bus') || typeof env('DBUS_SESSION_BUS_ADDRESS') === 'string'
-  const prefer = flag_set(flags, 'inherit') ? 'inherit' : flag_set(flags, 'bundle') ? 'bundle' : null
-  return {
-    nested,
-    binaries,
-    bundle,
-    sockets,
-    inheritedBus,
-    prefer,
-    env: {
-      DBUS_SESSION_BUS_ADDRESS: env('DBUS_SESSION_BUS_ADDRESS'),
-      PIPEWIRE_REMOTE: env('PIPEWIRE_REMOTE'),
-      PULSE_SERVER: env('PULSE_SERVER'),
-    },
+const preference = (flags) =>
+  flag_set(flags, 'inherit') ? 'inherit' : flag_set(flags, 'bundle') ? 'bundle' : null
+
+const sync_generated = async (path, text) => {
+  const current = await readFile(path, { encoding: 'utf8' }).catch(the_null)
+  const previous = await readFile(`${path}.default`, { encoding: 'utf8' }).catch(the_null)
+  if (current === null || current === previous || previous === null) {
+    if (current !== null && previous === null) await writeFile(`${path}.bak`, current)
+    await writeFile(path, text)
+    await writeFile(`${path}.default`, text)
   }
 }
 
-const ensure_file = async (path, text) => {
-  if (await exists(path)) return
-  await writeFile(path, text)
-}
-
-const ensure_session_assets = async (profile, terminal, launcher, name) => {
+const ensure_session_assets = async (profile, terminal, launcher, name, runtime) => {
   await ensure_profiles(CONFIG_DIR)
   await ensure_theme(theme_source(SOURCE_SHARE), theme_dir(CONFIG_DIR))
-  await mkdir(SESSION_RUNTIME).catch(the_error)
-  await chmod(SESSION_RUNTIME, 0o700).catch(the_error)
-  await mkdir(`${SESSION_RUNTIME}/i3`).catch(the_error)
+  await remove(runtime, { recursive: true }).catch(the_error)
+  await mkdir(runtime)
+  await chmod(runtime, 0o700).catch(the_error)
+  await mkdir(`${runtime}/i3`).catch(the_error)
   if (wm_basename(profile.wm) !== 'i3') return
   await mkdir(i3_config_dir(STATE_DIR, name))
   const status = i3_status_path(STATE_DIR, name)
-  await ensure_file(status, i3status_config())
-  await ensure_file(i3_config_path(STATE_DIR, name), i3_config({
+  await sync_generated(status, i3status_config())
+  await sync_generated(i3_config_path(STATE_DIR, name), i3_config({
     terminal: terminal ?? 'i3-sensible-terminal',
     launcher: launcher ?? 'dmenu_run',
     statusConfig: status,
@@ -230,16 +226,17 @@ const print_plan = ({ display, session, profile, resolved, argv, wm, apps, daemo
 }
 
 const start_daemons = async (commands, env) => {
-  const supervised = []
+  const entries = []
   for (const command of commands) {
-    const child = spawn_shell(command_line(command.argv), env)
+    const respawn = () => spawn_shell(command_line(command.argv), env)
+    const child = respawn()
     if (command.waitFor !== undefined && !await wait_for(command.waitFor, child)) {
       kill_quietly(child)
-      return { error: `${command.id} did not open ${command.waitFor}`, supervised }
+      return { error: `${command.id} did not open ${command.waitFor}`, entries }
     }
-    if (command.supervise) supervised.push(child)
+    if (command.supervise) entries.push({ id: command.id, child, fatal: false, respawn, attempts: 0 })
   }
-  return { error: null, supervised }
+  return { error: null, entries }
 }
 
 const start_theme = async (commands, env) => {
@@ -265,19 +262,25 @@ const launch = async (config, flags) => {
     console.error(`dominux: ${profile.message}`)
     return 1
   }
-  const context = await probe_context(config.nested === true, flags)
+  const runtime = session_runtime(RUNTIME_ROOT, profile.name, display)
+  const context = await probe_context({
+    share: SOURCE_SHARE,
+    runtime: RUNTIME_DIR,
+    nested: config.nested === true,
+    prefer: preference(flags),
+  })
   const resolved = resolve_all(profile.components, context)
   const themeDir = theme_dir(CONFIG_DIR)
   const terminal = terminal_command(resolved, themeDir)
   const launcher = launcher_command(resolved, themeDir)
   const wm = wm_command(profile, i3_config_path(STATE_DIR, profile.name))
-  const extra = session_env(resolved, SESSION_RUNTIME, profile)
+  const extra = session_env(resolved, runtime, profile)
   const keepRuntime = flag_set(flags, 'inherit')
-  const child_env = build_env({ display, runtime: SESSION_RUNTIME, socket: SESSION_SOCKET, session: profile.name, extra, nested: config.nested === true, keepRuntime })
+  const child_env = build_env({ display, runtime, socket: session_socket(runtime), session: profile.name, extra, nested: config.nested === true, keepRuntime })
   const exe = await exe_path()
   const argv = server_argv(exe, display, config)
-  const daemons = daemon_commands(resolved, context.binaries, SESSION_RUNTIME)
-  const theme = theme_commands(resolved, context.binaries, themeDir, wallpaper_path(CACHE_DIR))
+  const daemons = daemon_commands(resolved, context.binaries, runtime)
+  const theme = theme_commands(resolved, context.binaries, themeDir, await wallpaper_file(CACHE_DIR, SOURCE_SHARE))
   const apps = profile.apps ?? []
 
   if (flags.dryRun || flag_set(flags, 'plan')) {
@@ -286,8 +289,8 @@ const launch = async (config, flags) => {
   }
 
   await ensure_config(config, flags)
-  await ensure_session_assets(profile, terminal, launcher, profile.name)
-  await ensure_wallpaper(CACHE_DIR)
+  await ensure_session_assets(profile, terminal, launcher, profile.name, runtime)
+  await ensure_wallpaper(CACHE_DIR, SOURCE_SHARE)
   await writeFile(LOG, '')
   const child = new Command(argv[0], {
     args: argv.slice(1),
@@ -306,23 +309,23 @@ const launch = async (config, flags) => {
   }
   await write_lock(child, display, profile.name)
   console.log(`dominux: ${profile.name} listening on :${display} (${LOG})`)
-  await remove(SESSION_SOCKET).catch(the_error)
 
   const daemon_result = await start_daemons(daemons, child_env)
   if (daemon_result.error !== null) {
     console.error(`dominux: ${daemon_result.error}`)
     console.error(await tail())
     kill_quietly(child)
-    for (const spawned of daemon_result.supervised) kill_quietly(spawned)
+    for (const spawned of daemon_result.entries) kill_quietly(spawned.child)
     return 1
   }
 
   await start_theme(theme, child_env)
-  const children = [child, ...daemon_result.supervised]
-  if (wm !== null) children.push(spawn_shell(wm, child_env))
-  for (const app of apps) children.push(spawn_shell(app, child_env))
+  const entries = [{ id: 'server', child, fatal: true, respawn: null, attempts: 0 }, ...daemon_result.entries]
+  if (wm !== null) entries.push({ id: 'wm', child: spawn_shell(wm, child_env), fatal: true, respawn: null, attempts: 0 })
+  for (const app of apps) entries.push({ id: app, child: spawn_shell(app, child_env), fatal: false, respawn: null, attempts: 0 })
+  await write_lock(child, display, profile.name, entries.map((entry) => entry.child.pid))
 
-  const code = await supervise(children, flag_set(flags, 'service'))
+  const code = await supervise(entries, flag_set(flags, 'service'))
   await remove(LOCK).catch(the_error)
   await release_display(display)
   return code

@@ -1,0 +1,228 @@
+// evdev — pure translation and absolute/relative pointer logic. The ioctl
+// decoding is exercised on real hardware; these tests pin the arithmetic and
+// the multi-touch/touchpad state machine.
+
+import { test, assert } from 'test:runner'
+import {
+  create_device,
+  leds_from_evdev,
+  leds_to_evdev,
+  motion_event,
+  scale,
+  scale_float,
+  translate,
+  TOUCHPAD_SENSITIVITY,
+} from '../src/backend/evdev_events.js'
+
+const EV_KEY = 1
+const EV_REL = 2
+const EV_ABS = 3
+const REL_X = 0
+const REL_Y = 1
+const REL_HWHEEL = 6
+const REL_WHEEL = 8
+const ABS_X = 0
+const ABS_Y = 1
+const ABS_MT_SLOT = 0x2f
+const ABS_MT_POSITION_X = 0x35
+const ABS_MT_POSITION_Y = 0x36
+const ABS_MT_TRACKING_ID = 0x39
+const BTN_LEFT = 0x110
+const BTN_TOOL_FINGER = 0x145
+const BTN_TOUCH = 0x14a
+
+const info = (minimum, maximum, value = minimum) => ({ minimum, maximum, value })
+const axes = (x, y, extra = {}) => ({ x, y, xCode: ABS_X, yCode: ABS_Y, mt: false, ...extra })
+const event = (type, code, value) => ({ type, code, value, sec: 0, usec: 0 })
+
+const touchpad = (overrides = {}) => create_device({
+  width: 1280,
+  height: 800,
+  abs: axes(info(0, 3000, 1500), info(0, 2000, 1000)),
+  caps: { pointer: true, buttons: 1, left: true },
+  ...overrides,
+})
+
+const multitouch = (overrides = {}) => create_device({
+  width: 1280,
+  height: 800,
+  abs: axes(info(0, 4095, 0), info(0, 4095, 0), { xCode: ABS_MT_POSITION_X, yCode: ABS_MT_POSITION_Y, mt: true }),
+  caps: { pointer: true, touch: true },
+  ...overrides,
+})
+
+const report = (device, type, code, value) => translate(device, event(type, code, value))
+const abs_report = (device, code, value) => report(device, EV_ABS, code, value)
+const touch_delta = (from, to, maximum, extent) =>
+  Math.round((scale_float(to, 0, maximum, extent) - scale_float(from, 0, maximum, extent)) * TOUCHPAD_SENSITIVITY)
+const device_slot = (device, slot) => {
+  abs_report(device, ABS_MT_SLOT, slot)
+  return device
+}
+
+await test('scale maps the absolute range onto the whole extent', () => {
+  assert.equal(scale(0, 0, 100, 1280), 0, 'minimum lands on zero')
+  assert.equal(scale(100, 0, 100, 1280), 1279, 'maximum lands on extent - 1')
+  assert.equal(scale(50, 0, 100, 1280), 640, 'the midpoint rounds')
+  assert.equal(scale(10, 10, 10, 1280), 0, 'a degenerate range has no motion')
+  assert.equal(scale(5, 0, 10, 1), 0, 'a single-pixel extent has no motion')
+})
+
+await test('a touchpad seeds its position before emitting relative motion', () => {
+  const device = touchpad()
+  const pointer = { x: 640, y: 400 }
+  abs_report(device, ABS_X, 1500)
+  abs_report(device, ABS_Y, 1000)
+  assert.equal(motion_event(device, pointer, 1), null, 'the first report only seeds lastX/lastY')
+  abs_report(device, ABS_X, 1800)
+  abs_report(device, ABS_Y, 1100)
+  const moved = motion_event(device, pointer, 2)
+  assert.equal(moved.x, 800, 'x delta is scaled and multiplied by the touchpad sensitivity')
+  assert.equal(moved.y, 450, 'y delta follows the same rule')
+  assert.equal(pointer.x, 640, 'the caller owns the pointer position')
+})
+
+await test('a touchscreen maps absolute coordinates and clamps at the edges', () => {
+  const device = multitouch({ direct: true })
+  abs_report(device, ABS_MT_POSITION_X, 2048)
+  abs_report(device, ABS_MT_POSITION_Y, 4095)
+  const moved = motion_event(device, { x: 0, y: 0 }, 5)
+  assert.equal(moved.x, 640, 'x is scaled from the MT range')
+  assert.equal(moved.y, 799, 'y reaches the last screen row')
+  abs_report(device, ABS_MT_POSITION_X, 9000)
+  abs_report(device, ABS_MT_POSITION_Y, -50)
+  const clamped = motion_event(device, { x: 0, y: 0 }, 6)
+  assert.equal(clamped.x, 1279, 'out-of-range x clamps high')
+  assert.equal(clamped.y, 0, 'out-of-range y clamps low')
+})
+
+await test('a device with both REL and ABS axes counts only REL', () => {
+  const device = touchpad({ caps: { pointer: true, buttons: 1, left: true, relative: true } })
+  assert.equal(device.useAbs, false, 'relative capability wins over absolute axes')
+  report(device, EV_REL, REL_X, 5)
+  report(device, EV_REL, REL_Y, -3)
+  abs_report(device, ABS_X, 2900)
+  abs_report(device, ABS_Y, 1900)
+  const moved = motion_event(device, { x: 100, y: 100 }, 7)
+  assert.equal(moved.x, 105, 'REL_X moves the pointer')
+  assert.equal(moved.y, 97, 'REL_Y moves the pointer')
+  assert.equal(motion_event(device, { x: 105, y: 97 }, 8), null, 'pending deltas are consumed once')
+})
+
+await test('a direct device ignores REL while a relative device ignores ABS', () => {
+  const screen = multitouch({ direct: true })
+  assert.equal(screen.useAbs, true)
+  report(screen, EV_REL, REL_X, 50)
+  abs_report(screen, ABS_MT_POSITION_X, 4095)
+  abs_report(screen, ABS_MT_POSITION_Y, 0)
+  const moved = motion_event(screen, { x: 10, y: 10 }, 9)
+  assert.equal(moved.x, 1279, 'the touchscreen follows the absolute axis')
+  assert.equal(moved.y, 0, 'REL is discarded on an absolute device')
+})
+
+await test('keyboard codes translate to X keycodes and stop at the X limit', () => {
+  const keyboard = create_device({ caps: { keyboard: true } })
+  assert.deepEqual(report(keyboard, EV_KEY, 30, 1), [{ type: 'key', keycode: 38, pressed: true, time: 0 }])
+  assert.deepEqual(report(keyboard, EV_KEY, 30, 2), [], 'kernel autorepeat is left to the server repeat timer')
+  assert.deepEqual(report(keyboard, EV_KEY, 247, 1), [{ type: 'key', keycode: 255, pressed: true, time: 0 }])
+  assert.deepEqual(report(keyboard, EV_KEY, 248, 1), [], 'X keycodes end at 255, so evdev 248 has no mapping')
+  assert.deepEqual(report(keyboard, EV_KEY, BTN_TOOL_FINGER, 1), [], 'BTN_TOOL_* is not a keyboard key')
+})
+
+await test('wheel values map to X buttons with a bounded repeat count', () => {
+  const mouse = create_device({ caps: { pointer: true, buttons: 1, left: true } })
+  const up = report(mouse, EV_REL, REL_WHEEL, 2)
+  assert.equal(up.length, 4, 'one press/release pair per wheel detent')
+  assert.deepEqual(up.map((item) => item.button), [4, 4, 4, 4], 'positive vertical is button 4')
+  const down = report(mouse, EV_REL, REL_WHEEL, -1)
+  assert.deepEqual(down.map((item) => item.button), [5, 5], 'negative vertical is button 5')
+  const right = report(mouse, EV_REL, REL_HWHEEL, 1)
+  assert.deepEqual(right.map((item) => item.button), [7, 7], 'positive horizontal is button 7')
+  const left = report(mouse, EV_REL, REL_HWHEEL, -1)
+  assert.deepEqual(left.map((item) => item.button), [6, 6], 'negative horizontal is button 6')
+  assert.equal(report(mouse, EV_REL, REL_WHEEL, 1000).length, 64, 'a bogus value is capped at 32 detents')
+})
+
+await test('an absolute touchpad still scrolls through REL_WHEEL', () => {
+  const device = touchpad()
+  assert.equal(device.useAbs, true)
+  const events = report(device, EV_REL, REL_WHEEL, 1)
+  assert.deepEqual(events.map((item) => item.button), [4, 4], 'wheel buttons survive the absolute-axes path')
+})
+
+await test('BTN_TOUCH is a left click on a touchscreen but not on a touchpad', () => {
+  const screen = multitouch({ direct: true })
+  assert.deepEqual(report(screen, EV_KEY, BTN_TOUCH, 1), [{ type: 'button', button: 1, pressed: true, time: 0 }])
+  assert.deepEqual(report(screen, EV_KEY, BTN_TOUCH, 0), [{ type: 'button', button: 1, pressed: false, time: 0 }])
+  const pad = touchpad()
+  assert.deepEqual(report(pad, EV_KEY, BTN_TOUCH, 1), [], 'finger presence must not click')
+  assert.deepEqual(report(pad, EV_KEY, BTN_LEFT, 1), [{ type: 'button', button: 1, pressed: true, time: 0 }])
+  abs_report(pad, ABS_X, 100)
+  abs_report(pad, ABS_Y, 100)
+  motion_event(pad, { x: 0, y: 0 }, 0)
+  assert.deepEqual(report(pad, EV_KEY, BTN_TOOL_FINGER, 0), [], 'tool presence is filtered')
+  assert.equal(pad.lastX, null, 'tool presence also forgets the anchor')
+})
+
+await test('a new touch does not jump the pointer on an absolute touchpad', () => {
+  const device = touchpad()
+  const pointer = { x: 640, y: 400 }
+  report(device, EV_KEY, BTN_TOUCH, 1)
+  abs_report(device, ABS_X, 100)
+  abs_report(device, ABS_Y, 100)
+  assert.equal(motion_event(device, pointer, 1), null, 'the touch seeds the anchor')
+  abs_report(device, ABS_X, 200)
+  const first = motion_event(device, pointer, 2)
+  assert.equal(first.x, 640 + touch_delta(100, 200, 3000, 1280))
+  report(device, EV_KEY, BTN_TOUCH, 0)
+  assert.equal(device.lastX, null, 'lifting the finger forgets the anchor')
+  report(device, EV_KEY, BTN_TOUCH, 1)
+  abs_report(device, ABS_X, 2900)
+  abs_report(device, ABS_Y, 1900)
+  assert.equal(motion_event(device, pointer, 3), null, 'touching elsewhere seeds instead of jumping')
+})
+
+await test('MT-only devices follow the primary slot and use the MT range', () => {
+  const screen = multitouch({ direct: true })
+  abs_report(device_slot(screen, 0), ABS_MT_TRACKING_ID, 100)
+  abs_report(screen, ABS_MT_POSITION_X, 2048)
+  abs_report(screen, ABS_MT_POSITION_Y, 0)
+  const first = motion_event(screen, { x: 0, y: 0 }, 10)
+  assert.equal(first.x, 640, 'the primary contact maps through the MT absolute range')
+  abs_report(device_slot(screen, 1), ABS_MT_TRACKING_ID, 200)
+  abs_report(screen, ABS_MT_POSITION_X, 4095)
+  abs_report(screen, ABS_MT_POSITION_Y, 4095)
+  assert.equal(motion_event(screen, { x: 0, y: 0 }, 11), null, 'a second contact is ignored')
+  abs_report(device_slot(screen, 0), ABS_MT_TRACKING_ID, -1)
+  assert.deepEqual(report(screen, EV_KEY, BTN_TOUCH, 0), [{ type: 'button', button: 1, pressed: false, time: 0 }])
+})
+
+await test('MT tracking resets the relative anchor between contacts', () => {
+  const pad = multitouch({ caps: { pointer: true } })
+  abs_report(device_slot(pad, 0), ABS_MT_TRACKING_ID, 1)
+  abs_report(pad, ABS_MT_POSITION_X, 100)
+  abs_report(pad, ABS_MT_POSITION_Y, 100)
+  assert.equal(motion_event(pad, { x: 500, y: 500 }, 1), null, 'the contact seeds the anchor')
+  abs_report(pad, ABS_MT_POSITION_X, 200)
+  const moved = motion_event(pad, { x: 500, y: 500 }, 2)
+  assert.equal(moved.x, 500 + touch_delta(100, 200, 4095, 1280))
+  abs_report(device_slot(pad, 0), ABS_MT_TRACKING_ID, -1)
+  abs_report(device_slot(pad, 0), ABS_MT_TRACKING_ID, 2)
+  abs_report(pad, ABS_MT_POSITION_X, 4000)
+  abs_report(pad, ABS_MT_POSITION_Y, 4000)
+  assert.equal(motion_event(pad, { x: 500, y: 500 }, 3), null, 'a new contact re-seeds the anchor')
+})
+
+await test('a report with no pending motion is silent', () => {
+  assert.equal(motion_event(touchpad(), { x: 1, y: 1 }, 0), null)
+  assert.equal(motion_event(create_device(), { x: 1, y: 1 }, 0), null)
+})
+
+await test('LED masks translate between evdev and X bit order', () => {
+  assert.equal(leds_from_evdev(0x01), 0x02, 'evdev LED_NUML becomes X Num Lock')
+  assert.equal(leds_from_evdev(0x02), 0x01, 'evdev LED_CAPSL becomes X Caps Lock')
+  assert.equal(leds_from_evdev(0x04), 0x04, 'Scroll Lock keeps its bit')
+  assert.equal(leds_to_evdev(0x02), 0x01, 'X Num Lock becomes evdev LED_NUML')
+  assert.equal(leds_to_evdev(0x01), 0x02, 'X Caps Lock becomes evdev LED_CAPSL')
+  assert.equal(leds_to_evdev(leds_from_evdev(0x07)), 0x07, 'the conversion is symmetric')
+})

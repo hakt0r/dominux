@@ -9,12 +9,15 @@ const clamp = (value, low, high) => Math.max(low, Math.min(high, value))
 
 const channel = (value) => clamp(Math.round((value ?? 0) * FULL), 0, FULL)
 
+// Blending runs in float and quantises once, when the pixel is stored, exactly
+// like the fixed-function GPU pipeline. Rounding premultiplied channels early
+// costs up to one bit per channel against hardware.
 const premultiplied = (color) => {
   const alpha = channel(color?.a ?? 1)
   return {
-    r: Math.round((channel(color?.r ?? 0) * alpha) / FULL),
-    g: Math.round((channel(color?.g ?? 0) * alpha) / FULL),
-    b: Math.round((channel(color?.b ?? 0) * alpha) / FULL),
+    r: (channel(color?.r ?? 0) * alpha) / FULL,
+    g: (channel(color?.g ?? 0) * alpha) / FULL,
+    b: (channel(color?.b ?? 0) * alpha) / FULL,
     a: alpha,
   }
 }
@@ -22,23 +25,23 @@ const premultiplied = (color) => {
 const blend = (dst, source, op) => {
   const sa = source.a / FULL
   const da = dst.a / FULL
-  const mix = (src, dstValue, srcFactor, dstFactor) => clamp(Math.round(src * srcFactor + dstValue * dstFactor), 0, FULL)
+  const mix = (src, dstValue, srcFactor, dstFactor) => clamp(src * srcFactor + dstValue * dstFactor, 0, FULL)
   switch (op) {
     case 'clear': return { r: 0, g: 0, b: 0, a: 0 }
     case 'dst': return dst
     case 'over': return { r: mix(source.r, dst.r, 1, 1 - sa), g: mix(source.g, dst.g, 1, 1 - sa), b: mix(source.b, dst.b, 1, 1 - sa), a: mix(source.a, dst.a, 1, 1 - sa) }
     case 'over_reverse': return { r: mix(dst.r, source.r, 1, 1 - da), g: mix(dst.g, source.g, 1, 1 - da), b: mix(dst.b, source.b, 1, 1 - da), a: mix(dst.a, source.a, 1, 1 - da) }
-    case 'in': return { r: Math.round(source.r * da), g: Math.round(source.g * da), b: Math.round(source.b * da), a: Math.round(source.a * da) }
-    case 'in_reverse': return { r: Math.round(dst.r * sa), g: Math.round(dst.g * sa), b: Math.round(dst.b * sa), a: Math.round(dst.a * sa) }
-    case 'out': return { r: Math.round(source.r * (1 - da)), g: Math.round(source.g * (1 - da)), b: Math.round(source.b * (1 - da)), a: Math.round(source.a * (1 - da)) }
-    case 'out_reverse': return { r: Math.round(dst.r * (1 - sa)), g: Math.round(dst.g * (1 - sa)), b: Math.round(dst.b * (1 - sa)), a: Math.round(dst.a * (1 - sa)) }
+    case 'in': return { r: source.r * da, g: source.g * da, b: source.b * da, a: source.a * da }
+    case 'in_reverse': return { r: dst.r * sa, g: dst.g * sa, b: dst.b * sa, a: dst.a * sa }
+    case 'out': return { r: source.r * (1 - da), g: source.g * (1 - da), b: source.b * (1 - da), a: source.a * (1 - da) }
+    case 'out_reverse': return { r: dst.r * (1 - sa), g: dst.g * (1 - sa), b: dst.b * (1 - sa), a: dst.a * (1 - sa) }
     case 'atop': return { r: mix(source.r, dst.r, da, 1 - sa), g: mix(source.g, dst.g, da, 1 - sa), b: mix(source.b, dst.b, da, 1 - sa), a: mix(source.a, dst.a, da, 1 - sa) }
     case 'atop_reverse': return { r: mix(dst.r, source.r, sa, 1 - da), g: mix(dst.g, source.g, sa, 1 - da), b: mix(dst.b, source.b, sa, 1 - da), a: mix(dst.a, source.a, sa, 1 - da) }
     case 'xor': return {
-      r: Math.round(source.r * (1 - da) + dst.r * (1 - sa)),
-      g: Math.round(source.g * (1 - da) + dst.g * (1 - sa)),
-      b: Math.round(source.b * (1 - da) + dst.b * (1 - sa)),
-      a: Math.round(source.a * (1 - da) + dst.a * (1 - sa)),
+      r: source.r * (1 - da) + dst.r * (1 - sa),
+      g: source.g * (1 - da) + dst.g * (1 - sa),
+      b: source.b * (1 - da) + dst.b * (1 - sa),
+      a: source.a * (1 - da) + dst.a * (1 - sa),
     }
     case 'add': return { r: clamp(source.r + dst.r, 0, FULL), g: clamp(source.g + dst.g, 0, FULL), b: clamp(source.b + dst.b, 0, FULL), a: clamp(source.a + dst.a, 0, FULL) }
     default: return source
@@ -86,40 +89,64 @@ const read_pixel = (image, x, y) => {
   return { b: image.pixels[offset], g: image.pixels[offset + 1], r: image.pixels[offset + 2], a: image.pixels[offset + 3] }
 }
 
+const stored = (value) => clamp(Math.round(value), 0, FULL)
+
 const write_pixel = (image, x, y, source, op) => {
   const offset = (y * image.width + x) * BPP
   const dst = { b: image.pixels[offset], g: image.pixels[offset + 1], r: image.pixels[offset + 2], a: image.pixels[offset + 3] }
   const out = blend(dst, source, op)
-  image.pixels[offset] = out.b
-  image.pixels[offset + 1] = out.g
-  image.pixels[offset + 2] = out.r
-  image.pixels[offset + 3] = out.a
+  image.pixels[offset] = stored(out.b)
+  image.pixels[offset + 1] = stored(out.g)
+  image.pixels[offset + 2] = stored(out.r)
+  image.pixels[offset + 3] = stored(out.a)
 }
 
 const sample = (image, x, y) => read_pixel(image, clamp(Math.floor(x), 0, image.width - 1), clamp(Math.floor(y), 0, image.height - 1))
 
-const coverage = (image, x, y) => {
-  const texel = sample(image, x, y)
+const weight = (from, to, t) => from + (to - from) * t
+
+const blend_texel = (a, b, c, d, tx, ty) => ({
+  b: weight(weight(a.b, b.b, tx), weight(c.b, d.b, tx), ty),
+  g: weight(weight(a.g, b.g, tx), weight(c.g, d.g, tx), ty),
+  r: weight(weight(a.r, b.r, tx), weight(c.r, d.r, tx), ty),
+  a: weight(weight(a.a, b.a, tx), weight(c.a, d.a, tx), ty),
+})
+
+const sample_linear = (image, x, y) => {
+  const fx = clamp(clamp(x, 0, image.width) - 0.5, 0, image.width - 1)
+  const fy = clamp(clamp(y, 0, image.height) - 0.5, 0, image.height - 1)
+  const x0 = Math.floor(fx)
+  const y0 = Math.floor(fy)
+  const x1 = Math.min(x0 + 1, image.width - 1)
+  const y1 = Math.min(y0 + 1, image.height - 1)
+  return blend_texel(read_pixel(image, x0, y0), read_pixel(image, x1, y0), read_pixel(image, x0, y1), read_pixel(image, x1, y1), fx - x0, fy - y0)
+}
+
+const fetch = (image, x, y, linear) => (linear ? sample_linear(image, x, y) : sample(image, x, y))
+
+const coverage = (image, x, y, linear) => {
+  const texel = fetch(image, x, y, linear)
   return image.format === A8_FORMAT ? texel.r : texel.a
 }
 
 const scale_texel = (texel, factor) => ({
-  r: Math.round(texel.r * factor),
-  g: Math.round(texel.g * factor),
-  b: Math.round(texel.b * factor),
-  a: Math.round(texel.a * factor),
+  r: texel.r * factor,
+  g: texel.g * factor,
+  b: texel.b * factor,
+  a: texel.a * factor,
 })
 
 const image_pixel = (op, x, y) => {
   const dst = op.dst
   const src = op.src ?? { x: 0, y: 0, width: op.image.width, height: op.image.height }
+  const linear = op.filter === 'linear'
   const u = (x + 0.5 - dst.x) / (dst.width || 1)
   const v = (y + 0.5 - dst.y) / (dst.height || 1)
-  const texel = sample(op.image, src.x + u * src.width, src.y + v * src.height)
+  const texel = fetch(op.image, src.x + u * src.width, src.y + v * src.height, linear)
   if (op.image.opaque === true) texel.a = FULL
   if (op.mask === undefined || op.mask === null) return texel
   const maskSrc = op.maskSrc ?? { x: 0, y: 0, width: op.mask.width, height: op.mask.height }
-  const covered = coverage(op.mask, maskSrc.x + u * maskSrc.width, maskSrc.y + v * maskSrc.height)
+  const covered = coverage(op.mask, maskSrc.x + u * maskSrc.width, maskSrc.y + v * maskSrc.height, linear)
   return scale_texel(texel, covered / FULL)
 }
 
@@ -150,11 +177,19 @@ const paint_mask = (target, op, clip) => {
 
 const edge = (ax, ay, bx, by, px, py) => (px - ax) * (by - ay) - (py - ay) * (bx - ax)
 
-const in_triangle = (a, b, c, x, y) => {
-  const first = edge(a.x, a.y, b.x, b.y, x, y)
-  const second = edge(b.x, b.y, c.x, c.y, x, y)
-  const third = edge(c.x, c.y, a.x, a.y, x, y)
-  return (first >= 0 && second >= 0 && third >= 0) || (first <= 0 && second <= 0 && third <= 0)
+const top_left = (from, to) => to.y < from.y || (to.y === from.y && to.x > from.x)
+
+const inside_edge = (from, to, point) => {
+  const value = edge(from.x, from.y, to.x, to.y, point.x, point.y)
+  return top_left(from, to) ? value <= 0 : value < 0
+}
+
+const in_triangle = (a, b, c, px, py) => {
+  const area = edge(a.x, a.y, b.x, b.y, c.x, c.y)
+  if (area === 0) return false
+  const [first, second, third] = area < 0 ? [a, b, c] : [a, c, b]
+  const point = { x: px, y: py }
+  return inside_edge(first, second, point) && inside_edge(second, third, point) && inside_edge(third, first, point)
 }
 
 const vertex_source = (vertex, fallback) => {
@@ -211,6 +246,49 @@ const upload = (op) => {
   }
 }
 
+const snapshot = (image, rect) => {
+  const left = clamp(Math.floor(rect.x), 0, image.width)
+  const top = clamp(Math.floor(rect.y), 0, image.height)
+  const right = clamp(Math.ceil(rect.x + rect.width), left, image.width)
+  const bottom = clamp(Math.ceil(rect.y + rect.height), top, image.height)
+  const width = right - left
+  const height = bottom - top
+  if (!(width > 0) || !(height > 0)) return null
+  const pixels = new Uint8Array(width * height * BPP)
+  for (let row = 0; row < height; row++) {
+    const from = ((top + row) * image.width + left) * BPP
+    pixels.set(image.pixels.subarray(from, from + width * BPP), row * width * BPP)
+  }
+  return { x: left, y: top, width, height, format: image.format, opaque: image.opaque, pixels }
+}
+
+const shifted_to = (rect, snapped) => ({
+  x: rect.x - snapped.x, y: rect.y - snapped.y, width: rect.width, height: rect.height,
+})
+
+const detach = (op) => {
+  let source = op
+  if (op.image === op.target) {
+    const rect = op.src ?? { x: 0, y: 0, width: op.image.width, height: op.image.height }
+    const snapped = snapshot(op.image, rect)
+    if (snapped === null) return null
+    source = { ...source, image: snapped, src: shifted_to(rect, snapped) }
+  }
+  if (op.mask !== undefined && op.mask !== null && op.mask === op.target) {
+    const rect = op.maskSrc ?? { x: 0, y: 0, width: op.mask.width, height: op.mask.height }
+    const snapped = snapshot(op.mask, rect)
+    if (snapped === null) return null
+    source = { ...source, mask: snapped, maskSrc: shifted_to(rect, snapped) }
+  }
+  return source
+}
+
+const apply_image = (op) => {
+  const source = detach(op)
+  if (source === null) return
+  for (const clip of clip_list(source.clip)) paint_image(source.target, source, clip)
+}
+
 const apply = (op) => {
   if (op.kind === 'upload') {
     upload(op)
@@ -229,11 +307,13 @@ const apply = (op) => {
     return
   }
   if (op.kind === 'mask') {
-    for (const clip of clip_list(op.clip)) paint_mask(op.target, op, clip)
+    const source = detach(op)
+    if (source === null) return
+    for (const clip of clip_list(source.clip)) paint_mask(source.target, source, clip)
     return
   }
   if (op.kind === 'image' || op.kind === 'copy') {
-    for (const clip of clip_list(op.clip)) paint_image(op.target, op, clip)
+    apply_image(op)
   }
 }
 

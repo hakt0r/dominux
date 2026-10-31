@@ -3,6 +3,7 @@
 import { CORE, ERROR } from '../../protocol/opcodes.js'
 import { get_resource } from '../resources.js'
 import { client_mask, deliver_to_client } from '../events.js'
+import { grab_button, grab_key, ungrab_button, ungrab_key } from '../grabs.js'
 import { read_string } from './helpers.js'
 
 const query_extension = (ctx) => {
@@ -81,6 +82,54 @@ const grab_pointer = (ctx) => ctx.reply(0)
 
 const grab_keyboard = (ctx) => ctx.reply(0)
 
+const grab_key_request = (ctx) => {
+  const r = ctx.req.r
+  const code = ctx.req.data
+  const window = r.u32()
+  const modifiers = r.u16()
+  const ownerEvents = r.u8()
+  const pointerMode = r.u8()
+  const keyboardMode = r.u8()
+  if (ctx.res(window, 'window') === null) return ctx.error(ERROR.Window, window)
+  grab_key(ctx.state, { client: ctx.client, window, code, modifiers, ownerEvents, pointerMode, keyboardMode })
+  return null
+}
+
+const ungrab_key_request = (ctx) => {
+  const r = ctx.req.r
+  const code = ctx.req.data
+  const window = r.u32()
+  const modifiers = r.u16()
+  ungrab_key(ctx.state, { client: ctx.client, window, code, modifiers })
+  return null
+}
+
+const grab_button_request = (ctx) => {
+  const r = ctx.req.r
+  const ownerEvents = ctx.req.data
+  const window = r.u32()
+  const eventMask = r.u16()
+  const pointerMode = r.u8()
+  const keyboardMode = r.u8()
+  const confineTo = r.u32()
+  const cursor = r.u32()
+  const code = r.u8()
+  r.u8()
+  const modifiers = r.u16()
+  if (ctx.res(window, 'window') === null) return ctx.error(ERROR.Window, window)
+  grab_button(ctx.state, { client: ctx.client, window, code, modifiers, eventMask, pointerMode, keyboardMode, confineTo, cursor, ownerEvents })
+  return null
+}
+
+const ungrab_button_request = (ctx) => {
+  const r = ctx.req.r
+  const code = ctx.req.data
+  const window = r.u32()
+  const modifiers = r.u16()
+  ungrab_button(ctx.state, { client: ctx.client, window, code, modifiers })
+  return null
+}
+
 const selectors_of = (state, window, mask) =>
   state.clients.filter((client) => !client.closed && (client_mask(window, client) & mask) !== 0)
 
@@ -123,13 +172,13 @@ export const MISC_HANDLERS = {
   [CORE.SendEvent]: send_event,
   [CORE.GrabServer]: no_operation,
   [CORE.UngrabServer]: no_operation,
-  [CORE.GrabButton]: no_operation,
-  [CORE.UngrabButton]: no_operation,
+  [CORE.GrabButton]: grab_button_request,
+  [CORE.UngrabButton]: ungrab_button_request,
   [CORE.ChangeActivePointerGrab]: no_operation,
   [CORE.GrabKeyboard]: grab_keyboard,
   [CORE.UngrabKeyboard]: no_operation,
-  [CORE.GrabKey]: no_operation,
-  [CORE.UngrabKey]: no_operation,
+  [CORE.GrabKey]: grab_key_request,
+  [CORE.UngrabKey]: ungrab_key_request,
   [CORE.AllowEvents]: no_operation,
   [CORE.GrabPointer]: grab_pointer,
   [CORE.UngrabPointer]: no_operation,

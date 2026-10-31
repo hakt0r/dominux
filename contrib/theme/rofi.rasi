@@ -9,6 +9,26 @@
     dim:       #7c7c9c;
     selection: #1b1740;
     selected:  #f8fafc;
+    bad:       #fb7185;
+
+    normal-background:            @bg;
+    normal-foreground:            @text;
+    alternate-normal-background:  @surface;
+    alternate-normal-foreground:  @text;
+    selected-normal-background:   @selection;
+    selected-normal-foreground:   @selected;
+    active-background:            @accent;
+    active-foreground:            @bg;
+    selected-active-background:   @accent;
+    selected-active-foreground:   @bg;
+    alternate-active-background:  @surface;
+    alternate-active-foreground:  @text;
+    urgent-background:            @bad;
+    urgent-foreground:            @bg;
+    selected-urgent-background:   @bad;
+    selected-urgent-foreground:   @bg;
+    alternate-urgent-background:  @surface;
+    alternate-urgent-foreground:  @text;
 
     background-color: @bg;
     text-color:       @text;

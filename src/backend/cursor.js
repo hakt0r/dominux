@@ -289,10 +289,7 @@ const send_cursor = async (state, cursor, reload, position) => {
   cursor.enabled = true
   cursor.reload = false
   state.cursorVisible = false
-  if (reload !== true && cursor.moved !== true) {
-    cursor.moved = true
-    console.log(`DOMINUX_MARKER: CURSOR_MOVE x=${position.x} y=${position.y}`)
-  }
+  if (reload !== true && cursor.moved !== true) cursor.moved = true
   if (cursor.reported !== true) {
     cursor.reported = true
     console.log(`dominux: hardware cursor on plane ${cursor.plane.id}${cursor.legacy === true ? ' (legacy CURSOR)' : ''}`)

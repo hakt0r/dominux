@@ -205,12 +205,6 @@ const copy_rects = async (target, buffer, rects) => {
   return write_dumb_full(buffer.dumb, shadow)
 }
 
-const use_flip_path = (backend, path, message) => {
-  if (backend.flipPath === path) return
-  backend.flipPath = path
-  console.log(message)
-}
-
 const first_frame = async (target) => {
   const backend = target.backend
   const kms = backend.kms
@@ -225,7 +219,6 @@ const first_frame = async (target) => {
   backend.kms.fbId = buffer.fbId
   backend.modeSet = true
   backend.cursorAt = pointer_of(target)
-  console.log(`DOMINUX_MARKER: SETCRTC initial crtc=${kms.crtcId} fb=${buffer.fbId}`)
   return null
 }
 
@@ -237,7 +230,6 @@ const flip_to = async (target, index) => {
   if (result.ok === true) {
     backend.flipPending = true
     backend.flipIndex = index
-    use_flip_path(backend, 'page_flip', `DOMINUX_MARKER: PAGE_FLIP crtc=${kms.crtcId} fb=${front}`)
     return null
   }
   if (result.errno === EINVAL) {
@@ -251,17 +243,24 @@ const flip_to = async (target, index) => {
     if (!(atomic instanceof Error) && atomic.ok === true) {
       backend.flipPending = true
       backend.flipIndex = index
-      use_flip_path(backend, 'atomic', `DOMINUX_MARKER: FLIP_PATH atomic crtc=${kms.crtcId} fb=${front}`)
       return null
     }
     const committed = await commit_plane(target, front).catch(the_error)
     if (committed instanceof Error) return committed
     backend.frontIndex = index
     backend.flipFallbacks = (backend.flipFallbacks ?? 0) + 1
-    use_flip_path(backend, 'setcrtc', `DOMINUX_MARKER: FLIP_FALLBACK SETCRTC crtc=${kms.crtcId} errno=${result.errno} ${result.message}`)
     return null
   }
   return new Error(`dominux: PAGE_FLIP crtc=${kms.crtcId}: ${result.message}`)
+}
+
+const bind_root_scanout = (state, image) => {
+  const root = state.resources.get(state.screen.root)
+  if (root === null || root === undefined) return
+  image.opaque = root.depth !== 32
+  root.image = image
+  root.imageWidth = state.screen.width
+  root.imageHeight = state.screen.height
 }
 
 const present_cpu = async (target) => {
@@ -285,7 +284,6 @@ const present_prime = async (target) => {
     if (committed instanceof Error) return committed
     backend.modeSet = true
     backend.cursorAt = pointer_of(target)
-    console.log(`DOMINUX_MARKER: SETCRTC initial crtc=${kms.crtcId} fb=${kms.fbId}`)
     return null
   }
   const rects = scanout_damage(target)
@@ -303,7 +301,6 @@ const complete_flip = (target, flip) => {
   backend.flipPending = false
   backend.nextFrameAt = Date.now()
   backend.flipCount = (backend.flipCount ?? 0) + 1
-  console.log(`DOMINUX_MARKER: FLIP ${flip.frame}`)
 }
 
 const unmapped = async (shim, backend) => {
@@ -456,7 +453,6 @@ export const open_display = async (config = {}, state) => {
     flipIndex: null,
     flipCount: 0,
     flipFallbacks: 0,
-    flipPath: null,
     modeSet: false,
     nextFrameAt: 0,
     cursorAt: null,
@@ -466,7 +462,7 @@ export const open_display = async (config = {}, state) => {
     scanoutModifierApplied: false,
   }
   state.backend.presentScanout = cpuScanout ? present_cpu : present_prime
-  console.log(`DOMINUX_MARKER: SCANOUT ${cpuScanout ? 'cpu' : 'prime'}`)
+  bind_root_scanout(state, scanoutImage)
   if (canPrime) {
     console.log(`dominux: scanout uses the prime fd path with a linear transfer; requested modifier ${DRM_FORMAT_MOD_LINEAR}`)
   }

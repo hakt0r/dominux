@@ -136,7 +136,8 @@ const run_request = (state, client) => {
   const data = packet[1]
   client.sequence += 1
   const fds = takes_fd(state, opcode, data) ? client.fds.splice(0) : []
-  const request = { opcode, data, seq: client.sequence, packet, fds, r: reader(packet.subarray(4), client.little) }
+  const header = framed.big === true ? 8 : 4
+  const request = { opcode, data, seq: client.sequence, packet, fds, r: reader(packet.subarray(header), client.little) }
   let reply = null
   try {
     reply = dispatch(state, client, request)

@@ -13,7 +13,7 @@ import {
 } from './consts.js'
 import { write_buffer_image_copy, write_image_copy } from './transfer.js'
 import { create_buffer, free_buffer, read_buffer } from './buffer.js'
-import { record_upload, record_group, group_ops, transition } from './frame.js'
+import { record_upload, record_group, transition } from './frame.js'
 import { ensure_pipeline } from './record.js'
 import { settle_images, free_image } from './images.js'
 
@@ -42,8 +42,20 @@ const record_transfer = async (renderer, cmd, transfer) => {
   await copy(cmd, source.handle, LAYOUT_TRANSFER_SRC_OPTIMAL, target.handle, LAYOUT_TRANSFER_DST_OPTIMAL, 1, renderer.scratch.imageCopy)
 }
 
+const references = (op, image) =>
+  op.image === image || op.mask === image || op.source === image || op.target === image
+
+// An async upload may still sit in `ops` when a synchronous flush drains the
+// free list. Destroying the image out from under it is a use-after-free, so
+// defer those images to the next flush.
 const drain_frees = async (renderer, images) => {
-  for (const image of images) await free_image(renderer, image)
+  for (const image of images) {
+    if (renderer.ops.some((op) => references(op, image))) {
+      renderer.pendingFrees.add(image)
+      continue
+    }
+    await free_image(renderer, image)
+  }
 }
 
 const submit = async (renderer, wait) => {
@@ -95,23 +107,13 @@ export const flush_renderer = async (renderer, { wait = true } = {}) => {
   const frees = wait ? [...renderer.pendingFrees] : []
   if (wait) renderer.pendingFrees.clear()
   await reset_pool(renderer)
-  const transfers = ops.filter((op) => op.kind === 'transfer')
-  const draws = ops.filter((op) => op.kind !== 'transfer')
-  const groups = group_ops(draws)
-  for (const group of groups) {
-    for (const op of group.ops) await ensure_pipeline(renderer, op)
+  for (const op of ops) {
+    if (op.kind === 'upload' || op.kind === 'transfer') continue
+    await ensure_pipeline(renderer, op)
   }
   await begin(renderer)
   const cleanup = []
-  for (const op of draws) {
-    if (op.kind === 'upload') await record_upload(renderer, renderer.commandBuffer, op, cleanup)
-  }
-  for (const group of groups) {
-    await record_group(renderer, renderer.commandBuffer, group.target, group.ops, cleanup)
-  }
-  for (const transfer of transfers) {
-    await record_transfer(renderer, renderer.commandBuffer, transfer)
-  }
+  await record_runs(renderer, renderer.commandBuffer, ops, cleanup)
   await end(renderer)
   await submit(renderer, wait)
   if (wait) {
@@ -121,6 +123,32 @@ export const flush_renderer = async (renderer, { wait = true } = {}) => {
   }
   renderer.pending = true
   renderer.pendingBuffers = cleanup
+}
+
+const record_runs = async (renderer, cmd, ops, cleanup) => {
+  let index = 0
+  while (index < ops.length) {
+    const op = ops[index]
+    if (op.kind === 'upload') {
+      await record_upload(renderer, cmd, op, cleanup)
+      index += 1
+      continue
+    }
+    if (op.kind === 'transfer') {
+      await record_transfer(renderer, cmd, op)
+      index += 1
+      continue
+    }
+    const target = op.target
+    const run = []
+    while (index < ops.length) {
+      const next = ops[index]
+      if (next.kind === 'upload' || next.kind === 'transfer' || next.target !== target) break
+      run.push(next)
+      index += 1
+    }
+    await record_group(renderer, cmd, target, run, cleanup)
+  }
 }
 
 export const readback_image = async (renderer, image, area) => {

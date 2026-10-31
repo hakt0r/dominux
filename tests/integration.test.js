@@ -149,6 +149,17 @@ await test('a BIG-REQUESTS frame is consumed without closing the connection', ()
   assert.equal(reply[0], 1, 'the connection still answers requests')
 })
 
+await test('a BIG-REQUESTS body starts after the extended header', () => {
+  const { state, client } = open_client()
+  const big = request(state.byName.get('BIG-REQUESTS').major, 0, u32(0))
+  assert_reply(send(state, client, big), { error: false })
+
+  const normal = assert_reply(send(state, client, request(CORE.InternAtom, 0, named_body('WM_NAME'))))
+  const atom = view_of(normal).getUint32(8, true)
+  const framed = assert_reply(send(state, client, big_request(CORE.InternAtom, 0, named_body('WM_NAME'))))
+  assert.equal(view_of(framed).getUint32(8, true), atom, 'the same atom is interned through the big frame')
+})
+
 await test('a zero length request with a short big length closes the client', () => {
   const { state, client } = open_client()
   const output = send(state, client, truncated_big_request(CORE.NoOperation, 0, 1))

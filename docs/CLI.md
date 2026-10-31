@@ -31,7 +31,7 @@ usage. Flags accept both `--flag value` and `--flag=value`.
 | `~/.config/dominux/session.json` | session configuration |
 | `~/.config/dominux/sessions/<name>.json` | editable session profiles |
 | `~/.config/dominux/theme/` | editable copies of the bundled theme assets |
-| `/var/lib/dominux/dm.json` | display manager installed by `dominux dm` and the saved previous one |
+| `/var/lib/dominux/dm.json` | installed display manager, the resolved previous unit and its path |
 | `~/.config/dominux/env` | optional systemd environment file |
 | `~/.local/state/dominux/dominux.log` | server/session log |
 | `~/.local/state/dominux/session.lock` | running session record |
@@ -131,18 +131,64 @@ terminated with it.
 
 ## Display manager
 
+The display manager is a **system** unit written to
+`/etc/systemd/system/dominux-dm.service`. It runs `dominux dm greeter` on
+`/dev/tty1`; the greeter lists `dominux`, `minimal`, `bare` and the human
+users, then hands the VT to `su` for authentication. There is no PAM code in
+dominux.
+
+Per-user install (the home directory must be mounted before the DM starts):
+
 ```sh
-sudo dominux dm enable --now    # install, disable the old DM, become default
-dominux dm status
-sudo dominux dm disable --now   # restore the previous DM
-sudo dominux dm uninstall
+sudo "$(command -v dominux)" dm install          # write the unit, do not switch
+sudo "$(command -v dominux)" dm enable --now     # install, become default, start it
+sudo "$(command -v dominux)" dm status
+sudo "$(command -v dominux)" dm restore --now    # switch back to the saved manager
+sudo "$(command -v dominux)" dm uninstall        # switch back and remove the unit
 ```
 
-The system unit runs `dominux dm greeter` on `/dev/tty1`. The greeter lists the
-profiles and human users, then hands the VT to `su` for authentication. The
-previous manager is recorded in `/var/lib/dominux/dm.json`; `disable`/`restore`
-re-enable it. Every write goes through `sudo install`; `--dry-run` prints the
-commands.
+System-wide install under `/opt`, safe for a machine whose `/home` is a
+separate filesystem:
+
+```sh
+sudo env "PATH=$PATH" dominux install --prefix /opt/dominux --no-service
+sudo /opt/dominux/current/bin/dominux dm enable --now --prefix /opt/dominux
+/opt/dominux/current/bin/dominux dm status
+sudo /opt/dominux/current/bin/dominux dm restore --now --prefix /opt/dominux
+```
+
+Always run the same `dominux` binary and pass the same `--prefix` to every
+verb; `sudo dominux` alone may resolve a different install. `--dry-run` prints
+every `install`, `ln` and `systemctl` command without changing anything.
+
+For a machine with more than one human user, prefer the `/opt` install: the
+unit runs as root and the chosen user's session must be able to read the same
+tree, while a per-user home may be unmounted or mode 0700 at boot.
+
+Switching records the **resolved** previous manager and its real unit path in
+`/var/lib/dominux/dm.json`:
+
+```json
+{
+  "previous": "sddm.service",
+  "previousPath": "/usr/lib/systemd/system/sddm.service",
+  "previousEnabled": true,
+  "defaultTarget": "graphical.target",
+  "installedAt": "2026-10-31T00:00:00.000Z"
+}
+```
+
+`enable` disables the previous manager and points the
+`display-manager.service` symlink at `dominux-dm.service`. `--now` restarts it
+immediately. `disable`/`restore` re-enable the recorded manager, recreate that
+symlink and put the old `systemctl get-default` target back; with `--now` they
+stop our service first. With no previous manager, restore simply removes our
+alias and restores the target; both verbs are idempotent.
+
+From the launcher choose **Display manager** (`dominux` on a terminal): the
+same install, enable-now, enable-at-next-boot, switch-back and uninstall
+entries. Off a terminal the launcher prints the command summary and never
+changes system state.
 
 ## Bundles
 

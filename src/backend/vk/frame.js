@@ -2,15 +2,20 @@
 
 import { NULL } from '../shim.js'
 import * as V from '../vkstructs.js'
-import { write_buffer_image_copy } from './transfer.js'
+import { write_buffer_image_copy, write_image_copy } from './transfer.js'
 import { write_render_pass_begin } from './pass.js'
 import { entry, bytes_per_pixel } from './abi.js'
+import { owned_image } from '../vkimage.js'
 import {
   LAYOUT_UNDEFINED,
+  LAYOUT_GENERAL,
   LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
   LAYOUT_SHADER_READ_ONLY_OPTIMAL,
   LAYOUT_TRANSFER_SRC_OPTIMAL,
   LAYOUT_TRANSFER_DST_OPTIMAL,
+  IMAGE_TILING_OPTIMAL,
+  USAGE_SAMPLED,
+  USAGE_TRANSFER_DST,
   STAGE_TOP_OF_PIPE,
   STAGE_FRAGMENT_SHADER,
   STAGE_COLOR_ATTACHMENT_OUTPUT,
@@ -29,6 +34,7 @@ import { record_draw } from './record.js'
 import { set_viewport, set_scissor } from './bind.js'
 
 const source_layout = (layout) => {
+  if (layout === LAYOUT_GENERAL) return [STAGE_TRANSFER, ACCESS_TRANSFER_READ | ACCESS_TRANSFER_WRITE]
   if (layout === LAYOUT_COLOR_ATTACHMENT_OPTIMAL) return [STAGE_COLOR_ATTACHMENT_OUTPUT, ACCESS_COLOR_ATTACHMENT_WRITE]
   if (layout === LAYOUT_SHADER_READ_ONLY_OPTIMAL) return [STAGE_FRAGMENT_SHADER, ACCESS_SHADER_READ]
   if (layout === LAYOUT_TRANSFER_SRC_OPTIMAL) return [STAGE_TRANSFER, ACCESS_TRANSFER_READ]
@@ -37,6 +43,7 @@ const source_layout = (layout) => {
 }
 
 const destination = (layout) => {
+  if (layout === LAYOUT_GENERAL) return [STAGE_TRANSFER, ACCESS_TRANSFER_READ | ACCESS_TRANSFER_WRITE]
   if (layout === LAYOUT_SHADER_READ_ONLY_OPTIMAL) return [STAGE_FRAGMENT_SHADER, ACCESS_SHADER_READ]
   if (layout === LAYOUT_TRANSFER_SRC_OPTIMAL) return [STAGE_TRANSFER, ACCESS_TRANSFER_READ]
   if (layout === LAYOUT_TRANSFER_DST_OPTIMAL) return [STAGE_TRANSFER, ACCESS_TRANSFER_WRITE]
@@ -90,6 +97,112 @@ const collect_sources = (ops, target) => {
   return sources
 }
 
+const clamp_box = (box, width, height) => {
+  const left = Math.max(0, box.x)
+  const top = Math.max(0, box.y)
+  const right = Math.min(width, box.x + box.width)
+  const bottom = Math.min(height, box.y + box.height)
+  return right > left && bottom > top ? { x: left, y: top, width: right - left, height: bottom - top } : null
+}
+
+const copy_regions = (op, target) => {
+  const dst = op.dst ?? { x: 0, y: 0, width: target.width, height: target.height }
+  const src = op.src ?? dst
+  const area = clamp_box(op.clip ?? dst, target.width, target.height)
+  if (area === null) return null
+  return {
+    src: { x: src.x + (area.x - dst.x), y: src.y + (area.y - dst.y), width: area.width, height: area.height },
+    dst: area,
+  }
+}
+
+const overlaps = (left, right) => left.x < right.x + right.width && right.x < left.x + left.width &&
+  left.y < right.y + right.height && right.y < left.y + left.height
+
+const copy_region = async (renderer, cmd, source, target, src, dst, srcLayout, dstLayout) => {
+  await write_image_copy(renderer.scratch.imageCopy, {
+    width: src.width, height: src.height, srcX: src.x, srcY: src.y, dstX: dst.x, dstY: dst.y,
+  })
+  const copy = await entry(renderer.ctx, 'vkCmdCopyImage', 'void(i64, i64, i32, i64, i32, i32, ptr)')
+  await copy(cmd, source.handle, srcLayout, target.handle, dstLayout, 1, renderer.scratch.imageCopy)
+}
+
+const scratch_of = async (renderer, target, slot) => {
+  const key = `${slot}:${target.format}:${target.width}x${target.height}`
+  const cached = renderer.scratchCopies.get(key)
+  if (cached !== undefined) return cached
+  const image = await owned_image(renderer.ctx, {
+    width: target.width, height: target.height, format: target.format, tiling: IMAGE_TILING_OPTIMAL,
+    usage: USAGE_TRANSFER_SRC | USAGE_TRANSFER_DST | USAGE_SAMPLED,
+  })
+  if (image instanceof Error) throw image
+  renderer.scratchCopies.set(key, image)
+  return image
+}
+
+const snapshot = async (renderer, cmd, target, slot) => {
+  const scratch = await scratch_of(renderer, target, slot)
+  const whole = { x: 0, y: 0, width: target.width, height: target.height }
+  await transition(renderer, cmd, target, LAYOUT_TRANSFER_SRC_OPTIMAL)
+  await transition(renderer, cmd, scratch, LAYOUT_TRANSFER_DST_OPTIMAL)
+  await copy_region(renderer, cmd, target, scratch, whole, whole, LAYOUT_TRANSFER_SRC_OPTIMAL, LAYOUT_TRANSFER_DST_OPTIMAL)
+  await ensure_view(renderer, scratch)
+  await transition(renderer, cmd, scratch, LAYOUT_SHADER_READ_ONLY_OPTIMAL)
+  return scratch
+}
+
+const samples_target = (op, target) =>
+  (op.kind === 'image' && op.image !== undefined && op.image.handle === target.handle) ||
+  (op.mask !== undefined && op.mask !== null && op.mask.handle === target.handle)
+
+const detach = async (renderer, cmd, target, op) => {
+  let item = op
+  if (op.kind === 'image' && op.image !== undefined && op.image.handle === target.handle) {
+    const snapped = await snapshot(renderer, cmd, target, 'image')
+    item = { ...item, image: { ...snapped, opaque: op.image.opaque } }
+  }
+  if (op.mask !== undefined && op.mask !== null && op.mask.handle === target.handle) {
+    item = { ...item, mask: await snapshot(renderer, cmd, target, 'mask') }
+  }
+  return item
+}
+
+const record_self_copy = async (renderer, cmd, target, regions) => {
+  const { src, dst } = regions
+  if (!overlaps(src, dst)) {
+    await transition(renderer, cmd, target, LAYOUT_GENERAL)
+    await copy_region(renderer, cmd, target, target, src, dst, LAYOUT_GENERAL, LAYOUT_GENERAL)
+    return
+  }
+  const scratch = await scratch_of(renderer, target, 'copy')
+  const origin = { x: 0, y: 0, width: src.width, height: src.height }
+  await transition(renderer, cmd, target, LAYOUT_TRANSFER_SRC_OPTIMAL)
+  await transition(renderer, cmd, scratch, LAYOUT_TRANSFER_DST_OPTIMAL)
+  await copy_region(renderer, cmd, target, scratch, src, origin, LAYOUT_TRANSFER_SRC_OPTIMAL, LAYOUT_TRANSFER_DST_OPTIMAL)
+  await transition(renderer, cmd, scratch, LAYOUT_TRANSFER_SRC_OPTIMAL)
+  await transition(renderer, cmd, target, LAYOUT_TRANSFER_DST_OPTIMAL)
+  await copy_region(renderer, cmd, scratch, target, origin, dst, LAYOUT_TRANSFER_SRC_OPTIMAL, LAYOUT_TRANSFER_DST_OPTIMAL)
+}
+
+const self_copy = (op, target) => op.kind === 'copy' && op.image !== undefined && op.image !== null &&
+  op.image.handle === target.handle
+
+const begin_pass = async (renderer, cmd, target) => {
+  if (target.layout !== LAYOUT_COLOR_ATTACHMENT_OPTIMAL) await transition(renderer, cmd, target, LAYOUT_COLOR_ATTACHMENT_OPTIMAL)
+  await write_render_pass_begin(renderer.scratch.passBegin, {
+    renderPass: renderer.renderPass, framebuffer: target.framebuffer, width: target.width, height: target.height,
+    clearCount: 0, clearValues: null,
+  })
+  const begin = await entry(renderer.ctx, 'vkCmdBeginRenderPass', 'void(i64, ptr, i32)')
+  await begin(cmd, renderer.scratch.passBegin, 0)
+  await set_viewport(renderer, cmd, target)
+}
+
+const end_pass = async (renderer, cmd) => {
+  const end = await entry(renderer.ctx, 'vkCmdEndRenderPass', 'void(i64)')
+  await end(cmd)
+}
+
 const prepare = async (renderer, cmd, target, ops) => {
   if (target.format !== FORMAT_B8G8R8A8_UNORM) {
     throw new Error(`dominux: render target format ${target.format} is not B8G8R8A8_UNORM`)
@@ -108,35 +221,36 @@ const prepare = async (renderer, cmd, target, ops) => {
 }
 
 export const record_group = async (renderer, cmd, target, ops, cleanup) => {
-  const ctx = renderer.ctx
   await prepare(renderer, cmd, target, ops)
   await ensure_framebuffer(renderer, target)
-  await write_render_pass_begin(renderer.scratch.passBegin, {
-    renderPass: renderer.renderPass, framebuffer: target.framebuffer, width: target.width, height: target.height,
-    clearCount: 0, clearValues: null,
-  })
-  const begin = await entry(ctx, 'vkCmdBeginRenderPass', 'void(i64, ptr, i32)')
-  await begin(cmd, renderer.scratch.passBegin, 0)
-  await set_viewport(renderer, cmd, target)
+  let open = false
   for (const op of ops) {
-    const item = op.kind === 'clear'
-      ? { kind: 'fill', x: 0, y: 0, width: target.width, height: target.height, color: op.color, op: 'src', clip: op.clip }
-      : op
+    if (self_copy(op, target)) {
+      if (open) {
+        await end_pass(renderer, cmd)
+        open = false
+      }
+      const regions = copy_regions(op, target)
+      if (regions !== null) await record_self_copy(renderer, cmd, target, regions)
+      continue
+    }
+    let source = op
+    if (samples_target(op, target)) {
+      if (open) {
+        await end_pass(renderer, cmd)
+        open = false
+      }
+      source = await detach(renderer, cmd, target, op)
+    }
+    if (!open) {
+      await begin_pass(renderer, cmd, target)
+      open = true
+    }
+    const item = source.kind === 'clear'
+      ? { kind: 'fill', x: 0, y: 0, width: target.width, height: target.height, color: source.color, op: 'src', clip: source.clip }
+      : source
     if (!(await set_scissor(renderer, cmd, target, item.clip))) continue
     await record_draw(renderer, cmd, item, target, cleanup)
   }
-  const end = await entry(ctx, 'vkCmdEndRenderPass', 'void(i64)')
-  await end(cmd)
-}
-
-export const group_ops = (ops) => {
-  const groups = new Map()
-  for (const op of ops) {
-    if (op.kind === 'upload') continue
-    const key = op.target.handle
-    const group = groups.get(key)
-    if (group === undefined) groups.set(key, { target: op.target, ops: [op] })
-    else group.ops.push(op)
-  }
-  return [...groups.values()]
+  if (open) await end_pass(renderer, cmd)
 }

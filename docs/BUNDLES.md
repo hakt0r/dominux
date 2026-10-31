@@ -88,25 +88,75 @@ Profiles are listed by `dominux session --session-list` and by the launcher's
 
 ## Display manager
 
-`dominux dm` installs a systemd unit on `tty1` and switches
-`display-manager.service` to it. The greeter lists the profiles and the human
-users in `/etc/passwd`, then hands the VT to `su`; no PAM code is linked in.
+`dominux dm` installs `/etc/systemd/system/dominux-dm.service` on `tty1` and
+switches the `display-manager.service` symlink to it. The greeter lists the
+built-in profiles (`dominux`, `minimal`, `bare`) and the human users in
+`/etc/passwd`, then hands the VT to `su`; no PAM code is linked in.
 
 ```sh
-sudo dominux dm enable --now    # make dominux-dm the default
-dominux dm status               # current and saved manager
-sudo dominux dm disable --now   # switch back
-sudo dominux dm uninstall
+sudo "$(command -v dominux)" dm install          # write the unit only
+sudo "$(command -v dominux)" dm enable --now     # make it the default and start it
+sudo "$(command -v dominux)" dm status
+sudo "$(command -v dominux)" dm restore --now    # switch back
+sudo "$(command -v dominux)" dm uninstall
+```
+
+For a system-wide tree under `/opt` (recommended when `/home` is a separate
+filesystem):
+
+```sh
+sudo env "PATH=$PATH" dominux install --prefix /opt/dominux --no-service
+sudo /opt/dominux/current/bin/dominux dm enable --now --prefix /opt/dominux
+/opt/dominux/current/bin/dominux dm status
+sudo /opt/dominux/current/bin/dominux dm restore --now --prefix /opt/dominux
 ```
 
 The previous manager (gdm, sddm, lightdm, lxdm, xdm, ly, greetd, …) is recorded
-in `/var/lib/dominux/dm.json` and re-enabled by `disable`/`restore`. The unit
-writes root-owned files through `sudo install`; `--dry-run` prints every command.
+as its **resolved** unit name plus its unit path in
+`/var/lib/dominux/dm.json`, and re-enabled by `disable`/`restore` along with
+the alias and the old `systemctl get-default` target. With no previous manager
+restore is still safe: it removes our alias and restores the saved target.
+Root-owned files are written through `sudo install`; `--dry-run` prints every
+command.
 
 The greeter is deliberately not a PAM/logind implementation: it runs on the VT
 and hands it to `su`. If a seat manager refuses DRM master to a session started
 that way, log in on a TTY and run `dominux session` instead; the unit can still
-be the graphical default.
+be the graphical default. Selecting **Restore previous display manager** inside
+the greeter schedules the switch in a transient `systemd-run` unit, so stopping
+`dominux-dm.service` cannot kill the restore halfway.
+
+## Input devices and permissions
+
+`/dev/input/event*` nodes are `root:input 0660` on a stock system. dominux opens
+them read-only and non-blocking, so the process must be allowed to read them.
+
+- **Manual or SSH session.** The invoking user is not on a logind seat, so udev
+  never applies the `uaccess` ACL. Add the user to the `input` group and start a
+  new login session:
+
+  ```sh
+  sudo usermod -aG input "$USER"
+  ```
+
+  Log out and back in (or `newgrp input` for the current shell) before starting
+  dominux again. `dominux doctor` reports this as the `input-devices` row.
+- **Logind seat session.** A session registered by logind on the active seat
+  receives the device ACL automatically; no group membership is needed. A TTY
+  login, or a display manager that creates a session, takes this path.
+- **`dominux dm`.** The unit runs the greeter as root on `tty1`, but `dm start`
+  lowers the session to the logged-in user with `su -l`. That child is not a
+  logind session and does not receive the ACL, so the user must still be in the
+  `input` group, or the session must be started from a real seat session.
+- **`dominux.service`** is a *user* unit and runs the session as the invoking
+  user; the same group/ACL rule applies.
+
+Without readable devices the session still starts and XTEST/synthetic events
+work, but the physical keyboard and pointer do not. The server prints the exact
+`usermod` command at startup. Opening the device through logind's `TakeDevice`
+D-Bus call would avoid root and group membership, but it needs a D-Bus/polkit
+dependency and is not implemented; the group and seat paths above are the
+supported ones.
 
 ## Air-gapped or minimal images
 

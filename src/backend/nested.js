@@ -476,7 +476,6 @@ const present = async (ctx, target) => {
   ctx.calls += 1
   const next = ctx.nextFrameAt + ctx.frameMs
   ctx.nextFrameAt = next > due ? next : due + ctx.frameMs
-  if (dirty) console.log(`DOMINUX_MARKER: PRESENT ${ctx.calls}`)
   return null
 }
 

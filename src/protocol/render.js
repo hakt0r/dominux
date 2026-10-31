@@ -1,5 +1,9 @@
 // RENDER 0.11 minor opcodes, picture attributes and PictOp operators.
 
+import { EXTENSION_BY_NAME } from './extensions.js'
+
+const RENDER_FIRST_ERROR = EXTENSION_BY_NAME.RENDER.firstError
+
 export const RENDER = Object.freeze({
   QueryVersion: 0,
   QueryPictFormats: 1,
@@ -39,12 +43,13 @@ export const RENDER = Object.freeze({
   CreateConicalGradient: 36,
 })
 
+// Extension errors reach the wire as firstError + code; ctx.error writes the code verbatim.
 export const RENDER_ERROR = Object.freeze({
-  BadPictFormat: 0,
-  BadPicture: 1,
-  BadPictOp: 2,
-  BadGlyphSet: 3,
-  BadGlyph: 4,
+  BadPictFormat: RENDER_FIRST_ERROR,
+  BadPicture: RENDER_FIRST_ERROR + 1,
+  BadPictOp: RENDER_FIRST_ERROR + 2,
+  BadGlyphSet: RENDER_FIRST_ERROR + 3,
+  BadGlyph: RENDER_FIRST_ERROR + 4,
 })
 
 export const RENDER_PICT_TYPE = Object.freeze({

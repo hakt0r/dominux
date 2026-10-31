@@ -138,7 +138,7 @@ await test('the root wallpaper pixmap is tiled across the scanout', async () => 
   assert.deepEqual(at(3, 2), at(1, 0), 'bottom-right tile pixel')
 })
 
-await test('a background pixel change replaces a root wallpaper', async () => {
+await test('a pixel-only change keeps a root wallpaper until the pixmap is cleared', async () => {
   const state = headless_state()
   const renderer = renderer_of(state)
   const pixmap = { type: 'pixmap', id: 0x500003, width: 2, height: 1, depth: 24, attributes: {}, children: [] }
@@ -153,10 +153,16 @@ await test('a background pixel change replaces a root wallpaper', async () => {
   assert.deepEqual([...first.subarray(0, 4)], [1, 2, 3, 0xff], 'the wallpaper is painted first')
   root.attributes.backgroundPixel = 0x001500
   window_background(state, root)
-  assert.equal(compose(state), true, 'compose clears the wallpaper')
+  assert.equal(compose(state), true, 'compose still paints the wallpaper')
   await renderer.flush({ wait: true })
   const second = await scanout(state, renderer, 4, 1)
-  assert.deepEqual([...second.subarray(0, 4)], [0x00, 0x15, 0x00, 0xff], 'a pixel-only change replaces the wallpaper')
+  assert.deepEqual([...second.subarray(0, 4)], [1, 2, 3, 0xff], 'a pixel-only change does not drop the wallpaper')
+  root.attributes.backgroundPixmap = 0
+  window_background(state, root)
+  assert.equal(compose(state), true, 'compose falls back to the pixel')
+  await renderer.flush({ wait: true })
+  const third = await scanout(state, renderer, 4, 1)
+  assert.deepEqual([...third.subarray(0, 4)], [0x00, 0x15, 0x00, 0xff], 'clearing the pixmap reveals the pixel')
 })
 
 await test('the root clears to its background pixel when no wallpaper is set', async () => {

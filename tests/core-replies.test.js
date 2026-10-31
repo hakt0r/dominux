@@ -46,6 +46,32 @@ await test('GrabKeyboard answers Success instead of hanging the toolkit', () => 
   assert.equal(output.bytes[0], 1, 'reply type')
 })
 
+await test('grab opcodes use the X11 wire numbers', () => {
+  assert.equal(CORE.GrabPointer, 26, 'GrabPointer')
+  assert.equal(CORE.UngrabPointer, 27, 'UngrabPointer')
+  assert.equal(CORE.GrabServer, 36, 'GrabServer')
+  assert.equal(CORE.UngrabServer, 37, 'UngrabServer')
+})
+
+// rofi grabs the pointer before creating its window and blocks until it sees
+// this reply, so the request must be answered on wire opcode 26.
+await test('GrabPointer answers with a status reply', () => {
+  const { state, client } = open_client()
+  const body = [
+    ...u32(ROOT_WINDOW), ...u16(0x0008), 1, 1,
+    ...u32(ROOT_WINDOW), ...u32(0), ...u32(0),
+  ]
+  const output = send(state, client, request(26, 1, body))
+  assert.ok(output !== null, 'GrabPointer has a reply')
+  assert.equal(output.bytes[0], 1, 'reply type')
+  assert.equal(view_of(output.bytes).getUint32(4, true), 0, 'no payload beyond the header')
+})
+
+await test('GrabServer is silent', () => {
+  const { state, client } = open_client()
+  assert.equal(send(state, client, request(36, 0)), null, 'GrabServer must not emit a reply')
+})
+
 await test('AllocColorCells returns one mask per plane', () => {
   const { state, client } = open_client()
   const id = client.base | 0x20

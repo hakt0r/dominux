@@ -1,183 +1,285 @@
 // manager — install and switch the systemd display-manager unit, recording the
-// previous manager so `dominux dm restore` can put it back.
+// resolved previous manager so `dominux dm restore` can put it back.
 
-import { readFile, writeFile, remove, env } from 'rt:io'
-import { exec_line } from 'rt:service'
-import { run, run_trimmed } from '../cli/exec.js'
+import { readFile, writeFile, mkdir, remove, env } from 'rt:io'
+import { run } from '../cli/exec.js'
 import { data_dir } from '../cli/layout.js'
+import { PREFIX } from '../cli/paths.js'
+import {
+  DM_UNIT,
+  DM_ALIAS,
+  KNOWN_DMS,
+  enable_plan,
+  normalize_state,
+  render_dm_unit,
+  render_state,
+  resolve_previous,
+  restore_plan,
+  unit_name,
+} from './units.js'
 
-export const DM_UNIT = 'dominux-dm.service'
-export const DM_ALIAS = 'display-manager.service'
-export const UNIT_PATH = `/etc/systemd/system/${DM_UNIT}`
-export const ALIAS_PATH = `/etc/systemd/system/${DM_ALIAS}`
-export const KNOWN_DMS = Object.freeze([
-  'gdm.service', 'gdm3.service', 'sddm.service', 'plasmalogin.service', 'lightdm.service',
-  'lxdm.service', 'slim.service', 'xdm.service', 'nodm.service', 'ly.service',
-  'greetd.service', 'cosmic-greeter.service',
-])
+export {
+  ALIAS_PATH,
+  DM_ALIAS,
+  DM_UNIT,
+  KNOWN_DMS,
+  UNIT_PATH,
+  enable_plan,
+  normalize_state,
+  render_dm_unit,
+  render_state,
+  resolve_previous,
+  restore_plan,
+  unit_name,
+} from './units.js'
 
+const ENABLED_STATES = new Set(['enabled', 'enabled-runtime'])
 const the_null = () => null
 const the_error = (error) => error
 
-export const state_path = () => env('DOMINUX_DM_STATE') ?? '/var/lib/dominux/dm.json'
+export const sys_root = (flags = {}) => flags.root ?? env('DOMINUX_DM_ROOT') ?? ''
+const under = (root, path) => `${root === '/' ? '' : root}${path}`
+const is_system_root = (flags) => sys_root(flags) === '' || sys_root(flags) === '/'
 
-export const render_dm_unit = (root) => `[Unit]
-Description=dominux display manager
-After=systemd-user-sessions.service
-Conflicts=getty@tty1.service
+export const state_path = (flags = {}) =>
+  flags.statePath ?? env('DOMINUX_DM_STATE') ?? under(sys_root(flags), '/var/lib/dominux/dm.json')
 
-[Service]
-Type=simple
-ExecStart=${exec_line([`${root}/bin/dominux`, 'dm', 'greeter'])}
-TTYPath=/dev/tty1
-StandardInput=tty
-StandardOutput=tty
-StandardError=tty
-Restart=on-failure
-RestartSec=2
+export const dm_paths = (flags = {}) => ({
+  unit: under(sys_root(flags), `/etc/systemd/system/${DM_UNIT}`),
+  alias: under(sys_root(flags), `/etc/systemd/system/${DM_ALIAS}`),
+  state: state_path(flags),
+})
 
-[Install]
-WantedBy=graphical.target
-`
-
-export const render_state = ({ previous = null, previousEnabled = false, defaultTarget = 'graphical.target', installedAt = null } = {}) =>
-  JSON.stringify({ previous, previousEnabled, defaultTarget, installedAt }, null, 2) + '\n'
-
-export const read_state = async () => {
-  const text = await readFile(state_path(), { encoding: 'utf8' }).catch(the_null)
-  if (text === null) return {}
-  const parsed = await Promise.resolve().then(() => JSON.parse(text)).catch(the_error)
-  return parsed instanceof Error ? {} : parsed
+export const root_of = (flags = {}) => {
+  if (flags.prefix) return `${flags.prefix}/current`
+  const versioned = /^(.*)\/versions\/[^/]+$/.exec(PREFIX)
+  if (versioned !== null) return `${versioned[1]}/current`
+  if (/\/current$/.test(PREFIX)) return PREFIX
+  return `${data_dir(flags)}/current`
 }
 
-const is_root = async () => (await run_trimmed(['id', '-u'])) === '0'
-const privilege = async (argv) => (await is_root()) ? argv : ['sudo', ...argv]
-const show = (flags, argv) => console.log(flags.dryRun ? `would: ${argv.join(' ')}` : argv.join(' '))
+export const read_state = async (flags = {}) => {
+  const text = await readFile(state_path(flags), { encoding: 'utf8' }).catch(the_null)
+  if (text === null) return {}
+  const parsed = await Promise.resolve().then(() => JSON.parse(text)).catch(the_error)
+  if (parsed instanceof Error || parsed === null || typeof parsed !== 'object') return {}
+  return parsed
+}
+
+const execute = (flags) => flags.run ?? run
+const output_options = { stdout: { encoding: 'utf8' }, stderr: { encoding: 'utf8' } }
+
+const attempt = (flags, argv) =>
+  Promise.resolve().then(() => execute(flags)(argv, output_options)).catch(the_error)
+
+const query = async (flags, argv) => {
+  const result = await attempt(flags, argv)
+  if (result === null || result instanceof Error || result.success !== true) return null
+  return String(result.stdout ?? '').trim()
+}
+
+const succeeded = async (flags, argv) => {
+  const result = await attempt(flags, argv)
+  return result !== null && !(result instanceof Error) && result.success === true
+}
+
+const is_root = async (flags) => (await query(flags, ['id', '-u'])) === '0'
+
+const enabled = async (flags, unit) => ENABLED_STATES.has(await query(flags, ['systemctl', 'is-enabled', unit]))
+const default_target = async (flags) => (await query(flags, ['systemctl', 'get-default'])) ?? 'graphical.target'
+
+const fragment_path = async (flags, unit) => {
+  const shown = await query(flags, ['systemctl', 'show', '-p', 'FragmentPath', '--value', unit])
+  if (shown !== null && shown !== '') return shown
+  for (const dir of ['/etc/systemd/system', '/usr/lib/systemd/system', '/lib/systemd/system']) {
+    const path = under(sys_root(flags), `${dir}/${unit}`)
+    if (await succeeded(flags, ['test', '-e', path])) return path
+  }
+  return null
+}
+
+const detect_current = async (flags) => {
+  const alias = await query(flags, ['readlink', '-f', dm_paths(flags).alias])
+  const target = alias !== null && alias !== '' && await succeeded(flags, ['test', '-e', alias]) ? alias : null
+  const from_alias = unit_name(target)
+  if (from_alias !== null && from_alias !== DM_ALIAS) return { unit: from_alias, path: target }
+  const known = []
+  for (const unit of KNOWN_DMS) if (await enabled(flags, unit)) known.push(unit)
+  const unit = resolve_previous({ enabled: known })
+  return unit === null ? null : { unit, path: await fragment_path(flags, unit) }
+}
+
+export const current_display_manager = async (flags = {}) => (await detect_current(flags))?.unit ?? null
+
+const ROOT_FAILURE = /permission|denied|not permitted|must be root|authentication|tty/i
+
+const failure = (argv, result) => {
+  const detail = result instanceof Error ? result.message : String(result?.stderr ?? '').trim()
+  const root_hint = argv[0] === 'sudo' || ROOT_FAILURE.test(detail)
+  const hint = root_hint ? '\n  this step needs root; rerun it as root or through sudo' : ''
+  return `dominux: ${argv.join(' ')} failed${detail === '' ? '' : `: ${detail}`}${hint}`
+}
 
 const call = async (flags, argv) => {
-  show(flags, argv)
-  if (flags.dryRun) return true
-  const result = await run(argv, { stdout: { encoding: 'utf8' }, stderr: { encoding: 'utf8' } })
-  if (result === null || result instanceof Error || !result.success) {
-    const detail = result?.stderr ? String(result.stderr).trim() : ''
-    if (detail !== '') console.error(`dominux: ${argv.join(' ')}: ${detail}`)
+  const final = is_system_root(flags) && !await is_root(flags) ? ['sudo', ...argv] : argv
+  if (flags.dryRun) {
+    console.log(`would: ${final.join(' ')}`)
+    return true
+  }
+  const result = await attempt(flags, final)
+  if (result === null || result instanceof Error || result.success !== true) {
+    console.error(failure(final, result))
     return false
   }
   return true
 }
 
-const write_system = async (flags, path, text, mode = '644') => {
+const write_system = async (flags, path, text) => {
   if (flags.dryRun) {
     console.log(`would: install ${path}`)
     return true
   }
-  const tmp = `/tmp/dominux-dm-${Date.now()}-${path.split('/').pop()}`
-  await writeFile(tmp, text)
-  const argv = await privilege(['install', '-D', '-m', mode, tmp, path])
-  const result = await call(flags, argv)
-  await remove(tmp).catch(the_error)
-  return result
-}
-
-const remove_system = async (flags, path) => {
-  if (flags.dryRun) {
-    console.log(`would: remove ${path}`)
+  if (!is_system_root(flags)) {
+    await mkdir(path.slice(0, path.lastIndexOf('/'))).catch(the_error)
+    const written = await writeFile(path, text).then(() => true, the_error)
+    if (written !== true) {
+      console.error(`dominux: could not write ${path}: ${written.message}`)
+      return false
+    }
     return true
   }
-  return call(flags, await privilege(['rm', '-f', path]))
-}
-
-export const current_display_manager = async () => {
-  const target = await run_trimmed(['readlink', '-f', ALIAS_PATH])
-  if (target !== null && target !== '') {
-    const exists = await run(['test', '-e', target])
-    if (exists !== null && !(exists instanceof Error) && exists.success) return target.split('/').pop()
+  const tmp = `/tmp/dominux-dm-${Date.now()}-${path.split('/').pop()}`
+  const staged = await writeFile(tmp, text).then(() => true, the_error)
+  if (staged !== true) {
+    console.error(`dominux: could not stage ${path}: ${staged.message}`)
+    return false
   }
-  for (const unit of KNOWN_DMS) if (await enabled(unit)) return unit
-  return null
+  const ok = await call(flags, ['install', '-D', '-m', '644', tmp, path])
+  await remove(tmp).catch(the_error)
+  return ok
 }
 
-const enabled = async (unit) => (await run_trimmed(['systemctl', 'is-enabled', unit])) === 'enabled'
-const default_target = async () => (await run_trimmed(['systemctl', 'get-default'])) ?? 'graphical.target'
+const shell_quote = (value) => `'${String(value).replace(/'/g, `'\\''`)}'`
+const shell_line = (argv) => argv.map(shell_quote).join(' ')
 
-export const root_of = (flags = {}) => `${data_dir(flags)}/current`
+const detach = async (flags, plan) => {
+  const script = plan.map(shell_line).join(' && ')
+  const unit = `dominux-dm-restore-${Date.now()}`
+  const scheduled = await call(flags, [
+    'systemd-run', '--collect', '--quiet', `--unit=${unit}`, '/bin/sh', '-c', script,
+  ])
+  if (scheduled) console.log('dominux: restore scheduled; the greeter may now exit')
+  return scheduled
+}
+
+const execute_plan = async (flags, plan, detachWhenNeeded = false) => {
+  if (flags.dryRun) {
+    for (const argv of plan) console.log(`would: ${argv.join(' ')}`)
+    return true
+  }
+  if (detachWhenNeeded && env('INVOCATION_ID') !== null) return detach(flags, plan)
+  for (const argv of plan) if (!await call(flags, argv)) return false
+  return true
+}
+
+const write_unit = (flags) => write_system(flags, dm_paths(flags).unit, render_dm_unit(root_of(flags)))
 
 export const install = async (flags = {}) => {
-  const root = root_of(flags)
-  const written = await write_system(flags, UNIT_PATH, render_dm_unit(root), '644')
-  await call(flags, await privilege(['systemctl', 'daemon-reload']))
-  return written ? 0 : 1
+  if (!await write_unit(flags)) return 1
+  return (await call(flags, ['systemctl', 'daemon-reload'])) ? 0 : 1
 }
 
 const save_previous = async (flags, current) => {
-  const state = await read_state()
-  if (state.previous !== undefined) return state
+  const existing = await read_state(flags)
+  if (Object.prototype.hasOwnProperty.call(existing, 'previous')) {
+    const state = normalize_state(existing)
+    if (state.previous !== null && state.previousPath === null) {
+      state.previousPath = await fragment_path(flags, state.previous)
+    }
+    return state
+  }
+  const previous = current?.unit === DM_UNIT || current?.unit === DM_ALIAS ? null : current?.unit ?? null
   const saved = {
-    previous: current,
-    previousEnabled: current === null ? false : await enabled(current),
-    defaultTarget: await default_target(),
+    previous,
+    previousPath: previous === null ? null : current?.path ?? await fragment_path(flags, previous),
+    previousEnabled: previous === null ? false : await enabled(flags, previous),
+    defaultTarget: await default_target(flags),
     installedAt: new Date().toISOString(),
   }
-  if (!flags.dryRun) {
-    await write_system(flags, state_path(), render_state(saved), '644')
-  }
+  if (!await write_system(flags, state_path(flags), render_state(saved))) return null
   return saved
 }
 
 export const enable = async (flags = {}) => {
-  const current = await current_display_manager()
+  const paths = dm_paths(flags)
+  const current = await detect_current(flags)
   const state = await save_previous(flags, current)
-  const installed = await install(flags)
-  if (installed !== 0) return installed
-  if (current !== null && current !== DM_UNIT) await call(flags, await privilege(['systemctl', 'disable', current]))
-  await call(flags, await privilege(['systemctl', 'enable', DM_UNIT]))
-  await call(flags, await privilege(['ln', '-sf', UNIT_PATH, ALIAS_PATH]))
-  await call(flags, await privilege(['systemctl', 'set-default', 'graphical.target']))
-  await call(flags, await privilege(['systemctl', 'daemon-reload']))
-  if (flags.now) await call(flags, await privilege(['systemctl', 'restart', DM_ALIAS]))
-  console.log(`dominux: ${DM_UNIT} is the display manager${state.previous ? ` (was ${state.previous})` : ''}`)
+  if (state === null) return 1
+  if (!await write_unit(flags)) return 1
+  const plan = enable_plan({
+    previous: state.previous,
+    previousEnabled: state.previousEnabled,
+    unitPath: paths.unit,
+    aliasPath: paths.alias,
+    defaultTarget: state.defaultTarget ?? 'graphical.target',
+    now: flags.now === true,
+  })
+  if (!await execute_plan(flags, plan)) return 1
+  const was = state.previous === null ? '' : ` (was ${state.previous})`
+  console.log(`dominux: ${DM_UNIT} is the display manager${was}`)
   return 0
 }
 
 export const disable = async (flags = {}) => {
-  const state = await read_state()
-  await call(flags, await privilege(['systemctl', 'disable', '--now', DM_UNIT]))
-  await remove_system(flags, ALIAS_PATH)
-  if (flags.now) await call(flags, await privilege(['systemctl', 'set-default', state.defaultTarget ?? 'graphical.target']))
-  if (state.previousEnabled && state.previous) {
-    await call(flags, await privilege(['systemctl', 'enable', state.previous]))
-    if (flags.now && state.previousEnabled) await call(flags, await privilege(['systemctl', 'start', state.previous]))
-  } else if (flags.now) {
-    await call(flags, await privilege(['systemctl', 'set-default', state.defaultTarget ?? 'graphical.target']))
+  const paths = dm_paths(flags)
+  const state = normalize_state(await read_state(flags))
+  const previousPath = state.previous === null ? null : state.previousPath ?? await fragment_path(flags, state.previous)
+  const plan = restore_plan({
+    previous: state.previous,
+    previousPath,
+    previousEnabled: state.previousEnabled,
+    aliasPath: paths.alias,
+    defaultTarget: state.defaultTarget,
+    oursEnabled: await enabled(flags, DM_UNIT),
+    now: flags.now === true,
+  })
+  if (!await execute_plan(flags, plan, true)) return 1
+  if (state.previous !== null && previousPath === null) {
+    console.warn(`dominux: ${state.previous} has no recorded unit path; check \`systemctl enable ${state.previous}\``)
   }
-  await call(flags, await privilege(['systemctl', 'daemon-reload']))
   console.log(`dominux: display manager restored${state.previous ? ` to ${state.previous}` : ''}`)
   return 0
 }
 
 export const uninstall = async (flags = {}) => {
-  const code = await disable({ ...flags, now: false })
-  await remove_system(flags, UNIT_PATH)
-  return code
+  const code = await disable({ ...flags, now: true })
+  if (code !== 0) return code
+  if (!await call(flags, ['rm', '-f', dm_paths(flags).unit])) return 1
+  if (!await call(flags, ['rm', '-f', state_path(flags)])) return 1
+  await call(flags, ['systemctl', 'daemon-reload'])
+  return 0
 }
 
-export const status = async () => {
-  const current = await current_display_manager()
-  const state = await read_state()
-  const ours = await enabled(DM_UNIT)
+export const status = async (flags = {}) => {
+  const paths = dm_paths(flags)
+  const current = await detect_current(flags)
+  const state = normalize_state(await read_state(flags))
   return {
-    current,
-    ours,
-    unit: UNIT_PATH,
-    alias: ALIAS_PATH,
-    defaultTarget: await default_target(),
-    previous: state.previous ?? null,
-    previousEnabled: state.previousEnabled ?? false,
+    current: current?.unit ?? null,
+    currentPath: current?.path ?? null,
+    ours: await enabled(flags, DM_UNIT),
+    unit: paths.unit,
+    alias: paths.alias,
+    aliasTarget: await query(flags, ['readlink', '-f', paths.alias]),
+    defaultTarget: await default_target(flags),
+    previous: state.previous,
+    previousPath: state.previousPath,
+    previousEnabled: state.previousEnabled,
   }
 }
 
 export const print_status = async (flags = {}) => {
-  const info = await status()
+  const info = await status(flags)
   if (flags.json) {
     console.log(JSON.stringify(info, null, 2))
     return 0
@@ -185,7 +287,7 @@ export const print_status = async (flags = {}) => {
   console.log(`current:   ${info.current ?? 'none'}`)
   console.log(`dominux:   ${info.ours ? 'enabled' : 'not enabled'}`)
   console.log(`unit:      ${info.unit}`)
-  console.log(`alias:     ${info.alias}`)
+  console.log(`alias:     ${info.alias}${info.aliasTarget ? ` -> ${info.aliasTarget}` : ''}`)
   console.log(`target:    ${info.defaultTarget}`)
   console.log(`previous:  ${info.previous ?? 'none'}${info.previousEnabled ? ' (was enabled)' : ''}`)
   return 0

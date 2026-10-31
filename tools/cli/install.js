@@ -126,6 +126,11 @@ const install_service = async (flags) => {
   }
 }
 
+const announce_dm = (flags, prefix) => {
+  if (!flag_set(flags, 'system')) return
+  say(flags, `display manager: sudo ${prefix}/current/bin/dominux dm enable --now --prefix ${prefix}`)
+}
+
 export const run_install = async (flags = {}) => {
   const prefix = data_dir(flags)
   const meta = (await read_manifest_share(SOURCE_SHARE)) ?? {}
@@ -169,6 +174,7 @@ export const run_install = async (flags = {}) => {
   }
   console.log(`dominux: ${version} installed; run \`dominux doctor\``)
   await install_service(flags)
+  announce_dm(flags, prefix)
   return 0
 }
 

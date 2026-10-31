@@ -72,6 +72,7 @@ export const create_renderer = async (ctx) => {
   const shim = ctx.shim
   const renderer = {
     ctx, shim, ops: [], views: new Map(), framebuffers: new Map(), images: new Set(),
+    scratchCopies: new Map(),
     pendingImages: new Set(), pendingFrees: new Set(), destroyed: false, pending: false, pendingBuffers: [],
     serial: Promise.resolve(),
   }
@@ -137,6 +138,18 @@ const destroy_all = async (ctx, name, signature, handles) => {
   for (const handle of handles) await callable(ctx.device, handle, NULL)
 }
 
+const destroy_scratch = async (renderer, image) => {
+  const ctx = renderer.ctx
+  if (image.view !== undefined && image.view !== null) {
+    const destroyView = await ctx.loader.resolve(ctx.instance, 'vkDestroyImageView', 'void(i64, i64, ptr)')
+    if (destroyView !== null) await destroyView(ctx.device, image.view, NULL)
+    renderer.views.delete(image.handle)
+  }
+  if (typeof image.destroy === 'function') await image.destroy(ctx.device, image.handle, NULL)
+  const free = await ctx.loader.resolve(ctx.instance, 'vkFreeMemory', 'void(i64, i64, ptr)')
+  if (free !== null && image.memory !== undefined && image.memory !== null) await free(ctx.device, image.memory, NULL)
+}
+
 const destroy_renderer = async (renderer) => {
   if (renderer.destroyed) return
   renderer.destroyed = true
@@ -148,6 +161,8 @@ const destroy_renderer = async (renderer) => {
   renderer.pendingFrees.clear()
   for (const image of [...renderer.images]) await free_image(renderer, image)
   renderer.images.clear()
+  for (const image of renderer.scratchCopies.values()) await destroy_scratch(renderer, image)
+  renderer.scratchCopies.clear()
   await destroy_all(ctx, 'vkDestroyPipeline', 'void(i64, i64, ptr)', [...renderer.pipelines.values(), ...renderer.trianglePipelines.values()])
   await destroy_all(ctx, 'vkDestroyShaderModule', 'void(i64, i64, ptr)', Object.values(renderer.modules))
   await destroy_all(ctx, 'vkDestroySampler', 'void(i64, i64, ptr)', Object.values(renderer.samplers))

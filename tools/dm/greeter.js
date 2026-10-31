@@ -8,7 +8,6 @@ import { glyphs, palette, wordmark } from '../tui/theme.js'
 import * as keys from '../tui/keys.js'
 import { BUILTIN, profile_names } from '../session/profile.js'
 import { human_users } from './users.js'
-import { data_dir } from '../cli/layout.js'
 import { PREFIX, TOOLS_ENTRY, is_tty, self_exe, terminal_size } from '../cli/paths.js'
 import { run_inherit, run_trimmed } from '../cli/exec.js'
 import { disable, status } from './manager.js'
@@ -24,12 +23,13 @@ const shell_line = (argv) => argv.map(shell_quote).join(' ')
 const command_prefix = async () => {
   const prefix = `${PREFIX}/bin/dominux`
   if (await exists(prefix)) return [prefix]
-  const installed = `${data_dir()}/current/bin/dominux`
-  if (await exists(installed)) return [installed]
   return [await self_exe(), 'run', TOOLS_ENTRY, '--']
 }
 
-const session_argv = (prefix, profile) => [...prefix, 'session', '--session', profile.name]
+const session_argv = (prefix, profile) => [
+  'env', 'XDG_SEAT=seat0', 'XDG_VTNR=1',
+  ...prefix, 'session', '--session', profile.name,
+]
 
 const handoff = async (screen, action) => {
   await keys.pause()
@@ -49,9 +49,18 @@ const users = async () => {
 const is_root = async () => (await run_trimmed(['id', '-u'])) === '0'
 
 const items = (state) => [
-  ...state.profiles.map((profile) => ({ id: 'start', profile, label: `Start ${profile.label}`, hint: profile.description })),
+  ...state.profiles.map((profile) => ({
+    id: 'start',
+    profile,
+    label: `Start ${profile.label}`,
+    hint: profile.description,
+  })),
   { id: 'console', label: 'Console login', hint: 'Isolate multi-user.target and drop to a text console.' },
-  { id: 'restore', label: 'Restore previous display manager', hint: 'Disable dominux-dm and re-enable the manager it replaced.' },
+  {
+    id: 'restore',
+    label: 'Restore previous display manager',
+    hint: 'Disable dominux-dm and re-enable the manager it replaced.',
+  },
   { id: 'reboot', label: 'Reboot', hint: 'systemctl reboot.' },
   { id: 'poweroff', label: 'Power off', hint: 'systemctl poweroff.' },
 ]
@@ -63,7 +72,11 @@ const activate = async (screen, state, item) => {
   switch (item.id) {
     case 'start': return start(screen, state, item.profile)
     case 'console': await systemctl('isolate multi-user.target'); return true
-    case 'restore': await handoff(screen, () => disable({ now: true })); return true
+    case 'restore': {
+      const code = await handoff(screen, () => disable({ now: true }))
+      state.status = code === 0 ? 'restore scheduled' : 'restore failed; see the journal'
+      return code === 0
+    }
     case 'reboot': await systemctl('reboot'); return true
     case 'poweroff': await systemctl('poweroff'); return true
     default: return false
@@ -72,8 +85,13 @@ const activate = async (screen, state, item) => {
 
 const start = async (screen, state, profile) => {
   const argv = session_argv(state.prefix, profile)
+  const current = env('USER') ?? ''
   const as_root = await is_root()
-  const command = as_root && state.user.name !== env('USER')
+  if (!as_root && state.user.name !== current) {
+    state.status = `cannot switch to ${state.user.name} without root`
+    return false
+  }
+  const command = as_root && state.user.name !== current
     ? ['su', '-l', state.user.name, '-c', shell_line(argv)]
     : argv
   const result = await handoff(screen, () => run_inherit(command))
@@ -147,13 +165,16 @@ const plain = async () => {
   console.log(`dominux display manager — current: ${info.current ?? 'none'}`)
   for (const name of profile_names()) console.log(`  ${name.padEnd(10)} ${BUILTIN[name].description}`)
   console.log('  greeter    needs a tty; run `dominux dm greeter` on the VT')
+  console.log('  restore    `dominux dm restore --now` switches back to the saved manager')
   return 0
 }
+
+const profiles = () => profile_names().map((name) => BUILTIN[name])
 
 export const run = async (argv, flags = {}) => {
   if (flags.list || !(await is_tty())) return plain()
   const state = {
-    profiles: profile_names().map((name) => BUILTIN[name]),
+    profiles: profiles(),
     users: await users(),
     userIndex: 0,
     user: null,

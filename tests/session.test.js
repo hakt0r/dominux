@@ -2,12 +2,16 @@
 // the generated i3/wallpaper assets.
 
 import { test, assert } from 'test:runner'
+import { readFile, writeFile, mkdir, remove } from 'rt:io'
 import { SESSION_ENV, UNSET_ENV, build_env, env_prefix } from '../tools/session/env.js'
 import { i3_config, i3_config_dir, i3_config_path, i3_argv, i3status_config, wm_basename } from '../tools/session/i3.js'
 import { BUILTIN, normalize_profile, profile_names } from '../tools/session/profile.js'
 import { MODES, COMPONENTS, component_env, package_manager, packages_for, resolve, resolve_all } from '../tools/session/components.js'
 import { launcher_command, terminal_command, wm_command } from '../tools/session/plan.js'
 import { wallpaper_ppm, wallpaper_command, WALLPAPER_WIDTH, WALLPAPER_HEIGHT } from '../tools/session/wallpaper.js'
+import { session_runtime, session_socket } from '../tools/session/runtime.js'
+import { spawn_shell, supervise } from '../tools/session/children.js'
+import { ensure_wallpaper, wallpaper_file } from '../tools/session/assets.js'
 
 const keys = (rows) => rows.map((row) => row.key)
 const context = (overrides = {}) => ({ binaries: new Set(), bundle: {}, sockets: new Set(), env: {}, nested: false, ...overrides })
@@ -74,6 +78,7 @@ await test('the i3 config is themed, minimal and autostart-free', () => {
   assert.ok(lines.includes('bar {'), 'a bar block')
   assert.ok(lines.includes('    status_command i3status'), 'the bar runs i3status')
   assert.ok(lines.includes('    colors {'), 'the bar is themed')
+  assert.ok(lines.includes('    tray_output primary'), 'the bar hosts a tray')
   assert.ok(lines.includes('gaps inner 8'), 'the compositor gets spacing')
   assert.ok(!config.includes('--no-startup-id'), 'no startup-id autostart')
   assert.ok(!lines.some((line) => /^exec(\s|$)/.test(line)), 'no top-level autostart exec')
@@ -193,4 +198,37 @@ await test('wallpaper commands cover scaling setters and the xsetroot fallback',
   assert.deepEqual(wallpaper_command('feh', '/w.ppm'), ['feh', '--no-fehbg', '--bg-fill', '/w.ppm'])
   assert.deepEqual(wallpaper_command('xsetroot', '/w.ppm'), ['xsetroot', '-solid', '#08080f'])
   assert.equal(wallpaper_command('unknown', '/w.ppm'), null)
+})
+
+await test('a session gets its own runtime directory per profile and display', () => {
+  assert.equal(session_runtime('/state/runtime', 'dominux', 7), '/state/runtime/dominux-7')
+  assert.notEqual(session_runtime('/state/runtime', 'dominux', 7), session_runtime('/state/runtime', 'dominux', 8))
+  assert.equal(session_socket('/state/runtime/dominux-7'), '/state/runtime/dominux-7/i3/ipc-socket')
+})
+
+await test('a dying session daemon is restarted instead of ending the session', async () => {
+  const env = { set: {}, unset: [] }
+  const server = spawn_shell('sleep 0.3; exit 3', env)
+  const daemon = spawn_shell('exit 7', env)
+  const sound = { id: 'sound', child: daemon, fatal: false, respawn: () => spawn_shell('sleep 5', env), attempts: 0 }
+  const code = await supervise([
+    { id: 'server', child: server, fatal: true, respawn: null, attempts: 0 },
+    sound,
+  ], false)
+  assert.equal(code, 3, 'the fatal server status decides the session code')
+  assert.ok(sound.attempts >= 1, 'the daemon went through the restart path')
+})
+
+await test('a bundled wallpaper wins over the generated PPM', async () => {
+  const root = `/tmp/dominux-wallpaper-${Date.now()}`
+  const share = `${root}/share`
+  const cache = `${root}/cache`
+  assert.equal(await wallpaper_file(cache, share), `${cache}/wallpaper.ppm`)
+  await mkdir(`${share}/contrib/wallpaper`)
+  await writeFile(`${share}/contrib/wallpaper/dominux.jpg`, Uint8Array.from([1, 2, 3]))
+  assert.equal(await wallpaper_file(cache, share), `${cache}/dominux.jpg`)
+  const copied = await ensure_wallpaper(cache, share)
+  assert.equal(copied, `${cache}/dominux.jpg`)
+  assert.deepEqual([...(await readFile(copied))], [1, 2, 3])
+  await remove(root, { recursive: true })
 })

@@ -1,10 +1,11 @@
 // doctor — inspect the host and the install without changing anything.
 
 import { readFile, env } from 'rt:io'
-import { CONFIG_DIR } from './paths.js'
+import { CONFIG_DIR, RUNTIME_DIR } from './paths.js'
 import { run as spawn, run_text } from './exec.js'
-import { COMPONENTS } from '../session/components.js'
+import { MODES, package_manager, packages_for, resolve_all } from '../session/components.js'
 import { BUILTIN } from '../session/profile.js'
+import { probe_context } from '../session/probe.js'
 import {
   SOURCE_SHARE,
   exe_path,
@@ -17,6 +18,10 @@ import {
 
 const the_error = (error) => error
 const the_null = () => null
+
+const INPUT_ACCESS_HINT =
+  'run `sudo usermod -aG input $USER` then log out and back in; ' +
+  'a logind seat session grants the /dev/input ACL automatically'
 
 const row = (name, ok, detail, hint = null) => ({ name, ok: Boolean(ok), detail, hint })
 
@@ -41,12 +46,13 @@ const dri_card = async () => {
   return row('dri-card', ok, detail, 'load the DRM driver and check the device node')
 }
 
+const user_groups = async () => (await run_text(['id', '-nG']))?.trim().split(/\s+/) ?? []
+
 const drm_groups = async () => {
-  const groups = (await run_text(['id', '-nG']))?.trim() ?? ''
-  const named = groups.split(/\s+/)
+  const named = await user_groups()
   const ok = named.includes('video') || named.includes('render')
   const hint = 'add the user to the video/render group, or grant DRM master'
-  return row('drm-groups', ok, groups === '' ? 'could not read groups' : groups, hint)
+  return row('drm-groups', ok, named.join(' ') || 'could not read groups', hint)
 }
 
 const vulkan_loader = async () => {
@@ -111,6 +117,24 @@ const systemd_user = async () => {
   return row('systemd-user', ok, state || `exit ${result.code}`, 'log in with systemd (loginctl enable-linger)')
 }
 
+const input_devices = async () => {
+  const entries = await list_of('/dev/input')
+  if (entries instanceof Error) {
+    return row('input-devices', false, '/dev/input missing', 'load evdev; dominux needs input devices')
+  }
+  const named = entries
+    .map((entry) => (typeof entry === 'string' ? entry : entry.name))
+    .filter((name) => /^event\d+$/.test(name))
+  const readable = []
+  for (const name of named) if (await can('-r', `/dev/input/${name}`)) readable.push(name)
+  if (readable.length > 0) return row('input-devices', true, `${readable.length}/${named.length} readable`)
+  const in_group = (await user_groups()).includes('input')
+  const detail = named.length === 0
+    ? 'no event devices'
+    : in_group ? 'none readable' : 'none readable, user not in input group'
+  return row('input-devices', false, detail, INPUT_ACCESS_HINT)
+}
+
 const install = async () => {
   const root = root_of_share(SOURCE_SHARE)
   const manifest = await read_manifest_at(root)
@@ -132,22 +156,20 @@ const session_config = async () => {
     : row('session-config', true, `${CONFIG_DIR}/session.json parsed`)
 }
 
-const has_any = async (names) => {
-  const script = `${names.map((name) => `command -v ${name}`).join('; ')}; true`
-  const result = await run_text(['sh', '-c', script])
-  return result !== null && result.trim() !== ''
-}
-
 const session_components = async () => {
-  const missing = []
-  for (const id of BUILTIN.dominux.components) {
-    if (!await has_any(COMPONENTS[id].binaries)) missing.push(id)
-  }
+  const nested = env('DOMINUX_NESTED') === '1'
+  const context = await probe_context({ share: SOURCE_SHARE, runtime: RUNTIME_DIR, nested })
+  const resolved = resolve_all(BUILTIN.dominux.components, context)
+  const missing = resolved.filter((entry) => entry.mode === MODES.MISSING)
+  const summary = resolved.map((entry) => `${entry.id}:${entry.mode}`).join(' ')
+  if (missing.length === 0) return row('components', true, summary)
+  const manager = package_manager(context.binaries)
+  const packages = missing.flatMap((entry) => packages_for(entry.id, manager))
   return row(
     'components',
-    missing.length === 0,
-    missing.length === 0 ? 'launcher, terminal, wm, dbus, sound, portal, secrets present' : `missing: ${missing.join(', ')}`,
-    'run `dominux session --plan`; install the missing packages or use --inherit in a nested session',
+    false,
+    `missing: ${missing.map((entry) => entry.id).join(', ')}`,
+    packages.length === 0 ? 'no package mapping for this distro' : `install: ${packages.join(' ')}`,
   )
 }
 
@@ -161,6 +183,7 @@ export const checks = async () => {
   rows.push(await libraries())
   rows.push(await socket_dir())
   rows.push(await systemd_user())
+  rows.push(await input_devices())
   rows.push(await session_components())
   rows.push(await install())
   rows.push(await session_config())

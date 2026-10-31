@@ -11,7 +11,7 @@ const colors = (palette) => [
   `        background ${palette.bg}`,
   `        statusline ${palette.text}`,
   `        separator ${palette.border}`,
-  `        focused_workspace  ${palette.accent} ${palette.accent} ${palette.bg}`,
+  `        focused_workspace  ${palette.accent} ${palette.surface} ${palette.accent}`,
   `        active_workspace   ${palette.border} ${palette.surface} ${palette.text}`,
   `        inactive_workspace ${palette.surface} ${palette.surface} ${palette.dim}`,
   `        urgent_workspace   ${palette.bad} ${palette.bad} ${palette.bg}`,
@@ -59,7 +59,7 @@ const bar = (status, palette) => [
   `    status_command ${status}`,
   '    position top',
   '    height 24',
-  '    tray_output none',
+  '    tray_output primary',
   ...colors(palette),
   '}',
 ]

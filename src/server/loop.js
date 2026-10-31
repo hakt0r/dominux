@@ -13,6 +13,7 @@ import { load_shim } from '../backend/shim.js'
 import { repeat_key } from './input.js'
 
 const POLLIN = 1
+const POLLOUT = 4
 const POLLERR = 8
 const POLLHUP = 16
 const READ_CHUNK = 65536
@@ -256,7 +257,9 @@ export const serve = async (state, display, config) => {
     let lastYield = Date.now()
     while (state.running && stop.value === 0 && interrupt.value === 0) {
       const entries = [{ fd: listen_fd, events: POLLIN, key: 'listen' }]
-      for (const client of state.clients) entries.push({ fd: client.fd, events: POLLIN, key: client })
+      for (const client of state.clients) {
+        entries.push({ fd: client.fd, events: POLLIN | (client.pending.length > 0 ? POLLOUT : 0), key: client })
+      }
       for (const entry of display.poll_fds ?? []) entries.push({ fd: entry.fd, events: POLLIN, key: entry })
       const now = Date.now()
       const timeout = poll_timeout_of(display, state, now)

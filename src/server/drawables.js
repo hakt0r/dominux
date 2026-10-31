@@ -27,7 +27,6 @@ const release = (renderer, record, current) => {
 }
 
 const preserve = (renderer, previous, image) => {
-  if (renderer.software !== true) return
   const width = Math.min(previous.width, image.width)
   const height = Math.min(previous.height, image.height)
   if (!(width > 0) || !(height > 0)) return
@@ -36,7 +35,8 @@ const preserve = (renderer, previous, image) => {
 }
 
 const remember = (record, image) => {
-  image.opaque = record.depth !== 32
+  // Depth 24 has no alpha; depth 8 and 1 are masks and depth 32 keeps its alpha.
+  image.opaque = record.depth === 24
   record.image = image
   record.imageWidth = record.width
   record.imageHeight = record.height
@@ -75,6 +75,7 @@ export const image_for_pixmap = async (state, pixmap) => {
   const current = cached(pixmap)
   if (current !== null && pixmap.imageWidth === pixmap.width && pixmap.imageHeight === pixmap.height) return current
   const imported = await import_pixmap_image(state, pixmap)
+  if (imported !== null && imported !== undefined) renderer.images?.add(imported)
   const image = imported ?? renderer.image(pixmap.width, pixmap.height)
   if (image === null || image === undefined || image instanceof Error) {
     pixmap.importing = false
@@ -150,19 +151,30 @@ const background_source = (state, record) => {
   const next = { pixmap: record.attributes.backgroundPixmap, pixel: record.attributes.backgroundPixel }
   record.backgroundState = next
   if (previous === undefined || previous.pixmap !== next.pixmap) return background_pixmap(state, record)
-  if (previous.pixel !== next.pixel) return null
-  return record.backgroundSource ?? null
+  if (next.pixmap > 1) return record.backgroundSource ?? background_pixmap(state, record)
+  return null
 }
+
+// A reparent keeps the window's pixels; only the compositor's own repaint may
+// not erase what the client already drew there. Everything else (create, map,
+// a background change) still lays the background down. The root is the
+// exception: the compositor repaints it from the pixmap every frame.
+const moved_parent = (record) =>
+  record.backgroundParent !== undefined && record.backgroundParent !== record.parent
 
 export const window_background = (state, record) => {
   if (renderer_of(state) === null || record === null || record === undefined || record.type !== 'window') return
   if (!(record.width > 0) || !(record.height > 0)) return
+  const reparented = moved_parent(record)
+  record.backgroundParent = record.parent
   const image = drawable_image(state, record)
   if (image === null) return
   const pixmap = background_source(state, record)
-  const area = { x: 0, y: 0, width: record.width, height: record.height }
-  fill(state, image, area, record.attributes.backgroundPixel, 'src')
-  if (pixmap !== null) tile_pixmap(state, image, pixmap, area)
+  if (!reparented || record.id === state.screen.root) {
+    const area = { x: 0, y: 0, width: record.width, height: record.height }
+    fill(state, image, area, record.attributes.backgroundPixel, 'src')
+    if (pixmap !== null) tile_pixmap(state, image, pixmap, area)
+  }
   record.backgroundSource = pixmap
   mark_window_damage(state, record, 0, 0, record.width, record.height)
 }
@@ -209,8 +221,9 @@ const notify_exposed = (state, record) => {
       expose_event(seq, { window: record.id, ...box, count: 0 }, client.little)), 0)
 }
 
+// The map path lays the background down before it calls us; re-exposing an
+// already mapped window must not repaint over what the client has drawn.
 export const notify_mapped = (state, record) => {
   if (record === null || record === undefined || record.type !== 'window') return 0
-  window_background(state, record)
   return notify_exposed(state, record)
 }

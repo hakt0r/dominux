@@ -85,14 +85,20 @@ flags: --prefix DIR   verify an explicit install prefix
        --json         machine-readable output`,
   dm: `dominux dm [verb] [flags]
 
-manage the systemd display manager. The unit runs on /dev/tty1 and hands the
-VT to su for authentication.
+manage the systemd display manager. enable installs the system unit, records
+the resolved previous manager and points display-manager.service at dominux.
+restore/disable put the recorded manager and alias back. The unit runs on
+/dev/tty1 and hands the VT to su for authentication.
 
-verbs: install, enable, make-default, disable, restore, status, uninstall, greeter
+verbs: install, enable, enable-now, make-default, disable, disable-now,
+       restore, restore-now, status, uninstall, greeter
 
-flags: --now   restart/restore the manager now
-       --json  machine-readable status
-       --dry-run  print the systemctl/install commands`,
+flags: --now        stop/start the manager as part of the switch
+       --json       machine-readable status
+       --dry-run    print the install/ln/systemctl commands
+       --prefix DIR install prefix for the unit's ExecStart
+
+state: /var/lib/dominux/dm.json (root-owned)`,
   bundle: `dominux bundle [list|install] [flags]
 
 list prints the host packages behind a profile's components; install runs the

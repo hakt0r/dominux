@@ -18,10 +18,42 @@ export const SESSIONS = Object.freeze([
 ])
 
 export const DM = Object.freeze([
-  { id: 'dm-status', dm: 'status', label: 'Display manager status', hint: 'Show the current display-manager.service target and the saved one.' },
-  { id: 'dm-enable', dm: 'enable', label: 'Make dominux-dm the default', hint: 'Install the systemd unit, disable the current manager and point display-manager.service at ours.' },
-  { id: 'dm-disable', dm: 'disable', label: 'Switch back', hint: 'Disable dominux-dm and restore the manager it replaced.' },
-  { id: 'dm-install', dm: 'install', label: 'Install unit only', hint: 'Write /etc/systemd/system/dominux-dm.service without enabling it.' },
+  {
+    id: 'dm-status',
+    dm: 'status',
+    label: 'Display manager status',
+    hint: 'Show the current display-manager.service target and the saved one.',
+  },
+  {
+    id: 'dm-enable',
+    dm: 'enable-now',
+    label: 'Make dominux-dm the default now',
+    hint: 'Install the unit, disable the current manager, point display-manager.service at ours and restart it.',
+  },
+  {
+    id: 'dm-enable-boot',
+    dm: 'enable',
+    label: 'Make dominux-dm default at next boot',
+    hint: 'Same switch without restarting the running display manager.',
+  },
+  {
+    id: 'dm-disable',
+    dm: 'disable-now',
+    label: 'Switch back now',
+    hint: 'Disable dominux-dm and re-enable the manager it replaced.',
+  },
+  {
+    id: 'dm-install',
+    dm: 'install',
+    label: 'Install unit only',
+    hint: 'Write /etc/systemd/system/dominux-dm.service without enabling it.',
+  },
+  {
+    id: 'dm-uninstall',
+    dm: 'uninstall',
+    label: 'Uninstall unit',
+    hint: 'Switch back, then remove the unit and the saved state.',
+  },
   back,
 ])
 

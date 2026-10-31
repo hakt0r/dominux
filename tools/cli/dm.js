@@ -7,10 +7,13 @@ import { run as greeter } from '../dm/greeter.js'
 const VERBS = Object.freeze({
   install,
   enable,
+  'enable-now': (flags) => enable({ ...flags, now: true }),
   'make-default': enable,
   default: enable,
   disable,
+  'disable-now': (flags) => disable({ ...flags, now: true }),
   restore: disable,
+  'restore-now': (flags) => disable({ ...flags, now: true }),
   uninstall,
   status: print_status,
   greeter: (flags) => greeter([], flags),
@@ -18,20 +21,30 @@ const VERBS = Object.freeze({
 
 const USAGE = `usage: dominux dm [verb] [flags]
 
-verbs: install, enable, make-default, disable, restore, status, uninstall, greeter
+verbs: install, enable, enable-now, make-default, disable, disable-now,
+       restore, restore-now, status, uninstall, greeter
 
   install      write /etc/systemd/system/dominux-dm.service (sudo)
   enable       install, disable the current manager, enable dominux-dm and
                point display-manager.service at it
-  disable      stop dominux-dm and restore the manager it replaced
-  restore      alias of disable
-  status       show the current manager and the saved one
+  enable-now   same, and restart the display manager immediately
+  disable      disable dominux-dm and restore the manager it replaced
+  disable-now  same, stopping/starting the display managers immediately
+  restore      alias of disable (restore-now for disable-now)
+  status       show the current manager, the alias and the saved one
+  uninstall    switch back, then remove the unit and /var/lib/dominux/dm.json
   greeter      run the console session picker (used by the unit)
 
-flags: --now  --json  --dry-run
+flags:
+  --now        stop/start the display manager as part of the switch
+  --json       machine-readable status
+  --dry-run    print every install/ln/systemctl command
+  --prefix DIR install prefix when the running wrapper is not a version root
 
-The unit runs on /dev/tty1 and hands the VT to \`su\`, which asks for the
-password. There is no PAM code in dominux.`
+The previous manager is recorded in /var/lib/dominux/dm.json as a resolved
+unit name (for example sddm.service) and its unit path, so restore can put the
+same display-manager.service symlink back. The unit runs on /dev/tty1 and hands
+the VT to \`su\`, which asks for the password. There is no PAM code in dominux.`
 
 export const run = async (argv, flags = {}) => {
   const verb = argv[0] ?? 'status'

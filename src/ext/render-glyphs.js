@@ -6,6 +6,7 @@ import { upload_glyph, glyph_rect, release_glyph } from '../backend/glyphs.js'
 
 const BAD_ID_CHOICE = 14
 const BAD_GLYPH_SET = RENDER_ERROR.BadGlyphSet
+const GLYPH_SET_SWITCH = 0xff
 
 const union = (box, next) => {
   if (box === null) return { ...next }
@@ -80,7 +81,7 @@ export const composite_glyphs = (ctx, r, size, draw) => {
   r.i16()
   let penX = 0
   let penY = 0
-  const glyphset = ctx.res(glyphsetId, 'glyphset')
+  let glyphset = ctx.res(glyphsetId, 'glyphset')
   if (glyphset === null) return ctx.error(BAD_GLYPH_SET, glyphsetId)
   const source = draw.source(ctx, src)
   const destination = draw.destination(ctx, dst)
@@ -94,9 +95,16 @@ export const composite_glyphs = (ctx, r, size, draw) => {
     r.skip(3)
     const dx = r.i16()
     const dy = r.i16()
+    if (length === GLYPH_SET_SWITCH) {
+      const nextId = r.u32()
+      const next = ctx.res(nextId, 'glyphset')
+      if (next === null) return ctx.error(BAD_GLYPH_SET, nextId)
+      glyphset = next
+      continue
+    }
     penX += dx
     penY += dy
-    const count = length & 0x7f
+    const count = length
     const ids = []
     for (let index = 0; index < count; index++) ids.push(glyph_id(r, size))
     const padding = (4 - ((count * size) & 3)) & 3

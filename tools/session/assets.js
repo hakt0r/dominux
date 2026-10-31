@@ -11,6 +11,8 @@ const as_empty = () => []
 export const theme_source = (share) => `${share}/contrib/theme`
 export const theme_dir = (config_dir) => `${config_dir}/theme`
 const bundle_root = (share) => `${share}/contrib/bundle`
+const wallpaper_root = (share) => `${share}/contrib/wallpaper`
+const WALLPAPER_NAMES = Object.freeze(['dominux.jpg', 'dominux.png', 'wallpaper.jpg', 'wallpaper.png'])
 
 const exists = (path) => Promise.resolve().then(() => stat(path)).then(() => true, () => false)
 const name_of = (entry) => (typeof entry === 'string' ? entry : entry.name)
@@ -18,20 +20,42 @@ const path_of = (dir, entry) => (typeof entry === 'string' ? `${dir}/${entry}` :
 const is_directory = (path) => Promise.resolve().then(() => stat(path)).then((info) => info.is_dir === true, () => false)
 const list_dir = (path) => Promise.resolve().then(() => readDir(path)).catch(as_empty)
 
-const copy_if_missing = async (from, to) => {
-  if (await exists(to)) return
+const same_bytes = (left, right) => left.length === right.length && left.every((value, index) => value === right[index])
+
+const sync_generated = async (from, to, baseline) => {
   const bytes = await readFile(from).catch(the_null)
   if (bytes === null) return
+  const current = await readFile(to).catch(the_null)
+  const previous = await readFile(baseline).catch(the_null)
+  const untouched = current === null || (previous !== null && same_bytes(current, previous))
+  if (untouched) {
+    await writeFile(to, bytes)
+    await writeFile(baseline, bytes)
+  } else if (previous === null) {
+    await writeFile(`${to}.bak`, current)
+    await writeFile(to, bytes)
+    await writeFile(baseline, bytes)
+  }
+}
+
+const sync_file = async (from, to) => {
+  const bytes = await readFile(from).catch(the_null)
+  if (bytes === null) return
+  const current = await readFile(to).catch(the_error)
+  if (!(current instanceof Error) && same_bytes(current, bytes)) return
   await writeFile(to, bytes)
 }
 
 export const ensure_theme = async (source, target) => {
   await mkdir(target)
+  const baseline = `${target}/.default`
+  await mkdir(baseline)
   const entries = await list_dir(source)
   for (const entry of entries) {
     const path = path_of(source, entry)
     if (await is_directory(path)) continue
-    await copy_if_missing(path, `${target}/${name_of(entry)}`)
+    const name = name_of(entry)
+    await sync_generated(path, `${target}/${name}`, `${baseline}/${name}`)
   }
 }
 
@@ -68,9 +92,29 @@ export const present_sockets = async (runtime, relatives) => {
   return found
 }
 
-export const ensure_wallpaper = async (cache_dir) => {
-  const path = `${cache_dir}/wallpaper.ppm`
+const bundled_wallpaper = async (share) => {
+  const root = wallpaper_root(share)
+  for (const name of WALLPAPER_NAMES) {
+    const path = `${root}/${name}`
+    if (await exists(path)) return path
+  }
+  return null
+}
+
+export const wallpaper_file = async (cache_dir, share) => {
+  const bundled = await bundled_wallpaper(share)
+  return bundled === null ? `${cache_dir}/wallpaper.ppm` : `${cache_dir}/${bundled.split('/').pop()}`
+}
+
+export const ensure_wallpaper = async (cache_dir, share) => {
   await mkdir(cache_dir)
+  const bundled = await bundled_wallpaper(share)
+  if (bundled !== null) {
+    const target = `${cache_dir}/${bundled.split('/').pop()}`
+    await sync_file(bundled, target)
+    return target
+  }
+  const path = `${cache_dir}/wallpaper.ppm`
   const bytes = wallpaper_ppm()
   const current = await readFile(path).catch(the_error)
   if (!(current instanceof Error) && current.length === bytes.length) return path

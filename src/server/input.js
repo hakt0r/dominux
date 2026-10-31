@@ -4,6 +4,7 @@ import { EVENT_MASK, FOCUS } from '../protocol/opcodes.js'
 import { XKB_STATE } from '../protocol/xkb.js'
 import { button_event, key_event, motion_event } from '../protocol/events.js'
 import { client_mask } from './events.js'
+import { claim_button, claim_key, create_grabs } from './grabs.js'
 import { is_modifier } from './keymap.js'
 import { set_cursor } from '../backend/cursor.js'
 import { apply_cursor } from './core/cursor.js'
@@ -42,6 +43,7 @@ export const create_input = (screen) => ({
   },
   keysDown: new Set(),
   repeatTimers: new Map(),
+  grabs: create_grabs(),
   devices: [
     { id: 2, name: 'Virtual core pointer', use: 'master', type: 'pointer', attachment: 0, enabled: true, buttons: 5, axes: 2, scroll: true },
     { id: 3, name: 'Virtual core keyboard', use: 'master', type: 'keyboard', attachment: 0, enabled: true },
@@ -204,9 +206,18 @@ export const button = (state, number, pressed) => {
   const bit = 1 << (number - 1)
   state.input.pointer.buttons = pressed ? state.input.pointer.buttons | bit : state.input.pointer.buttons & ~bit
   const window = pointer_window(state)
-  const mask = pressed ? EVENT_MASK.ButtonPress : EVENT_MASK.ButtonRelease
-  deliver_propagating(state, window, mask, (client, target, seq) =>
-    button_event(pressed ? 4 : 5, seq, { ...pointer_fields(state, target), keycode: number }, client.little))
+  const claimed = claim_button(state, {
+    code: number,
+    pressed,
+    modifiers: keyboard_mods(state).effective,
+    focus: window,
+    stateMask: state_mask(state),
+  })
+  if (!claimed) {
+    const mask = pressed ? EVENT_MASK.ButtonPress : EVENT_MASK.ButtonRelease
+    deliver_propagating(state, window, mask, (client, target, seq) =>
+      button_event(pressed ? 4 : 5, seq, { ...pointer_fields(state, target), keycode: number }, client.little))
+  }
   xi_notify(state, { type: 'button', pressed, button: number, deviceid: 2 })
 }
 
@@ -275,7 +286,14 @@ export const key = (state, keycode, pressed) => {
     state.input.keysDown.delete(keycode)
     state.input.repeatTimers.delete(keycode)
   }
-  deliver_key(state, keycode, pressed)
+  const claimed = claim_key(state, {
+    code: keycode,
+    pressed,
+    modifiers: keyboard_mods(state).effective,
+    focus: FOCUS_WINDOW(state) ?? pointer_window(state),
+    stateMask: state_mask(state),
+  })
+  if (!claimed) deliver_key(state, keycode, pressed)
 }
 
 export const repeat_key = (state, keycode) => {
