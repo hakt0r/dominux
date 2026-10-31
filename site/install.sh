@@ -224,6 +224,9 @@ if [ "$reported" != "$version" ]; then
   say "warning: $BIN_DIR/dominux reports '${reported:-nothing}', expected $version" >&2
 fi
 
+"$BIN_DIR/dominux" install --no-service --prefix "$DATA_DIR" </dev/null >/dev/null 2>&1 ||
+  say "warning: could not finish the install; run \`dominux install\`" >&2
+
 say ""
 say "installed dominux $version"
 say "  $BIN_DIR/dominux version"

@@ -120,7 +120,8 @@ const same_bytes = (left, right) => left.length === right.length && left.every((
 const materialize_shim = async () => {
   const bytes = await readFile(`${SOURCE_SHARE}/native/${SHIM_NAME}`).catch(the_error)
   if (bytes instanceof Error) return null
-  const dir = `${DATA_DIR}/lib`
+  const exe = await exe_path()
+  const dir = `${dirname(dirname(exe))}/lib`
   const target = `${dir}/${SHIM_NAME}`
   const current = await readFile(target).catch(the_error)
   if (!(current instanceof Error) && same_bytes(current, bytes)) return dir
