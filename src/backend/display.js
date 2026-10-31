@@ -275,20 +275,21 @@ const present_cpu = async (target) => {
   return flip_to(target, index)
 }
 
+// The export buffer is scanned out continuously, so a completed transfer is
+// already visible: the KMS modeset only has to happen once, at mode set. A
+// SETCRTC per damaged frame costs ~9ms and delays every keystroke by a frame.
 const present_prime = async (target) => {
   const backend = target.backend
-  const kms = backend.kms
-  if (backend.modeSet !== true) {
-    take_pending(target)
-    const committed = await commit_plane(target, kms.fbId).catch(the_error)
-    if (committed instanceof Error) return committed
-    backend.modeSet = true
-    backend.cursorAt = pointer_of(target)
+  if (backend.modeSet === true) {
+    scanout_damage(target)
     return null
   }
-  const rects = scanout_damage(target)
-  if (rects.length === 0) return null
-  return commit_plane(target, kms.fbId).catch(the_error)
+  take_pending(target)
+  const committed = await commit_plane(target, backend.kms.fbId).catch(the_error)
+  if (committed instanceof Error) return committed
+  backend.modeSet = true
+  backend.cursorAt = pointer_of(target)
+  return null
 }
 
 const complete_flip = (target, flip) => {
@@ -307,15 +308,14 @@ const unmapped = async (shim, backend) => {
   for (const buffer of backend.buffers ?? []) await shim.munmap(buffer.dumb.mapPtr, buffer.dumb.size)
 }
 
-// Compose every tick: copy_rects reads back the renderer's scanout, so the
-// tick's queued draw ops must be flushed before damage is consumed. present_cpu
-// still refuses to flip unless a damage rectangle survived.
+// Damage is the only reason to compose. An idle tick must stay silent: the
+// kernel wakes the loop for input, client traffic and page flips, so a timer
+// that recomposes the whole screen once a second is pure waste.
 const present_kms = async (target) => {
   const backend = target.backend
   if (backend.flipPending === true) return null
-  const renderer = backend.renderer
-  if (renderer === null || renderer === undefined) return null
-  if (backend.modeSet !== true && !drawable_damage(target)) return null
+  if (backend.renderer === null || backend.renderer === undefined) return null
+  if (!drawable_damage(target) && !cursor_damaged(target)) return null
   const now = Date.now()
   const result = await compose_and_present(target)
   if (!(result instanceof Error)) backend.nextFrameAt = now + frame_period(backend)

@@ -222,6 +222,12 @@ const poll_timeout_of = (display, state, now) => {
   return Math.max(0, Math.min(MAX_POLL_MS, Math.floor(requested)))
 }
 
+const repeat_timeout = (state, now) => {
+  let next = MAX_POLL_MS
+  for (const due of state.input.repeatTimers.values()) next = Math.min(next, due - now)
+  return Math.max(0, Math.floor(next))
+}
+
 const yield_engine = () => new Promise((resolve) => setTimeout(resolve, 0))
 
 export const serve = async (state, display, config) => {
@@ -262,7 +268,7 @@ export const serve = async (state, display, config) => {
       }
       for (const entry of display.poll_fds ?? []) entries.push({ fd: entry.fd, events: POLLIN, key: entry })
       const now = Date.now()
-      const timeout = poll_timeout_of(display, state, now)
+      const timeout = Math.min(poll_timeout_of(display, state, now), repeat_timeout(state, now))
       const ready = await poll_once(entries, timeout)
 
       if ((ready.get('listen') ?? 0) & POLLIN) await accept_all(state, shim, listen_fd, log)

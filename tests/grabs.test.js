@@ -175,6 +175,23 @@ const keyboard_status = (state, client, window = ROOT_WINDOW, time = 0) =>
 const ungrab_keyboard_request = (state, client) =>
   send(state, client, request(CORE.UngrabKeyboard, 0, [...u32(0)]))
 
+const grab_key_body = (key, modifiers = 0) => [
+  ...u32(ROOT_WINDOW), ...u16(modifiers), key, 1, 1, 0, 0, 0,
+]
+
+const grab_key_request = (state, client, key, modifiers = 0, ownerEvents = 0) =>
+  send(state, client, request(CORE.GrabKey, ownerEvents, grab_key_body(key, modifiers)))
+
+await test('GrabKey reads the key field, not owner-events', () => {
+  const { state, client } = open_client()
+  grab_key_request(state, client, KEY_D, MOD4, 0)
+  const [grab] = state.input.grabs.keys
+  assert.equal(grab.code, KEY_D, 'the keycode comes from the key field')
+  assert.equal(grab.modifiers, MOD4, 'the modifier mask is read intact')
+  grab_key_request(state, client, KEY_D, MOD4, 1)
+  assert.equal(state.input.grabs.keys.at(-1).code, KEY_D, 'owner-events does not shift the keycode')
+})
+
 await test('GrabKeyboard replies Success, then AlreadyGrabbed to another client', () => {
   const { state, client } = open_client()
   const other = extra_client(state)

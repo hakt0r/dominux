@@ -141,10 +141,10 @@ const ungrab_keyboard_request = (ctx) => {
 
 const grab_key_request = (ctx) => {
   const r = ctx.req.r
-  const code = ctx.req.data
+  const ownerEvents = ctx.req.data
   const window = r.u32()
   const modifiers = r.u16()
-  const ownerEvents = r.u8()
+  const code = r.u8()
   const pointerMode = r.u8()
   const keyboardMode = r.u8()
   if (ctx.res(window, 'window') === null) return ctx.error(ERROR.Window, window)
