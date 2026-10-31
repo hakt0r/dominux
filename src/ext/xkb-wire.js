@@ -183,7 +183,7 @@ export const emit_state_notify = (state, changed = XKB_STATE.ModifierState, keyc
   emit_to(state, XKB_EVENT_MASK.StateNotify, (client, firstEvent) => {
     const current = keyboard_state(state)
     const w = writer({ little: client.little, size: 32 })
-    w.u8(firstEvent + XKB_EVENT.StateNotify).u8(XKB_EVENT.StateNotify).u16(client.sequence & 0xffff)
+    w.u8(firstEvent).u8(XKB_EVENT.StateNotify).u16(client.sequence & 0xffff)
     w.u32(state.time).u8(DEVICE_ID)
     w.u8(current.mods).u8(current.baseMods).u8(current.latchedMods).u8(current.lockedMods)
     w.u8(current.group).i16(current.baseGroup).i16(current.latchedGroup).u8(current.lockedGroup)
@@ -198,7 +198,7 @@ export const emit_state_notify = (state, changed = XKB_STATE.ModifierState, keyc
 export const emit_controls_notify = (state, changed) => {
   emit_to(state, XKB_EVENT_MASK.ControlsNotify, (client, firstEvent) => {
     const w = writer({ little: client.little, size: 32 })
-    w.u8(firstEvent + XKB_EVENT.ControlsNotify).u8(XKB_EVENT.ControlsNotify).u16(client.sequence & 0xffff)
+    w.u8(firstEvent).u8(XKB_EVENT.ControlsNotify).u16(client.sequence & 0xffff)
     w.u32(state.time).u8(DEVICE_ID).u8(4).u16(0)
     w.u32(changed).u32(ENABLED_CONTROLS).u32(0)
     w.u8(0).u8(0).u8(0).u8(0).u32(0)
@@ -209,7 +209,7 @@ export const emit_controls_notify = (state, changed) => {
 export const emit_new_keyboard = (state, changed) => {
   emit_to(state, XKB_EVENT_MASK.NewKeyboardNotify, (client, firstEvent) => {
     const w = writer({ little: client.little, size: 32 })
-    w.u8(firstEvent + XKB_EVENT.NewKeyboardNotify).u8(XKB_EVENT.NewKeyboardNotify).u16(client.sequence & 0xffff)
+    w.u8(firstEvent).u8(XKB_EVENT.NewKeyboardNotify).u16(client.sequence & 0xffff)
     w.u32(state.time).u8(DEVICE_ID).u8(DEVICE_ID)
     w.u8(KEYCODE_FIRST).u8(KEYCODE_LAST).u8(KEYCODE_FIRST).u8(KEYCODE_LAST)
     w.u8(1).u8(0).u16(changed).u8(0).u8(0)
@@ -221,7 +221,7 @@ export const emit_new_keyboard = (state, changed) => {
 export const emit_map_notify = (state) => {
   emit_to(state, XKB_EVENT_MASK.MapNotify, (client, firstEvent) => {
     const w = writer({ little: client.little, size: 32 })
-    w.u8(firstEvent + XKB_EVENT.MapNotify).u8(XKB_EVENT.MapNotify).u16(client.sequence & 0xffff)
+    w.u8(firstEvent).u8(XKB_EVENT.MapNotify).u16(client.sequence & 0xffff)
     w.u32(state.time).u8(DEVICE_ID).u8(0).u16(PRESENT)
     w.u8(KEYCODE_FIRST).u8(KEYCODE_LAST).u8(0).u8(KEY_TYPES.length)
     w.u8(KEYCODE_FIRST).u8(KEYCODE_COUNT).u8(KEYCODE_FIRST).u8(0)
