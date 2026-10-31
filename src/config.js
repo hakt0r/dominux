@@ -9,6 +9,7 @@ const DEFAULTS = Object.freeze({
   noauth: false,
   nolisten: false,
   allowHeadless: false,
+  scanout: null,
   nested: false,
   width: null,
   height: null,
@@ -32,6 +33,7 @@ const VALUE_FLAGS = new Map([
   ['-card', 'card'],
   ['-refresh', 'refresh'],
   ['-render-node', 'renderNode'],
+  ['-scanout', 'scanout'],
 ])
 
 const BOOL_FLAGS = new Map([

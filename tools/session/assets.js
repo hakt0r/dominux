@@ -69,6 +69,12 @@ export const path_binaries = async (path_value) => {
   return names
 }
 
+export const present_paths = async (paths) => {
+  const found = new Set()
+  for (const path of paths) if (await exists(path)) found.add(path)
+  return found
+}
+
 export const bundle_binaries = async (share, ids) => {
   const root = bundle_root(share)
   const map = {}

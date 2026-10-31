@@ -46,6 +46,7 @@ const target = (id, label, extra) => ({
   kind: 'tool',
   inherit: 'never',
   binaries: [],
+  paths: [],
   inheritEnv: [],
   sockets: [],
   packages: Object.fromEntries(Object.entries(PACKAGES).map(([name, table]) => [name, table[id] ?? []])),
@@ -83,12 +84,14 @@ export const COMPONENTS = Object.freeze({
     kind: 'bus',
     inherit: 'nested',
     binaries: ['xdg-desktop-portal'],
+    paths: ['/usr/libexec/xdg-desktop-portal', '/usr/libexec/xdg-desktop-portal-gtk'],
     inheritEnv: ['DBUS_SESSION_BUS_ADDRESS'],
   }),
   secrets: target('secrets', 'secret service', {
     kind: 'bus',
     inherit: 'nested',
     binaries: ['gnome-keyring-daemon', 'kwalletd6', 'kwalletd5'],
+    paths: ['/usr/libexec/gnome-keyring-daemon', '/usr/libexec/kwalletd6', '/usr/libexec/kwalletd5'],
   }),
 })
 
@@ -118,6 +121,8 @@ const bundled = (component, context) => {
 const located = (component, context) => {
   const system = first_present(component.binaries, context.binaries ?? [])
   if (system !== null) return { mode: MODES.SYSTEM, binary: system }
+  const absolute = first_present(component.paths ?? [], context.paths ?? [])
+  if (absolute !== null) return { mode: MODES.SYSTEM, binary: absolute }
   return bundled(component, context)
 }
 

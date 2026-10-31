@@ -5,15 +5,21 @@
 import { PALETTE } from './palette.js'
 
 export const WORKSPACES = 8
+export const BASE_DPI = 96
+
+// Bar height, gaps and borders are pixel metrics, so they follow the panel's
+// DPI; font sizes stay in points and are scaled by Xft.dpi from the session.
+export const dpi_scale = (dpi) => Math.max(1, Math.min(3, (Number(dpi) || BASE_DPI) / BASE_DPI))
+const px = (value, scale) => Math.max(1, Math.round(value * scale))
 
 const colors = (palette) => [
   '    colors {',
-  `        background ${palette.bg}`,
+  `        background ${palette.panel}`,
   `        statusline ${palette.text}`,
   `        separator ${palette.border}`,
-  `        focused_workspace  ${palette.accent} ${palette.surface} ${palette.accent}`,
-  `        active_workspace   ${palette.border} ${palette.surface} ${palette.text}`,
-  `        inactive_workspace ${palette.surface} ${palette.surface} ${palette.dim}`,
+  `        focused_workspace  ${palette.accent} ${palette.panel} ${palette.text}`,
+  `        active_workspace   ${palette.border} ${palette.panel} ${palette.text}`,
+  `        inactive_workspace ${palette.panel} ${palette.panel} ${palette.dim}`,
   `        urgent_workspace   ${palette.bad} ${palette.bad} ${palette.bg}`,
   '    }',
 ]
@@ -37,28 +43,28 @@ const keybindings = (terminal, launcher) => [
   ...workspace_bindings(),
 ]
 
-const appearance = () => [
+const appearance = (scale) => [
   'floating_modifier $mod',
   'focus_follows_mouse no',
   'focus_wrapping yes',
   '',
-  'default_border pixel 2',
-  'default_floating_border pixel 2',
+  `default_border pixel ${px(2, scale)}`,
+  `default_floating_border pixel ${px(2, scale)}`,
   'smart_borders on',
   'smart_gaps on',
-  'gaps inner 8',
-  'gaps outer 4',
+  `gaps inner ${px(8, scale)}`,
+  `gaps outer ${px(4, scale)}`,
   '',
-  'for_window [class=".*"] border pixel 2',
+  `for_window [class=".*"] border pixel ${px(2, scale)}`,
   'for_window [window_role="pop-up"] floating enable',
   'for_window [window_type="dialog"] floating enable',
 ]
 
-const bar = (status, palette) => [
+const bar = (status, palette, scale) => [
   'bar {',
   `    status_command ${status}`,
   '    position top',
-  '    height 24',
+  `    height ${px(24, scale)}`,
   '    tray_output primary',
   ...colors(palette),
   '}',
@@ -69,6 +75,7 @@ export const i3_config = (options = {}) => {
   const terminal = options.terminal ?? 'i3-sensible-terminal'
   const launcher = options.launcher ?? 'dmenu_run'
   const status = options.status ?? (options.statusConfig === undefined ? 'i3status' : `i3status -c "${options.statusConfig}"`)
+  const scale = dpi_scale(options.dpi)
   return [
     `set $mod ${options.mod ?? 'Mod4'}`,
     '',
@@ -76,9 +83,9 @@ export const i3_config = (options = {}) => {
     '',
     ...keybindings(terminal, launcher),
     '',
-    ...appearance(),
+    ...appearance(scale),
     '',
-    ...bar(status, palette),
+    ...bar(status, palette, scale),
     '',
   ].join('\n')
 }

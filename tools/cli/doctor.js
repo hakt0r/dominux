@@ -135,17 +135,20 @@ const input_devices = async () => {
   return row('input-devices', false, detail, INPUT_ACCESS_HINT)
 }
 
-const install = async () => {
-  const root = root_of_share(SOURCE_SHARE)
+export const is_dev_checkout = (share) => !/\/share\/dominux\/?$/.test(String(share ?? ''))
+
+export const install_check = async (share = SOURCE_SHARE) => {
+  if (is_dev_checkout(share)) return row('install', true, 'dev checkout (no manifest)')
+  const root = root_of_share(share)
   const manifest = await read_manifest_at(root)
-  if (manifest === null) {
-    return row('install', false, `no manifest under ${root}`, 'run `dominux install` (a dev checkout has no manifest)')
-  }
+  if (manifest === null) return row('install', false, `no manifest under ${root}`, 'run `dominux install`')
   const mismatch = await first_mismatch(root, manifest)
   if (mismatch === null) return row('install', true, `${manifest.files?.length ?? 0} files match`)
   if (mismatch.missing) return row('install', false, `missing ${mismatch.path}`, 'run `dominux install --force`')
   return row('install', false, `${mismatch.path} does not match`, 'run `dominux install --force`')
 }
+
+const install = () => install_check(SOURCE_SHARE)
 
 const session_config = async () => {
   const text = await readFile(`${CONFIG_DIR}/session.json`, { encoding: 'utf8' }).catch(the_null)

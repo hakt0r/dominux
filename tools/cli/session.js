@@ -6,6 +6,7 @@ import { readFile, writeFile, mkdir, remove, chmod } from 'rt:io'
 import { Command } from 'rt:process'
 import { CONFIG_DIR, STATE_DIR, CACHE_DIR, RUNTIME_DIR, VERSION } from './paths.js'
 import { SOURCE_SHARE, exe_path, flag_set, stat_of, read_lock } from './layout.js'
+import { run_text } from './exec.js'
 import { build_env } from '../session/env.js'
 import {
   i3_config,
@@ -42,6 +43,8 @@ const RUNTIME_ROOT = `${STATE_DIR}/runtime`
 const LOCK = `${STATE_DIR}/session.lock`
 const WAIT_MS = 15000
 const POLL_MS = 100
+const DEFAULT_DPI = 96
+const DPI_RESOURCES = `${STATE_DIR}/Xft.dpi`
 
 const DEFAULTS = Object.freeze({
   display: 1,
@@ -49,6 +52,7 @@ const DEFAULTS = Object.freeze({
   nested: false,
   headless: false,
   refresh: null,
+  dpi: null,
   session: DEFAULT_SESSION,
   wm: null,
   apps: null,
@@ -191,22 +195,38 @@ const sync_generated = async (path, text) => {
   }
 }
 
-const ensure_session_assets = async (profile, terminal, launcher, name, runtime) => {
+const ensure_session_assets = async (profile, runtime) => {
   await ensure_profiles(CONFIG_DIR)
   await ensure_theme(theme_source(SOURCE_SHARE), theme_dir(CONFIG_DIR))
   await remove(runtime, { recursive: true }).catch(the_error)
   await mkdir(runtime)
   await chmod(runtime, 0o700).catch(the_error)
   await mkdir(`${runtime}/i3`).catch(the_error)
+}
+
+const screen_dpi = async (display) => {
+  const text = await run_text(['xdpyinfo', '-display', `:${display}`])
+  if (text === null) return DEFAULT_DPI
+  const match = /resolution:\s+(\d+)x(\d+)\s+dots per inch/.exec(text)
+  if (match === null) return DEFAULT_DPI
+  return Math.round((Number(match[1]) + Number(match[2])) / 2) || DEFAULT_DPI
+}
+
+const ensure_wm_config = async (profile, terminal, launcher, name, dpi) => {
   if (wm_basename(profile.wm) !== 'i3') return
-  await mkdir(i3_config_dir(STATE_DIR, name))
+  await mkdir(i3_config_dir(STATE_DIR, name)).catch(the_error)
   const status = i3_status_path(STATE_DIR, name)
   await sync_generated(status, i3status_config())
   await sync_generated(i3_config_path(STATE_DIR, name), i3_config({
     terminal: terminal ?? 'i3-sensible-terminal',
     launcher: launcher ?? 'dmenu_run',
     statusConfig: status,
+    dpi,
   }))
+}
+
+const write_dpi_resources = async (dpi) => {
+  await writeFile(DPI_RESOURCES, `Xft.dpi:\t${dpi}\n`)
 }
 
 const print_plan = ({ display, session, profile, resolved, argv, wm, apps, daemons, theme, log, binaries }) => {
@@ -289,7 +309,7 @@ const launch = async (config, flags) => {
   }
 
   await ensure_config(config, flags)
-  await ensure_session_assets(profile, terminal, launcher, profile.name, runtime)
+  await ensure_session_assets(profile, runtime)
   await ensure_wallpaper(CACHE_DIR, SOURCE_SHARE)
   await writeFile(LOG, '')
   const child = new Command(argv[0], {
@@ -307,6 +327,12 @@ const launch = async (config, flags) => {
     kill_quietly(child)
     return 1
   }
+  const dpi = Number.isInteger(Number(config.dpi)) && Number(config.dpi) > 0
+    ? Number(config.dpi)
+    : await screen_dpi(display)
+  await ensure_wm_config(profile, terminal, launcher, profile.name, dpi)
+  await write_dpi_resources(dpi)
+  theme.push({ id: 'dpi', argv: ['xrdb', '-merge', DPI_RESOURCES] })
   await write_lock(child, display, profile.name)
   console.log(`dominux: ${profile.name} listening on :${display} (${LOG})`)
 

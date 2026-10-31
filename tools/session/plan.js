@@ -7,6 +7,7 @@ import { wallpaper_command } from './wallpaper.js'
 const present = (entry) => entry !== undefined && entry.mode !== MODES.MISSING
 const owned = (entry) => entry !== undefined && (entry.mode === MODES.SYSTEM || entry.mode === MODES.BUNDLE)
 const binary = (entry) => entry?.binary ?? ''
+const basename = (path) => String(path ?? '').split('/').pop()
 const has_binary = (binaries, name) =>
   typeof binaries?.has === 'function' ? binaries.has(name) : (binaries ?? []).includes(name)
 
@@ -63,8 +64,8 @@ const sound_commands = (resolved, binaries) => {
 const secrets_command = (resolved) => {
   const entry = index_resolved(resolved).secrets
   if (!owned(entry)) return []
-  if (entry.binary === 'gnome-keyring-daemon') {
-    return [{ id: 'secrets', argv: ['gnome-keyring-daemon', '--replace', '--components=secrets', '--daemonize'], supervise: false }]
+  if (basename(entry.binary) === 'gnome-keyring-daemon') {
+    return [{ id: 'secrets', argv: [binary(entry), '--replace', '--components=secrets', '--daemonize'], supervise: false }]
   }
   return [{ id: 'secrets', argv: [binary(entry), '--daemon'], supervise: false }]
 }

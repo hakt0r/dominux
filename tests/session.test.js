@@ -84,6 +84,15 @@ await test('the i3 config is themed, minimal and autostart-free', () => {
   assert.ok(!lines.some((line) => /^exec(\s|$)/.test(line)), 'no top-level autostart exec')
 })
 
+await test('the i3 config scales pixel metrics for a hidpi panel', () => {
+  const config = i3_config({ dpi: 192 })
+  const lines = config.split('\n')
+  assert.ok(lines.includes('    height 48'), 'bar height follows the dpi')
+  assert.ok(lines.includes('gaps inner 16'), 'gaps follow the dpi')
+  assert.ok(lines.includes('default_border pixel 4'), 'borders follow the dpi')
+  assert.ok(lines.includes('        background #12121d'), 'the bar has a real background')
+})
+
 await test('the i3 config takes the resolved terminal and launcher', () => {
   const config = i3_config({ terminal: 'alacritty --config-file /t', launcher: 'rofi -show drun' })
   assert.ok(config.includes('bindsym $mod+Return exec alacritty --config-file /t'))
@@ -160,6 +169,18 @@ await test('--bundle prefers the drop-in and --inherit forces inheritance', () =
 await test('a missing component is reported, not guessed', () => {
   const resolved = resolve_all(['wm', 'secrets'], context())
   assert.deepEqual(resolved.map((entry) => entry.mode), [MODES.MISSING, MODES.MISSING])
+})
+
+await test('an installed libexec binary resolves to its absolute path', () => {
+  const entry = resolve(COMPONENTS.portal, context({ paths: new Set(['/usr/libexec/xdg-desktop-portal']) }))
+  assert.equal(entry.mode, MODES.SYSTEM)
+  assert.equal(entry.binary, '/usr/libexec/xdg-desktop-portal')
+})
+
+await test('a portal absent from PATH and libexec stays missing', () => {
+  const entry = resolve(COMPONENTS.portal, context({ paths: new Set() }))
+  assert.equal(entry.mode, MODES.MISSING)
+  assert.equal(entry.binary, null)
 })
 
 await test('component_env only names what the session owns', () => {
