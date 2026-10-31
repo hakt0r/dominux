@@ -37,6 +37,10 @@ export const EVENT_TYPES = Object.freeze({
   KEYBOARD: 13,
   PING: 14,
   ERROR: 15,
+  SUBSURFACE: 16,
+  SUBSURFACE_PLACE: 17,
+  POPUP: 18,
+  POPUP_DONE: 19,
 })
 
 const KNOWN_TYPES = new Set(Object.values(EVENT_TYPES))

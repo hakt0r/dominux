@@ -17,6 +17,8 @@
 #include <wayland-server-protocol.h>
 
 extern struct wl_interface dxwl_iface_compositor;
+extern struct wl_interface dxwl_iface_subcompositor;
+extern struct wl_interface dxwl_iface_subsurface;
 extern struct wl_interface dxwl_iface_shm;
 extern struct wl_interface dxwl_iface_shm_pool;
 extern struct wl_interface dxwl_iface_buffer;

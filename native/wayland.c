@@ -2,6 +2,10 @@
 
 #include "wayland.h"
 #include "protocol/wl_bind.h"
+#include "protocol/fractional-scale-v1-server-protocol.h"
+#include "protocol/linux-dmabuf-unstable-v1-server-protocol.h"
+#include "protocol/viewporter-server-protocol.h"
+#include "protocol/xdg-decoration-unstable-v1-server-protocol.h"
 #include "protocol/xdg-shell-server-protocol.h"
 
 #include <stddef.h>
@@ -23,6 +27,17 @@
 #define DXWL_FORMATS 2
 #define DXWL_STATES_MAX 2
 #define DXWL_REFRESH_MHZ 60000
+#define DXWL_SCALE_DEFAULT 120
+#define DXWL_DECORATION_SERVER 1
+#define DXWL_DECORATION_CLIENT 2
+
+#define DXWL_DRM_FORMAT_ARGB8888 0x34325241u
+#define DXWL_DRM_FORMAT_XRGB8888 0x34325258u
+#define DXWL_DRM_MOD_LINEAR 0ULL
+#define DXWL_DRM_MOD_INVALID 0x00ffffffffffffffULL
+#define DXWL_DMABUF_FORMATS 2
+#define DXWL_DMABUF_MODIFIERS 2
+#define DXWL_DMABUF_PLANES 4
 
 struct dxwl_sink {
     dxwl_event_cb cb;
@@ -50,7 +65,27 @@ struct dxwl_buffer {
     struct dxwl_pool *pool;
     size_t offset;
     uint32_t width, height, stride, format;
+    int dmabuf_fd;
     struct dxwl_buffer *next;
+};
+
+struct dxwl_plane {
+    int32_t fd;
+    uint32_t offset;
+    uint32_t stride;
+    uint64_t modifier;
+};
+
+struct dxwl_params {
+    struct dxwl_plane planes[DXWL_DMABUF_PLANES];
+    uint32_t seen;
+    int consumed;
+};
+
+struct dxwl_positioner {
+    int32_t anchor_x, anchor_y;
+    int32_t width, height;
+    int32_t offset_x, offset_y;
 };
 
 struct dxwl_callback {
@@ -67,6 +102,19 @@ struct dxwl_surface {
     struct wl_resource *resource;
     struct wl_resource *xdg_surface;
     struct wl_resource *toplevel;
+    struct wl_resource *subsurface;
+    struct wl_resource *popup;
+    struct wl_resource *viewport;
+    struct wl_resource *fractional_scale;
+    struct wl_resource *decoration;
+    int32_t parent;
+    int32_t popup_parent;
+    int32_t popup_x, popup_y;
+    uint32_t popup_width, popup_height;
+    int32_t sub_x, sub_y;
+    int32_t scale;
+    int32_t decoration_mode;
+    int popup_done;
     int32_t pending_buffer;
     int32_t current_buffer;
     int dead;
@@ -127,6 +175,8 @@ struct dxwl_host {
 
 static struct dxwl_host host;
 
+static void popup_closed(struct dxwl_surface *surface);
+
 /* --- event sink ----------------------------------------------------------- */
 
 static void set_text(dxwl_event *event, const char *text)
@@ -167,6 +217,20 @@ static void emit_event(int32_t type, int32_t a, int32_t b)
     event.type = type;
     event.a = a;
     event.b = b;
+    event.fd = -1;
+    emit_record(&event);
+}
+
+static void emit_event4(int32_t type, int32_t a, int32_t b, int32_t c, int32_t d)
+{
+    dxwl_event event;
+
+    memset(&event, 0, sizeof(event));
+    event.type = type;
+    event.a = a;
+    event.b = b;
+    event.c = c;
+    event.d = d;
     event.fd = -1;
     emit_record(&event);
 }
@@ -315,6 +379,46 @@ static void callback_destroyed(struct wl_resource *resource)
     free(callback);
 }
 
+static void detach_children(struct dxwl_surface *surface)
+{
+    struct dxwl_surface *child;
+
+    for (child = host.surfaces; child != NULL; child = child->next) {
+        if (child->parent != surface->id)
+            continue;
+        child->parent = -1;
+        if (child->subsurface != NULL)
+            wl_resource_set_user_data(child->subsurface, NULL);
+        child->subsurface = NULL;
+    }
+}
+
+static void detach_popups(struct dxwl_surface *surface)
+{
+    struct dxwl_surface *popup;
+
+    for (popup = host.surfaces; popup != NULL; popup = popup->next) {
+        if (popup->popup_parent != surface->id || popup->popup == NULL)
+            continue;
+        xdg_popup_send_popup_done(popup->popup);
+        wl_resource_destroy(popup->popup);
+    }
+}
+
+static void drop_surface_roles(struct dxwl_surface *surface)
+{
+    if (surface->subsurface != NULL)
+        wl_resource_destroy(surface->subsurface);
+    if (surface->popup != NULL)
+        wl_resource_destroy(surface->popup);
+    if (surface->decoration != NULL)
+        wl_resource_destroy(surface->decoration);
+    if (surface->fractional_scale != NULL)
+        wl_resource_destroy(surface->fractional_scale);
+    if (surface->viewport != NULL)
+        wl_resource_destroy(surface->viewport);
+}
+
 static void surface_destroyed(struct wl_resource *resource)
 {
     struct dxwl_surface *surface = wl_resource_get_user_data(resource);
@@ -327,6 +431,9 @@ static void surface_destroyed(struct wl_resource *resource)
         emit_event(DXWL_EV_SURFACE_DEL, surface->id, 0);
     surface->dead = 1;
     unlink_surface(surface);
+    detach_children(surface);
+    detach_popups(surface);
+    drop_surface_roles(surface);
     if (surface->toplevel != NULL)
         wl_resource_set_user_data(surface->toplevel, NULL);
     if (surface->xdg_surface != NULL)
@@ -473,6 +580,10 @@ static void compositor_create_surface(struct wl_client *client, struct wl_resour
     surface->client_id = client_id_for(client);
     surface->pending_buffer = DXWL_NO_PENDING;
     surface->current_buffer = -1;
+    surface->parent = -1;
+    surface->popup_parent = -1;
+    surface->scale = DXWL_SCALE_DEFAULT;
+    surface->decoration_mode = DXWL_DECORATION_SERVER;
     surface->resource = wl_resource_create(client, &dxwl_iface_surface,
                                            wl_resource_get_version(resource), id);
     if (surface->resource == NULL) {
@@ -528,6 +639,8 @@ static void buffer_destroyed(struct wl_resource *resource)
     emit_event(DXWL_EV_BUFFER_GONE, buffer->id, 0);
     unlink_buffer(buffer);
     drop_pool_reference(buffer->pool);
+    if (buffer->dmabuf_fd >= 0)
+        close(buffer->dmabuf_fd);
     free(buffer);
 }
 
@@ -575,6 +688,7 @@ static void pool_create_buffer(struct wl_client *client, struct wl_resource *res
         return;
     buffer->id = host.next_buffer++;
     buffer->pool = pool;
+    buffer->dmabuf_fd = -1;
     pool->references++;
     buffer->offset = (size_t)offset;
     buffer->width = (uint32_t)width;
@@ -666,6 +780,230 @@ static void bind_shm(struct wl_client *client, void *data, uint32_t version, uin
     wl_resource_set_implementation(resource, &shm_implementation, NULL, NULL);
     for (index = 0; index < DXWL_FORMATS; index++)
         wl_shm_send_format(resource, formats[index]);
+}
+
+/* --- zwp_linux_dmabuf_v1 -------------------------------------------------- */
+
+static const uint32_t dmabuf_formats[DXWL_DMABUF_FORMATS] = {
+    DXWL_DRM_FORMAT_ARGB8888,
+    DXWL_DRM_FORMAT_XRGB8888,
+};
+
+static const uint64_t dmabuf_modifiers[DXWL_DMABUF_MODIFIERS] = {
+    DXWL_DRM_MOD_LINEAR,
+    DXWL_DRM_MOD_INVALID,
+};
+
+static struct dxwl_params *params_of(struct wl_resource *resource)
+{
+    return wl_resource_get_user_data(resource);
+}
+
+static void params_destroyed(struct wl_resource *resource)
+{
+    struct dxwl_params *params = params_of(resource);
+    uint32_t index;
+
+    if (params == NULL)
+        return;
+    for (index = 0; index < DXWL_DMABUF_PLANES; index++)
+        if (params->planes[index].fd >= 0)
+            close(params->planes[index].fd);
+    free(params);
+}
+
+static void params_destroy(struct wl_client *client, struct wl_resource *resource)
+{
+    UNUSED(client);
+    wl_resource_destroy(resource);
+}
+
+static void params_add(struct wl_client *client, struct wl_resource *resource, int32_t fd,
+                       uint32_t plane_idx, uint32_t offset, uint32_t stride, uint32_t modifier_hi,
+                       uint32_t modifier_lo)
+{
+    struct dxwl_params *params = params_of(resource);
+
+    UNUSED(client);
+    if (params == NULL) {
+        close(fd);
+        return;
+    }
+    if (params->consumed) {
+        close(fd);
+        post_error(resource, ZWP_LINUX_BUFFER_PARAMS_V1_ERROR_ALREADY_USED, "params already used");
+        return;
+    }
+    if (plane_idx >= DXWL_DMABUF_PLANES) {
+        close(fd);
+        post_error(resource, ZWP_LINUX_BUFFER_PARAMS_V1_ERROR_PLANE_IDX, "plane index out of range");
+        return;
+    }
+    if ((params->seen & (1u << plane_idx)) != 0) {
+        close(fd);
+        post_error(resource, ZWP_LINUX_BUFFER_PARAMS_V1_ERROR_PLANE_SET, "plane already set");
+        return;
+    }
+    params->planes[plane_idx].fd = fd;
+    params->planes[plane_idx].offset = offset;
+    params->planes[plane_idx].stride = stride;
+    params->planes[plane_idx].modifier = ((uint64_t)modifier_hi << 32) | modifier_lo;
+    params->seen |= 1u << plane_idx;
+}
+
+static int dmabuf_format_supported(uint32_t format)
+{
+    uint32_t index;
+
+    for (index = 0; index < DXWL_DMABUF_FORMATS; index++)
+        if (dmabuf_formats[index] == format)
+            return 1;
+    return 0;
+}
+
+static int dmabuf_modifier_supported(uint64_t modifier)
+{
+    uint32_t index;
+
+    for (index = 0; index < DXWL_DMABUF_MODIFIERS; index++)
+        if (dmabuf_modifiers[index] == modifier)
+            return 1;
+    return 0;
+}
+
+static struct dxwl_buffer *dmabuf_buffer_new(struct wl_client *client, struct wl_resource *resource,
+                                             struct dxwl_params *params, uint32_t id, int32_t width,
+                                             int32_t height, uint32_t format)
+{
+    struct dxwl_plane *plane = &params->planes[0];
+    struct dxwl_buffer *buffer;
+
+    params->consumed = 1;
+    if ((params->seen & 1u) == 0 || width <= 0 || height <= 0) {
+        post_error(resource, ZWP_LINUX_BUFFER_PARAMS_V1_ERROR_INCOMPLETE, "incomplete dmabuf buffer");
+        return NULL;
+    }
+    if (!dmabuf_format_supported(format)) {
+        post_error(resource, ZWP_LINUX_BUFFER_PARAMS_V1_ERROR_INVALID_FORMAT, "unsupported dmabuf format");
+        return NULL;
+    }
+    if (!dmabuf_modifier_supported(plane->modifier)) {
+        post_error(resource, ZWP_LINUX_BUFFER_PARAMS_V1_ERROR_INVALID_FORMAT,
+                   "unsupported dmabuf modifier");
+        return NULL;
+    }
+    buffer = calloc(1, sizeof(*buffer));
+    if (buffer == NULL) {
+        post_error(resource, ZWP_LINUX_BUFFER_PARAMS_V1_ERROR_INVALID_WL_BUFFER, "out of memory");
+        return NULL;
+    }
+    buffer->id = host.next_buffer++;
+    buffer->pool = NULL;
+    buffer->dmabuf_fd = plane->fd;
+    plane->fd = -1;
+    buffer->offset = plane->offset;
+    buffer->width = (uint32_t)width;
+    buffer->height = (uint32_t)height;
+    buffer->stride = plane->stride;
+    buffer->format = format;
+    buffer->resource = wl_resource_create(client, &dxwl_iface_buffer, wl_resource_get_version(resource), id);
+    if (buffer->resource == NULL) {
+        close(buffer->dmabuf_fd);
+        free(buffer);
+        post_error(resource, ZWP_LINUX_BUFFER_PARAMS_V1_ERROR_INVALID_WL_BUFFER, "cannot create wl_buffer");
+        return NULL;
+    }
+    wl_resource_set_implementation(buffer->resource, &buffer_implementation, buffer, buffer_destroyed);
+    buffer->next = host.buffers;
+    host.buffers = buffer;
+    return buffer;
+}
+
+static void params_create(struct wl_client *client, struct wl_resource *resource, int32_t width,
+                          int32_t height, uint32_t format, uint32_t flags)
+{
+    struct dxwl_params *params = params_of(resource);
+    struct dxwl_buffer *buffer;
+
+    UNUSED(flags);
+    if (params == NULL)
+        return;
+    buffer = dmabuf_buffer_new(client, resource, params, 0, width, height, format);
+    if (buffer == NULL) {
+        zwp_linux_buffer_params_v1_send_failed(resource);
+        return;
+    }
+    zwp_linux_buffer_params_v1_send_created(resource, buffer->resource);
+}
+
+static void params_create_immed(struct wl_client *client, struct wl_resource *resource, uint32_t id,
+                                int32_t width, int32_t height, uint32_t format, uint32_t flags)
+{
+    struct dxwl_params *params = params_of(resource);
+
+    UNUSED(flags);
+    if (params == NULL)
+        return;
+    dmabuf_buffer_new(client, resource, params, id, width, height, format);
+}
+
+static const struct zwp_linux_buffer_params_v1_interface params_implementation = {
+    .destroy = params_destroy,
+    .add = params_add,
+    .create = params_create,
+    .create_immed = params_create_immed,
+};
+
+static void dmabuf_create_params(struct wl_client *client, struct wl_resource *resource, uint32_t id)
+{
+    struct dxwl_params *params = calloc(1, sizeof(*params));
+    struct wl_resource *params_resource;
+    uint32_t index;
+
+    if (params == NULL)
+        return;
+    for (index = 0; index < DXWL_DMABUF_PLANES; index++)
+        params->planes[index].fd = -1;
+    params_resource = wl_resource_create(client, &zwp_linux_buffer_params_v1_interface,
+                                         wl_resource_get_version(resource), id);
+    if (params_resource == NULL) {
+        free(params);
+        return;
+    }
+    wl_resource_set_implementation(params_resource, &params_implementation, params, params_destroyed);
+}
+
+static void dmabuf_destroy(struct wl_client *client, struct wl_resource *resource)
+{
+    UNUSED(client);
+    wl_resource_destroy(resource);
+}
+
+static const struct zwp_linux_dmabuf_v1_interface dmabuf_implementation = {
+    .destroy = dmabuf_destroy,
+    .create_params = dmabuf_create_params,
+};
+
+static void bind_dmabuf(struct wl_client *client, void *data, uint32_t version, uint32_t id)
+{
+    struct wl_resource *resource = wl_resource_create(client, &zwp_linux_dmabuf_v1_interface,
+                                                      (int)version, id);
+    uint32_t format_index;
+    uint32_t modifier_index;
+
+    UNUSED(data);
+    if (resource == NULL)
+        return;
+    wl_resource_set_implementation(resource, &dmabuf_implementation, NULL, NULL);
+    for (format_index = 0; format_index < DXWL_DMABUF_FORMATS; format_index++) {
+        zwp_linux_dmabuf_v1_send_format(resource, dmabuf_formats[format_index]);
+        if (version < ZWP_LINUX_DMABUF_V1_MODIFIER_SINCE_VERSION)
+            continue;
+        for (modifier_index = 0; modifier_index < DXWL_DMABUF_MODIFIERS; modifier_index++)
+            zwp_linux_dmabuf_v1_send_modifier(resource, dmabuf_formats[format_index],
+                                              (uint32_t)(dmabuf_modifiers[modifier_index] >> 32),
+                                              (uint32_t)dmabuf_modifiers[modifier_index]);
+    }
 }
 
 /* --- wl_seat, wl_keyboard, wl_pointer ------------------------------------- */
@@ -829,11 +1167,115 @@ static void bind_seat(struct wl_client *client, void *data, uint32_t version, ui
     emit_event(DXWL_EV_SEAT, host.seat.id, DXWL_SEAT_CAPS);
 }
 
+/* --- wl_subcompositor / wl_subsurface ------------------------------------- */
+
+static const struct wl_subsurface_interface subsurface_implementation;
+
+static void subsurface_destroyed(struct wl_resource *resource)
+{
+    struct dxwl_surface *surface = wl_resource_get_user_data(resource);
+
+    if (surface != NULL && surface->subsurface == resource)
+        surface->subsurface = NULL;
+}
+
+static void subsurface_destroy(struct wl_client *client, struct wl_resource *resource)
+{
+    UNUSED(client);
+    wl_resource_destroy(resource);
+}
+
+static void subsurface_set_position(struct wl_client *client, struct wl_resource *resource, int32_t x,
+                                    int32_t y)
+{
+    struct dxwl_surface *surface = wl_resource_get_user_data(resource);
+
+    UNUSED(client);
+    if (surface == NULL)
+        return;
+    surface->sub_x = x;
+    surface->sub_y = y;
+    emit_event4(DXWL_EV_SUBSURFACE_PLACE, surface->id, 0, x, y);
+}
+
+static void subsurface_place(struct wl_client *client, struct wl_resource *resource,
+                             struct wl_resource *sibling)
+{
+    UNUSED(client);
+    UNUSED(resource);
+    UNUSED(sibling);
+}
+
+static void subsurface_sync(struct wl_client *client, struct wl_resource *resource)
+{
+    UNUSED(client);
+    UNUSED(resource);
+}
+
+static void subsurface_desync(struct wl_client *client, struct wl_resource *resource)
+{
+    UNUSED(client);
+    UNUSED(resource);
+}
+
+static const struct wl_subsurface_interface subsurface_implementation = {
+    .destroy = subsurface_destroy,
+    .set_position = subsurface_set_position,
+    .place_above = subsurface_place,
+    .place_below = subsurface_place,
+    .set_sync = subsurface_sync,
+    .set_desync = subsurface_desync,
+};
+
+static void subcompositor_destroy(struct wl_client *client, struct wl_resource *resource)
+{
+    UNUSED(client);
+    wl_resource_destroy(resource);
+}
+
+static void subcompositor_get_subsurface(struct wl_client *client, struct wl_resource *resource,
+                                         uint32_t id, struct wl_resource *surface_resource,
+                                         struct wl_resource *parent_resource)
+{
+    struct dxwl_surface *surface = wl_resource_get_user_data(surface_resource);
+    struct dxwl_surface *parent = wl_resource_get_user_data(parent_resource);
+    struct wl_resource *subsurface;
+
+    if (surface == NULL || parent == NULL || surface == parent || surface->xdg_surface != NULL ||
+        surface->subsurface != NULL || surface->parent >= 0) {
+        post_error(resource, WL_SUBCOMPOSITOR_ERROR_BAD_SURFACE, "surface cannot become a subsurface");
+        return;
+    }
+    subsurface = wl_resource_create(client, &dxwl_iface_subsurface, wl_resource_get_version(resource), id);
+    if (subsurface == NULL)
+        return;
+    surface->parent = parent->id;
+    surface->subsurface = subsurface;
+    wl_resource_set_implementation(subsurface, &subsurface_implementation, surface, subsurface_destroyed);
+    emit_event(DXWL_EV_SUBSURFACE, surface->id, parent->id);
+}
+
+static const struct wl_subcompositor_interface subcompositor_implementation = {
+    .destroy = subcompositor_destroy,
+    .get_subsurface = subcompositor_get_subsurface,
+};
+
+static void bind_subcompositor(struct wl_client *client, void *data, uint32_t version, uint32_t id)
+{
+    struct wl_resource *resource = wl_resource_create(client, &dxwl_iface_subcompositor, (int)version, id);
+
+    UNUSED(data);
+    if (resource != NULL)
+        wl_resource_set_implementation(resource, &subcompositor_implementation, NULL, NULL);
+}
+
 /* --- xdg_shell ------------------------------------------------------------ */
 
 static const struct xdg_toplevel_interface toplevel_implementation;
 static const struct xdg_popup_interface popup_implementation;
 static const struct xdg_positioner_interface positioner_implementation;
+static void popup_destroyed(struct wl_resource *resource);
+static void positioner_destroyed(struct wl_resource *resource);
 
 static void close_xdg_surface(struct wl_resource *resource)
 {
@@ -873,16 +1315,52 @@ static void xdg_surface_get_toplevel(struct wl_client *client, struct wl_resourc
     emit_text(DXWL_EV_TOPLEVEL, surface->id, "");
 }
 
+static void send_popup_configure(struct dxwl_surface *surface)
+{
+    uint32_t serial;
+
+    if (surface->popup == NULL || surface->xdg_surface == NULL)
+        return;
+    xdg_popup_send_configure(surface->popup, surface->popup_x, surface->popup_y,
+                             (int32_t)surface->popup_width, (int32_t)surface->popup_height);
+    serial = wl_display_next_serial(host.display);
+    xdg_surface_send_configure(surface->xdg_surface, serial);
+}
+
+static void place_popup(struct dxwl_surface *surface, struct dxwl_positioner *positioner)
+{
+    if (positioner == NULL)
+        return;
+    surface->popup_x = positioner->anchor_x + positioner->offset_x;
+    surface->popup_y = positioner->anchor_y + positioner->offset_y;
+    surface->popup_width = (uint32_t)positioner->width;
+    surface->popup_height = (uint32_t)positioner->height;
+}
+
 static void xdg_surface_get_popup(struct wl_client *client, struct wl_resource *resource, uint32_t id,
                                   struct wl_resource *parent, struct wl_resource *positioner)
 {
-    struct wl_resource *popup = wl_resource_create(client, &xdg_popup_interface,
-                                                   wl_resource_get_version(resource), id);
+    struct dxwl_surface *surface = wl_resource_get_user_data(resource);
+    struct dxwl_surface *parent_surface = parent == NULL ? NULL : wl_resource_get_user_data(parent);
+    struct dxwl_positioner *positioner_data = positioner == NULL ? NULL : wl_resource_get_user_data(positioner);
+    struct wl_resource *popup;
 
-    UNUSED(parent);
-    UNUSED(positioner);
-    if (popup != NULL)
-        wl_resource_set_implementation(popup, &popup_implementation, NULL, NULL);
+    if (surface == NULL)
+        return;
+    if (surface->popup != NULL) {
+        post_error(resource, XDG_SURFACE_ERROR_ALREADY_CONSTRUCTED, "popup already constructed");
+        return;
+    }
+    popup = wl_resource_create(client, &xdg_popup_interface, wl_resource_get_version(resource), id);
+    if (popup == NULL)
+        return;
+    surface->popup = popup;
+    surface->popup_parent = parent_surface == NULL ? -1 : parent_surface->id;
+    surface->popup_done = 0;
+    place_popup(surface, positioner_data);
+    wl_resource_set_implementation(popup, &popup_implementation, surface, popup_destroyed);
+    send_popup_configure(surface);
+    emit_event4(DXWL_EV_POPUP, surface->id, surface->popup_parent, surface->popup_x, surface->popup_y);
 }
 
 static void ignore_surface_rect(struct wl_client *client, struct wl_resource *resource,
@@ -921,11 +1399,19 @@ static void xdg_wm_base_destroy(struct wl_client *client, struct wl_resource *re
 static void xdg_wm_base_create_positioner(struct wl_client *client, struct wl_resource *resource,
                                           uint32_t id)
 {
-    struct wl_resource *positioner = wl_resource_create(client, &xdg_positioner_interface,
-                                                        wl_resource_get_version(resource), id);
+    struct dxwl_positioner *positioner = calloc(1, sizeof(*positioner));
+    struct wl_resource *positioner_resource;
 
-    if (positioner != NULL)
-        wl_resource_set_implementation(positioner, &positioner_implementation, NULL, NULL);
+    if (positioner == NULL)
+        return;
+    positioner_resource = wl_resource_create(client, &xdg_positioner_interface,
+                                             wl_resource_get_version(resource), id);
+    if (positioner_resource == NULL) {
+        free(positioner);
+        return;
+    }
+    wl_resource_set_implementation(positioner_resource, &positioner_implementation, positioner,
+                                   positioner_destroyed);
 }
 
 static void xdg_wm_base_get_xdg_surface(struct wl_client *client, struct wl_resource *resource,
@@ -1075,17 +1561,66 @@ static const struct xdg_toplevel_interface toplevel_implementation = {
     .set_minimized = ignore_toplevel_state,
 };
 
+static void popup_closed(struct dxwl_surface *surface)
+{
+    if (surface == NULL || surface->popup == NULL)
+        return;
+    surface->popup = NULL;
+    if (surface->popup_done)
+        return;
+    surface->popup_done = 1;
+    emit_event(DXWL_EV_POPUP_DONE, surface->id, 0);
+}
+
+static void popup_destroyed(struct wl_resource *resource)
+{
+    struct dxwl_surface *surface = wl_resource_get_user_data(resource);
+
+    if (surface != NULL && surface->popup == resource)
+        popup_closed(surface);
+}
+
 static void popup_destroy(struct wl_client *client, struct wl_resource *resource)
 {
     UNUSED(client);
     wl_resource_destroy(resource);
 }
 
+static void popup_grab(struct wl_client *client, struct wl_resource *resource, struct wl_resource *seat,
+                       uint32_t serial)
+{
+    UNUSED(client);
+    UNUSED(resource);
+    UNUSED(seat);
+    UNUSED(serial);
+}
+
+static void popup_reposition(struct wl_client *client, struct wl_resource *resource,
+                             struct wl_resource *positioner, uint32_t token)
+{
+    struct dxwl_surface *surface = wl_resource_get_user_data(resource);
+    struct dxwl_positioner *positioner_data = wl_resource_get_user_data(positioner);
+
+    UNUSED(client);
+    if (surface == NULL)
+        return;
+    place_popup(surface, positioner_data);
+    emit_event4(DXWL_EV_POPUP, surface->id, surface->popup_parent, surface->popup_x, surface->popup_y);
+    send_popup_configure(surface);
+    if (wl_resource_get_version(resource) >= XDG_POPUP_REPOSITIONED_SINCE_VERSION)
+        xdg_popup_send_repositioned(resource, token);
+}
+
 static const struct xdg_popup_interface popup_implementation = {
     .destroy = popup_destroy,
-    .grab = ignore_seat_serial,
-    .reposition = ignore_seat_serial,
+    .grab = popup_grab,
+    .reposition = popup_reposition,
 };
+
+static void positioner_destroyed(struct wl_resource *resource)
+{
+    free(wl_resource_get_user_data(resource));
+}
 
 static void positioner_destroy(struct wl_client *client, struct wl_resource *resource)
 {
@@ -1093,15 +1628,309 @@ static void positioner_destroy(struct wl_client *client, struct wl_resource *res
     wl_resource_destroy(resource);
 }
 
+static void positioner_set_size(struct wl_client *client, struct wl_resource *resource, int32_t width,
+                                int32_t height)
+{
+    struct dxwl_positioner *positioner = wl_resource_get_user_data(resource);
+
+    UNUSED(client);
+    if (positioner == NULL)
+        return;
+    positioner->width = width;
+    positioner->height = height;
+}
+
+static void positioner_set_anchor_rect(struct wl_client *client, struct wl_resource *resource, int32_t x,
+                                       int32_t y, int32_t width, int32_t height)
+{
+    struct dxwl_positioner *positioner = wl_resource_get_user_data(resource);
+
+    UNUSED(client);
+    UNUSED(width);
+    UNUSED(height);
+    if (positioner == NULL)
+        return;
+    positioner->anchor_x = x;
+    positioner->anchor_y = y;
+}
+
+static void positioner_set_offset(struct wl_client *client, struct wl_resource *resource, int32_t x,
+                                  int32_t y)
+{
+    struct dxwl_positioner *positioner = wl_resource_get_user_data(resource);
+
+    UNUSED(client);
+    if (positioner == NULL)
+        return;
+    positioner->offset_x = x;
+    positioner->offset_y = y;
+}
+
 static const struct xdg_positioner_interface positioner_implementation = {
     .destroy = positioner_destroy,
-    .set_size = ignore_two_ints,
-    .set_anchor_rect = ignore_four_ints,
+    .set_size = positioner_set_size,
+    .set_anchor_rect = positioner_set_anchor_rect,
     .set_anchor = ignore_one_uint,
     .set_gravity = ignore_one_uint,
     .set_constraint_adjustment = ignore_one_uint,
-    .set_offset = ignore_two_ints,
+    .set_offset = positioner_set_offset,
 };
+
+/* --- wp_viewporter -------------------------------------------------------- */
+
+static void viewport_destroyed(struct wl_resource *resource)
+{
+    struct dxwl_surface *surface = wl_resource_get_user_data(resource);
+
+    if (surface != NULL && surface->viewport == resource)
+        surface->viewport = NULL;
+}
+
+static void viewport_destroy(struct wl_client *client, struct wl_resource *resource)
+{
+    UNUSED(client);
+    wl_resource_destroy(resource);
+}
+
+static void viewport_set_source(struct wl_client *client, struct wl_resource *resource, int32_t x,
+                                int32_t y, int32_t width, int32_t height)
+{
+    UNUSED(client);
+    UNUSED(resource);
+    UNUSED(x);
+    UNUSED(y);
+    UNUSED(width);
+    UNUSED(height);
+}
+
+static void viewport_set_destination(struct wl_client *client, struct wl_resource *resource, int32_t width,
+                                     int32_t height)
+{
+    UNUSED(client);
+    UNUSED(resource);
+    UNUSED(width);
+    UNUSED(height);
+}
+
+static const struct wp_viewport_interface viewport_implementation = {
+    .destroy = viewport_destroy,
+    .set_source = viewport_set_source,
+    .set_destination = viewport_set_destination,
+};
+
+static void viewporter_destroy(struct wl_client *client, struct wl_resource *resource)
+{
+    UNUSED(client);
+    wl_resource_destroy(resource);
+}
+
+static void viewporter_get_viewport(struct wl_client *client, struct wl_resource *resource, uint32_t id,
+                                    struct wl_resource *surface_resource)
+{
+    struct dxwl_surface *surface = wl_resource_get_user_data(surface_resource);
+    struct wl_resource *viewport;
+
+    if (surface == NULL)
+        return;
+    if (surface->viewport != NULL) {
+        post_error(resource, WP_VIEWPORTER_ERROR_VIEWPORT_EXISTS, "surface already has a viewport");
+        return;
+    }
+    viewport = wl_resource_create(client, &wp_viewport_interface, wl_resource_get_version(resource), id);
+    if (viewport == NULL)
+        return;
+    surface->viewport = viewport;
+    wl_resource_set_implementation(viewport, &viewport_implementation, surface, viewport_destroyed);
+}
+
+static const struct wp_viewporter_interface viewporter_implementation = {
+    .destroy = viewporter_destroy,
+    .get_viewport = viewporter_get_viewport,
+};
+
+static void bind_viewporter(struct wl_client *client, void *data, uint32_t version, uint32_t id)
+{
+    struct wl_resource *resource = wl_resource_create(client, &wp_viewporter_interface, (int)version, id);
+
+    UNUSED(data);
+    if (resource != NULL)
+        wl_resource_set_implementation(resource, &viewporter_implementation, NULL, NULL);
+}
+
+/* --- wp_fractional_scale_v1 ----------------------------------------------- */
+
+static void fractional_scale_destroyed(struct wl_resource *resource)
+{
+    struct dxwl_surface *surface = wl_resource_get_user_data(resource);
+
+    if (surface != NULL && surface->fractional_scale == resource)
+        surface->fractional_scale = NULL;
+}
+
+static void fractional_scale_destroy(struct wl_client *client, struct wl_resource *resource)
+{
+    UNUSED(client);
+    wl_resource_destroy(resource);
+}
+
+static const struct wp_fractional_scale_v1_interface fractional_scale_implementation = {
+    .destroy = fractional_scale_destroy,
+};
+
+static void fractional_scale_manager_destroy(struct wl_client *client, struct wl_resource *resource)
+{
+    UNUSED(client);
+    wl_resource_destroy(resource);
+}
+
+static void fractional_scale_get(struct wl_client *client, struct wl_resource *resource, uint32_t id,
+                                 struct wl_resource *surface_resource)
+{
+    struct dxwl_surface *surface = wl_resource_get_user_data(surface_resource);
+    struct wl_resource *fractional_scale;
+
+    if (surface == NULL)
+        return;
+    if (surface->fractional_scale != NULL) {
+        post_error(resource, WP_FRACTIONAL_SCALE_MANAGER_V1_ERROR_FRACTIONAL_SCALE_EXISTS,
+                   "surface already has a fractional scale object");
+        return;
+    }
+    fractional_scale = wl_resource_create(client, &wp_fractional_scale_v1_interface,
+                                          wl_resource_get_version(resource), id);
+    if (fractional_scale == NULL)
+        return;
+    surface->fractional_scale = fractional_scale;
+    wl_resource_set_implementation(fractional_scale, &fractional_scale_implementation, surface,
+                                   fractional_scale_destroyed);
+    wp_fractional_scale_v1_send_preferred_scale(fractional_scale, (uint32_t)surface->scale);
+}
+
+static const struct wp_fractional_scale_manager_v1_interface fractional_scale_manager_implementation = {
+    .destroy = fractional_scale_manager_destroy,
+    .get_fractional_scale = fractional_scale_get,
+};
+
+static void bind_fractional_scale(struct wl_client *client, void *data, uint32_t version, uint32_t id)
+{
+    struct wl_resource *resource = wl_resource_create(client, &wp_fractional_scale_manager_v1_interface,
+                                                      (int)version, id);
+
+    UNUSED(data);
+    if (resource != NULL)
+        wl_resource_set_implementation(resource, &fractional_scale_manager_implementation, NULL, NULL);
+}
+
+/* --- zxdg_decoration_manager_v1 ------------------------------------------- */
+
+static uint32_t decoration_protocol_mode(int32_t mode)
+{
+    if (mode == DXWL_DECORATION_SERVER)
+        return ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE;
+    return ZXDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE;
+}
+
+static void send_decoration_configure(struct dxwl_surface *surface)
+{
+    uint32_t serial;
+
+    if (surface->decoration == NULL)
+        return;
+    zxdg_toplevel_decoration_v1_send_configure(surface->decoration,
+                                               decoration_protocol_mode(surface->decoration_mode));
+    if (surface->xdg_surface == NULL)
+        return;
+    serial = wl_display_next_serial(host.display);
+    xdg_surface_send_configure(surface->xdg_surface, serial);
+}
+
+static void decoration_destroyed(struct wl_resource *resource)
+{
+    struct dxwl_surface *surface = wl_resource_get_user_data(resource);
+
+    if (surface != NULL && surface->decoration == resource)
+        surface->decoration = NULL;
+}
+
+static void decoration_destroy(struct wl_client *client, struct wl_resource *resource)
+{
+    UNUSED(client);
+    wl_resource_destroy(resource);
+}
+
+static void decoration_set_mode(struct wl_client *client, struct wl_resource *resource, uint32_t mode)
+{
+    struct dxwl_surface *surface = wl_resource_get_user_data(resource);
+
+    UNUSED(client);
+    if (surface == NULL)
+        return;
+    if (mode != ZXDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE &&
+        mode != ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE) {
+        post_error(resource, ZXDG_TOPLEVEL_DECORATION_V1_ERROR_INVALID_MODE, "invalid decoration mode");
+        return;
+    }
+    send_decoration_configure(surface);
+}
+
+static void decoration_unset_mode(struct wl_client *client, struct wl_resource *resource)
+{
+    struct dxwl_surface *surface = wl_resource_get_user_data(resource);
+
+    UNUSED(client);
+    if (surface != NULL)
+        send_decoration_configure(surface);
+}
+
+static const struct zxdg_toplevel_decoration_v1_interface decoration_implementation = {
+    .destroy = decoration_destroy,
+    .set_mode = decoration_set_mode,
+    .unset_mode = decoration_unset_mode,
+};
+
+static void decoration_manager_destroy(struct wl_client *client, struct wl_resource *resource)
+{
+    UNUSED(client);
+    wl_resource_destroy(resource);
+}
+
+static void decoration_manager_get(struct wl_client *client, struct wl_resource *resource, uint32_t id,
+                                   struct wl_resource *toplevel)
+{
+    struct dxwl_surface *surface = wl_resource_get_user_data(toplevel);
+    struct wl_resource *decoration;
+
+    if (surface == NULL)
+        return;
+    if (surface->decoration != NULL) {
+        post_error(resource, ZXDG_TOPLEVEL_DECORATION_V1_ERROR_ALREADY_CONSTRUCTED,
+                   "surface already has a decoration");
+        return;
+    }
+    decoration = wl_resource_create(client, &zxdg_toplevel_decoration_v1_interface,
+                                    wl_resource_get_version(resource), id);
+    if (decoration == NULL)
+        return;
+    surface->decoration = decoration;
+    wl_resource_set_implementation(decoration, &decoration_implementation, surface,
+                                   decoration_destroyed);
+    send_decoration_configure(surface);
+}
+
+static const struct zxdg_decoration_manager_v1_interface decoration_manager_implementation = {
+    .destroy = decoration_manager_destroy,
+    .get_toplevel_decoration = decoration_manager_get,
+};
+
+static void bind_decoration(struct wl_client *client, void *data, uint32_t version, uint32_t id)
+{
+    struct wl_resource *resource = wl_resource_create(client, &zxdg_decoration_manager_v1_interface,
+                                                      (int)version, id);
+
+    UNUSED(data);
+    if (resource != NULL)
+        wl_resource_set_implementation(resource, &decoration_manager_implementation, NULL, NULL);
+}
 
 /* --- wl_output ------------------------------------------------------------ */
 
@@ -1217,6 +2046,12 @@ static void add_globals(void)
     wl_global_create(host.display, &dxwl_iface_seat, 5, NULL, bind_seat);
     wl_global_create(host.display, &dxwl_iface_output, 3, NULL, bind_output);
     wl_global_create(host.display, &xdg_wm_base_interface, 1, NULL, bind_wm_base);
+    wl_global_create(host.display, &dxwl_iface_subcompositor, 1, NULL, bind_subcompositor);
+    wl_global_create(host.display, &wp_viewporter_interface, 1, NULL, bind_viewporter);
+    wl_global_create(host.display, &wp_fractional_scale_manager_v1_interface, 1, NULL,
+                     bind_fractional_scale);
+    wl_global_create(host.display, &zxdg_decoration_manager_v1_interface, 1, NULL, bind_decoration);
+    wl_global_create(host.display, &zwp_linux_dmabuf_v1_interface, 3, NULL, bind_dmabuf);
 }
 
 int dxwl_start(const char *name)
@@ -1375,6 +2210,9 @@ int dxwl_close_surface(int32_t surface_id)
         xdg_toplevel_send_close(toplevel);
     surface->dead = 1;
     unlink_surface(surface);
+    detach_children(surface);
+    detach_popups(surface);
+    drop_surface_roles(surface);
     emit_event(DXWL_EV_SURFACE_DEL, surface->id, 0);
     if (toplevel != NULL)
         wl_resource_destroy(toplevel);
@@ -1382,6 +2220,40 @@ int dxwl_close_surface(int32_t surface_id)
         wl_resource_destroy(xdg_surface);
     if (resource != NULL)
         wl_resource_destroy(resource);
+    return DXWL_OK;
+}
+
+int dxwl_popup_done(int32_t surface_id)
+{
+    struct dxwl_surface *surface = find_surface(surface_id);
+
+    if (surface == NULL || surface->popup == NULL)
+        return DXWL_ERR;
+    xdg_popup_send_popup_done(surface->popup);
+    popup_closed(surface);
+    return DXWL_OK;
+}
+
+int dxwl_decoration(int32_t surface_id, int32_t mode)
+{
+    struct dxwl_surface *surface = find_surface(surface_id);
+
+    if (surface == NULL || (mode != DXWL_DECORATION_SERVER && mode != DXWL_DECORATION_CLIENT))
+        return DXWL_ERR;
+    surface->decoration_mode = mode;
+    send_decoration_configure(surface);
+    return DXWL_OK;
+}
+
+int dxwl_surface_scale(int32_t surface_id, int32_t scale)
+{
+    struct dxwl_surface *surface = find_surface(surface_id);
+
+    if (surface == NULL || scale <= 0)
+        return DXWL_ERR;
+    surface->scale = scale;
+    if (surface->fractional_scale != NULL)
+        wp_fractional_scale_v1_send_preferred_scale(surface->fractional_scale, (uint32_t)scale);
     return DXWL_OK;
 }
 
@@ -1581,7 +2453,7 @@ int dxwl_buffer_copy(int32_t buffer_id, uint8_t *dst, int32_t dst_stride)
     if (buffer == NULL || dst == NULL)
         return -1;
     if (buffer->pool == NULL || buffer->pool->data == NULL)
-        return -1;
+        return 1;
     if (dst_stride < (int32_t)(buffer->width * 4))
         return -1;
     for (row = 0; row < buffer->height; row++) {
@@ -1598,7 +2470,9 @@ int dxwl_buffer_copy(int32_t buffer_id, uint8_t *dst, int32_t dst_stride)
 int dxwl_buffer_fd(int32_t buffer_id, int32_t *width, int32_t *height, int32_t *stride,
                    uint32_t *format, int32_t *fd)
 {
-    UNUSED(buffer_id);
+    struct dxwl_buffer *buffer = find_buffer(buffer_id);
+    int copy = -1;
+
     if (width != NULL)
         *width = 0;
     if (height != NULL)
@@ -1609,5 +2483,22 @@ int dxwl_buffer_fd(int32_t buffer_id, int32_t *width, int32_t *height, int32_t *
         *format = 0;
     if (fd != NULL)
         *fd = -1;
-    return DXWL_ERR;
+    if (buffer == NULL || buffer->dmabuf_fd < 0)
+        return DXWL_ERR;
+    if (fd != NULL) {
+        copy = dup(buffer->dmabuf_fd);
+        if (copy < 0)
+            return DXWL_ERR;
+    }
+    if (width != NULL)
+        *width = (int32_t)buffer->width;
+    if (height != NULL)
+        *height = (int32_t)buffer->height;
+    if (stride != NULL)
+        *stride = (int32_t)buffer->stride;
+    if (format != NULL)
+        *format = buffer->format;
+    if (fd != NULL)
+        *fd = copy;
+    return DXWL_OK;
 }

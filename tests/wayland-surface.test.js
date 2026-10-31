@@ -3,6 +3,7 @@
 import { test, assert } from 'test:runner'
 import { EVENT_MASK } from '../src/protocol/opcodes.js'
 import { get_property } from '../src/server/properties.js'
+import { renderer_of } from '../src/server/render_ops.js'
 import { create_state } from '../src/server/state.js'
 import { root_window } from '../src/server/windows.js'
 import { EVENT_TYPES } from '../src/wayland/events.js'
@@ -11,10 +12,13 @@ import { create_surface_mapper } from '../src/wayland/surface.js'
 const encoder = new TextEncoder()
 
 const recorder = () => {
-  const calls = { configure: [], frame_done: [], release_buffer: [], close_surface: [], buffer_copy: [] }
-  const record = (name) => (...args) => {
+  const calls = {
+    configure: [], frame_done: [], release_buffer: [], close_surface: [], buffer_copy: [],
+    buffer_fd: [], popup_done: [], decoration: [], surface_scale: [],
+  }
+  const record = (name, result = 0) => (...args) => {
     calls[name].push(args)
-    return Promise.resolve(0)
+    return Promise.resolve(typeof result === 'function' ? result(...args) : result)
   }
   return {
     calls,
@@ -24,6 +28,10 @@ const recorder = () => {
       release_buffer: record('release_buffer'),
       close_surface: record('close_surface'),
       buffer_copy: record('buffer_copy'),
+      buffer_fd: record('buffer_fd'),
+      popup_done: record('popup_done'),
+      decoration: record('decoration'),
+      surface_scale: record('surface_scale'),
     },
   }
 }
@@ -45,6 +53,11 @@ const setup = ({ wm = false } = {}) => {
 const open_surface = async (mapper, id = 7) => {
   await mapper.handle({ type: EVENT_TYPES.SURFACE_NEW, a: id })
   return mapper.surfaces.get(id)
+}
+
+const refused_fd = (calls) => (...args) => {
+  calls.buffer_fd.push(args)
+  return Promise.resolve(-1)
 }
 
 const text_of = (property) => new TextDecoder().decode(property.data)
@@ -148,6 +161,72 @@ await test('only one frame callback is outstanding per surface', async () => {
   await mapper.present()
   assert.equal(calls.frame_done.length, 2)
   assert.equal(calls.frame_done[1][1], 12)
+})
+
+await test('a refused dmabuf fd falls back to dxwl_buffer_copy', async () => {
+  const state = create_state({ width: 800, height: 600 })
+  const { calls, commands } = recorder()
+  state.backend = { headless: true }
+  commands.buffer_fd = refused_fd(calls)
+  const mapper = create_surface_mapper(state, commands)
+  await open_surface(mapper)
+  await mapper.handle({ type: EVENT_TYPES.TOPLEVEL, a: 7, text: '' })
+  await mapper.sync(state)
+  await mapper.handle({ type: EVENT_TYPES.COMMIT, a: 7, b: 5, width: 10, height: 10, stride: 40 })
+  assert.equal(calls.buffer_fd.length, 1, 'the dmabuf plane was offered')
+  assert.equal(calls.buffer_copy.length, 1, 'the shared-memory copy took over')
+  assert.deepEqual(calls.release_buffer, [[5]], 'the buffer is released after the copy')
+})
+
+await test('a popup maps override-redirect at the parent origin plus its offset', async () => {
+  const { state, mapper } = setup()
+  const popup = await open_surface(mapper, 1)
+  const parent = await open_surface(mapper, 2)
+  await mapper.handle({ type: EVENT_TYPES.TOPLEVEL, a: 2, text: '' })
+  parent.window.x = 100
+  parent.window.y = 50
+  await mapper.handle({ type: EVENT_TYPES.POPUP, a: 1, b: 2, c: 20, d: 30 })
+  assert.equal(popup.kind, 'popup')
+  assert.equal(popup.window.attributes.overrideRedirect, true, 'the WM does not manage a popup')
+  assert.equal(popup.window.mapped, true)
+  assert.deepEqual([popup.window.x, popup.window.y], [120, 80], 'the X window is rooted at parent + offset')
+  const children = root_window(state).children
+  assert.ok(children.indexOf(popup.window.id) > children.indexOf(parent.window.id), 'the popup stacks above its parent')
+  await mapper.handle({ type: EVENT_TYPES.COMMIT, a: 1, b: 9, width: 40, height: 30, stride: 160 })
+  assert.deepEqual([popup.window.width, popup.window.height], [40, 30], 'the popup follows its commits')
+})
+
+await test('a subsurface draws into its parent window and clips to the parent', async () => {
+  const state = create_state({ width: 200, height: 200 })
+  const { calls, commands } = recorder()
+  state.backend = { headless: true }
+  commands.buffer_fd = refused_fd(calls)
+  const mapper = create_surface_mapper(state, commands)
+  const parent = await open_surface(mapper, 10)
+  const child = await open_surface(mapper, 11)
+  parent.window.width = 100
+  parent.window.height = 100
+  await mapper.handle({ type: EVENT_TYPES.SUBSURFACE, a: 11, b: 10 })
+  await mapper.handle({ type: EVENT_TYPES.SUBSURFACE_PLACE, a: 11, c: 90, d: 90 })
+  assert.equal(child.window, null, 'a subsurface is not an X window')
+  assert.equal(child.kind, 'subsurface')
+  await mapper.handle({ type: EVENT_TYPES.COMMIT, a: 11, b: 5, width: 50, height: 50, stride: 200 })
+  const renderer = renderer_of(state)
+  const image = renderer.ops.filter((op) => op.kind === 'image').at(-1)
+  assert.ok(image !== undefined, 'the child buffer is painted into the parent image')
+  assert.deepEqual(image.clip, { x: 90, y: 90, width: 10, height: 10 }, 'only the part inside the parent is drawn')
+})
+
+await test('a mapped toplevel is decorated server-side at the session scale', async () => {
+  const { state, calls, mapper } = setup()
+  state.config.dpi = 144
+  await open_surface(mapper)
+  await mapper.handle({ type: EVENT_TYPES.TOPLEVEL, a: 7, text: '' })
+  await mapper.sync(state)
+  assert.deepEqual(calls.decoration, [[7, 1]], 'the WM draws the frame')
+  assert.deepEqual(calls.surface_scale, [[7, 180]], '144 dpi is 1.5x in 120ths')
+  await mapper.sync(state)
+  assert.equal(calls.decoration.length, 1, 'the announcement happens once')
 })
 
 const wm_client_events = (state) => state.clients.some((client) => client.id === 99 && client.out.length > 0)

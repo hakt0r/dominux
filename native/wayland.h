@@ -35,7 +35,25 @@ enum dxwl_event_type {
     DXWL_EV_POINTER = 12,
     DXWL_EV_KEYBOARD = 13,
     DXWL_EV_PING = 14,
-    DXWL_EV_ERROR = 15
+    DXWL_EV_ERROR = 15,
+    /* a = child surface, b = parent surface */
+    DXWL_EV_SUBSURFACE = 16,
+    /* a = surface, c = x, d = y (parent coordinates) */
+    DXWL_EV_SUBSURFACE_PLACE = 17,
+    /* a = popup surface, b = parent surface, c = x, d = y */
+    DXWL_EV_POPUP = 18,
+    /* a = popup surface: the client dismissed it */
+    DXWL_EV_POPUP_DONE = 19,
+    /* a = offer id, b = seat; text = mime types, one per line */
+    DXWL_EV_DATA_OFFER = 20,
+    /* a = offer id: the list above is complete */
+    DXWL_EV_DATA_OFFER_DONE = 21,
+    /* a = offer id the client put on the selection */
+    DXWL_EV_SELECTION = 22,
+    /* a = source id, b = token; text = mime type — answer with dxwl_data_supply */
+    DXWL_EV_DATA_SEND = 23,
+    /* a = source id: the client no longer wants it */
+    DXWL_EV_DATA_CANCELLED = 24
 };
 
 typedef struct {
@@ -106,6 +124,34 @@ int dxwl_pointer_leave(int32_t seat, int32_t surface);
 int dxwl_pointer_motion(int32_t seat, uint32_t time, int32_t x, int32_t y);
 int dxwl_pointer_button(int32_t seat, uint32_t time, uint32_t button, uint32_t pressed);
 int dxwl_pointer_axis(int32_t seat, uint32_t time, uint32_t axis, int32_t value);
+
+/* The popup's own window was destroyed server-side. */
+int dxwl_popup_done(int32_t surface);
+
+/* 1 = server-side decorations (the WM draws the frame), 2 = client-side. */
+int dxwl_decoration(int32_t surface, int32_t mode);
+
+/* Preferred fractional scale in 120ths: 120 = 1.0, 144 = 1.2, 180 = 1.5. */
+int dxwl_surface_scale(int32_t surface, int32_t scale);
+
+/* --- data (clipboard and drag) -------------------------------------------- */
+
+/* Read the offer as `mime` into a pipe; returns the read end, or -1. The
+ * caller owns the fd. */
+int dxwl_data_read(int32_t offer, const char *mime);
+
+/* Announce what this side can supply, so Wayland clients can paste from X. */
+int dxwl_data_source(int32_t seat, const char *mimes);
+
+/* Answer DXWL_EV_DATA_SEND for `token`; the host writes it into the client's
+ * fd and frees the token. */
+int dxwl_data_supply(int32_t token, const char *data, int32_t len);
+
+/* Drop a source (and its offers). */
+int dxwl_data_source_destroy(int32_t source);
+
+/* Take the selection from a Wayland offer so X clients can paste it. */
+int dxwl_selection_offer(int32_t seat, int32_t offer);
 
 /* --- buffers -------------------------------------------------------------- */
 

@@ -13,6 +13,8 @@
 struct dxwl_api dxwl_api;
 
 struct wl_interface dxwl_iface_compositor;
+struct wl_interface dxwl_iface_subcompositor;
+struct wl_interface dxwl_iface_subsurface;
 struct wl_interface dxwl_iface_shm;
 struct wl_interface dxwl_iface_shm_pool;
 struct wl_interface dxwl_iface_buffer;
@@ -85,6 +87,8 @@ static int bind_symbols(void)
 static int bind_interfaces(void)
 {
     INTERFACE(compositor)
+    INTERFACE(subcompositor)
+    INTERFACE(subsurface)
     INTERFACE(shm)
     INTERFACE(shm_pool)
     INTERFACE(buffer)

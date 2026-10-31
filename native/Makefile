@@ -7,7 +7,9 @@ SONAME = libdominux.so.1
 
 WL_LIB = libdominux-wl.so
 WL_SONAME = libdominux-wl.so.1
-WL_OBJECTS = wayland.o protocol/wl_bind.o protocol/xdg-shell-protocol.o
+WL_OBJECTS = wayland.o protocol/wl_bind.o protocol/xdg-shell-protocol.o \
+	protocol/fractional-scale-v1-protocol.o protocol/linux-dmabuf-unstable-v1-protocol.o \
+	protocol/viewporter-protocol.o protocol/xdg-decoration-unstable-v1-protocol.o
 
 LIBDRM_CFLAGS := $(shell pkg-config --cflags libdrm 2>/dev/null)
 ifeq ($(strip $(LIBDRM_CFLAGS)),)
@@ -32,11 +34,26 @@ $(WL_LIB): $(WL_OBJECTS)
 $(WL_SONAME): $(WL_LIB)
 	ln -sf $(WL_LIB) $@
 
-wayland.o: wayland.c wayland.h protocol/wl_bind.h protocol/xdg-shell-server-protocol.h
+wayland.o: wayland.c wayland.h protocol/wl_bind.h protocol/xdg-shell-server-protocol.h \
+	protocol/fractional-scale-v1-server-protocol.h protocol/linux-dmabuf-unstable-v1-server-protocol.h \
+	protocol/viewporter-server-protocol.h protocol/xdg-decoration-unstable-v1-server-protocol.h
 	$(CC) $(WL_CFLAGS) -c -o $@ wayland.c
 
 protocol/wl_bind.o: protocol/wl_bind.c protocol/wl_bind.h
 	$(CC) $(WL_CFLAGS) -c -o $@ protocol/wl_bind.c
+
+protocol/fractional-scale-v1-protocol.o: protocol/fractional-scale-v1-protocol.c
+	$(CC) $(WL_CFLAGS) -Dwl_surface_interface=dxwl_iface_surface -c -o $@ $<
+
+protocol/linux-dmabuf-unstable-v1-protocol.o: protocol/linux-dmabuf-unstable-v1-protocol.c
+	$(CC) $(WL_CFLAGS) -Dwl_surface_interface=dxwl_iface_surface \
+		-Dwl_buffer_interface=dxwl_iface_buffer -c -o $@ $<
+
+protocol/viewporter-protocol.o: protocol/viewporter-protocol.c
+	$(CC) $(WL_CFLAGS) -Dwl_surface_interface=dxwl_iface_surface -c -o $@ $<
+
+protocol/xdg-decoration-unstable-v1-protocol.o: protocol/xdg-decoration-unstable-v1-protocol.c
+	$(CC) $(WL_CFLAGS) -Dwl_surface_interface=dxwl_iface_surface -c -o $@ $<
 
 protocol/xdg-shell-protocol.o: protocol/xdg-shell-protocol.c
 	$(CC) $(WL_CFLAGS) \
@@ -52,6 +69,22 @@ protocol/xdg-shell-protocol.c: protocol/xdg-shell.xml
 
 protocol/xdg-shell-server-protocol.h: protocol/xdg-shell.xml
 	$(WAYLAND_SCANNER) server-header $< $@
+
+protocol/fractional-scale-v1-protocol.c protocol/fractional-scale-v1-server-protocol.h: protocol/fractional-scale-v1.xml
+	$(WAYLAND_SCANNER) private-code $< protocol/fractional-scale-v1-protocol.c
+	$(WAYLAND_SCANNER) server-header $< protocol/fractional-scale-v1-server-protocol.h
+
+protocol/linux-dmabuf-unstable-v1-protocol.c protocol/linux-dmabuf-unstable-v1-server-protocol.h: protocol/linux-dmabuf-unstable-v1.xml
+	$(WAYLAND_SCANNER) private-code $< protocol/linux-dmabuf-unstable-v1-protocol.c
+	$(WAYLAND_SCANNER) server-header $< protocol/linux-dmabuf-unstable-v1-server-protocol.h
+
+protocol/viewporter-protocol.c protocol/viewporter-server-protocol.h: protocol/viewporter.xml
+	$(WAYLAND_SCANNER) private-code $< protocol/viewporter-protocol.c
+	$(WAYLAND_SCANNER) server-header $< protocol/viewporter-server-protocol.h
+
+protocol/xdg-decoration-unstable-v1-protocol.c protocol/xdg-decoration-unstable-v1-server-protocol.h: protocol/xdg-decoration-unstable-v1.xml
+	$(WAYLAND_SCANNER) private-code $< protocol/xdg-decoration-unstable-v1-protocol.c
+	$(WAYLAND_SCANNER) server-header $< protocol/xdg-decoration-unstable-v1-server-protocol.h
 endif
 
 layout:
