@@ -335,6 +335,12 @@ audit "RUN: tar -C $ROOT -cf - --exclude=... src scripts tools systemd docs cont
 run install -m 0644 "$ROOT/LICENSE" "$STAGE/share/dominux/LICENSE"
 run install -m 0644 "$ROOT/README.md" "$STAGE/share/dominux/README.md"
 
+if [ "$WITH_RUNTIME" -eq 1 ]; then
+    RUNTIME_NOTE='- runtime:  bin/jsrex (used by the initramfs rig)'
+else
+    RUNTIME_NOTE='- runtime:  omitted (standalone CLI/server only)'
+fi
+
 cat > "$STAGE/README.md" <<EOF
 # dominux $VERSION
 
@@ -346,7 +352,7 @@ Vulkan-only X11 server for Linux, packaged for $ARCH.
 - built:    $built_at
 - launcher: bin/dominux (standalone)
 - server:   bin/dominux-server (standalone)
-- runtime:  bin/jsrex (used by the initramfs rig)
+$RUNTIME_NOTE
 - shim:     lib/libdominux.so.1
 - sources:  share/dominux/
 - docs:     share/dominux/docs/RELEASE.md

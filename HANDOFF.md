@@ -4,7 +4,20 @@ Branch `main`. Host `user1@host1.local`: Intel Meteor Lake-P, 2880x1800 eDP at *
 Gate: `target/debug/jsrex test 'projects/dominux/tests/**/*.test.js'` -> **34 files / 297 tests, 0 failed**.
 `dominux doctor` on host1 is all-green (`components` resolves every tool, `install` reports `dev checkout`).
 
-## Latest round (64e20a5)
+## Latest round (0.2.2)
+
+- **XKB notifications are framed correctly.** Events now use the extension's `firstEvent` as the
+  response type with the xkbType in byte 1; we were sending `firstEvent + subcode`, so every client
+  discarded them. rofi never saw `StateNotify`, kept Mod4 latched from the keypress that launched it,
+  and its unmodified Return/Escape bindings never matched: Enter fell through to text insertion and
+  Escape did nothing. Verified with a uinput keyboard: Enter launches, Escape closes.
+- **Release 0.2.2 is live** at https://dominux.hktr.de (62 MB, sha256
+  `fc1837c5…ec2d11`). It ships the compiled `bin/dominux` + `bin/dominux-server`. `bin/jsrex` is
+  omitted from the desktop tarball (`--no-runtime`); `--rig` still includes it. The deploy endpoint
+  resets large uploads, so the release stays under ~64 MB.
+- **`fetch` takes `timeoutMs`** (default 30 s, capped at 1 h) and the bundle push asks for 10 minutes.
+
+## Previous round (64e20a5)
 
 - **Menus get the keyboard.** `GrabKeyboard`/`GrabPointer` were stubs that replied `Success` and stored
   nothing, so rofi held a grab it never received keys for and looked hung. Active keyboard/pointer grabs
