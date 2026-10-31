@@ -1,10 +1,34 @@
 # Handoff — dominux desktop on DRM
 
 Branch `main`. Host `user1@host1.local`: Intel Meteor Lake-P, 2880x1800 eDP at **244 DPI**, prime scanout.
-Gate: `target/debug/jsrex test 'projects/dominux/tests/**/*.test.js'` -> **34 files / 297 tests, 0 failed**.
-`dominux doctor` on host1 is all-green (`components` resolves every tool, `install` reports `dev checkout`).
+Gate: `target/debug/jsrex test 'projects/dominux/tests/**/*.test.js'` -> **34 files / 306 tests, 0 failed**;
+`target/debug/jsrex test 'js/test/**/*.smoke.js'` -> **52 files / 537 tests**.
+`dominux doctor` on host1 is all-green for 0.2.4 (`install` reports `self-contained binary 0.2.4`).
 
-## Latest round (0.2.3, deployed)
+## Latest round (0.2.4, deployed)
+
+- **A release is one binary.** `build-release.sh` compiles `scripts/standalone.js` once and ships
+  `dominux-<version>-linux-<arch>.gz` (33 MB): runtime, CLI, server, source tree, `contrib/` fonts,
+  wallpaper, theme and the native shim are all inside it. No tree, no second executable, no manifest.
+- **One entry, two roles.** `standalone.js` imports `boot()` from `src/main.js` and dispatches on argv:
+  `dominux-server` or `--server` runs the X server, anything else the CLI. `src/main.js` self-runs only
+  when it is the entry, so `jsrex run src/main.js` still works; `session.js` spawns `<exe> --server`.
+- **The binder no longer kills a compiled CLI.** `rt:serve` binds only an entry that exports `fetch` or
+  `create`; a compiled CLI is left alone (`jsrex` 60513203). Without it every dominux command exited
+  with `the entry exports undefined as fetch`.
+- **Shim.** `install` writes the embedded `libdominux.so.1` into `versions/<v>/lib`; the server finds it
+  via `DOMINUX_SHIM` (set by session), then `../lib` next to the executable, then the old candidates.
+- **`current` actually moves.** `mv -f tmp current` dereferenced the symlink (it points at a directory),
+  so installs of 0.2.3 still ran 0.1.x/0.2.1. Now `mv -fT` with a fallback, stale `.current.*` reaped,
+  and the installer warns when the linked binary reports the wrong version.
+- **The compiler must not live in the compile tree** — it embedded itself and doubled the artifact.
+- **Node bundle limit.** node1 rejected 82 MB; the release is gzipped. `install.sh` and `update` unpack it.
+- Live release: 0.2.4, sha256 `5a0bc972…427ef`, https://dominux.hktr.de.
+
+Running sessions are not restarted by an install: the lock still showed a 0.2.3 session on :2 after
+0.2.4 was installed, so `dominux session --stop` then start is the switch.
+
+## Previous round (0.2.3, deployed)
 
 - **The installer no longer leaves `current` behind.** `mv -f tmp current` dereferenced the `current`
   symlink (it points at a directory), so the temp link landed *inside* the old version tree and
