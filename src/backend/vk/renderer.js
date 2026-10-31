@@ -9,7 +9,7 @@ import { create_shader_module } from './spv.js'
 import * as SPIRV from './spirv.js'
 import * as V from '../vkstructs.js'
 import { DESCRIPTOR_SET_ALLOCATE, DESCRIPTOR_IMAGE_INFO, WRITE_DESCRIPTOR_SET } from './structs.js'
-import { BUFFER_IMAGE_COPY } from './transfer.js'
+import { BUFFER_IMAGE_COPY, IMAGE_COPY } from './transfer.js'
 import { VIEWPORT, RECT2D } from './viewport.js'
 import { RENDER_PASS_BEGIN } from './pass.js'
 
@@ -18,6 +18,7 @@ const SCRATCH = Object.freeze({
   viewport: () => VIEWPORT.size,
   scissor: () => RECT2D.size,
   region: () => BUFFER_IMAGE_COPY.size,
+  imageCopy: () => IMAGE_COPY.size,
   allocInfo: () => DESCRIPTOR_SET_ALLOCATE.size,
   texInfo: () => DESCRIPTOR_IMAGE_INFO.size,
   maskInfo: () => DESCRIPTOR_IMAGE_INFO.size,
@@ -71,7 +72,8 @@ export const create_renderer = async (ctx) => {
   const shim = ctx.shim
   const renderer = {
     ctx, shim, ops: [], views: new Map(), framebuffers: new Map(), images: new Set(),
-    pendingImages: new Set(), destroyed: false, pending: false, pendingBuffers: [],
+    pendingImages: new Set(), pendingFrees: new Set(), destroyed: false, pending: false, pendingBuffers: [],
+    serial: Promise.resolve(),
   }
   const allocated = await create_scratch(shim)
   renderer.scratch = allocated.scratch
@@ -112,13 +114,21 @@ const attach_api = (renderer) => {
       stride: area.stride, bytes: area.bytes,
     })
   }
-  renderer.flush = (options) => flush_renderer(renderer, options)
-  renderer.readback = (image, area) => readback_image(renderer, image, area)
-  renderer.free_image = async (image) => {
-    await settle(renderer)
-    await free_image(renderer, image)
+  renderer.transfer = (source, target) => {
+    renderer.ops.push({ kind: 'transfer', source, target })
   }
-  renderer.destroy = () => destroy_renderer(renderer)
+  renderer.flush = (options) => exclusive(renderer, () => flush_renderer(renderer, options))
+  renderer.readback = (image, area) => exclusive(renderer, () => readback_image(renderer, image, area))
+  renderer.free_image = (image) => {
+    if (image !== null && image !== undefined) renderer.pendingFrees.add(image)
+  }
+  renderer.destroy = () => exclusive(renderer, () => destroy_renderer(renderer))
+}
+
+const exclusive = (renderer, task) => {
+  const run = renderer.serial.then(task, task)
+  renderer.serial = run.then(() => undefined, () => undefined)
+  return run
 }
 
 const destroy_all = async (ctx, name, signature, handles) => {
@@ -135,6 +145,7 @@ const destroy_renderer = async (renderer) => {
   const idle = await entry(ctx, 'vkDeviceWaitIdle', 'i32(i64)')
   check(await idle(ctx.device), 'vkDeviceWaitIdle')
   await settle_images(renderer)
+  renderer.pendingFrees.clear()
   for (const image of [...renderer.images]) await free_image(renderer, image)
   renderer.images.clear()
   await destroy_all(ctx, 'vkDestroyPipeline', 'void(i64, i64, ptr)', [...renderer.pipelines.values(), ...renderer.trianglePipelines.values()])

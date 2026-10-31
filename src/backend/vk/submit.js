@@ -8,13 +8,14 @@ import {
   LAYOUT_UNDEFINED,
   LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
   LAYOUT_TRANSFER_SRC_OPTIMAL,
+  LAYOUT_TRANSFER_DST_OPTIMAL,
   USAGE_TRANSFER_DST,
 } from './consts.js'
-import { write_buffer_image_copy } from './transfer.js'
+import { write_buffer_image_copy, write_image_copy } from './transfer.js'
 import { create_buffer, free_buffer, read_buffer } from './buffer.js'
 import { record_upload, record_group, group_ops, transition } from './frame.js'
 import { ensure_pipeline } from './record.js'
-import { settle_images } from './images.js'
+import { settle_images, free_image } from './images.js'
 
 const FENCE_TIMEOUT = 5000000000n
 
@@ -28,6 +29,21 @@ const wait_fence = async (renderer) => {
   const ctx = renderer.ctx
   const wait = await entry(ctx, 'vkWaitForFences', 'i32(i64, i32, ptr, i32, i64)')
   check(await wait(ctx.device, 1, renderer.scratch.fences, 1, FENCE_TIMEOUT), 'vkWaitForFences')
+}
+
+const record_transfer = async (renderer, cmd, transfer) => {
+  const ctx = renderer.ctx
+  const source = transfer.source
+  const target = transfer.target
+  await transition(renderer, cmd, source, LAYOUT_TRANSFER_SRC_OPTIMAL)
+  await transition(renderer, cmd, target, LAYOUT_TRANSFER_DST_OPTIMAL)
+  await write_image_copy(renderer.scratch.imageCopy, { width: target.width, height: target.height })
+  const copy = await entry(ctx, 'vkCmdCopyImage', 'void(i64, i64, i32, i64, i32, i32, ptr)')
+  await copy(cmd, source.handle, LAYOUT_TRANSFER_SRC_OPTIMAL, target.handle, LAYOUT_TRANSFER_DST_OPTIMAL, 1, renderer.scratch.imageCopy)
+}
+
+const drain_frees = async (renderer, images) => {
+  for (const image of images) await free_image(renderer, image)
 }
 
 const submit = async (renderer, wait) => {
@@ -76,23 +92,31 @@ export const flush_renderer = async (renderer, { wait = true } = {}) => {
   const ops = renderer.ops
   renderer.ops = []
   if (ops.length === 0) return
+  const frees = wait ? [...renderer.pendingFrees] : []
+  if (wait) renderer.pendingFrees.clear()
   await reset_pool(renderer)
-  const groups = group_ops(ops)
+  const transfers = ops.filter((op) => op.kind === 'transfer')
+  const draws = ops.filter((op) => op.kind !== 'transfer')
+  const groups = group_ops(draws)
   for (const group of groups) {
     for (const op of group.ops) await ensure_pipeline(renderer, op)
   }
   await begin(renderer)
   const cleanup = []
-  for (const op of ops) {
+  for (const op of draws) {
     if (op.kind === 'upload') await record_upload(renderer, renderer.commandBuffer, op, cleanup)
   }
   for (const group of groups) {
     await record_group(renderer, renderer.commandBuffer, group.target, group.ops, cleanup)
   }
+  for (const transfer of transfers) {
+    await record_transfer(renderer, renderer.commandBuffer, transfer)
+  }
   await end(renderer)
   await submit(renderer, wait)
   if (wait) {
     for (const buffer of cleanup) await free_buffer(renderer, buffer)
+    await drain_frees(renderer, frees)
     return
   }
   renderer.pending = true

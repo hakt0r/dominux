@@ -25,7 +25,7 @@ export const LAYOUT_TRANSFER_DST_OPTIMAL = 7
 
 export const STAGE_TOP_OF_PIPE = 0x1
 export const STAGE_VERTEX_SHADER = 0x8
-export const STAGE_FRAGMENT_SHADER = 0x10
+export const STAGE_FRAGMENT_SHADER = 0x80
 export const STAGE_COLOR_ATTACHMENT_OUTPUT = 0x400
 export const STAGE_TRANSFER = 0x1000
 export const STAGE_VERTEX_FRAGMENT = 0x11

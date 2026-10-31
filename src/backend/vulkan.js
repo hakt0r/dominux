@@ -9,12 +9,19 @@ const API_VERSION_1_0 = (1 << 22) | (0 << 12)
 const QUEUE_GRAPHICS = 0x1
 const QUEUE_COMPUTE = 0x2
 
-const INSTANCE_EXTENSIONS = Object.freeze(['VK_KHR_external_memory_capabilities'])
+const INSTANCE_EXTENSIONS = Object.freeze([
+  'VK_KHR_get_physical_device_properties2',
+  'VK_KHR_external_memory_capabilities',
+])
 const DEVICE_EXTENSIONS = Object.freeze([
   'VK_KHR_external_memory',
   'VK_KHR_external_memory_fd',
   'VK_EXT_external_memory_dma_buf',
   'VK_KHR_image_format_list',
+  'VK_KHR_bind_memory2',
+  'VK_KHR_maintenance1',
+  'VK_KHR_get_memory_requirements2',
+  'VK_KHR_sampler_ycbcr_conversion',
   'VK_EXT_image_drm_format_modifier',
 ])
 

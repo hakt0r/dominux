@@ -12,6 +12,31 @@ export const BUFFER_IMAGE_COPY = Object.freeze({
   imageOffset: 32, imageExtent: 44,
 })
 
+export const IMAGE_COPY = Object.freeze({
+  size: 68, srcSubresource: 0, srcOffset: 16, dstSubresource: 28, dstOffset: 44, extent: 56,
+})
+
+export const write_image_copy = (ptr, info) =>
+  write(ptr, IMAGE_COPY.size, [
+    ['u32', IMAGE_COPY.srcSubresource, 1],
+    ['u32', IMAGE_COPY.srcSubresource + 4, 0],
+    ['u32', IMAGE_COPY.srcSubresource + 8, 0],
+    ['u32', IMAGE_COPY.srcSubresource + 12, 1],
+    ['i32', IMAGE_COPY.srcOffset, 0],
+    ['i32', IMAGE_COPY.srcOffset + 4, 0],
+    ['i32', IMAGE_COPY.srcOffset + 8, 0],
+    ['u32', IMAGE_COPY.dstSubresource, 1],
+    ['u32', IMAGE_COPY.dstSubresource + 4, 0],
+    ['u32', IMAGE_COPY.dstSubresource + 8, 0],
+    ['u32', IMAGE_COPY.dstSubresource + 12, 1],
+    ['i32', IMAGE_COPY.dstOffset, 0],
+    ['i32', IMAGE_COPY.dstOffset + 4, 0],
+    ['i32', IMAGE_COPY.dstOffset + 8, 0],
+    ['u32', IMAGE_COPY.extent, info.width],
+    ['u32', IMAGE_COPY.extent + 4, info.height],
+    ['u32', IMAGE_COPY.extent + 8, 1],
+  ])
+
 export const write_buffer_create = (ptr, info) =>
   write(ptr, BUFFER_CREATE.size, [
     ['u32', BUFFER_CREATE.sType, ST.bufferCreate],

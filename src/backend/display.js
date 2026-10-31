@@ -357,19 +357,24 @@ export const open_display = async (config = {}, state) => {
   const renderer = await create_renderer(vulkan)
   const forceCpu = config.scanout === 'cpu'
   let scanoutImage = null
+  let exportImage = null
   if (!forceCpu) {
     const exported = await create_scanout_image(vulkan, mode.hdisplay, mode.vdisplay, DRM_FORMAT_XRGB8888).catch(the_error)
-    if (!(exported instanceof Error)) scanoutImage = exported
-    else console.error(`dominux: dmabuf scanout unavailable: ${exported.message}`)
+    if (!(exported instanceof Error)) {
+      exportImage = exported
+      scanoutImage = renderer.image(mode.hdisplay, mode.vdisplay)
+    } else {
+      console.error(`dominux: dmabuf scanout unavailable: ${exported.message}`)
+    }
   }
-  const canPrime = scanoutImage !== null && Number.isInteger(scanoutImage.fd) && scanoutImage.fd >= 0
+  const canPrime = exportImage !== null
   if (scanoutImage === null) scanoutImage = renderer.image(mode.hdisplay, mode.vdisplay)
   let fbId = 0
   if (canPrime) {
-    const gemHandle = await prime_fd_to_handle(drm.fd, scanoutImage.fd)
+    const gemHandle = await prime_fd_to_handle(drm.fd, exportImage.fd)
     fbId = await add_fb2(
       drm.fd,
-      { handle: gemHandle, pitch: scanoutImage.stride },
+      { handle: gemHandle, pitch: exportImage.stride },
       mode.hdisplay,
       mode.vdisplay,
       DRM_FORMAT_XRGB8888,
@@ -415,7 +420,7 @@ export const open_display = async (config = {}, state) => {
     flush_input: (target) => deliver_xi(target),
     close: async () => {
       await input.close()
-      if (Number.isInteger(scanoutImage.fd) && scanoutImage.fd >= 0) await shim.close(scanoutImage.fd)
+      if (exportImage !== null && Number.isInteger(exportImage.fd) && exportImage.fd >= 0) await shim.close(exportImage.fd)
       await unmapped(shim, state.backend)
       await renderer.destroy()
       await vulkan.destroy()
@@ -439,6 +444,7 @@ export const open_display = async (config = {}, state) => {
     vulkan,
     renderer,
     scanoutImage,
+    exportImage,
     headless: false,
     drmFd: drm.fd,
     kms,
@@ -462,7 +468,7 @@ export const open_display = async (config = {}, state) => {
   state.backend.presentScanout = cpuScanout ? present_cpu : present_prime
   console.log(`DOMINUX_MARKER: SCANOUT ${cpuScanout ? 'cpu' : 'prime'}`)
   if (canPrime) {
-    console.log(`dominux: scanout uses the prime fd path with SETCRTC (no double buffer); requested modifier ${state.backend.scanoutModifier}`)
+    console.log(`dominux: scanout uses the prime fd path with a linear transfer; requested modifier ${DRM_FORMAT_MOD_LINEAR}`)
   }
   install_hardware_cursor(state, cursorPlane)
   set_cursor(state, 'default')

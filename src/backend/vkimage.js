@@ -176,7 +176,8 @@ export const create_scanout_image = async (surface, width, height, format) => {
   await V.write_external_memory_image_create(external, { handleTypes: HANDLE_TYPE_DMA_BUF, pNext: null })
   const image = await create_image(ctx, shim, {
     width, height, format: vkFormat, tiling: IMAGE_TILING_LINEAR,
-    usage: USAGE_TRANSFER_SRC | USAGE_TRANSFER_DST, pNext: external, initialLayout: LAYOUT_UNDEFINED,
+    usage: USAGE_TRANSFER_SRC | USAGE_TRANSFER_DST,
+    pNext: external, initialLayout: LAYOUT_UNDEFINED,
   })
   if (image instanceof Error) return image
   const exportInfo = await shim.alloc(V.EXPORT_MEMORY_ALLOCATE.size)

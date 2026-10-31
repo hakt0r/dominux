@@ -130,6 +130,9 @@ export const compose = (state) => {
 export const compose_and_present = async (state) => {
   if (!compose(state)) return null
   const renderer = renderer_of(state)
+  if (state.backend.exportImage !== null && state.backend.exportImage !== undefined) {
+    renderer.transfer(state.backend.scanoutImage, state.backend.exportImage)
+  }
   const flushed = await Promise.resolve(renderer.flush({ wait: true })).catch(the_error)
   if (flushed instanceof Error) return flushed
   const present = state.backend.presentScanout
