@@ -4,6 +4,22 @@ Branch `main`. Host `user1@host1.local`: Intel Meteor Lake-P, 2880x1800 eDP at *
 Gate: `target/debug/jsrex test 'projects/dominux/tests/**/*.test.js'` -> **34 files / 297 tests, 0 failed**.
 `dominux doctor` on host1 is all-green (`components` resolves every tool, `install` reports `dev checkout`).
 
+## Latest round (64e20a5)
+
+- **Menus get the keyboard.** `GrabKeyboard`/`GrabPointer` were stubs that replied `Success` and stored
+  nothing, so rofi held a grab it never received keys for and looked hung. Active keyboard/pointer grabs
+  are now real: routing before passive grabs/focus, time checks, `Success`/`AlreadyGrabbed`/
+  `NotViewable`/`InvalidTime`, owner-only ungrab, and a grab is dropped when its client or window goes
+  away. Verified by driving rofi on :1: `Super+d`, type `xterm`, select XTerm, Enter launches it.
+- **`jsrex compile` is the shipping path.** `bin/dominux` (CLI) and `bin/dominux-server` are standalone
+  executables; release/install/session prefer them and fall back to `jsrex run` in a dev checkout.
+  `scripts/build-standalone.sh` and `make standalone` build them. Two runtime fixes were required:
+  compiled bundles now receive argv, and embedded asset reads strip `EMBEDDED_ROOT`.
+- **Bundled font.** SauceCodePro Nerd Font Mono (4 faces, 9.1 MB, with licence) lives in
+  `contrib/bundle/fonts/`, is installed per session into `~/.local/share/fonts/dominux`, and is used by
+  i3, xterm and rofi. Verified at 1:1: Powerline, box-drawing and braille glyphs render (emoji still
+  needs a host emoji font).
+
 ## What is fixed and verified on host1
 
 - **HiDPI desktop.** The panel is 244 DPI while i3/rofi had 96-DPI metrics, so the bar and text looked
