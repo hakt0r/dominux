@@ -4,7 +4,20 @@ Branch `main`. Host `user1@host1.local`: Intel Meteor Lake-P, 2880x1800 eDP at *
 Gate: `target/debug/jsrex test 'projects/dominux/tests/**/*.test.js'` -> **34 files / 297 tests, 0 failed**.
 `dominux doctor` on host1 is all-green (`components` resolves every tool, `install` reports `dev checkout`).
 
-## Latest round (0.2.2)
+## Latest round (0.2.3)
+
+- **A window's prompt no longer disappears.** `ChangeWindowAttributes` called `window_background`
+  whenever a background field was present, even when the value was unchanged; clients such as xterm
+  re-set their background, which filled the window and erased the prompt. The repaint now happens only
+  on a real change. Verified with timed captures: the prompt and typed output persist.
+- **The generated i3 config carries the preferred keys**: ten workspaces (`mod+0`), arrow focus/move,
+  `mod+h/v` splits, `mod+s/w/e` layouts, a resize mode on `mod+r`, `mod+q` kill and `--release
+  mod+Shift+q` xkill, media/display/screenshot bindings (only when the tool exists), and
+  `rofi -modi drun,run -show run`.
+- XTEST keys are delivered to the focused xterm (verified with `xev`); terminal colours match the theme
+  (`#08080f`). Remaining shell oddities are the user's zsh line editor, not the server.
+
+## Previous round (0.2.2)
 
 - **XKB notifications are framed correctly.** Events now use the extension's `firstEvent` as the
   response type with the xkbType in byte 1; we were sending `firstEvent + subcode`, so every client
