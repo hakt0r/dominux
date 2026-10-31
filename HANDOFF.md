@@ -4,7 +4,26 @@ Branch `main`. Host `user1@host1.local`: Intel Meteor Lake-P, 2880x1800 eDP at *
 Gate: `target/debug/jsrex test 'projects/dominux/tests/**/*.test.js'` -> **34 files / 297 tests, 0 failed**.
 `dominux doctor` on host1 is all-green (`components` resolves every tool, `install` reports `dev checkout`).
 
-## Latest round (0.2.3)
+## Latest round (0.2.3, deployed)
+
+- **Idle is silent and input is immediate.** The prime scanout called SETCRTC for every damaged frame
+  (~9 ms), and the loop composed on a timer. It now modesets once, composes only on drawable/cursor
+  damage, and polls at the next key-repeat deadline. Measured on host1: **0 user+sys ticks over 10 s idle**
+  (was ~3.6 % CPU), and a keypress renders within 0.2 s. `xev` confirms keys are delivered; typed text
+  and `cat` output persist across commands.
+- **A window's prompt no longer disappears.** `ChangeWindowAttributes` repainted the whole window whenever
+  a background field was present, even unchanged (xterm re-sets its background). It now repaints only on
+  a real change.
+- **Keybindings trimmed** to what was asked: media keys, `mod+q` kill, `--release mod+Shift+q` xkill,
+  arrow focus/move, plus the previous defaults. The layout/resize-mode/ten-workspace/launcher changes are
+  reverted. `GrabKey` now parses ownerEvents and the key from the correct request bytes.
+- **Large uploads work.** The TLS client streams request bodies over h1/h2 with a bounded 256 KB queue
+  and flow control, and `push_bundle` streams bundles over 4 MB. The 62.3 MB 0.2.3 tarball deploys.
+- **Compile binder** (bundle v2 markers, `--config`): a compiled entry that exports `fetch`/`create`
+  binds its own listener; an entry that exports neither is skipped, so the dominux CLI/server still run.
+- Live release: 0.2.3, sha256 `2896d31c…37614`, https://dominux.hktr.de.
+
+## Previous round (0.2.3 notes)
 
 - **A window's prompt no longer disappears.** `ChangeWindowAttributes` called `window_background`
   whenever a background field was present, even when the value was unchanged; clients such as xterm
