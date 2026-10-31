@@ -177,7 +177,16 @@ case "$tarball_name" in
   *)
     command -v install >/dev/null 2>&1 || die "missing dependency: install"
     mkdir -p "$stage/bin"
-    install -m 0755 "$archive" "$stage/bin/dominux"
+    case "$tarball_name" in
+      *.gz)
+        command -v gzip >/dev/null 2>&1 || die "missing dependency: gzip"
+        gzip -dc "$archive" > "$stage/bin/dominux"
+        chmod 0755 "$stage/bin/dominux"
+        ;;
+      *)
+        install -m 0755 "$archive" "$stage/bin/dominux"
+        ;;
+    esac
     ;;
 esac
 

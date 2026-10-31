@@ -160,6 +160,8 @@ const move = async (from, to) => {
 
 const is_archive = (name) => /\.(tar\.gz|tgz|tar)$/.test(String(name ?? ''))
 
+const is_packed = (name) => /\.gz$/.test(String(name ?? ''))
+
 const artifact_name = (url) => String(url ?? '').split('/').pop().split('?')[0]
 
 const stage_archive = async (stage, archive) => {
@@ -173,6 +175,18 @@ const stage_binary = async (stage, archive) => {
   await mkdir(`${stage}/bin`)
   await copy_path(archive, `${stage}/bin/dominux`)
   await chmod(`${stage}/bin/dominux`, 0o755).catch(the_error)
+}
+
+const quoted = (path) => `'${String(path).replace(/'/g, `'\\''`)}'`
+
+const stage_packed = async (stage, archive) => {
+  await mkdir(`${stage}/bin`)
+  const target = `${stage}/bin/dominux`
+  const unpacked = await spawn(['sh', '-c', `gzip -dc ${quoted(archive)} > ${quoted(target)}`])
+  if (unpacked === null || unpacked instanceof Error || !unpacked.success) {
+    throw new Error(`could not decompress ${archive}`)
+  }
+  await chmod(target, 0o755).catch(the_error)
 }
 
 const install_version = async (stage, version, flags) => {
@@ -240,7 +254,8 @@ const perform = async (argv, flags) => {
       throw new Error(`release verification failed: ${mismatch.path}`)
     }
   } else {
-    await stage_binary(stage, archive)
+    if (is_packed(name)) await stage_packed(stage, archive)
+    else await stage_binary(stage, archive)
   }
   const target = await install_version(stage, version, flags)
   await remove(stage, { recursive: true }).catch(the_error)

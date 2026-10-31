@@ -174,10 +174,10 @@ if [ "$SIGN" -eq 1 ]; then
 fi
 
 command -v sha256sum >/dev/null 2>&1 || die "sha256sum is required"
+command -v gzip >/dev/null 2>&1 || die "gzip is required"
 command -v stat >/dev/null 2>&1 || die "stat is required"
 if [ "$RIG" -eq 1 ]; then
     command -v tar >/dev/null 2>&1 || die "tar is required by --rig"
-    command -v gzip >/dev/null 2>&1 || die "gzip is required by --rig"
     tar --version | sed -n '1p' | grep -q 'GNU tar' || die "GNU tar is required for reproducible archives"
 fi
 [ -f "$JSREX_ROOT/Cargo.toml" ] || die "jsrex workspace not found: $JSREX_ROOT/Cargo.toml"
@@ -343,9 +343,17 @@ if [ "$RIG" -eq 1 ]; then
     fi
 fi
 
-artifact_digest_line=$(sha256sum "$ARTIFACT") || die "sha256sum failed: $ARTIFACT"
+RELEASE=$ARTIFACT.gz
+run rm -f "$RELEASE"
+audit "RUN: gzip -9n -c $ARTIFACT > $RELEASE"
+gzip -9n -c "$ARTIFACT" > "$RELEASE"
+run rm -f "$ARTIFACT"
+NAME=$NAME.gz
+[ -s "$RELEASE" ] || die "failed to pack $RELEASE"
+
+artifact_digest_line=$(sha256sum "$RELEASE") || die "sha256sum failed: $RELEASE"
 artifact_digest=${artifact_digest_line%% *}
-artifact_size=$(stat -c %s "$ARTIFACT")
+artifact_size=$(stat -c %s "$RELEASE")
 
 SUMS=$OUT/SHA256SUMS
 printf '%s  %s\n' "$artifact_digest" "$NAME" > "$SUMS"
@@ -355,12 +363,12 @@ fi
 
 SIG_JSON=
 if [ "$SIGN" -eq 1 ]; then
-    audit "SIGN:             $ARTIFACT"
-    run minisign -Sm "$ARTIFACT" -s "$DOMINUX_MINISIGN_KEY"
+    audit "SIGN:             $RELEASE"
+    run minisign -Sm "$RELEASE" -s "$DOMINUX_MINISIGN_KEY"
     run minisign -Sm "$SUMS" -s "$DOMINUX_MINISIGN_KEY"
-    [ -f "$ARTIFACT.minisig" ] || die "--sign: minisign did not write $ARTIFACT.minisig"
+    [ -f "$RELEASE.minisig" ] || die "--sign: minisign did not write $RELEASE.minisig"
     [ -f "$SUMS.minisig" ] || die "--sign: minisign did not write $SUMS.minisig"
-    sig_escaped=$(json_escape_multiline < "$ARTIFACT.minisig")
+    sig_escaped=$(json_escape_multiline < "$RELEASE.minisig")
     SIG_JSON=",\"minisign\":\"minisign\",\"sig\":\"$sig_escaped\""
 else
     audit "sign:             skipped"
@@ -384,7 +392,7 @@ audit "version:          $VERSION"
 audit "arch:             $ARCH"
 audit "commit:           $commit (dirty=$dirty)"
 audit "sourceDateEpoch:  $sde ($built_at)"
-audit "binary:           $ARTIFACT"
+audit "binary:           $RELEASE"
 audit "binary size:      $artifact_size bytes"
 audit "binary sha256:    $artifact_digest"
 audit "sha256sums:       $SUMS"
@@ -396,10 +404,11 @@ audit "  $CARGO build --release --bin jsrex --manifest-path $JSREX_ROOT/Cargo.to
 audit "  make -C $ROOT/native"
 audit "  strip -s $OUT/.jsrex-compiler before compile (payload must stay appended) ($STRIP)"
 audit "  $OUT/.jsrex-compiler compile scripts/standalone.js --out $ARTIFACT --root .compile-tree"
+audit "  gzip -9n -c $ARTIFACT > $RELEASE"
 if [ "$SIGN" -eq 1 ]; then
-    audit "  minisign -Sm $ARTIFACT -s \$DOMINUX_MINISIGN_KEY"
+    audit "  minisign -Sm $RELEASE -s \$DOMINUX_MINISIGN_KEY"
     audit "  minisign -Sm $SUMS -s \$DOMINUX_MINISIGN_KEY"
 fi
 audit ""
 audit "reproduce with: SOURCE_DATE_EPOCH=$sde sh scripts/build-release.sh"
-audit "binary: $ARTIFACT"
+audit "binary: $RELEASE"

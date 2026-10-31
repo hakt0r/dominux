@@ -72,12 +72,12 @@ dist/release/
   SHA256SUMS                                 # the binary (and the rig tarball)
   SHA256SUMS.minisig                         # with --sign
   latest.json                                # feed for the site
-  dominux-<version>-linux-<arch>             # the release executable
-  dominux-<version>-linux-<arch>.minisig     # with --sign
+  dominux-<version>-linux-<arch>.gz             # the release executable, gzipped
+  dominux-<version>-linux-<arch>.gz.minisig     # with --sign
   dominux-<version>-linux-<arch>-rig.tar.gz  # only with --rig
 ```
 
-`install.sh` installs the executable as `versions/<version>/bin/dominux` and
+`install.sh` decompresses the executable to `versions/<version>/bin/dominux` and
 materialises the embedded native shim into `versions/<version>/lib/`.
 `,
     lib/libdominux.so.1                      # native shim (real file)
@@ -156,7 +156,7 @@ the link.
 `latest.json` is the small document the site serves:
 
 ```json
-{"version":"0.2.4","url":"https://dominux.hktr.de/releases/dominux-0.2.4-linux-x86_64",
+{"version":"0.2.4","url":"https://dominux.hktr.de/releases/dominux-0.2.4-linux-x86_64.gz",
  "sha256":"<hex>","size":123456,"builtAt":"2026-10-30T21:11:33Z",
  "commit":"<40 hex>","notes":"dominux 0.2.4 (x86_64), commit <short>"}
 ```
@@ -202,12 +202,13 @@ cd dist/release
 sha256sum -c SHA256SUMS
 
 # 3. check the signature with a public key you already trust
-minisign -Vm dominux-<version>-linux-<arch> -p dominux.pub
+minisign -Vm dominux-<version>-linux-<arch>.gz -p dominux.pub
 
 # 4. run it without installing
-chmod 0755 dominux-<version>-linux-<arch>
-./dominux-<version>-linux-<arch> version
-./dominux-<version>-linux-<arch> help
+gzip -dc dominux-<version>-linux-<arch>.gz > /tmp/dominux
+chmod 0755 /tmp/dominux
+/tmp/dominux version
+/tmp/dominux help
 ```
 
 `bin/dominux` and `bin/dominux-server` are produced by `jsrex compile` from the
