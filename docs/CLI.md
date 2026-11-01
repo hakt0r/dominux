@@ -8,6 +8,7 @@ under the paths below.
 ```
 dominux                  launcher TUI on a terminal, a summary otherwise
 dominux session          start the server, the WM, the components and the apps
+dominux bar              run the shader-style status bar as a dock window
 dominux dm ...           install/switch the systemd display manager
 dominux bundle ...       list/install the host packages for a profile
 dominux install          install this tree into ~/.local
@@ -31,6 +32,7 @@ usage. Flags accept both `--flag value` and `--flag=value`.
 | `~/.local/bin/dominux` | symlink to `current/bin/dominux` |
 | `~/.config/dominux/session.json` | session configuration |
 | `~/.config/dominux/sessions/<name>.json` | editable session profiles |
+| `~/.config/dominux/bar.json` | the status bar's height, position, fps and theme |
 | `~/.config/dominux/theme/` | editable copies of the bundled theme assets |
 | `/var/lib/dominux/dm.json` | installed display manager, the resolved previous unit and its path |
 | `~/.config/dominux/env` | optional systemd environment file |
@@ -120,6 +122,11 @@ Components (`wm`, `launcher`, `terminal`, `dbus`, `sound`, `portal`, `secrets`,
 sessions inherit the host bus and sound server; `--inherit` forces that and
 `--bundle` prefers `share/dominux/contrib/bundle/<id>/`. `--plan` prints the result.
 See [`BUNDLES.md`](./BUNDLES.md).
+
+A profile with `"bar": true` also starts `dominux bar` on the session display.
+The generated i3 config has no `bar {}` block, so i3bar/i3status are not used;
+the dominux bar is a dock window and i3 reserves its strut. `bare` sets
+`"bar": false`. See [`BAR.md`](./BAR.md).
 
 Flags override the profile: `--session NAME`, `--wm NAME` (`none` to skip),
 `--apps a,b`, `--nested` (host X instead of DRM/KMS), `--headless`,

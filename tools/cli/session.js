@@ -12,14 +12,13 @@ import {
   i3_config,
   i3_config_dir,
   i3_config_path,
-  i3_status_path,
-  i3status_config,
   wm_basename,
 } from '../session/i3.js'
 import { spawn_shell, supervise, pump, kill_quietly } from '../session/children.js'
 import { DEFAULT_SESSION, ensure_profiles, list_profiles, read_profile } from '../session/profile.js'
 import { MODES, package_manager, packages_for, resolve_all } from '../session/components.js'
 import {
+  bar_argv,
   daemon_commands,
   launcher_command,
   session_env,
@@ -32,6 +31,7 @@ import { ensure_theme, ensure_wallpaper, theme_dir, theme_source, wallpaper_file
 import { install_fonts } from '../session/fonts.js'
 import { probe_context } from '../session/probe.js'
 import { session_runtime, session_socket } from '../session/runtime.js'
+import { DEFAULT_CONFIG as DEFAULT_BAR_CONFIG } from '../../src/bar/config.js'
 
 const SERVER_ENTRY = `${SOURCE_SHARE}/src/main.js`
 
@@ -39,6 +39,7 @@ const the_error = (error) => error
 const the_null = () => null
 
 const CONFIG = `${CONFIG_DIR}/session.json`
+const BAR_CONFIG = `${CONFIG_DIR}/bar.json`
 const LOG = `${STATE_DIR}/dominux.log`
 const RUNTIME_ROOT = `${STATE_DIR}/runtime`
 const LOCK = `${STATE_DIR}/session.lock`
@@ -139,6 +140,15 @@ const server_command = async (display, config) => {
   return server_argv(exe, display, config, [SERVER_FLAG])
 }
 
+const CLI_ENTRY = `${SOURCE_SHARE}/tools/dominux.js`
+
+const bar_invocation = async () => {
+  const exe = await exe_path()
+  return is_runtime(exe) ? [exe, 'run', CLI_ENTRY] : [exe]
+}
+
+const bar_command = async (display) => bar_argv(await bar_invocation(), display)
+
 const wait_for = async (path, child) => {
   let exited = false
   child?.status?.then(() => { exited = true }, () => { exited = true })
@@ -230,15 +240,17 @@ const screen_dpi = async (display) => {
   return Math.round((Number(match[1]) + Number(match[2])) / 2) || DEFAULT_DPI
 }
 
+const ensure_bar_config = async () => {
+  if (await exists(BAR_CONFIG)) return
+  await writeFile(BAR_CONFIG, JSON.stringify(DEFAULT_BAR_CONFIG, null, 2) + '\n')
+}
+
 const ensure_wm_config = async (profile, terminal, launcher, name, dpi) => {
   if (wm_basename(profile.wm) !== 'i3') return
   await mkdir(i3_config_dir(STATE_DIR, name)).catch(the_error)
-  const status = i3_status_path(STATE_DIR, name)
-  await sync_generated(status, i3status_config())
   await sync_generated(i3_config_path(STATE_DIR, name), i3_config({
     terminal: terminal ?? 'i3-sensible-terminal',
     launcher: launcher ?? 'dmenu_run',
-    statusConfig: status,
     dpi,
   }))
 }
@@ -247,7 +259,7 @@ const write_dpi_resources = async (dpi) => {
   await writeFile(DPI_RESOURCES, `Xft.dpi:\t${dpi}\n`)
 }
 
-const print_plan = ({ display, session, profile, resolved, argv, wm, apps, daemons, theme, log, binaries, wayland }) => {
+const print_plan = ({ display, session, profile, resolved, argv, wm, bar, apps, daemons, theme, log, binaries, wayland }) => {
   console.log(`session:  ${session} (${profile.label})`)
   console.log(`display:  :${display}`)
   console.log(`server:   ${command_line(argv)}`)
@@ -262,6 +274,7 @@ const print_plan = ({ display, session, profile, resolved, argv, wm, apps, daemo
   for (const command of daemons) console.log(`daemon:   ${command.id}: ${command_line(command.argv)}`)
   for (const command of theme) console.log(`theme:    ${command.id}: ${command_line(command.argv)}`)
   if (wm !== null) console.log(`wm:       ${wm}`)
+  if (bar !== null) console.log(`bar:      ${command_line(bar)}`)
   for (const app of apps) console.log(`app:      ${app}`)
   console.log(`log:      ${log}`)
 }
@@ -332,18 +345,24 @@ const launch = async (config, flags) => {
   const daemons = daemon_commands(resolved, context.binaries, runtime)
   const theme = theme_commands(resolved, context.binaries, themeDir, await wallpaper_file(CACHE_DIR, SOURCE_SHARE))
   const apps = profile.apps ?? []
+  const bar = profile.bar === false || wm === null ? null : await bar_command(display)
 
   if (flags.dryRun || flag_set(flags, 'plan')) {
-    print_plan({ display, session: profile.name, profile, resolved, argv, wm, apps, daemons, theme, log: LOG, binaries: context.binaries, wayland })
+    print_plan({ display, session: profile.name, profile, resolved, argv, wm, bar, apps, daemons, theme, log: LOG, binaries: context.binaries, wayland })
     return 0
   }
 
   await ensure_config(config, flags)
+  await ensure_bar_config()
   await ensure_session_assets(profile, runtime)
   await install_fonts(SOURCE_SHARE)
   await ensure_wallpaper(CACHE_DIR, SOURCE_SHARE)
   await writeFile(LOG, '')
   const server_env = libraries === null ? {} : { LD_LIBRARY_PATH: libraries, DOMINUX_SHIM: `${libraries}/${SHIM_NAME}` }
+  const shim_path = libraries === null ? await find_native(SHIM_NAME) : `${libraries}/${SHIM_NAME}`
+  const bar_env = shim_path === null
+    ? child_env
+    : { set: { ...child_env.set, LD_LIBRARY_PATH: shim_path.replace(/\/[^/]*$/, ''), DOMINUX_SHIM: shim_path }, unset: child_env.unset }
   if (wayland.active) {
     server_env.DOMINUX_WAYLAND = '1'
     const runtime_dir = child_env.set.XDG_RUNTIME_DIR
@@ -386,6 +405,11 @@ const launch = async (config, flags) => {
   await start_theme(theme, child_env)
   const entries = [{ id: 'server', child, fatal: true, respawn: null, attempts: 0 }, ...daemon_result.entries]
   if (wm !== null) entries.push({ id: 'wm', child: spawn_shell(wm, wm_env), fatal: true, respawn: null, attempts: 0 })
+  if (bar !== null) {
+    const line = command_line(bar)
+    const respawn = () => spawn_shell(line, bar_env)
+    entries.push({ id: 'bar', child: respawn(), fatal: false, respawn, attempts: 0 })
+  }
   for (const app of apps) entries.push({ id: app, child: spawn_shell(app, child_env), fatal: false, respawn: null, attempts: 0 })
   await write_lock(child, display, profile.name, entries.map((entry) => entry.child.pid))
 

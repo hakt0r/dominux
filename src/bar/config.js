@@ -1,0 +1,85 @@
+import { readFile, env } from 'rt:io'
+
+const THEME_KEYS = Object.freeze(['bg', 'panel', 'border', 'accent', 'text', 'dim', 'violet', 'good', 'warn', 'bad'])
+const POSITIONS = Object.freeze(['top', 'bottom'])
+export const DEFAULT_CONFIG = Object.freeze({
+  height: 24,
+  fps: 20,
+  scale: null,
+  width: 0,
+  position: 'top',
+  software: false,
+  theme: {},
+})
+
+const HEX = /^#[0-9a-f]{6}$/i
+const LIMITS = Object.freeze({
+  height: [8, 128],
+  fps: [1, 120],
+  scale: [1, 8],
+  width: [0, 16384],
+})
+
+const the_null = () => null
+const the_error = (error) => error
+
+const clamp = (value, low, high, fallback) => {
+  const parsed = Number(value)
+  if (!Number.isFinite(parsed)) return fallback
+  return Math.max(low, Math.min(high, Math.round(parsed)))
+}
+
+const theme_of = (raw) => {
+  const source = raw.theme !== undefined && raw.theme !== null && typeof raw.theme === 'object' ? raw.theme : raw
+  const theme = {}
+  for (const key of THEME_KEYS) {
+    const value = source[key]
+    if (typeof value === 'string' && HEX.test(value)) theme[key] = value
+  }
+  return theme
+}
+
+export const normalize_config = (raw = {}, overrides = {}) => {
+  const merged = { ...DEFAULT_CONFIG, ...(raw ?? {}), ...(overrides ?? {}) }
+  return {
+    height: clamp(merged.height, ...LIMITS.height, DEFAULT_CONFIG.height),
+    fps: clamp(merged.fps, ...LIMITS.fps, DEFAULT_CONFIG.fps),
+    scale: merged.scale === null || merged.scale === undefined ? null : clamp(merged.scale, ...LIMITS.scale, DEFAULT_CONFIG.scale),
+    width: clamp(merged.width, ...LIMITS.width, DEFAULT_CONFIG.width),
+    position: POSITIONS.includes(merged.position) ? merged.position : DEFAULT_CONFIG.position,
+    software: merged.software === true,
+    theme: theme_of(raw),
+  }
+}
+
+const PARSE_FAILED = 'bar config is not valid JSON'
+
+export const parse_config = (text) => {
+  let parsed = null
+  try {
+    parsed = JSON.parse(String(text))
+  } catch {
+    return new Error(PARSE_FAILED)
+  }
+  return parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : new Error('bar config must be a JSON object')
+}
+
+export const config_path = (override) => {
+  if (typeof override === 'string' && override !== '') return override
+  const base = env('XDG_CONFIG_HOME')
+  const home = env('HOME') ?? '/'
+  return `${base !== null && base !== '' ? base : `${home}/.config`}/dominux/bar.json`
+}
+
+export const load_config = async (path) => {
+  const text = await readFile(path, { encoding: 'utf8' }).catch(the_null)
+  if (text === null) return {}
+  const parsed = await Promise.resolve().then(() => parse_config(text)).catch(the_error)
+  if (parsed instanceof Error) {
+    console.error(`dominux bar: ${path}: ${parsed.message}; using defaults`)
+    return {}
+  }
+  return parsed
+}
+
+export const sample_config = () => `${JSON.stringify(DEFAULT_CONFIG, null, 2)}\n`

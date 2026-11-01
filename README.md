@@ -206,6 +206,25 @@ dist/standalone/bin/dominux doctor
 jsrex run projects/dominux/src/main.js -- :1 -auth ~/.Xauthority   # dev only
 ```
 
+## The bar
+
+`dominux bar` is the bundled status strip: i3 workspaces and the focused title,
+the user@host identity, a GPU field (`wgpu`/Vulkan) with sensor gauge arcs, and
+the clock. A session profile starts it automatically (`"bar": true`) and the
+generated i3 config has no i3bar block. It speaks the raw X11 protocol over the
+native shim, sets dock type and struts, and can be hosted in-process by the
+server later.
+
+```sh
+DISPLAY=:1 dominux bar
+dominux bar --position bottom --height 32
+dominux bar --probe          # is navigator.gpu available, and on what adapter
+dominux bar --dump-config    # the default ~/.config/dominux/bar.json
+```
+
+See [`docs/BAR.md`](./docs/BAR.md) for the shader/overlay/transport split and
+the config keys.
+
 ## Run the smoke
 
 Headless, no DRM device:
@@ -231,6 +250,7 @@ src/protocol/   wire codec and constants: opcodes, extensions, per-extension
 src/server/     state machine: connection, dispatch, resources, windows, input
 src/server/core/  one file per core request family; index.js merges handlers
 src/ext/        one file per X extension, all behind the same handler shape
+src/bar/        the status strip: sensors, model, WGSL field, i3 IPC, X11 dock
 src/backend/    shim, DRM/KMS (drm*.js, structs*.js), Vulkan (vk*.js),
                 evdev, cursor, display, framebuffer
 native/         single C file: mmap/ioctl/socket/SCM_RIGHTS glue and layout probe

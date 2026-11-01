@@ -4,17 +4,25 @@
 import { test, assert } from 'test:runner'
 import { readFile, writeFile, mkdir, remove } from 'rt:io'
 import { SESSION_ENV, UNSET_ENV, build_env, env_prefix } from '../tools/session/env.js'
-import { i3_config, i3_config_dir, i3_config_path, i3_argv, i3status_config, wm_basename } from '../tools/session/i3.js'
+import { i3_config, i3_config_dir, i3_config_path, i3_argv, wm_basename } from '../tools/session/i3.js'
 import { BUILTIN, normalize_profile, profile_names } from '../tools/session/profile.js'
 import { MODES, COMPONENTS, component_env, package_manager, packages_for, resolve, resolve_all } from '../tools/session/components.js'
-import { launcher_command, terminal_command, wm_command } from '../tools/session/plan.js'
-import { wallpaper_ppm, wallpaper_command, WALLPAPER_WIDTH, WALLPAPER_HEIGHT } from '../tools/session/wallpaper.js'
+import { bar_argv, launcher_command, terminal_command, wm_command } from '../tools/session/plan.js'
+import { wallpaper_command } from '../tools/session/wallpaper.js'
 import { session_runtime, session_socket } from '../tools/session/runtime.js'
-import { describe_status, pump, spawn_shell, supervise } from '../tools/session/children.js'
+import { describe_status, pump, shell_command, spawn_shell, supervise } from '../tools/session/children.js'
 import { ensure_wallpaper, wallpaper_file } from '../tools/session/assets.js'
 
 const keys = (rows) => rows.map((row) => row.key)
 const context = (overrides = {}) => ({ binaries: new Set(), bundle: {}, sockets: new Set(), env: {}, nested: false, ...overrides })
+
+await test('a simple child is exec-ed so SIGTERM reaches it, a compound one keeps the shell', () => {
+  const env = { set: {}, unset: ['WAYLAND_DISPLAY'] }
+  assert.equal(shell_command('dominux bar --display 1', env), 'exec env -u WAYLAND_DISPLAY dominux bar --display 1')
+  assert.equal(shell_command('xterm', { set: {}, unset: [] }), 'exec xterm')
+  assert.equal(shell_command('a && b', { set: {}, unset: [] }), 'a && b')
+  assert.equal(shell_command('a | b', { set: {}, unset: [] }), 'a | b')
+})
 
 await test('the session env table sets every X11-backend switch', () => {
   const by_key = Object.fromEntries(SESSION_ENV.map((row) => [row.key, row.value]))
@@ -75,11 +83,11 @@ await test('the i3 config is themed, minimal and autostart-free', () => {
   const lines = config.split('\n')
   assert.ok(lines.includes('set $mod Mod4'), 'a sane mod key')
   assert.ok(lines.some((line) => line.startsWith('bindsym ')), 'default keybindings')
-  assert.ok(lines.includes('bar {'), 'a bar block')
-  assert.ok(lines.includes('    status_command i3status'), 'the bar runs i3status')
-  assert.ok(lines.includes('    colors {'), 'the bar is themed')
-  assert.ok(lines.includes('    tray_output primary'), 'the bar hosts a tray')
-  assert.ok(lines.includes('gaps inner 8'), 'the compositor gets spacing')
+  assert.ok(!lines.includes('bar {'), 'i3bar is not started; the dominux bar is a dock window')
+  assert.ok(!config.includes('status_command'), 'no i3status pipeline')
+  assert.ok(!config.includes('gaps'), 'no gaps between windows')
+  assert.ok(lines.includes('bindsym $mod+w layout tabbed'), 'layout bindings survive')
+  assert.ok(lines.includes('bindsym $mod+h split h'), 'split bindings survive')
   assert.ok(!config.includes('--no-startup-id'), 'no startup-id autostart')
   assert.ok(!lines.some((line) => /^exec(\s|$)/.test(line)), 'no top-level autostart exec')
 })
@@ -87,10 +95,8 @@ await test('the i3 config is themed, minimal and autostart-free', () => {
 await test('the i3 config scales pixel metrics for a hidpi panel', () => {
   const config = i3_config({ dpi: 192 })
   const lines = config.split('\n')
-  assert.ok(lines.includes('    height 48'), 'bar height follows the dpi')
-  assert.ok(lines.includes('gaps inner 16'), 'gaps follow the dpi')
   assert.ok(lines.includes('default_border pixel 4'), 'borders follow the dpi')
-  assert.ok(lines.includes('        background #12121d'), 'the bar has a real background')
+  assert.ok(lines.includes('default_floating_border pixel 4'), 'floating borders follow the dpi')
 })
 
 await test('the i3 config takes the resolved terminal and launcher', () => {
@@ -106,10 +112,9 @@ await test('i3 paths stay compatible and become per-session', () => {
   assert.deepEqual(i3_argv(i3_config_path('/s')), ['i3', '-c', '/s/i3/config'])
 })
 
-await test('the i3status config uses the CI palette', () => {
-  const config = i3status_config()
-  assert.ok(config.includes('color_good = "#4ade80"'))
-  assert.ok(config.includes('tztime local'))
+await test('the bar is spawned on the session display', () => {
+  assert.deepEqual(bar_argv(['dominux'], 1), ['dominux', 'bar', '--display', '1'])
+  assert.deepEqual(bar_argv(['jsrex', 'run', '/s/tools/dominux.js'], ':7'), ['jsrex', 'run', '/s/tools/dominux.js', 'bar', '--display', ':7'])
 })
 
 await test('wm_basename reduces a path and arguments to the program name', () => {
@@ -122,6 +127,8 @@ await test('wm_basename reduces a path and arguments to the program name', () =>
 await test('built-in profiles name the default dominux session', () => {
   assert.deepEqual(profile_names(), ['dominux', 'minimal', 'bare'])
   assert.equal(BUILTIN.dominux.wm, 'i3')
+  assert.equal(BUILTIN.dominux.bar, true)
+  assert.equal(BUILTIN.bare.bar, false)
   assert.ok(BUILTIN.dominux.components.includes('i3') === false, 'components are ids, not commands')
   assert.ok(BUILTIN.dominux.components.includes('wm'))
   assert.ok(BUILTIN.dominux.components.includes('secrets'))
@@ -207,18 +214,11 @@ await test('package mappings follow the detected package manager', () => {
   assert.ok(packages_for('wm', 'fedora').includes('i3'))
 })
 
-await test('the wallpaper PPM is a plain 24-bit image', () => {
-  const bytes = wallpaper_ppm()
-  const header = new TextDecoder().decode(bytes.subarray(0, 16))
-  assert.ok(header.startsWith(`P6\n${WALLPAPER_WIDTH} ${WALLPAPER_HEIGHT}\n255\n`))
-  assert.equal(bytes.length, 15 + WALLPAPER_WIDTH * WALLPAPER_HEIGHT * 3)
-  assert.deepEqual(wallpaper_ppm(), wallpaper_ppm(), 'generation is deterministic')
-})
-
 await test('wallpaper commands cover scaling setters and the xsetroot fallback', () => {
-  assert.deepEqual(wallpaper_command('feh', '/w.ppm'), ['feh', '--no-fehbg', '--bg-fill', '/w.ppm'])
-  assert.deepEqual(wallpaper_command('xsetroot', '/w.ppm'), ['xsetroot', '-solid', '#08080f'])
-  assert.equal(wallpaper_command('unknown', '/w.ppm'), null)
+  assert.deepEqual(wallpaper_command('feh', '/w.jpg'), ['feh', '--no-fehbg', '--bg-fill', '/w.jpg'])
+  assert.deepEqual(wallpaper_command('xsetroot', '/w.jpg'), ['xsetroot', '-solid', '#08080f'])
+  assert.equal(wallpaper_command('unknown', '/w.jpg'), null)
+  assert.equal(wallpaper_command('feh', null), null, 'an image setter needs a bundled image')
 })
 
 await test('a session gets its own runtime directory per profile and display', () => {
@@ -266,11 +266,11 @@ await test('the log pump retries a timed-out read instead of dropping the pipe',
   await remove(log)
 })
 
-await test('a bundled wallpaper wins over the generated PPM', async () => {
+await test('the bundled wallpaper is the only wallpaper the session sets', async () => {
   const root = `/tmp/dominux-wallpaper-${Date.now()}`
   const share = `${root}/share`
   const cache = `${root}/cache`
-  assert.equal(await wallpaper_file(cache, share), `${cache}/wallpaper.ppm`)
+  assert.equal(await wallpaper_file(cache, share), null, 'no generated fallback image')
   await mkdir(`${share}/contrib/wallpaper`)
   await writeFile(`${share}/contrib/wallpaper/dominux.jpg`, Uint8Array.from([1, 2, 3]))
   assert.equal(await wallpaper_file(cache, share), `${cache}/dominux.jpg`)

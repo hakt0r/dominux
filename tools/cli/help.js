@@ -29,6 +29,26 @@ flags:
   --dry-run       print the exact command line and exit
 
 log: ~/.local/state/dominux/dominux.log`,
+  bar: `dominux bar [flags]
+
+run the status strip: a shader-style dock window on the X display. It shows
+i3 workspaces, the focused title, user@host, CPU/memory/network/battery and
+temperature gauges, and the clock. The field is a WGSL compute pass on wgpu;
+without an adapter it falls back to a software raster. The session starts it
+automatically when the profile has "bar": true.
+
+flags:
+  --display N      display to connect to (default $DISPLAY, else :1)
+  --socket PATH    X11 unix socket path instead of a display number
+  --height PX      strip height (default 24)
+  --width PX       strip width (default: full screen)
+  --position EDGE  top or bottom (default top)
+  --fps HZ         animation and redraw rate (default 20)
+  --scale N        force the bitmap font scale
+  --software       rasterise the field on the CPU instead of wgpu
+  --config PATH    config file (default ~/.config/dominux/bar.json)
+  --dump-config    print the default config and exit
+  --probe          print whether navigator.gpu and a Vulkan adapter exist`,
   install: `dominux install [flags]
 
 install this tree into ~/.local/share/dominux/versions/<version>, write the

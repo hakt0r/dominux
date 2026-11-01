@@ -43,6 +43,8 @@ export const wm_command = (profile, config_path) => {
   return base === 'i3' ? `i3 -c "${config_path}"` : requested
 }
 
+export const bar_argv = (invocation, display) => [...invocation, 'bar', '--display', String(display)]
+
 const dbus_command = (entry, runtime) => ({
   id: 'dbus',
   argv: [binary(entry), '--session', '--nofork', '--address', `unix:path=${runtime}/bus`],

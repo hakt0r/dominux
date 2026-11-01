@@ -10,6 +10,7 @@ import { boot } from '../src/main.js'
 
 import '../src/version.js'
 import '../tools/cli/args.js'
+import '../tools/cli/bar.js'
 import '../tools/cli/bundle.js'
 import '../tools/cli/dm.js'
 import '../tools/cli/doctor.js'

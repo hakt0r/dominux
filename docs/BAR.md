@@ -1,0 +1,162 @@
+# The bar
+
+The bundled status strip: i3 workspaces, the focused window title, user@host,
+GPU-drawn sensor gauges and the clock. Deliberately smaller than the reference
+projects — no GTK, no layer-shell protocol, no tray, no config language.
+
+```
+run
+ └─ src/bar/main.js          argv + config, redraw loop, sensor tick, i3 poll
+     ├─ src/bar/index.js     create_bar(): model → frame
+     │   ├─ src/bar/gpu.js   WGSL compute pass → BGRA (wgpu / Vulkan)
+     │   ├─ src/bar/paint.js software field + text/workspace overlay
+     │   └─ src/bar/engine.js frame buffer, scale
+     ├─ src/bar/config.js    ~/.config/dominux/bar.json
+     ├─ src/bar/sensors.js   /proc and /sys → one sensor record
+     ├─ src/bar/model.js     sensor record + workspaces + clock → segments
+     ├─ src/bar/i3.js        i3 IPC: workspace strip and focused title
+     └─ src/bar/x11.js       X11 dock window, PutImage, struts
+```
+
+## What runs on the GPU
+
+`src/bar/gpu.js` compiles one WGSL compute shader and dispatches one invocation
+per pixel. The shader draws the animated gradient (moving accent beam, ripple,
+scanlines, bottom accent edge) and the gauge arcs, writing BGRA into a storage
+buffer. wgpu (Vulkan backend) copies it to a mapped staging buffer; only that
+readback is touched by JS.
+
+The CPU pass over the mapped frame stamps the workspace strip, the identity, the
+title, the date and the clock with the 8x8 bitmap font. It never paints inside
+the gauge zone.
+
+This split is deliberate. shaderbar does the same: its GLSL pass draws the load
+history and gauge circles while the toolkit draws the labels. Here the toolkit is
+a few dozen lines of glyph blitting.
+
+## Workspaces and the title
+
+`src/bar/i3.js` is a small i3 IPC client over `$I3SOCK`:
+
+- `GET_WORKSPACES` seeds the strip; `SUBSCRIBE workspace` refreshes it when i3
+  reports a change.
+- `GET_TREE` and `SUBSCRIBE window` track the focused container's title.
+- The socket is polled with `poll(2)` from the frame loop, so it never blocks
+  the runtime. A dead socket is closed and retried every three seconds.
+
+Without i3 the strip is simply absent; the rest of the bar works the same.
+
+## Backends
+
+| Backend | When | Cost |
+| --- | --- | --- |
+| `wgpu` | `navigator.gpu` and a Vulkan adapter exist | field is GPU-side; one readback per frame |
+| `software` | no adapter, or `--software` | the same field is rasterised in `paint.js` |
+
+`dominux bar --probe` reports whether the runtime has `navigator.gpu` and which
+adapter it found. Nothing silently pretends to use a GPU.
+
+## Run
+
+```sh
+dominux bar                       # top, 24px, full width
+dominux bar --position bottom
+dominux bar --height 32 --fps 30
+dominux bar --software            # force the CPU field
+dominux bar --probe               # adapter report, then exit
+dominux bar --dump-config         # print the default config
+```
+
+In a dev checkout:
+
+```sh
+jsrex run projects/dominux/tools/dominux.js bar --display :1
+```
+
+The window is `_NET_WM_WINDOW_TYPE_DOCK` with `_NET_WM_STRUT` and
+`_NET_WM_STRUT_PARTIAL` set to its edge, so i3 reserves the space. It speaks the
+raw X11 wire protocol over the native shim: no libX11, no GTK, no layer-shell.
+
+## Config
+
+`~/.config/dominux/bar.json` (written with defaults on the first session):
+
+```json
+{
+  "height": 24,
+  "fps": 20,
+  "scale": null,
+  "width": 0,
+  "position": "top",
+  "software": false,
+  "theme": {}
+}
+```
+
+| Key | Meaning |
+| --- | --- |
+| `height` | strip height in pixels, 8–128 |
+| `fps` | animation and redraw rate, 1–120 |
+| `scale` | bitmap font scale; `null` follows the height |
+| `width` | strip width; `0` is the full screen |
+| `position` | `top` or `bottom` |
+| `software` | skip wgpu |
+| `theme` | any of `bg`, `panel`, `border`, `accent`, `text`, `dim`, `violet`, `good`, `warn`, `bad` as `#rrggbb` |
+
+CLI flags override the file. An unreadable or invalid file logs one line and
+falls back to defaults; the bar still starts.
+
+## Session integration
+
+A profile opts in with `"bar": true` (the built-in `dominux` and `minimal`
+profiles do; `bare` does not). `dominux session` then:
+
+1. writes `~/.config/dominux/bar.json` if missing,
+2. starts `dominux bar --display :N` after the window manager, with
+   `LD_LIBRARY_PATH`/`DOMINUX_SHIM` pointing at the installed shim,
+3. supervises it (a crash restarts it, bounded like the other session services).
+
+The generated i3 config has **no `bar {}` block**, so i3bar and i3status are not
+started at all. i3 manages the dominux window as a dock and reserves the strut.
+
+## Sensors
+
+`src/bar/sensors.js` reads one slice per second:
+
+| Reading | Source |
+| --- | --- |
+| CPU usage | `/proc/stat` delta |
+| memory usage | `/proc/meminfo` (`MemAvailable`) |
+| network level | `/proc/net/dev` rx+tx delta |
+| temperature | `/sys/class/thermal/thermal_zone0/temp` |
+| battery | `/sys/class/power_supply/*/capacity` and `status` |
+| user / host | `$USER` and `/proc/sys/kernel/hostname` |
+
+Gauges are arcs from the bottom of the right edge: CPU, memory, network, then
+battery and temperature when they exist. Green, amber or rose by load.
+
+## Hosting it in the server
+
+The engine is host-agnostic on purpose. A server-hosted bar only needs:
+
+```js
+const bar = await create_bar({ width, height })
+bar.set_status({ title, workspaces })
+await bar.update()                 // once a second
+const pixels = await bar.frame(t)  // one BGRA frame
+```
+
+`pixels` is the same buffer `PutImage` sends today. Swapping the browser-side
+`gpu.js` for the server's own device, or uploading `pixels` into a compositor
+image, does not touch the model, the sensors or the overlay.
+
+## Verified
+
+- `tests/bar.test.js`: sensors, config clamping, model, software raster, the
+  overlay/gauge split, the i3 IPC frame and tree walk, the X11 request bytes.
+- Against a headless dominux server on `:19`, a 1280x24 bar, X `GetImage` of the
+  window: 384 distinct colours, gauge arcs in `#4ade80`, text in `#22d3ee`,
+  `#a78bfa` and `#e7e7f2`.
+- A real `dominux session --session minimal --headless` on `:20`: i3 manages
+  `"dominux bar"` in its top dock area, the strut reads `0,0,24,0,...,1279`, the
+  workspace content rect starts at `y=24`, and no i3bar window exists.

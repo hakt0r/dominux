@@ -1,0 +1,22 @@
+// bar — `dominux bar` runs the status strip as an X11 dock window. The same
+// engine backs an in-process surface when the server hosts it.
+
+import { run as run_bar } from '../../src/bar/main.js'
+
+const FORWARDED = Object.freeze(['display', 'socket', 'height', 'width', 'position', 'fps', 'scale', 'config'])
+const SWITCHES = Object.freeze([
+  { key: 'software', flag: '--software' },
+  { key: 'probe', flag: '--probe' },
+  { key: 'dumpConfig', flag: '--dump-config' },
+])
+
+const forwarded_flags = (flags) => [
+  ...FORWARDED.filter((key) => flags[key] !== undefined && flags[key] !== true)
+    .flatMap((key) => [`--${key}`, String(flags[key])]),
+  ...SWITCHES.filter((entry) => flags[entry.key] === true).map((entry) => entry.flag),
+]
+
+export const run = async (argv = [], flags = {}) => {
+  await run_bar([...forwarded_flags(flags), ...argv])
+  return 0
+}
