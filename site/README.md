@@ -8,7 +8,7 @@ no telemetry, no third-party requests.
 
 | File | Role |
 | --- | --- |
-| `index.html` | the page: logo, wordmark, install card, latest build, features, trust, footer |
+| `index.html` | the page: logo, wordmark, spec emblems, install card, latest build, features, trust, footer |
 | `styles.css` | the whole visual system |
 | `assets/logo.svg` | the gremlin, vector, used by the page and the README |
 | `assets/logo.png` | the same gremlin, 512×512, used as the favicon and touch icon |

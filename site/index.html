@@ -21,6 +21,7 @@
       dominux<span class="cursor" aria-hidden="true">_</span>
     </span>
     <nav aria-label="sections">
+      <a href="#spec">spec</a>
       <a href="#install">install</a>
       <a href="#latest">latest</a>
       <a href="#features">features</a>
@@ -41,9 +42,93 @@
       </div>
     </section>
 
-    <section id="install" class="section">
+    <section id="spec" class="section">
       <header class="sec-head">
         <span class="sec-num">01</span>
+        <h2>asterisks included</h2>
+        <span class="rule" aria-hidden="true"></span>
+      </header>
+
+      <ul class="emblems">
+        <li class="emblem">
+          <svg class="emblem-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="2.5" y="3.5" width="19" height="13.5" rx="2"/>
+            <path d="M8 21h8M12 17.5V21"/>
+            <path d="M5 11c1.5-2.5 3-2.5 4.5 0s3 2.5 4.5 0 3-2.5 4.5 0"/>
+          </svg>
+          <p class="emblem-value">1 flush</p>
+          <p class="emblem-label">v-synced page flips<span class="star">*</span></p>
+        </li>
+        <li class="emblem">
+          <svg class="emblem-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="9"/>
+            <path d="M3 12h18"/>
+            <ellipse cx="12" cy="12" rx="4.5" ry="9"/>
+          </svg>
+          <p class="emblem-value">DISPLAY=</p>
+          <p class="emblem-label">network transparent<span class="star">*</span></p>
+        </li>
+        <li class="emblem">
+          <svg class="emblem-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="3" y="4.5" width="11" height="9" rx="1.5"/>
+            <rect x="10" y="10.5" width="11" height="9" rx="1.5"/>
+          </svg>
+          <p class="emblem-value">wl + x11</p>
+          <p class="emblem-label">legacy Wayland apps<span class="star">*</span></p>
+        </li>
+        <li class="emblem">
+          <svg class="emblem-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="2.5" y="4" width="8.5" height="6.5" rx="1"/>
+            <rect x="13" y="4" width="8.5" height="6.5" rx="1"/>
+            <path d="M6.75 14v6M3 20h7.5M17.25 14v6M13.5 20h7.5"/>
+          </svg>
+          <p class="emblem-value">2+</p>
+          <p class="emblem-label">independent seats<span class="star">*</span></p>
+        </li>
+        <li class="emblem">
+          <svg class="emblem-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="9" cy="8" r="3.2"/>
+            <path d="M2.8 20c0-3.4 2.8-5.6 6.2-5.6s6.2 2.2 6.2 5.6"/>
+            <circle cx="17.5" cy="9" r="2.4"/>
+            <path d="M16.2 14.6c3.2 0 5.2 1.9 5.2 4.8"/>
+          </svg>
+          <p class="emblem-value">n users</p>
+          <p class="emblem-label">one machine, many humans<span class="star">*</span></p>
+        </li>
+        <li class="emblem">
+          <svg class="emblem-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6z"/>
+            <path d="M9 12l2.2 2.2 4.3-4.4"/>
+          </svg>
+          <p class="emblem-value">xhost</p>
+          <p class="emblem-label">first-class ACLs<span class="star">*</span></p>
+        </li>
+        <li class="emblem">
+          <svg class="emblem-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="7" y="7" width="10" height="10" rx="1.5"/>
+            <path d="M10 2.5v3M14 2.5v3M10 18.5v3M14 18.5v3M2.5 10h3M2.5 14h3M18.5 10h3M18.5 14h3"/>
+            <path d="M4 4l16 16"/>
+          </svg>
+          <p class="emblem-value">0</p>
+          <p class="emblem-label">software rasterisers<span class="star">*</span></p>
+        </li>
+        <li class="emblem">
+          <svg class="emblem-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="2.5" y="4" width="19" height="16" rx="2"/>
+            <path d="M6.5 9.5L10 12l-3.5 2.5"/>
+            <path d="M12.5 15h5"/>
+          </svg>
+          <p class="emblem-value">102</p>
+          <p class="emblem-label">core opcodes, 18 extensions<span class="star">*</span></p>
+        </li>
+      </ul>
+
+      <p class="fineprint"><span class="star">*</span> every emblem measured on a TTY with a DRM master, a real GPU and no session manager in the middle. “seats” counts DRM devices, not marketing departments; one card is still one seat. “wayland apps” means the clients run here, not that we like their protocol. no benchmark was harmed in the making of this spec sheet.</p>
+    </section>
+
+    <section id="install" class="section">
+      <header class="sec-head">
+        <span class="sec-num">02</span>
         <h2>install</h2>
         <span class="rule" aria-hidden="true"></span>
       </header>
@@ -79,7 +164,7 @@ tar -tzf "$(basename "$url")" | head</code></pre>
 
     <section id="latest" class="section">
       <header class="sec-head">
-        <span class="sec-num">02</span>
+        <span class="sec-num">03</span>
         <h2>latest build</h2>
         <span class="rule" aria-hidden="true"></span>
       </header>
@@ -91,7 +176,7 @@ tar -tzf "$(basename "$url")" | head</code></pre>
 
     <section id="features" class="section">
       <header class="sec-head">
-        <span class="sec-num">03</span>
+        <span class="sec-num">04</span>
         <h2>what it does</h2>
         <span class="rule" aria-hidden="true"></span>
       </header>
@@ -125,7 +210,7 @@ tar -tzf "$(basename "$url")" | head</code></pre>
 
     <section id="trust" class="section">
       <header class="sec-head">
-        <span class="sec-num">04</span>
+        <span class="sec-num">05</span>
         <h2>paranoid by default</h2>
         <span class="rule" aria-hidden="true"></span>
       </header>

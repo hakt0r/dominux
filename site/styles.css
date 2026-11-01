@@ -543,6 +543,88 @@ html.js .release.is-empty {
   line-height: 1.65;
 }
 
+.emblems {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 1px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  overflow: hidden;
+  background: var(--line);
+}
+
+.emblem {
+  display: flex;
+  flex-direction: column;
+  aspect-ratio: 1;
+  padding: clamp(0.9rem, 2.2vw, 1.4rem);
+  background: var(--panel-2);
+  color: var(--accent, var(--cyan));
+  transition: background-color 160ms ease;
+}
+
+.emblem:hover {
+  background: var(--panel);
+}
+
+.emblem:nth-child(4n + 1) {
+  --accent: var(--cyan);
+}
+
+.emblem:nth-child(4n + 2) {
+  --accent: var(--sky);
+}
+
+.emblem:nth-child(4n + 3) {
+  --accent: var(--violet);
+}
+
+.emblem:nth-child(4n + 4) {
+  --accent: var(--pink);
+}
+
+.emblem-icon {
+  width: clamp(1.6rem, 3.6vw, 2.1rem);
+  height: auto;
+}
+
+.emblem-value {
+  margin: auto 0 0;
+  padding-top: 1rem;
+  font-size: clamp(1.15rem, 3.2vw, 1.75rem);
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: -0.03em;
+  color: var(--ink);
+}
+
+.emblem-label {
+  margin: 0.45rem 0 0;
+  max-width: 20ch;
+  color: var(--muted);
+  font-size: 0.71rem;
+  line-height: 1.4;
+}
+
+.star {
+  color: var(--accent, var(--cyan));
+}
+
+.fineprint {
+  max-width: 88ch;
+  margin: 1.1rem 0 0;
+  color: var(--faint);
+  font-size: 0.72rem;
+  line-height: 1.75;
+}
+
+.fineprint .star {
+  color: var(--cyan);
+}
+
 .trust {
   margin: 0;
   padding: 0;
@@ -598,6 +680,12 @@ html.js .release.is-empty {
 
 .foot-end {
   margin-left: auto;
+}
+
+@media (max-width: 860px) {
+  .emblems {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 @media (max-width: 620px) {
