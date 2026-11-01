@@ -126,9 +126,18 @@ main,
 }
 
 .brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
   font-size: 0.95rem;
   font-weight: 700;
   letter-spacing: 0.04em;
+}
+
+.logo-mark {
+  display: block;
+  width: 1.65rem;
+  height: 1.65rem;
 }
 
 .cursor {
@@ -153,6 +162,14 @@ main,
 
 .hero {
   padding: clamp(4rem, 11vw, 8rem) 0 clamp(3rem, 7vw, 5rem);
+}
+
+.hero-logo {
+  float: right;
+  width: clamp(7rem, 20vw, 12.5rem);
+  height: auto;
+  margin: 0 0 1rem 1.5rem;
+  filter: drop-shadow(0 14px 44px rgba(94, 234, 212, 0.16));
 }
 
 .kicker {
@@ -568,6 +585,17 @@ html.js .release.is-empty {
   color: var(--muted);
 }
 
+.foot-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.foot-brand img {
+  display: block;
+  opacity: 0.7;
+}
+
 .foot-end {
   margin-left: auto;
 }
@@ -576,6 +604,13 @@ html.js .release.is-empty {
   .top {
     align-items: flex-start;
     flex-direction: column;
+  }
+
+  .hero-logo {
+    float: none;
+    display: block;
+    width: 7.5rem;
+    margin: 0 0 1.2rem;
   }
 
   html.js .release {

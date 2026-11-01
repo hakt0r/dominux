@@ -123,6 +123,7 @@ cp "$SITE/index.html" "$DIST/index.html"
 cp "$SITE/styles.css" "$DIST/styles.css"
 cp "$SITE/install.sh" "$DIST/install.sh"
 cp "$SITE/app/index.js" "$DIST/index.js"
+cp -R "$SITE/assets" "$DIST/assets"
 cp "$TARBALL" "$DIST/releases/$TARBALL_NAME"
 chmod 0644 "$DIST/install.sh"
 chmod 0755 "$DIST/releases/$TARBALL_NAME"
@@ -148,6 +149,7 @@ fi
 [ -s "$DIST/index.js" ] || die "staging has no index.js"
 [ -s "$DIST/index.html" ] || die "staging has no index.html"
 [ -s "$DIST/styles.css" ] || die "staging has no styles.css"
+[ -s "$DIST/assets/logo.svg" ] || die "staging has no assets/logo.svg"
 [ -s "$DIST/install.sh" ] || die "staging has no install.sh"
 
 STAGED_SHA=$(sha256sum "$DIST/releases/$TARBALL_NAME" | awk '{print $1}')

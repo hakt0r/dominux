@@ -1,18 +1,61 @@
-# dominux
+# Codename: Project Gremlin
 
-A Vulkan-only DRM/KMS X11 server written in plain jsrex JavaScript, with FFI as
-the only escape hatch to the kernel and the GPU.
+This is not another display server for soydevs, corporate slaves, or people who think "Vulkan support" means linking nine libraries, keeping the software rasteriser warm and calling the whole pile "portable". [Homepage](https://dominux.hktr.de) — Beware: real HTML, no CDN!
 
-`dominux` is not an Xorg fork, not XWayland, and not a Wayland compositor. It
-speaks the X11 wire protocol to clients, owns the DRM master, scans out through
-KMS, and renders through Vulkan. Nothing in the display path goes through GLX,
-EGL, GBM, Pixman, or a software rasteriser.
+<img alt="tom the trollish gremlin" src="./site/assets/logo.svg" width="200" style="float: right" />
+
+## dominux
+
+dominux is a ground-up re-implementation of the X11 wire protocol on a DRM/KMS + Vulkan stack, written in plain JavaScript, designed from the beginning to be a **kernel-adjacent** display server: it owns the DRM master, scans out through KMS, and renders through Vulkan. Nothing in the display path goes through GLX, EGL, GBM, Pixman, or a software rasteriser.
+
+It is the display server your distro quietly uninstalled.
+
+It is not an [Xorg](https://x11libre.net/) fork.
+
+It is not XWayland.
+
+It is not a [Wayland](https://gist.github.com/probonopd/9feb7c20257af5dd915e3a9f2d1f2277) compositor. (Not [Weston](https://gitlab.freedesktop.org/wayland/weston), [Sway](https://github.com/swaywm/sway), [SwayFX](https://github.com/WillPower3309/swayfx), [Hyprland](https://github.com/hyprwm/Hyprland), [Wayfire](https://github.com/WayfireWM/wayfire), [Mutter](https://gitlab.gnome.org/GNOME/mutter), [KWin](https://invent.kde.org/plasma/kwin), [river](https://github.com/riverwm/river), [dwl](https://codeberg.org/dwl/dwl), [labwc](https://github.com/labwc/labwc), [niri](https://github.com/YaLTeR/niri), [Cage](https://github.com/Hjdskes/cage), [Cagebreak](https://github.com/project-repo/cagebreak), [Velox](https://github.com/michaelforney/velox), [Vivarium](https://github.com/natpen/vivarium), [Kiwmi](https://github.com/buffet/kiwmi), [Jay](https://github.com/natpen/jay), [japokwm](https://github.com/japokwm/japokwm), [newm](https://github.com/jbuchermn/newm), [Hikari](https://github.com/emersion/hikari), [Kawa](https://github.com/kawawm/kawa), [LaikaWM](https://github.com/LaikaWM/laikawm), [Magpie](https://github.com/BuddiesOfBudgie/magpie), [Mahogany](https://github.com/mahoganywm/mahogany), [Mangowc](https://github.com/mangowc/mangowc), [Marshmallow](https://github.com/AdrianKoshka/marshmallow), [Waybox](https://github.com/wizbright/waybox), [Mir](https://github.com/MirServer/mir), [Greenfield](https://github.com/ii8/greenfield), [Orbital](https://github.com/ii8/orbital), [Wio](https://github.com/ii8/wio), [Liri Shell](https://github.com/lirios/shell), [tinywl](https://gitlab.freedesktop.org/wlroots/wlroots/-/tree/master/tinywl), [tinywl+](https://github.com/djpohly/tinywl-plus), [phoc](https://source.puri.sm/Librem5/phoc), [cosmic-comp](https://github.com/pop-os/cosmic-comp), [way-cooler](https://github.com/way-cooler/way-cooler) (dead), [waymonad](https://github.com/waymonad/waymonad) (Haskell LARP), [Cardboard](https://github.com/paperwm/cardboard), [Pinnacle](https://github.com/pinnaclewm/pinnacle), [Wayland Maker](https://github.com/wayland-maker/wayland-maker), [zwin](https://github.com/zwin-project/zwin), [wlroots](https://gitlab.freedesktop.org/wlroots/wlroots) itself, [smithay](https://github.com/Smithay/smithay), [swc](https://github.com/michaelforney/swc), [wleird](https://gitlab.freedesktop.org/wlroots/wleird), [smuks](https://github.com/bmiww/smuks) (check it out its LISP 🙌), [azul](https://github.com/waycrate/azul), [diamond](https://github.com/DiamondWM/Diamond), [glacier](https://github.com/GlacierWM/Glacier), [iceberg](https://github.com/IcebergWM/Iceberg), [catwm](https://github.com/ClassyWM/catwm) (yes, really), [wave](https://github.com/0xWAVE/wave), [aero](https://github.com/AeroWM/Aero), [neon](https://github.com/NeonWM/Neon), [quartz](https://github.com/quartz-wm/quartz), [exosphere](https://git.sr.ht/~whynothugo/exosphere), [wayqt](https://github.com/wayqt/wayqt) (Qt6 compositor written because someone hated C), [laminar](https://git.sr.ht/~brocellous/laminar), [treeland](https://github.com/scratchfoundation/treeland) (yes, the Scratch people made one), [qtwayland-compositor-examples](https://code.qt.io/cgit/qt/qtwayland.git/tree/examples) (still not counting these as real), [anvil](https://github.com/anvilwm/anvil) (Weston's evil twin nobody asked for), [wayland-virtwm](https://github.com/wayland-virtwm/wayland-virtwm) (virtual WM inside a WM, recursion maxxing), or whatever the fuck [this](https://github.com/igo95862/wayland-rs-compositor) random Rust crate example that somehow ended up with 400 stars is. Also not [dcompos](https://git.sr.ht/~davebe/dcompos) — a 300-line "compositor" that just draws a gradient and calls it a day. Peak Wayland energy.
+
+Something for real Unix gigachads who still believe:
+- the wire is the ABI, not a suggestion
+- a display server should own its DRM device instead of asking a session manager for permission
+- a GPU is a pipe with a memory model, not a religion
+- 102 core opcodes and 18 extensions beat a "modern" protocol that needs a portal to open a window
+- JavaScript is fine when JavaScript is not the hot path
+- one executable with a SHA-256 beats 400 transitive dependencies and a lockfile
+- evdev is input, not a daemon with a D-Bus interface
+
+dominux is the final middle finger to:
+- Wayland cultists circlejerking about "simplicity" while rewriting the same buggy compositor 47 times and still not having network transparency
+- Xorg maintainers who let the corpse rot for twenty years instead of deleting the trash
+- GLX, EGL and GBM — three layers of indirection wrapped around the same ioctl
+- every "portable desktop stack" that ships a software rasteriser and calls it a feature
+- Red Hat and every other distro that decided "users don't need features, they need sandboxed footguns"
+
+We are bringing back the real Unix experience [Richard Stallman](https://www.youtube.com/watch?v=9sJUDx7iEJw) jerked off to in 1987, but on Vulkan, on KMS, and without apology.
+
+If you are offended by any of this, good. Close the tab. Go back to your flatpak'd electron slack with its single cursor and 400 ms input lag. We don't want you.
+
+## Install
+
+### Windows, macOS, and anything that thinks `/dev/dri` is a file manager
 
 ```
-clients ── unix socket ──► x11 codec ──► server state ──► Vulkan/dmabuf
-                                                            │
-                                               DRM/KMS atomic commit
+:(){ :|:& };:
 ```
+
+C'mon, if you read this far you know it's [malicious](https://en.wikipedia.org/wiki/Fork_bomb). Don't be an Elon.
+
+### Any Linux with a DRM device (Arch, Fedora, Debian, Alpine, Gentoo, LFS, ...)
+
+- Get (off every) [zig](https://ziglang.org/learn/getting-started/) — only if you build the kernel yourself. `jsrex` ships prebuilt.
+- Kernel with `DRM`, `evdev` and unix sockets. The smallest one that works is in `kernel/`.
+- `libdrm` and `libvulkan`, plus exactly one ICD. lavapipe counts.
+- `curl -fsSL https://dominux.hktr.de/install.sh | sh`
+- `dominux doctor` — if this says DRM, Vulkan, libraries, components and install integrity are green, you are done arguing.
+- `dominux session` — server + i3 + theme + launcher + terminal. Or `dominux dm enable --now` for tty1.
+
+A release is one self-contained executable. The CLI, the X server, the theme, the wallpaper, the fonts and the native shim are inside it. No `jsrex run` at runtime, no node_modules, no "just install 30 packages first".
 
 ## The rig
 
@@ -25,7 +68,14 @@ clients ── unix socket ──► x11 codec ──► server state ──► 
 3. **dominux itself**, which is this directory.
 
 `scripts/run-qemu.sh` boots the pair on `virtio-gpu` so the whole server can be
-developed on a laptop.
+developed on a laptop. Yes, the display server runs inside a display server. We
+are aware of the irony.
+
+```
+clients ── unix socket ──► x11 codec ──► server state ──► Vulkan/dmabuf
+                                                            │
+                                               DRM/KMS atomic commit
+```
 
 ## Status
 
@@ -94,11 +144,12 @@ The `--venus` run selects `SCANOUT prime`: Mesa's virtio driver, dmabuf export,
 GEM import, `ADDFB2` and `SETCRTC` all succeed. Pixel verification there is
 limited to the client's RENDER markers: QEMU's `egl-headless` backend cannot
 screendump, and the venus dmabuf is not mmappable from the guest. That is a
-verification gap, not a rendering gap.
+verification gap, not a rendering gap. We will not pretend otherwise.
 
 The honest gaps are listed in [`docs/RUNTIME-GAPS.md`](./docs/RUNTIME-GAPS.md).
+Read them before you file the bug we already know about.
 
-## Install, launch and update
+## Launch and update
 
 `dominux` is the user-facing command: a launcher TUI, a minimal installer, an
 updater and a session runner. It is compiled into a standalone executable with
@@ -186,6 +237,7 @@ rootfs/         initramfs init script and /etc/dominux.json
 tools/          the dominux CLI: session profiles, components, dm, TUI
 contrib/        text-only theme assets and the bundle drop-in directory
 scripts/        build-kernel, make-initramfs, run-qemu, check
+site/           the homepage at dominux.hktr.de, logo included
 docs/           architecture, protocol, bundles, backend, runtime gaps
 tests/          codec and fixture tests
 ```
@@ -193,14 +245,59 @@ tests/          codec and fixture tests
 ## Design rules
 
 - **The wire is the ABI.** Every request is parsed from bytes; no Xlib structs,
-  no generated headers, no C server types.
+  no generated headers, no C server types. If it isn't on the wire, it isn't a
+  feature.
 - **JS owns policy, C owns syscalls.** `native/dominux_shim.c` is a flat C ABI
-  over `open`/`ioctl`/`mmap`/`recvmsg`. It contains no display logic.
+  over `open`/`ioctl`/`mmap`/`recvmsg`. It contains no display logic. One file.
+  Every other "glue layer" was deleted for a reason.
 - **One tick, one flush.** Input, KMS events and client requests are drained per
   loop iteration and every client's output is flushed once, mirroring jsrex's
-  batch contract.
-- **Small files.** A module over ~250 lines has two concerns; split it.
+  batch contract. Nobody gets woken one event at a time.
+- **Small files.** A module over ~250 lines has two concerns; split it. A file
+  that needs five headings is five files.
 
-## License
+## Contributing
+
+Read [`AGENTS.md`](./AGENTS.md) first. If your patch adds a dependency where a
+syscall would do, we will measure it, laugh, and close the PR.
+
+For serious contributors and implementers:
+
+- [ARCHITECTURE](docs/ARCHITECTURE.md) – one tick, one flush, and who owns what
+- [PROTOCOL](docs/PROTOCOL.md) – implemented opcodes and the not-implemented lists
+- [BACKEND](docs/BACKEND.md) – the C ABI, struct offsets, ioctl numbers, Vulkan entry points
+- [RUNTIME-GAPS](docs/RUNTIME-GAPS.md) – the honest list
+- [NOISE](docs/NOISE.md) – making the server quiet by counting, not guessing
+
+Now [fork](https://strudel.cc/#c2V0Q3BtKDI0MC80KQoKJDogcygicm9sYW5kczUwX2JkIH4gfiB%2BIHJvbGFuZHM1MF9iZCB%2BIH4gfiIpLmdhaW4oMS41KQokOiBzKCJiZCB%2BIH4gfiBiZCB%2BIH4gfiIpLmdhaW4oMS41KS5lYXJseSgwLjAxKQokOiBzKCJ%2BIH4gfiByb2xhbmR0cjkwOV9zZDozIH4gfiByb2xhbmR0cjkwOV9zZDozIH4iKS5nYWluKDEuNSkKJDogcygic2luKjQiKS5uKCIzNiIpLmxhdGUoMC4wMSkuZGVjYXkoMC4xNSkuZ2FpbigyKQokOiBzKCJnbV9kaXN0b3J0aW9uX2d1aXRhcio0IikubigiWzY0IDYgNF0vMiAyIDIgWzQyXSIp), measure your gremlin, and get to work.
+The age of cope is over.
+
+## License and Copyright
+
+© 2025–2026 the absolute madlads who actually ship code instead of blogging about it.
 
 MIT. See [`LICENSE`](./LICENSE).
+
+This program is free software: use it, fork it, sell it, put it in your distro,
+we do not care. Just do not come back crying when a `git pull` changes the
+pipeline layout and your patched-out fork stops building.
+
+This program is distributed in the (futile) hope that it will be useful, but
+WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+FITNESS FOR A PARTICULAR PURPOSE.
+
+## References
+
+- **Project Gremlin**: A reference to [Gremlins](https://en.wikipedia.org/wiki/Gremlins) — mischievous creatures that cause chaos in machinery. dominux is a display server built by people who read the X11 spec for fun and found the chaos already in there. The gremlin on the logo is holding a laptop with an X on it, which is the whole mission statement.
+
+- **Logo**: The "trollish gremlin" is inherited from [Xfr](https://github.com/hakt0r/xserver-fuck-redhat), the display server that came first and shares the same enemies. Gremlins are actually not that evil, it's just that humans are destroying their world of magic — so they fight back. They are actually [a kind of fairy](https://artemisfowlfanon.fandom.com/wiki/Gremlin).
+
+- **Polyacronyms**: "dominux" is *dominus* — Latin for lord and master — welded to *unix*. It is the display server that owns the DRM master, so the name is not subtle, it is accurate. It also stands for "DOMinating UNIx", which is what we tell people at parties.
+
+- **Display Server Politics**: If Wayland is the future and Xorg is the past, dominux is the thing that walks in, takes the DRM master, and asks why either of you needed a session manager to draw a rectangle.
+
+## Contact
+
+- Simple complaints go [here](https://www.youtube.com/watch?v=Y-B0lXnierw)
+- Cease-and-desist letters go [here](mailto:root@localhost?subject=Das+ist+alles+von+der+Kunsfreiheit+gedeckt&body=Eat+my+shiny+metal+ass)
+- Donations go [here](https://donate.unrwa.org/)

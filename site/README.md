@@ -8,8 +8,10 @@ no telemetry, no third-party requests.
 
 | File | Role |
 | --- | --- |
-| `index.html` | the page: wordmark, install card, latest build, features, trust, footer |
+| `index.html` | the page: logo, wordmark, install card, latest build, features, trust, footer |
 | `styles.css` | the whole visual system |
+| `assets/logo.svg` | the gremlin, vector, used by the page and the README |
+| `assets/logo.png` | the same gremlin, 512×512, used as the favicon and touch icon |
 | `app/index.js` | the deployed jsrex entry; wraps `staticHandler` with security and cache headers |
 | `install.sh` | the auditable POSIX installer |
 | `dist/` | generated staging tree; never edit, never commit |
@@ -62,7 +64,7 @@ the published `SHA256SUMS`.
 scripts/deploy-site.sh --version 0.1.0
 ```
 
-The script stages `site/dist/` (page, styles, installer, `index.js`, the
+The script stages `site/dist/` (page, styles, `assets/`, installer, `index.js`, the
 tarball under `releases/`, `latest.json` and `SHA256SUMS`), verifies the staged
 tarball against the manifest, then mints a short-lived deploy token and pushes:
 
