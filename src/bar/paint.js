@@ -3,8 +3,6 @@ import { gauge_pitch, gauge_zone } from './geometry.js'
 import { clamp01, mix } from './theme.js'
 
 const GLYPH_STEP = GLYPH_WIDTH + 1
-const STAMP_GAP = 3
-const WORKSPACE_GAP = 3
 const TITLE_COLOR = 'dim'
 const BAR_MAX = 5
 const HISTORY_WIDTH = 256
@@ -44,14 +42,18 @@ const draw_glyph = (frame, width, height, code, x, y, scale, color) => {
   }
 }
 
-export const draw_text = (frame, width, height, text, x, y, scale, color) => {
+const draw_text_limited = (frame, width, height, text, x, y, scale, color, limit) => {
   let cursor = x
   for (const character of String(text)) {
+    if (cursor + GLYPH_WIDTH * scale > limit) break
     draw_glyph(frame, width, height, character.codePointAt(0), cursor, y, scale, color)
     cursor += GLYPH_STEP * scale
   }
   return cursor - x
 }
+
+export const draw_text = (frame, width, height, text, x, y, scale, color, limit = Infinity) =>
+  draw_text_limited(frame, width, height, text, x, y, scale, color, limit)
 
 // shaderbar's field: a five-pixel current bar per row followed by a 256-column
 // fading history, tinted by (x, y, 1).
@@ -133,87 +135,127 @@ const draw_background = (frame, width, height, palette) => {
   fill_rect(frame, width, height, 0, 0, width, height, palette.panel)
 }
 
-const draw_text_limited = (frame, width, height, text, x, y, scale, color, limit) => {
-  let cursor = x
-  for (const character of String(text)) {
-    if (cursor + GLYPH_WIDTH * scale > limit) break
-    draw_glyph(frame, width, height, character.codePointAt(0), cursor, y, scale, color)
-    cursor += GLYPH_STEP * scale
-  }
-  return cursor - x
-}
+const bitmap_text = (scale) => ({
+  line_height: GLYPH_HEIGHT * scale,
+  width: (text) => text_width(text, scale),
+  draw: (frame, width, height, text, x, y, color, limit = Infinity) =>
+    draw_text(frame, width, height, text, x, y, scale, color, limit),
+})
 
-const draw_segments = (frame, width, height, segments, x, y, scale, limit = Infinity) => {
+const draw_segments = (frame, width, height, segments, x, y, text, limit = Infinity) => {
   let cursor = x
   for (const segment of segments) {
-    if (cursor + GLYPH_WIDTH * scale > limit) break
-    cursor += draw_text_limited(frame, width, height, segment.text, cursor, y, scale, segment.color, limit)
+    if (cursor >= limit) break
+    cursor += text.draw(frame, width, height, segment.text, cursor, y, segment.color, limit)
   }
   return cursor
 }
 
-const draw_workspaces = (frame, width, height, workspaces, x, y, scale, palette, limit) => {
+const section_gap = (text) => Math.max(2, Math.round(text.line_height * 0.18))
+
+const draw_workspaces = (frame, width, height, workspaces, x, y, text, palette, limit) => {
   let cursor = x
-  const underline = Math.max(1, scale)
+  const underline = Math.max(1, Math.round(text.line_height * 0.06))
   for (const workspace of workspaces) {
-    if (cursor + GLYPH_WIDTH * scale > limit) break
+    if (cursor >= limit) break
     const color = workspace.urgent ? palette.bad : workspace.focused ? palette.accent : palette.dim
-    const drawn = draw_text_limited(frame, width, height, workspace.label, cursor, y, scale, color, limit)
+    const drawn = text.draw(frame, width, height, workspace.label, cursor, y, color, limit)
     if (workspace.focused && drawn > 0) {
-      fill_rect(frame, width, height, cursor, y + GLYPH_HEIGHT * scale - underline, drawn - scale, underline, palette.accent)
+      fill_rect(frame, width, height, cursor, y + text.line_height - underline, Math.max(1, drawn - 1), underline, palette.accent)
     }
-    cursor += drawn + WORKSPACE_GAP * scale
+    cursor += drawn + section_gap(text)
   }
   return cursor
 }
 
-const draw_left = (frame, width, height, model, start, y, scale, palette, limit) => {
+const draw_left = (frame, width, height, model, start, y, text, palette, limit) => {
   const workspaces = model.workspaces ?? []
-  if (workspaces.length === 0) return draw_segments(frame, width, height, model.left ?? [], start, y, scale, limit)
+  if (workspaces.length === 0) return draw_segments(frame, width, height, model.left ?? [], start, y, text, limit)
   const workspace_limit = Math.min(limit, start + (limit - start) * 0.5)
-  const end = draw_workspaces(frame, width, height, workspaces, start, y, scale, palette, workspace_limit)
-  const separator = end + WORKSPACE_GAP * scale
-  const separator_width = draw_text_limited(frame, width, height, '|', separator, y, scale, palette.border, limit)
-  return draw_segments(frame, width, height, model.left ?? [], separator + separator_width + WORKSPACE_GAP * scale, y, scale, limit)
+  const end = draw_workspaces(frame, width, height, workspaces, start, y, text, palette, workspace_limit)
+  const separator = end + section_gap(text)
+  const separator_width = text.draw(frame, width, height, '|', separator, y, palette.border, limit)
+  return draw_segments(frame, width, height, model.left ?? [], separator + separator_width + section_gap(text), y, text, limit)
 }
 
-const draw_title = (frame, width, height, title, left, right, y, scale, palette) => {
-  if (title === '') return
-  const title_width = text_width(title, scale)
-  if (title_width > right - left) return
-  const x = Math.round(left + (right - left - title_width) / 2)
-  draw_text(frame, width, height, title, x, y, scale, palette[TITLE_COLOR])
+const draw_title = (frame, width, height, title, left, right, y, text, palette) => {
+  if (title === '' || right <= left) return
+  const title_width = text.width(title)
+  const centered = Math.round(left + (right - left - title_width) / 2)
+  const x = title_width <= right - left ? centered : left
+  text.draw(frame, width, height, title, x, y, palette[TITLE_COLOR], right)
 }
 
-const draw_labels = (frame, width, height, model, scale, palette, right_limit) => {
+const draw_elements = (frame, width, height, slots, y, text, palette) => {
+  for (const slot of slots) {
+    const color = palette[slot.tone] ?? palette.text
+    text.draw(frame, width, height, slot.text, slot.x, y, color, slot.x + slot.width)
+  }
+}
+
+// The right side reads, left to right: title, provider strip, dock rectangle,
+// clock. Every region is reserved before the left side is allowed to grow, so no
+// label can slide under a neighbour.
+export const bar_layout = ({ width, height, model = {}, scale = 1, tray = true, dock_width = 0, text = null }) => {
+  const painter = text ?? bitmap_text(scale)
   const pad = Math.max(3, Math.round(height * 0.16))
-  const line_height = GLYPH_HEIGHT * scale
+  const line_height = painter.line_height
   const y = Math.max(0, Math.floor((height - line_height) / 2))
   const field = BAR_MAX + HISTORY_WIDTH + pad * 2
-  const start = width >= 640 ? Math.min(field, Math.max(pad, right_limit - 160)) : pad
-  const wide = `${model.day} ${model.clock}`
-  const room = right_limit - (start + pad)
-  const stamp = text_width(wide, scale) <= room ? wide : model.clock
-  const stamp_width = text_width(stamp, scale)
-  const stamp_x = right_limit - stamp_width
-  const left_end = draw_left(frame, width, height, model, start, y, scale, palette, stamp_x - pad)
-  draw_text(frame, width, height, stamp, stamp_x, y, scale, palette.text)
-  draw_title(frame, width, height, model.title ?? '', left_end + pad * 2, stamp_x - pad, y, scale, palette)
+  const right_limit = width - pad - gauge_zone((model.gauges ?? []).length, height)
+  const left_start = width >= 640 ? Math.min(field, Math.max(pad, right_limit - 160)) : pad
+  const elements = tray ? (model.elements ?? []) : []
+  const wide = `${model.day ?? ''} ${model.clock ?? ''}`
+  const stamp_fits = painter.width(wide) <= right_limit - (left_start + pad)
+  const clock = width >= 640 && stamp_fits ? wide : String(model.clock ?? '')
+  const clock_width = painter.width(clock)
+  const clock_x = Math.max(0, right_limit - clock_width)
+  const gap = Math.max(4, Math.round(line_height * 0.35))
+  let cursor = clock_x - pad
+  const dock = tray && dock_width > 0
+    ? { x: Math.max(0, cursor - Math.round(dock_width)), width: Math.max(0, Math.min(Math.round(dock_width), cursor)) }
+    : { x: cursor, width: 0 }
+  if (dock.width > 0) cursor = dock.x - pad
+  const slots = []
+  for (let index = elements.length - 1; index >= 0; index--) {
+    const element = elements[index]
+    const element_width = painter.width(element.text)
+    const x = cursor - element_width
+    if (x < left_start + pad) break
+    slots.unshift({ id: element.id, text: element.text, tone: element.tone, x, width: element_width })
+    cursor = x - gap
+  }
+  const title_right = Math.max(left_start, cursor - pad)
+  return {
+    pad, y, line_height, left_start, right_limit, clock, clock_x, clock_width,
+    dock, slots, providers_left: cursor, title_right,
+  }
 }
 
-export const paint_frame = (frame, width, height, model, palette, scale = 1, history = null) => {
+const draw_labels = (frame, width, height, model, scale, palette, options) => {
+  const painter = options.text ?? bitmap_text(scale)
+  const layout = bar_layout({ width, height, model, scale, ...options, text: painter })
+  const left_end = draw_left(frame, width, height, model, layout.left_start, layout.y, painter, palette, layout.title_right)
+  draw_elements(frame, width, height, layout.slots, layout.y, painter, palette)
+  painter.draw(frame, width, height, layout.clock, layout.clock_x, layout.y, palette.text)
+  const title_left = left_end + layout.pad * 2
+  const title_right = layout.providers_left - layout.pad
+  draw_title(frame, width, height, model.title ?? '', title_left, title_right, layout.y, painter, palette)
+}
+
+export const paint_frame = (
+  frame, width, height, model, palette, scale = 1, history = null, options = {},
+) => {
   draw_background(frame, width, height, palette)
   draw_history(frame, width, height, history, palette)
   draw_arcs(frame, width, height, model.gauges ?? [])
-  const pad = Math.max(3, Math.round(height * 0.16))
-  draw_labels(frame, width, height, model, scale, palette, width - pad - gauge_zone((model.gauges ?? []).length, height))
+  draw_labels(frame, width, height, model, scale, palette, options)
   return frame
 }
 
 // The GPU shader owns the panel, the history and the arcs; the overlay only
-// stamps the identity, workspaces, title and clock into the pixels it leaves free.
-export const paint_overlay = (frame, width, height, model, palette, scale = 1) => {
-  const pad = Math.max(3, Math.round(height * 0.16))
-  draw_labels(frame, width, height, model, scale, palette, width - pad - gauge_zone((model.gauges ?? []).length, height))
+// stamps the identity, workspaces, title, providers, clock into free pixels.
+export const paint_overlay = (frame, width, height, model, palette, scale = 1, options = {}) => {
+  draw_labels(frame, width, height, model, scale, palette, options)
   return frame
 }

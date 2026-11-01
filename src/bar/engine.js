@@ -5,8 +5,9 @@ const MIN_SCALE_ROOM = 10
 
 const font_scale = (height) => Math.max(1, Math.round(height / 16))
 
-export const create_engine = ({ width = 1920, height = 24, theme = {}, scale = null } = {}) => {
+export const create_engine = ({ width = 1920, height = 24, theme = {}, scale = null, tray = true, dock_width = 0, text = null } = {}) => {
   const palette = palette_of(theme)
+  const layout = Object.freeze({ tray, dock_width, text })
   let size = { width: Math.max(1, width), height: Math.max(1, height) }
   let frame = new Uint8Array(size.width * size.height * 4)
   const scale_for = () => {
@@ -36,7 +37,7 @@ export const create_engine = ({ width = 1920, height = 24, theme = {}, scale = n
       return frame
     },
     render(model, history) {
-      return paint_frame(frame, size.width, size.height, model, palette, scale_for(), history)
+      return paint_frame(frame, size.width, size.height, model, palette, scale_for(), history, layout)
     },
   }
 }

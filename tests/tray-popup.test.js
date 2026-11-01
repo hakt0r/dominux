@@ -1,0 +1,261 @@
+// tray-popup — the JS half of the WebKit popup: message parsing, the native
+// adapter's sequencing and the registry⇄popup host. A fake native stands in for
+// libdominux.so, so this file never loads the shim or touches X11.
+
+import { test, assert } from 'test:runner'
+import { create_popup, parse_message } from '../src/tray/popup.js'
+import { create_host, menu_height } from '../src/tray/host.js'
+import { create_provider, item, menu, section } from '../src/tray/provider.js'
+import { create_registry } from '../src/tray/registry.js'
+import { HEADER_HEIGHT } from '../src/tray/kit.js'
+
+const fake_native = () => {
+  const calls = []
+  const inbox = []
+  return {
+    calls,
+    inbox,
+    async open(document, x, y, width, height) {
+      calls.push(['open', document, x, y, width, height])
+      return 0
+    },
+    async update(document) {
+      calls.push(['update', document])
+      return 0
+    },
+    async move(x, y, width, height) {
+      calls.push(['move', x, y, width, height])
+      return 0
+    },
+    async close() {
+      calls.push(['close'])
+      return 0
+    },
+    async poll() {
+      calls.push(['poll'])
+      return inbox.shift() ?? null
+    },
+    async alive() {
+      return 1
+    },
+  }
+}
+
+const kinds = (native) => native.calls.map((call) => call[0])
+const last_call = (native) => native.calls[native.calls.length - 1]
+
+const open_popup = (native) =>
+  create_popup({ native }).open({ document: '<html>a</html>', x: 10, y: 24, width: 320, height: 200 })
+
+const net_provider = (seen) => {
+  let on = false
+  return create_provider({
+    id: 'net',
+    title: 'Network',
+    element: () => ({ text: on ? 'net on' : 'net off', tone: 'good' }),
+    menu: () =>
+      menu({
+        title: 'Network',
+        width: 300,
+        sections: [
+          section('Wi-Fi', [
+            item({ kind: 'toggle', action: 'toggle', label: on ? 'Wi-Fi on' : 'Wi-Fi off', checked: on }),
+          ]),
+        ],
+      }),
+    act: async (action) => {
+      seen.push(`net:${action}`)
+      if (action === 'toggle') on = !on
+      return false
+    },
+  })
+}
+
+const bt_provider = (seen) =>
+  create_provider({
+    id: 'bt',
+    title: 'Bluetooth',
+    element: () => ({ text: 'bt', tone: 'text' }),
+    menu: () => menu({ title: 'Bluetooth', width: 280, sections: [section('', [item({ action: 'scan', label: 'Scan' })])] }),
+    act: async (action) => seen.push(`bt:${action}`),
+  })
+
+test('parse_message accepts a JSON object and rejects everything else', () => {
+  assert.deepEqual(parse_message('{"type":"action","action":"up"}'), { type: 'action', action: 'up' })
+  assert.deepEqual(parse_message('{"type":"size","width":300,"height":180}'), { type: 'size', width: 300, height: 180 })
+  assert.equal(parse_message('not json'), null)
+  assert.equal(parse_message(''), null)
+  assert.equal(parse_message('null'), null)
+  assert.equal(parse_message('42'), null)
+  assert.equal(parse_message('[1,2]'), null)
+  assert.equal(parse_message(undefined), null)
+})
+
+test('menu_height stacks the kit header, rows and footer', () => {
+  const model = menu({
+    title: 'M',
+    footer: 'nmcli',
+    sections: [section('S', [item({ label: 'a' }), item({ label: 'b' })])],
+  })
+  assert.equal(menu_height(model), HEADER_HEIGHT + 34 + 2 * 34 + 8 + 26)
+  assert.equal(menu_height(menu({ title: 'M', sections: [] })), HEADER_HEIGHT)
+})
+
+test('popup opens once and sequences update, move, poll and close', async () => {
+  const native = fake_native()
+  const popup = create_popup({ native })
+  const handle = await popup.open({ document: '<html>a</html>', x: 10, y: 24, width: 320, height: 200 })
+  assert.ok(handle !== null)
+  assert.deepEqual(native.calls[0], ['open', '<html>a</html>', 10, 24, 320, 200])
+
+  native.inbox.push('{"type":"dismiss"}')
+  assert.deepEqual(await handle.poll(), { type: 'dismiss' })
+  assert.equal(await handle.poll(), null)
+
+  assert.equal(await handle.update('<html>b</html>'), true)
+  assert.deepEqual(last_call(native), ['update', '<html>b</html>'])
+  assert.equal(await handle.move({ x: 4, y: 5, width: 300, height: 120 }), true)
+  assert.deepEqual(last_call(native), ['move', 4, 5, 300, 120])
+
+  assert.equal(await handle.close(), true)
+  assert.equal(await handle.close(), true)
+  assert.equal(kinds(native).filter((kind) => kind === 'close').length, 1)
+  assert.equal(await handle.poll(), null)
+})
+
+test('only one popup exists at a time', async () => {
+  const native = fake_native()
+  const popup = create_popup({ native })
+  const first = await popup.open({ document: 'one', x: 0, y: 24, width: 300, height: 100 })
+  const second = await popup.open({ document: 'two', x: 0, y: 24, width: 300, height: 100 })
+  assert.ok(second !== null)
+  assert.deepEqual(kinds(native), ['open', 'close', 'open'])
+  assert.equal(await first.poll(), null)
+})
+
+test('popup reports native failures as values', async () => {
+  const refusing = { ...fake_native(), open: async () => -1 }
+  assert.equal(await create_popup({ native: refusing }).open({ document: 'x', x: 0, y: 0, width: 10, height: 10 }), null)
+
+  const throwing = {
+    ...fake_native(),
+    poll: async () => {
+      throw new Error('ring gone')
+    },
+  }
+  const handle = await open_popup(throwing)
+  assert.equal(await handle.poll(), null)
+  assert.equal(await handle.update('later'), true)
+})
+
+const host_fixture = (options = {}) => {
+  const native = fake_native()
+  const seen = []
+  const registry = create_registry([net_provider(seen), bt_provider(seen)])
+  const host = create_host({ registry, popup: create_popup({ native }), ...options })
+  return { native, seen, registry, host }
+}
+
+test('host renders the provider menu at the clicked coordinates', async () => {
+  const { native, host } = host_fixture()
+  assert.equal(await host.open('net', 40, 24), 'net')
+  const [opened] = native.calls
+  assert.equal(opened[0], 'open')
+  assert.ok(opened[1].includes('<title>Network</title>'))
+  assert.equal(opened[2], 40)
+  assert.equal(opened[3], 24)
+  assert.equal(opened[4], 300)
+  assert.ok(opened[5] >= HEADER_HEIGHT)
+  assert.equal(host.open_id, 'net')
+})
+
+test('host clamps x to the screen width it is told', async () => {
+  const { native, host } = host_fixture({ anchor: { height: 24, width: 500 } })
+  await host.open('net', 400, 24)
+  assert.equal(native.calls[0][2], 200)
+})
+
+test('host drops below the anchor when y is above it', async () => {
+  const { native, host } = host_fixture({ anchor: { height: 28 } })
+  await host.open('net', 0, 0)
+  assert.equal(native.calls[0][3], 28)
+})
+
+test('reopening the same provider updates in place without a second window', async () => {
+  const { native, host } = host_fixture()
+  await host.open('net', 40, 24)
+  const height = native.calls[0][5]
+  await host.open('net', 60, 24)
+  assert.deepEqual(kinds(native), ['open', 'update', 'move'])
+  assert.deepEqual(last_call(native), ['move', 60, 24, 300, height])
+})
+
+test('an action reaches the open provider and re-renders even when it returns false', async () => {
+  const { native, seen, host } = host_fixture()
+  await host.open('bt', 20, 24)
+  native.inbox.push('{"type":"action","action":"scan"}')
+  await host.poll()
+  assert.deepEqual(seen, ['bt:scan'])
+
+  await host.open('net', 20, 24)
+  native.inbox.push('{"type":"action","action":"toggle"}')
+  await host.poll()
+  assert.deepEqual(seen, ['bt:scan', 'net:toggle'])
+  assert.equal(last_call(native)[0], 'update')
+  assert.ok(last_call(native)[1].includes('data-on="true"'))
+  assert.ok(last_call(native)[1].includes('Wi-Fi on'))
+  assert.equal(host.open_id, 'net')
+})
+
+test('dismiss closes the popup and further polls are quiet', async () => {
+  const { native, host } = host_fixture()
+  await host.open('net', 40, 24)
+  native.inbox.push('{"type":"dismiss"}')
+  assert.deepEqual(await host.poll(), { type: 'dismiss' })
+  assert.equal(host.open_id, null)
+  assert.equal(kinds(native).filter((kind) => kind === 'close').length, 1)
+  assert.equal(await host.poll(), null)
+})
+
+test('the close button action dismisses like a dismiss message', async () => {
+  const { native, host } = host_fixture()
+  await host.open('net', 40, 24)
+  native.inbox.push('{"type":"action","action":"__dismiss"}')
+  await host.poll()
+  assert.equal(host.open_id, null)
+  assert.ok(kinds(native).includes('close'))
+})
+
+test('a size message resizes the window in place', async () => {
+  const { native, host } = host_fixture()
+  await host.open('net', 40, 24)
+  native.inbox.push('{"type":"size","width":320,"height":180}')
+  await host.poll()
+  assert.deepEqual(last_call(native), ['move', 40, 24, 320, 180])
+})
+
+test('an unknown provider closes whatever is open', async () => {
+  const { native, host } = host_fixture()
+  await host.open('net', 40, 24)
+  assert.equal(await host.open('ghost', 40, 24), null)
+  assert.equal(host.open_id, null)
+  assert.deepEqual(kinds(native), ['open', 'close'])
+})
+
+test('host.poll never throws when the page or the native queue fails', async () => {
+  const native = {
+    ...fake_native(),
+    poll: async () => {
+      throw new Error('ring gone')
+    },
+  }
+  const registry = create_registry([net_provider([])])
+  const host = create_host({ registry, popup: create_popup({ native }) })
+  await host.open('net', 0, 24)
+  assert.equal(await host.poll(), null)
+  assert.equal(host.open_id, 'net')
+
+  native.inbox.push('garbage')
+  native.poll = async () => native.inbox.shift() ?? null
+  assert.equal(await host.poll(), null)
+})

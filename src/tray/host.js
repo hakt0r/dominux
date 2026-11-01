@@ -1,0 +1,138 @@
+// host — binds a tray registry to the WebKit popup. It renders the clicked
+// provider's menu model, forwards page actions back to the owning provider and
+// keeps the popup in step with the new state. Owns no X11 and no native calls.
+
+import { HEADER_HEIGHT, menu_document } from './kit.js'
+import { create_popup } from './popup.js'
+
+const ROW_HEIGHT = 34
+const SECTION_PAD = 8
+const FOOTER_HEIGHT = 26
+const DISMISS = '__dismiss'
+
+const the_error = (error) => error
+const noop = () => {}
+
+const row_count = (model) =>
+  model.sections.reduce((count, section) => count + section.items.length + (section.title === '' ? 0 : 1), 0)
+
+export const menu_height = (model) =>
+  HEADER_HEIGHT +
+  row_count(model) * ROW_HEIGHT +
+  model.sections.length * SECTION_PAD +
+  (model.footer === '' ? 0 : FOOTER_HEIGHT)
+
+export const create_host = ({ registry, theme = {}, popup = create_popup(), anchor = { height: 24 } }) => {
+  const state = { id: null, x: 0, y: 0, width: 0, height: 0, handle: null }
+
+  const clamp_x = (x, width) => {
+    const left = Math.max(0, Math.round(Number(x) || 0))
+    const screen = Number(anchor.width)
+    if (!Number.isFinite(screen)) return left
+    return Math.min(left, Math.max(0, Math.round(screen - width)))
+  }
+
+  const top_of = (y) => Math.round(Math.max(Number(y) || 0, Number(anchor.height) || 0))
+
+  const close = async () => {
+    const handle = state.handle
+    state.id = null
+    state.handle = null
+    state.x = 0
+    state.y = 0
+    state.width = 0
+    state.height = 0
+    if (handle !== null) await handle.close().catch(noop)
+  }
+
+  const place = async (id, x, y) => {
+    const model = registry.menu(id)
+    if (model === null) {
+      await close()
+      return null
+    }
+    const document = menu_document(model, theme)
+    const width = model.width
+    const height = menu_height(model)
+    const left = clamp_x(x, width)
+    const top = top_of(y)
+    if (state.handle !== null && state.id === id) {
+      await state.handle.update(document)
+      await state.handle.move({ x: left, y: top, width, height })
+    } else {
+      await close()
+      const handle = await popup.open({ document, x: left, y: top, width, height })
+      if (handle === null) return null
+      state.id = id
+      state.handle = handle
+    }
+    state.x = left
+    state.y = top
+    state.width = width
+    state.height = height
+    return state.id
+  }
+
+  const open = async (id, x, y) => {
+    const result = await place(id, x, y).catch(the_error)
+    return result instanceof Error ? null : result
+  }
+
+  const rerender = async (id) => {
+    const model = registry.menu(id)
+    if (model === null || state.handle === null) {
+      await close()
+      return null
+    }
+    const written = await state.handle.update(menu_document(model, theme))
+    return written ? id : null
+  }
+
+  const act = async (action) => {
+    const id = state.id
+    if (id === null) return null
+    await registry.act(id, String(action)).catch(the_error)
+    return rerender(id)
+  }
+
+  const resize = async (message) => {
+    if (state.handle === null) return null
+    const width = Math.max(1, Math.ceil(Number(message.width) || state.width))
+    const height = Math.max(1, Math.ceil(Number(message.height) || state.height))
+    state.width = width
+    state.height = height
+    state.x = clamp_x(state.x, width)
+    await state.handle.move({ x: state.x, y: state.y, width, height })
+    return state.id
+  }
+
+  const dispatch = (message) => {
+    switch (message.type) {
+      case 'action':
+        return message.action === DISMISS ? close() : act(message.action)
+      case 'dismiss':
+        return close()
+      case 'size':
+        return resize(message)
+      default:
+        return null
+    }
+  }
+
+  const poll = async () => {
+    if (state.handle === null) return null
+    const message = await state.handle.poll().catch(the_error)
+    if (message === null || message instanceof Error) return null
+    await Promise.resolve(dispatch(message)).catch(the_error)
+    return message
+  }
+
+  return {
+    get open_id() {
+      return state.id
+    },
+    open,
+    poll,
+    close,
+  }
+}

@@ -1,12 +1,16 @@
 import { readMemory, writeMemory } from 'rt:ffi'
 import { load_shim } from '../../backend/shim.js'
+import { packet_bytes, parse_event, u32_at } from './wire.js'
 
 const SEND_BYTES = 1 << 20
 const RECV_BYTES = 1 << 16
 const HEADER_BYTES = 32
 const RECV_TIMEOUT_MS = 200
 const RECV_DEADLINE_MS = 5000
+const POLLIN = 1
 const CLOSED = 'dominux bar: the server closed the connection'
+
+const the_noop = () => {}
 
 const concat = (parts) => {
   const total = parts.reduce((sum, part) => sum + part.length, 0)
@@ -19,8 +23,10 @@ const concat = (parts) => {
   return out
 }
 
-const u32_at = (bytes, offset) =>
-  (bytes[offset] | (bytes[offset + 1] << 8) | (bytes[offset + 2] << 16) | (bytes[offset + 3] << 24)) >>> 0
+const recover_buffers = async (shim, fd, pointers) => {
+  for (const pointer of pointers) if (pointer !== null) await shim.free(pointer).catch(the_noop)
+  await shim.close(fd).catch(the_noop)
+}
 
 export const open_channel = async (socket) => {
   const shim = await load_shim()
@@ -30,10 +36,21 @@ export const open_channel = async (socket) => {
     const reason = await shim.strerror(errno)
     throw new Error(`dominux bar: connect ${socket} failed: ${reason}`)
   }
-  const send_ptr = await shim.alloc(SEND_BYTES)
-  const recv_ptr = await shim.alloc(RECV_BYTES)
+  let send_ptr = null
+  let recv_ptr = null
+  let poll_ptr = null
+  try {
+    send_ptr = await shim.alloc(SEND_BYTES)
+    recv_ptr = await shim.alloc(RECV_BYTES)
+    poll_ptr = await shim.alloc(8)
+  } catch (error) {
+    await recover_buffers(shim, fd, [send_ptr, recv_ptr, poll_ptr])
+    throw error
+  }
   await shim.set_timeout(fd, RECV_TIMEOUT_MS)
   let pending = new Uint8Array(0)
+  let ended = false
+  let disposed = false
 
   // A blocking recv on the paint loop's own connection turns a slow server into
   // a frozen desktop, so every read is bounded and retried until a deadline.
@@ -55,7 +72,7 @@ export const open_channel = async (socket) => {
 
   const read_packet = async () => {
     const head = await receive(HEADER_BYTES)
-    const extra = u32_at(head, 4) * 4
+    const extra = packet_bytes(head) - HEADER_BYTES
     return extra === 0 ? head : concat([head, await receive(extra)])
   }
 
@@ -75,5 +92,55 @@ export const open_channel = async (socket) => {
     }
   }
 
-  return { shim, fd, send, receive, read_packet, close: () => shim.close(fd) }
+  const poll_readable = async () => {
+    const bytes = new Uint8Array(8)
+    const view = new DataView(bytes.buffer)
+    view.setInt32(0, fd, true)
+    view.setInt16(4, POLLIN, true)
+    await writeMemory(poll_ptr, bytes)
+    const ready = await shim.poll(poll_ptr, 1, 0).catch(() => 0)
+    return ready > 0
+  }
+
+  const take_events = () => {
+    const events = []
+    while (pending.length >= HEADER_BYTES) {
+      const total = packet_bytes(pending)
+      if (pending.length < total) break
+      events.push(parse_event(pending.subarray(0, total)))
+      pending = pending.subarray(total)
+    }
+    return events
+  }
+
+  // The paint loop must never block on the server: poll(2) with a zero timeout
+  // gates every recv, and partial packets wait in the same buffer as read_packet.
+  const pump = async () => {
+    if (ended) return []
+    if (!await poll_readable()) return []
+    for (;;) {
+      const got = await shim.recv(fd, recv_ptr, RECV_BYTES).catch(() => -1)
+      if (got === 0) {
+        ended = true
+        return take_events()
+      }
+      if (got < 0) break
+      pending = concat([pending, await readMemory(recv_ptr, got)])
+      if (!await poll_readable()) break
+    }
+    return take_events()
+  }
+
+  const close = () => {
+    if (disposed) return Promise.resolve()
+    disposed = true
+    return Promise.all([
+      shim.close(fd).catch(the_noop),
+      shim.free(send_ptr).catch(the_noop),
+      shim.free(recv_ptr).catch(the_noop),
+      shim.free(poll_ptr).catch(the_noop),
+    ])
+  }
+
+  return { shim, fd, send, receive, read_packet, pump, close }
 }

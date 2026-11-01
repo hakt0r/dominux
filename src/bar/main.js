@@ -2,19 +2,37 @@
 // engine falls back to a software raster when the runtime has no GPU. The same
 // frame buffer is what a server-hosted bar would draw in-process.
 
-import { args, onSignal, SIG } from 'rt:os'
+import { onSignal, SIG } from 'rt:os'
 import { env } from 'rt:io'
 import { config_path, load_config, normalize_config, sample_config } from './config.js'
 import { create_bar } from './index.js'
 import { probe_shader } from './gpu.js'
+import { create_typeface } from './typeface.js'
+import { create_dock } from '../tray/dock.js'
+import { create_host } from '../tray/host.js'
+import { create_bt } from '../tray/bt/index.js'
+import { create_energy } from '../tray/energy/index.js'
+import { create_net } from '../tray/net/index.js'
+import { create_registry } from '../tray/registry.js'
 import { connect_i3 } from './i3.js'
-import { connect_surface } from './x11.js'
+import { connect_surface, pixel_of } from './x11.js'
 
 const SENSOR_MS = 250
 const RECONNECT_MS = 3000
 const RECONNECT_MAX_MS = 60000
 const MIN_INTERVAL = 10
 const DEFAULT_BACKGROUND = '#12121d'
+const BUTTON_PRESS = 4
+
+const the_error = (error) => error
+
+const open_element = (host, id, x, window_y) => {
+  if (host === null) return
+  console.error(`dominux bar: open ${id} at ${x},${window_y}`)
+  Promise.resolve(host.open(id, x, window_y)).then((opened) => console.error(`dominux bar: opened ${opened}`)).catch(the_error)
+}
+
+const create_providers = () => [create_net(), create_bt(), create_energy()]
 
 const socket_of = (display) => {
   const match = /^:(\d+)/.exec(String(display ?? ''))
@@ -22,7 +40,6 @@ const socket_of = (display) => {
   return String(display ?? '').includes('/') ? String(display) : null
 }
 
-const take = (argv, index, name) => ({ value: argv[index + 1], index: index + 1, name })
 
 const parse = (argv) => {
   const options = {}
@@ -45,6 +62,8 @@ const parse = (argv) => {
     else if (arg === '--fps') { put('fps', value); index += 1 }
     else if (arg === '--scale') { put('scale', value); index += 1 }
     else if (arg === '--position') { if (value !== undefined) options.position = value; index += 1 }
+    else if (arg === '--dock-width') { put('dock_width', value); index += 1 }
+    else if (arg === '--no-tray') options.tray = false
     else if (arg === '--software') options.software = true
     else if (arg.startsWith(':')) options.display = arg
   }
@@ -58,9 +77,30 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
 // A bar without i3 silently loses its workspaces; the reason must be visible.
 const connect = async (socket) => {
-  const connected = await connect_i3(socket).catch((error) => error)
+  const connected = await connect_i3(socket).catch(the_error)
   if (!(connected instanceof Error)) return connected
   console.error(`dominux bar: i3 ipc unavailable: ${connected.message}`)
+  return null
+}
+
+const open_dock = async ({ surface, config, bar }) => {
+  if (!config.tray || config.dock_width <= 0) return null
+  const rect = bar.dock_rect() ?? { x: 0, width: config.dock_width }
+  const dock = await create_dock({
+    channel: surface.channel,
+    id_base: surface.id_base,
+    root: surface.root,
+    parent: surface.window,
+    screen: surface.screen,
+    x: rect.x,
+    y: 0,
+    width: config.dock_width,
+    height: surface.height,
+    background: pixel_of(config.theme.panel ?? DEFAULT_BACKGROUND),
+    visual: surface.visual,
+  }).catch(the_error)
+  if (!(dock instanceof Error)) return dock
+  console.error(`dominux bar: system tray unavailable: ${dock.message}`)
   return null
 }
 
@@ -77,6 +117,7 @@ export const run = async (argv = []) => {
   const file = await load_config(config_path(flags.config))
   const config = normalize_config(file, options)
   const socket = resolve_socket(options)
+  const text = await create_typeface({ height: config.height, scale: config.scale })
   const surface = await connect_surface({
     socket,
     width: config.width,
@@ -84,12 +125,23 @@ export const run = async (argv = []) => {
     position: config.position,
     background: config.theme.panel ?? DEFAULT_BACKGROUND,
   })
+  const registry = config.tray ? create_registry(create_providers()) : null
+  const host = registry === null ? null : create_host({
+    registry,
+    theme: config.theme,
+    anchor: { width: surface.width, height: surface.height },
+  })
   const bar = await create_bar({
     width: surface.width,
     height: surface.height,
     scale: config.scale,
     theme: config.theme,
     shader: !config.software,
+    text,
+    registry,
+    tray: config.tray,
+    dock_width: config.tray ? config.dock_width : 0,
+    on_element: (id, x, window_y) => open_element(host, id, x, window_y),
   })
   console.error(`dominux bar: ${bar.backend} ${config.position} ${surface.width}x${surface.height} on ${socket}`)
   const interval = Math.max(MIN_INTERVAL, Math.floor(1000 / Math.max(1, config.fps)))
@@ -101,6 +153,7 @@ export const run = async (argv = []) => {
   let next_i3 = Date.now() + retry_ms
 
   await bar.update()
+  const dock = await open_dock({ surface, config, bar })
   while (stop.value === 0 && interrupt.value === 0) {
     const now = Date.now()
     if (now - last_sensors >= SENSOR_MS) {
@@ -124,10 +177,22 @@ export const run = async (argv = []) => {
         bar.set_status(status)
       }
     }
+    for (const event of await surface.pump()) {
+      console.error(`dominux bar: event ${event.type} at ${event.x},${event.y}`)
+      if (event.type === BUTTON_PRESS) {
+        const hit = bar.click(event.x, event.y)
+        if (host !== null && hit?.kind !== 'provider') await host.close()
+      }
+      if (dock !== null) await dock.handle(event)
+    }
+    if (host !== null) await host.poll()
+    if (dock !== null) await dock.place(bar.dock_rect())
     await surface.present(await bar.frame(now / 1000))
     await sleep(interval)
   }
   if (i3 !== null) i3.close()
-  surface.close()
+  if (host !== null) await host.close()
+  if (dock !== null) await dock.release()
+  await surface.close()
   return 0
 }

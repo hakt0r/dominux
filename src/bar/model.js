@@ -38,7 +38,14 @@ const series_of = (sensors) => {
   return [...cores.slice(0, coreRows), ...extras].slice(0, HISTORY_ROWS).map(clamp01)
 }
 
-export const bar_model = ({ sensors = {}, now = new Date(), title = '', workspaces = [], theme = {} } = {}) => {
+const element_of = (element) => ({
+  id: String(element.id ?? ''),
+  text: String(element.text ?? ''),
+  tone: String(element.tone ?? 'text'),
+  title: String(element.title ?? ''),
+})
+
+export const bar_model = ({ sensors = {}, now = new Date(), title = '', workspaces = [], elements = [], theme = {} } = {}) => {
   const palette = palette_of(theme)
   return {
     left: [
@@ -52,6 +59,7 @@ export const bar_model = ({ sensors = {}, now = new Date(), title = '', workspac
       urgent: workspace.urgent === true,
     })),
     title: String(title ?? '').slice(0, TITLE_LIMIT),
+    elements: elements.map(element_of),
     gauges: gauges_of(sensors, palette),
     series: series_of(sensors),
     clock: clock_text(now),

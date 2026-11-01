@@ -76,9 +76,18 @@ export const connect_i3 = async (socket) => {
   const fd = await shim.connect_unix(socket).catch(() => -1)
   if (fd < 0) return null
   await shim.set_timeout(fd, POLL_MS).catch(the_noop)
-  const send_ptr = await shim.alloc(65536)
-  const recv_ptr = await shim.alloc(65536)
-  const poll_ptr = await shim.alloc(8)
+  let send_ptr = null
+  let recv_ptr = null
+  let poll_ptr = null
+  try {
+    send_ptr = await shim.alloc(65536)
+    recv_ptr = await shim.alloc(65536)
+    poll_ptr = await shim.alloc(8)
+  } catch {
+    for (const pointer of [send_ptr, recv_ptr, poll_ptr]) if (pointer !== null) await shim.free(pointer).catch(the_noop)
+    await shim.close(fd).catch(the_noop)
+    return null
+  }
   let released = false
   let pending = new Uint8Array(0)
   let workspaces = []

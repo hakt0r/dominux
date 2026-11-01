@@ -9,6 +9,8 @@ export const DEFAULT_CONFIG = Object.freeze({
   width: 0,
   position: 'top',
   software: false,
+  tray: true,
+  dock_width: 96,
   theme: {},
 })
 
@@ -18,6 +20,7 @@ const LIMITS = Object.freeze({
   fps: [1, 120],
   scale: [1, 8],
   width: [0, 16384],
+  dock_width: [0, 512],
 })
 
 const the_null = () => null
@@ -48,6 +51,8 @@ export const normalize_config = (raw = {}, overrides = {}) => {
     width: clamp(merged.width, ...LIMITS.width, DEFAULT_CONFIG.width),
     position: POSITIONS.includes(merged.position) ? merged.position : DEFAULT_CONFIG.position,
     software: merged.software === true,
+    tray: merged.tray !== false,
+    dock_width: clamp(merged.dock_width, ...LIMITS.dock_width, DEFAULT_CONFIG.dock_width),
     theme: theme_of(raw),
   }
 }

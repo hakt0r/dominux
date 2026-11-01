@@ -1,0 +1,118 @@
+// popup — JS adapter over the native WebKitGTK popup in libdominux.so. The
+// native side owns one window and one GTK thread; this module owns the buffer
+// `dx_popup_poll` writes into and the one-popup-at-a-time rule.
+
+import { load_shim } from '../backend/shim.js'
+
+export const POLL_CAPACITY = 8192
+
+const the_error = (error) => error
+const decoder = new TextDecoder()
+
+const parse_json = (text) => {
+  try {
+    return JSON.parse(text)
+  } catch {
+    return null
+  }
+}
+
+export const parse_message = (text) => {
+  const value = parse_json(String(text ?? ''))
+  return value !== null && typeof value === 'object' && !Array.isArray(value) ? value : null
+}
+
+const settle = async (thunk) => {
+  const value = await Promise.resolve().then(thunk).catch(the_error)
+  return value instanceof Error ? null : value
+}
+
+let loading = null
+
+const open_shim = async () => {
+  const shim = await load_shim()
+  const buffer = await shim.alloc(POLL_CAPACITY)
+  return { shim, buffer }
+}
+
+const shim_once = () => {
+  if (loading === null) {
+    loading = open_shim().catch((error) => {
+      loading = null
+      throw error
+    })
+  }
+  return loading
+}
+
+const shim_native = {
+  async open(document, x, y, width, height) {
+    const { shim } = await shim_once()
+    return shim.popup_open(document, x, y, width, height)
+  },
+  async update(document) {
+    const { shim } = await shim_once()
+    return shim.popup_update(document)
+  },
+  async move(x, y, width, height) {
+    const { shim } = await shim_once()
+    return shim.popup_move(x, y, width, height)
+  },
+  async close() {
+    const { shim } = await shim_once()
+    return shim.popup_close()
+  },
+  async poll() {
+    const { shim, buffer } = await shim_once()
+    const count = Number(await shim.popup_poll(buffer, POLL_CAPACITY))
+    if (count <= 0) return null
+    return decoder.decode(await shim.read_bytes(buffer, count))
+  },
+  async alive() {
+    const { shim } = await shim_once()
+    return shim.popup_alive()
+  },
+}
+
+export const create_popup = ({ native = shim_native } = {}) => {
+  let current = null
+
+  const make_handle = () => {
+    let closed = false
+    const handle = {
+      async update(document) {
+        if (closed) return false
+        const code = await settle(() => native.update(document))
+        return code !== null && Number(code) >= 0
+      },
+      async move({ x, y, width, height }) {
+        if (closed) return false
+        const code = await settle(() => native.move(x, y, width, height))
+        return code !== null && Number(code) >= 0
+      },
+      async poll() {
+        if (closed) return null
+        const text = await settle(() => native.poll())
+        return typeof text === 'string' ? parse_message(text) : null
+      },
+      async close() {
+        if (closed) return true
+        closed = true
+        if (current === handle) current = null
+        const code = await settle(() => native.close())
+        return code !== null && Number(code) >= 0
+      },
+    }
+    return handle
+  }
+
+  const open = async ({ document, x, y, width, height }) => {
+    if (current !== null) await current.close()
+    const code = await settle(() => native.open(document, x, y, width, height))
+    if (code === null || Number(code) < 0) return null
+    current = make_handle()
+    return current
+  }
+
+  return { open }
+}

@@ -48,6 +48,12 @@ const SYMBOLS = Object.freeze({
   getpid: ['dx_getpid', 'i32()'],
   errno: ['dx_errno', 'i32()'],
   strerror: ['dx_strerror', 'ptr(i32)'],
+  popup_open: ['dx_popup_open', 'i32(str, i32, i32, i32, i32)'],
+  popup_update: ['dx_popup_update', 'i32(str)'],
+  popup_move: ['dx_popup_move', 'i32(i32, i32, i32, i32)'],
+  popup_close: ['dx_popup_close', 'i32()'],
+  popup_poll: ['dx_popup_poll', 'i32(ptr, i32)'],
+  popup_alive: ['dx_popup_alive', 'i32()'],
 })
 
 let loading = null
@@ -117,6 +123,12 @@ const wrapper = (call) => ({
   errno: () => call.errno(),
   strerror: async (err) => cstring(await call.strerror(err)),
   getpid: () => call.getpid(),
+  popup_open: (document, x, y, width, height) => call.popup_open(document, x, y, width, height),
+  popup_update: (document) => call.popup_update(document),
+  popup_move: (x, y, width, height) => call.popup_move(x, y, width, height),
+  popup_close: () => call.popup_close(),
+  popup_poll: (buffer, capacity) => call.popup_poll(buffer, capacity),
+  popup_alive: () => call.popup_alive(),
 })
 
 const LIBRARY_CANDIDATES = ['libdominux.so.1', 'native/libdominux.so.1', 'projects/dominux/native/libdominux.so.1']

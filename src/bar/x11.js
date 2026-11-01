@@ -1,6 +1,15 @@
 import { rgb } from './theme.js'
 import { open_channel } from './x11/channel.js'
-import { concat, create_gc, create_window, get_input_focus, intern_atom, map_window } from './x11/wire.js'
+import {
+  concat,
+  create_gc,
+  create_window,
+  EVENT_MASK,
+  get_input_focus,
+  intern_atom,
+  map_window,
+  select_input,
+} from './x11/wire.js'
 import {
   change_property_string,
   change_property_u32,
@@ -25,19 +34,19 @@ const ATOM_NAMES = [
 
 const HEADER_BYTES = 24
 
-const pixel_of = (value) => {
+export const pixel_of = (value) => {
   const [red, green, blue] = rgb(value)
   return ((red << 16) | (green << 8) | blue) >>> 0
 }
 
-const error_text = (packet) => {
+export const error_text = (packet) => {
   const code = packet[1]
   const sequence = packet[2] | (packet[3] << 8)
   const value = (packet[4] | (packet[5] << 8) | (packet[6] << 16) | (packet[7] << 24)) >>> 0
   return `X error code=${code} seq=${sequence} value=${value}`
 }
 
-const roundtrip = async (channel, packet) => {
+export const roundtrip = async (channel, packet) => {
   await channel.send(packet)
   for (;;) {
     const reply = await channel.read_packet()
@@ -46,7 +55,7 @@ const roundtrip = async (channel, packet) => {
   }
 }
 
-const intern_all = async (channel, names) => {
+export const intern_atoms = async (channel, names) => {
   const atoms = {}
   for (const name of names) {
     const reply = await roundtrip(channel, intern_atom(name))
@@ -75,7 +84,7 @@ export const connect_surface = async ({ socket, title = 'dominux bar', width = 0
   const setup = parse_setup(await read_setup_packet(channel))
   const surface_width = width > 0 ? Math.min(width, setup.width) : setup.width
   const surface_height = Math.max(1, height)
-  const atoms = await intern_all(channel, ATOM_NAMES)
+  const atoms = await intern_atoms(channel, ATOM_NAMES)
   const window = setup.id_base | 1
   const gc = setup.id_base | 2
   const origin_y = position === 'bottom' ? Math.max(0, setup.height - surface_height) : 0
@@ -88,11 +97,10 @@ export const connect_surface = async ({ socket, title = 'dominux bar', width = 0
     change_property_u32(window, atoms['_NET_WM_STRUT'], atoms.CARDINAL, strut_edges(surface_height, position)),
     change_property_string(window, atoms['_NET_WM_NAME'], atoms.UTF8_STRING, title),
     change_property_string(window, atoms.WM_NAME, atoms.STRING, title),
+    select_input(window, EVENT_MASK.BUTTON_PRESS | EVENT_MASK.BUTTON_RELEASE | EVENT_MASK.EXPOSURE),
     map_window(window),
-    get_input_focus(),
   ]))
-  const sync = await channel.read_packet()
-  if (sync[0] === 0) throw new Error(`dominux bar: ${error_text(sync)}`)
+  await roundtrip(channel, get_input_focus())
 
   const row_bytes = surface_width * 4
   const budget = Math.max(row_bytes + 4, request_length(setup.max_request))
@@ -119,7 +127,13 @@ export const connect_surface = async ({ socket, title = 'dominux bar', width = 0
     height: surface_height,
     depth: setup.depth,
     window,
+    root: setup.root,
+    screen: setup.screen,
+    visual: setup.visual,
+    id_base: setup.id_base,
+    channel,
     present,
+    pump: () => channel.pump(),
     close: () => channel.close(),
   }
 }

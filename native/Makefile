@@ -18,12 +18,20 @@ endif
 
 WAYLAND_SCANNER := $(shell command -v wayland-scanner 2>/dev/null)
 
+POPUP_CFLAGS := $(shell pkg-config --cflags gtk+-3.0 webkit2gtk-4.1 2>/dev/null)
+POPUP_LIBS := $(shell pkg-config --libs gtk+-3.0 webkit2gtk-4.1 2>/dev/null)
+ifeq ($(strip $(POPUP_LIBS)),)
+POPUP_DEFS := -DDX_NO_WEBKIT
+POPUP_CFLAGS :=
+POPUP_LIBS :=
+endif
+
 .PHONY: all layout clean
 
 all: $(LIB) $(SONAME) $(WL_LIB) $(WL_SONAME)
 
 $(LIB): dominux_shim.c dominux_shim.h
-	$(CC) $(CFLAGS) -o $@ dominux_shim.c
+	$(CC) $(CFLAGS) $(POPUP_DEFS) $(POPUP_CFLAGS) -o $@ dominux_shim.c $(POPUP_LIBS)
 
 $(SONAME): $(LIB)
 	ln -sf $(LIB) $@

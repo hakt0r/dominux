@@ -2,12 +2,13 @@ import { create_engine } from './engine.js'
 import { create_shader_surface } from './gpu.js'
 import { create_history } from './history.js'
 import { bar_model } from './model.js'
-import { paint_overlay } from './paint.js'
+import { bar_layout, paint_overlay } from './paint.js'
 import { create_sensors } from './sensors.js'
 import { DEFAULT_THEME } from './theme.js'
 
 const EMPTY_SENSORS = Object.freeze({ user: 'user', host: 'dominux' })
 const SAMPLE_SECONDS = 1 / 30
+const the_error = (error) => error
 
 export const create_bar = async ({
   width = 1920,
@@ -18,16 +19,50 @@ export const create_bar = async ({
   clock = () => Date.now(),
   scale = null,
   shader = true,
+  registry = null,
+  tray = true,
+  dock_width = 0,
+  on_element = null,
+  text = null,
 } = {}) => {
-  const engine = create_engine({ width, height, theme, scale })
-  const surface = shader ? await create_shader_surface({ width: engine.width, height: engine.height, palette: engine.palette }) : null
+  const engine = create_engine({ width, height, theme, scale, tray, dock_width, text })
+  const surface = shader
+    ? await create_shader_surface({ width: engine.width, height: engine.height, palette: engine.palette })
+    : null
   const history = create_history()
-  let model = bar_model({ sensors: EMPTY_SENSORS, now: new Date(clock()), title, theme })
+  const elements_of = () => (tray && registry !== null ? registry.elements() : [])
+  let model = bar_model({ sensors: EMPTY_SENSORS, now: new Date(clock()), title, theme, elements: elements_of() })
   let last_sample = -Infinity
 
   const sampled = () => ({ ...model, history })
+  const layout_of = () => bar_layout({
+    width: engine.width, height: engine.height, model, scale: engine.scale, tray, dock_width, text,
+  })
+  const hit_test = (x) => {
+    const layout = layout_of()
+    for (const slot of layout.slots) {
+      if (x >= slot.x && x < slot.x + slot.width) return { kind: 'provider', id: slot.id }
+    }
+    if (layout.dock.width > 0 && x >= layout.dock.x && x < layout.dock.x + layout.dock.width) return { kind: 'dock' }
+    if (x >= layout.clock_x && x < layout.clock_x + layout.clock_width) return { kind: 'clock' }
+    return null
+  }
+  const click = (x, window_y) => {
+    const hit = hit_test(x)
+    if (hit?.kind === 'provider' && typeof on_element === 'function') {
+      Promise.resolve(on_element(hit.id, x, window_y)).catch(the_error)
+    }
+    return hit
+  }
 
   return {
+    hit_test,
+    click,
+    layout: layout_of,
+    dock_rect() {
+      const dock = layout_of().dock
+      return dock.width > 0 ? { x: dock.x, width: dock.width } : null
+    },
     engine,
     get backend() {
       return surface === null ? 'software' : surface.backend
@@ -43,7 +78,15 @@ export const create_bar = async ({
     },
     async update() {
       const snapshot = await sensors.read()
-      model = bar_model({ sensors: snapshot, now: new Date(clock()), title: model.title, workspaces: model.workspaces, theme })
+      if (tray && registry !== null) await registry.refresh().catch(the_error)
+      model = bar_model({
+        sensors: snapshot,
+        now: new Date(clock()),
+        title: model.title,
+        workspaces: model.workspaces,
+        elements: elements_of(),
+        theme,
+      })
       return sampled()
     },
     async frame(time = clock() / 1000) {
@@ -53,7 +96,8 @@ export const create_bar = async ({
       }
       if (surface === null) return engine.render(sampled(), history)
       const pixels = await surface.render(sampled())
-      return paint_overlay(pixels, engine.width, engine.height, model, engine.palette, engine.scale)
+      const layout = { tray, dock_width, text }
+      return paint_overlay(pixels, engine.width, engine.height, model, engine.palette, engine.scale, layout)
     },
   }
 }

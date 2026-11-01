@@ -18,7 +18,7 @@ import {
 import { bar_model } from '../src/bar/model.js'
 import { create_history } from '../src/bar/history.js'
 import { gauge_pitch, gauge_zone } from '../src/bar/geometry.js'
-import { draw_text, paint_frame, paint_overlay, text_width } from '../src/bar/paint.js'
+import { bar_layout, draw_text, paint_frame, paint_overlay, text_width } from '../src/bar/paint.js'
 import { create_engine } from '../src/bar/engine.js'
 import { create_bar } from '../src/bar/index.js'
 import { DEFAULT_THEME, palette_of, rgb } from '../src/bar/theme.js'
@@ -27,10 +27,22 @@ import { DEFAULT_CONFIG, normalize_config, parse_config, sample_config } from '.
 import {
   concat,
   change_property_u32,
+  client_message,
+  configure_window,
+  EVENT_MASK,
+  get_property,
+  get_selection_owner,
   intern_atom,
   pad4,
+  parse_event,
+  parse_property,
   parse_setup,
   put_image,
+  reparent_window,
+  selection_owner,
+  send_event,
+  select_input,
+  set_selection_owner,
   setup_request,
   u16_at,
   u32_at,
@@ -360,4 +372,225 @@ await test('the request builders put the fields on the wire', () => {
   assert.equal(pad4(7), 1)
   assert.equal(concat([new Uint8Array([1]), new Uint8Array([2])]).length, 2)
   assert.deepEqual(rgb('#22d3ee'), [0x22, 0xd3, 0xee])
+})
+
+await test('the tray and event request builders put the fields on the wire', () => {
+  const attributes = select_input(0x42, EVENT_MASK.BUTTON_PRESS | EVENT_MASK.EXPOSURE)
+  assert.equal(attributes[0], 2)
+  assert.equal(u32_at(attributes, 4), 0x42)
+  assert.equal(u32_at(attributes, 8), 0x0800)
+  assert.equal(u32_at(attributes, 12), (1 << 2) | (1 << 15))
+  assert.equal(attributes.length, 16)
+
+  const reparent = reparent_window(0x10, 0x20, 3, 4)
+  assert.equal(reparent[0], 7)
+  assert.equal(u32_at(reparent, 4), 0x10)
+  assert.equal(u32_at(reparent, 8), 0x20)
+  assert.equal(u16_at(reparent, 12), 3)
+  assert.equal(u16_at(reparent, 14), 4)
+
+  const configure = configure_window(0x42, { x: 5, y: 6, width: 100, height: 24, border_width: 0 })
+  assert.equal(configure[0], 12)
+  assert.equal(u32_at(configure, 4), 0x42)
+  assert.equal(u16_at(configure, 8), 31)
+  assert.equal(u16_at(configure, 12), 5)
+  assert.equal(u16_at(configure, 14), 6)
+  assert.equal(u32_at(configure, 16), 100)
+  assert.equal(u32_at(configure, 20), 24)
+  assert.equal(u32_at(configure, 24), 0)
+  assert.equal(configure.length, 28)
+
+  const owner = set_selection_owner({ window: 0x42, selection: 0x99 })
+  assert.equal(owner[0], 22)
+  assert.equal(u32_at(owner, 4), 0x42)
+  assert.equal(u32_at(owner, 8), 0x99)
+  assert.equal(u32_at(owner, 12), 0)
+
+  const query = get_selection_owner(0x99)
+  assert.equal(query[0], 23)
+  assert.equal(u32_at(query, 4), 0x99)
+
+  const property = get_property({ window: 0x42, property: 0x99, type: 0x10, length: 8 })
+  assert.equal(property[0], 20)
+  assert.equal(property[1], 0)
+  assert.equal(u32_at(property, 4), 0x42)
+  assert.equal(u32_at(property, 8), 0x99)
+  assert.equal(u32_at(property, 12), 0x10)
+  assert.equal(u32_at(property, 16), 0)
+  assert.equal(u32_at(property, 20), 8)
+  assert.equal(get_property({ window: 1, property: 2, delete: true })[1], 1)
+})
+
+await test('ClientMessage and SendEvent encode and parse exactly', () => {
+  const message = client_message({ window: 0x7b, type: 0x123, data: [1, 2, 3, 4, 5] })
+  assert.equal(message.length, 32)
+  assert.equal(message[0], 33)
+  assert.equal(message[1], 32)
+  assert.equal(u32_at(message, 4), 0x7b)
+  assert.equal(u32_at(message, 8), 0x123)
+  assert.equal(u32_at(message, 12), 1)
+  assert.equal(u32_at(message, 28), 5)
+
+  const parsed = parse_event(message)
+  assert.equal(parsed.type, 33)
+  assert.equal(parsed.window, 0x7b)
+  assert.equal(parsed.message_type, 0x123)
+  assert.equal(parsed.format, 32)
+  assert.deepEqual(parsed.data, [1, 2, 3, 4, 5])
+
+  const sent = send_event({ destination: 0x7b, event_mask: EVENT_MASK.STRUCTURE_NOTIFY, event: message })
+  assert.equal(sent[0], 25)
+  assert.equal(sent[1], 0)
+  assert.equal(sent.length, 44)
+  assert.equal(u32_at(sent, 4), 0x7b)
+  assert.equal(u32_at(sent, 8), EVENT_MASK.STRUCTURE_NOTIFY)
+  assert.equal(sent[12], 33)
+
+  const short = client_message({ window: 1, type: 2, format: 16, data: [7, 8] })
+  assert.equal(short[1], 16)
+  assert.deepEqual(parse_event(short).data.slice(0, 2), [7, 8])
+})
+
+await test('core events parse into their named fields', () => {
+  const press = new Uint8Array(32)
+  press[0] = 4
+  press[1] = 1
+  const press_view = new DataView(press.buffer)
+  press_view.setUint32(4, 123, true)
+  press_view.setUint32(12, 0x200001, true)
+  press_view.setInt16(24, 17, true)
+  press_view.setInt16(26, 9, true)
+  const parsed = parse_event(press)
+  assert.equal(parsed.type, 4)
+  assert.equal(parsed.detail, 1)
+  assert.equal(parsed.time, 123)
+  assert.equal(parsed.window, 0x200001)
+  assert.equal(parsed.x, 17)
+  assert.equal(parsed.y, 9)
+
+  const expose = new Uint8Array(32)
+  expose[0] = 12
+  new DataView(expose.buffer).setUint32(4, 0x42, true)
+  assert.equal(parse_event(expose).window, 0x42)
+
+  const unmap = new Uint8Array(32)
+  unmap[0] = 18
+  new DataView(unmap.buffer).setUint32(8, 0x55, true)
+  assert.equal(parse_event(unmap).window, 0x55)
+
+  const destroy = new Uint8Array(32)
+  destroy[0] = 17
+  new DataView(destroy.buffer).setUint32(8, 0x56, true)
+  assert.equal(parse_event(destroy).window, 0x56)
+
+  const configure = new Uint8Array(32)
+  configure[0] = 22
+  const configure_view = new DataView(configure.buffer)
+  configure_view.setUint32(8, 0x57, true)
+  configure_view.setUint16(20, 96, true)
+  configure_view.setUint16(22, 24, true)
+  assert.equal(parse_event(configure).window, 0x57)
+  assert.equal(parse_event(configure).width, 96)
+  assert.equal(parse_event(configure).height, 24)
+})
+
+await test('selection and property replies parse by offset', () => {
+  const owner_reply = new Uint8Array(32)
+  owner_reply[0] = 1
+  new DataView(owner_reply.buffer).setUint32(8, 0x4242, true)
+  assert.equal(selection_owner(owner_reply), 0x4242)
+
+  const reply = new Uint8Array(40)
+  reply[0] = 1
+  reply[1] = 32
+  const view = new DataView(reply.buffer)
+  view.setUint32(4, 2, true)
+  view.setUint32(8, 0x10, true)
+  view.setUint32(16, 2, true)
+  view.setUint32(32, 7, true)
+  view.setUint32(36, 9, true)
+  const property = parse_property(reply)
+  assert.equal(property.format, 32)
+  assert.equal(property.type, 0x10)
+  assert.equal(property.count, 2)
+  assert.deepEqual(property.values, [7, 9])
+})
+
+await test('the bar config clamps the tray and the dock width', () => {
+  assert.equal(normalize_config({}).tray, true)
+  assert.equal(normalize_config({}).dock_width, 96)
+  assert.equal(normalize_config({ tray: false }).tray, false)
+  assert.equal(normalize_config({ dock_width: -5 }).dock_width, 0)
+  assert.equal(normalize_config({ dock_width: 999 }).dock_width, 512)
+  assert.equal(normalize_config({}, { dock_width: 64 }).dock_width, 64)
+  assert.equal(normalize_config({}, { tray: false }).tray, false)
+})
+
+const registry_of = (elements) => ({ elements: () => elements, refresh: async () => 0 })
+
+const tray_bar = (options = {}) =>
+  create_bar({
+    width: 960,
+    height: 24,
+    shader: false,
+    tray: true,
+    dock_width: 96,
+    clock: () => Date.UTC(2026, 0, 1),
+    sensors: { read: async () => ({ user: 'a', host: 'b' }) },
+    registry: registry_of([
+      { id: 'net', text: 'net', tone: 'accent', title: 'Network' },
+      { id: 'bt', text: 'bt', tone: 'violet', title: 'Bluetooth' },
+    ]),
+    ...options,
+  })
+
+await test('the right side reserves providers, dock and clock in order', async () => {
+  const bar = await tray_bar()
+  await bar.update()
+  const layout = bar.layout()
+  assert.deepEqual(layout.slots.map((slot) => slot.id), ['net', 'bt'])
+  assert.ok(layout.slots[0].x >= layout.left_start, 'the provider strip sits clear of the identity')
+  assert.ok(layout.slots[1].x + layout.slots[1].width <= layout.dock.x, 'providers end before the dock')
+  assert.equal(layout.dock.width, 96)
+  assert.ok(layout.clock_x >= layout.dock.x + layout.dock.width, 'the clock starts after the dock')
+  assert.ok(layout.title_right <= layout.slots[0].x, 'the title never reaches the provider strip')
+})
+
+await test('hit-testing maps columns to provider, dock and clock clicks', async () => {
+  const clicks = []
+  const bar = await tray_bar({ on_element: (id, x, window_y) => clicks.push([id, x, window_y]) })
+  await bar.update()
+  const layout = bar.layout()
+  const provider = layout.slots[0]
+  assert.deepEqual(bar.hit_test(provider.x + 1), { kind: 'provider', id: 'net' })
+  assert.deepEqual(bar.hit_test(layout.dock.x + 1), { kind: 'dock' })
+  assert.deepEqual(bar.hit_test(layout.clock_x + 1), { kind: 'clock' })
+  assert.equal(bar.hit_test(1), null)
+  assert.deepEqual(bar.click(provider.x + 1, 11), { kind: 'provider', id: 'net' })
+  assert.deepEqual(clicks, [['net', provider.x + 1, 11]])
+})
+
+await test('a long title is clipped before the provider strip and the clock', () => {
+  const palette = palette_of(DEFAULT_THEME)
+  const model = {
+    left: [], workspaces: [], title: 'W'.repeat(120), gauges: [], clock: '12:00', day: '',
+    elements: [{ id: 'net', text: 'net', tone: 'accent', title: 'Network' }],
+  }
+  const width = 400
+  const height = 24
+  const frame = new Uint8Array(width * height * 4)
+  paint_overlay(frame, width, height, model, palette, 1, { tray: true, dock_width: 48 })
+  const layout = bar_layout({ width, height, model, scale: 1, tray: true, dock_width: 48 })
+  const dim = palette.dim
+  let title_pixels = 0
+  let leaked = 0
+  for (let offset = 0; offset < frame.length; offset += 4) {
+    if (frame[offset] === dim[2] && frame[offset + 1] === dim[1] && frame[offset + 2] === dim[0]) {
+      const x = (offset / 4) % width
+      title_pixels += 1
+      if (x > layout.title_right) leaked += 1
+    }
+  }
+  assert.ok(title_pixels > 0, 'the title is painted where it fits')
+  assert.equal(leaked, 0, 'no title glyph crosses into the provider or clock zone')
 })
