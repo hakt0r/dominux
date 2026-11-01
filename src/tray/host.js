@@ -57,8 +57,18 @@ export const create_host = ({ registry, theme = {}, popup = create_popup(), anch
     const left = clamp_x(x, width)
     const top = top_of(y)
     if (state.handle !== null && state.id === id) {
-      await state.handle.update(document)
-      await state.handle.move({ x: left, y: top, width, height })
+      const written = await state.handle.update(document)
+      if (written) {
+        await state.handle.move({ x: left, y: top, width, height })
+      } else {
+        // A toast may have taken the single native popup; reopen rather than
+        // leave the menu dead behind a stale handle.
+        await close()
+        const handle = await popup.open({ document, x: left, y: top, width, height })
+        if (handle === null) return null
+        state.id = id
+        state.handle = handle
+      }
     } else {
       await close()
       const handle = await popup.open({ document, x: left, y: top, width, height })

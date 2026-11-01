@@ -23,6 +23,7 @@ export const create_bar = async ({
   tray = true,
   dock_width = 0,
   on_element = null,
+  on_icon = null,
   text = null,
 } = {}) => {
   const engine = create_engine({ width, height, theme, scale, tray, dock_width, text })
@@ -30,6 +31,7 @@ export const create_bar = async ({
     ? await create_shader_surface({ width: engine.width, height: engine.height, palette: engine.palette })
     : null
   const history = create_history()
+  let icons = []
   const elements_of = () => (tray && registry !== null ? registry.elements() : [])
   let model = bar_model({ sensors: EMPTY_SENSORS, now: new Date(clock()), title, theme, elements: elements_of() })
   let last_sample = -Infinity
@@ -40,6 +42,9 @@ export const create_bar = async ({
   })
   const hit_test = (x) => {
     const layout = layout_of()
+    for (const slot of layout.sni.slots) {
+      if (x >= slot.x && x < slot.x + slot.size) return { kind: 'sni', id: slot.key }
+    }
     for (const slot of layout.slots) {
       if (x >= slot.x && x < slot.x + slot.width) return { kind: 'provider', id: slot.id }
     }
@@ -47,10 +52,13 @@ export const create_bar = async ({
     if (x >= layout.clock_x && x < layout.clock_x + layout.clock_width) return { kind: 'clock' }
     return null
   }
-  const click = (x, window_y) => {
+  const click = (x, window_y, button = 1) => {
     const hit = hit_test(x)
     if (hit?.kind === 'provider' && typeof on_element === 'function') {
       Promise.resolve(on_element(hit.id, x, window_y)).catch(the_error)
+    }
+    if (hit?.kind === 'sni' && typeof on_icon === 'function') {
+      Promise.resolve(on_icon(hit.id, x, window_y, button)).catch(the_error)
     }
     return hit
   }
@@ -76,6 +84,15 @@ export const create_bar = async ({
       if (Array.isArray(status.workspaces)) next.workspaces = status.workspaces
       model = next
     },
+    set_icons(next = []) {
+      icons = Array.isArray(next) ? next : []
+      model = { ...model, icons: icons.map((entry) => ({
+        key: String(entry.key ?? ''),
+        icon: entry.icon ?? null,
+        glyph: String(entry.glyph ?? ''),
+        tone: String(entry.tone ?? 'text'),
+      })) }
+    },
     async update() {
       const snapshot = await sensors.read()
       if (tray && registry !== null) await registry.refresh().catch(the_error)
@@ -85,6 +102,7 @@ export const create_bar = async ({
         title: model.title,
         workspaces: model.workspaces,
         elements: elements_of(),
+        icons,
         theme,
       })
       return sampled()

@@ -210,17 +210,20 @@ jsrex run projects/dominux/src/main.js -- :1 -auth ~/.Xauthority   # dev only
 
 `dominux bar` is the bundled status strip: i3 workspaces and the focused title,
 the user@host identity, a GPU field (`wgpu`/Vulkan) with sensor gauge arcs, the
-network/bluetooth/energy tray elements, docked XEmbed icons and the clock. A
-session profile starts it automatically (`"bar": true`) and the generated i3
-config has no i3bar block. It speaks the raw X11 protocol over the native shim,
-sets dock type and struts, and can be hosted in-process by the server later.
-Tray menus are HTML rendered by WebKit offscreen (the same kit the bar text
-uses: SauceCodePro Nerd Font Mono).
+network/bluetooth/energy tray elements, docked XEmbed icons, StatusNotifierItem
+tray icons, notification toasts and the clock. A session profile starts it
+automatically (`"bar": true`) and the generated i3 config has no i3bar block.
+It speaks the raw X11 protocol over the native shim, sets dock type and struts,
+and can be hosted in-process by the server later. Tray menus are HTML rendered
+by WebKit offscreen (the same kit the bar text uses: SauceCodePro Nerd Font
+Mono); notifications and SNI come over the session bus through the bundled
+`src/dbus` client.
 
 ```sh
 DISPLAY=:1 dominux bar
 dominux bar --position bottom --height 32
 dominux bar --no-tray --dock-width 0   # labels only / no icon dock
+dominux bar --no-sni --no-notify       # opt out of the D-Bus roles
 dominux bar --probe          # is navigator.gpu available, and on what adapter
 dominux bar --dump-config    # the default ~/.config/dominux/bar.json
 ```

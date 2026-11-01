@@ -3,11 +3,14 @@
 
 import { run as run_bar } from '../../src/bar/main.js'
 
-const FORWARDED = Object.freeze(['display', 'socket', 'height', 'width', 'position', 'fps', 'scale', 'config'])
+const FORWARDED = Object.freeze(['display', 'socket', 'height', 'width', 'position', 'fps', 'scale', 'config', 'dockWidth'])
 const SWITCHES = Object.freeze([
   { key: 'software', flag: '--software' },
   { key: 'probe', flag: '--probe' },
   { key: 'dumpConfig', flag: '--dump-config' },
+  { key: 'noTray', flag: '--no-tray' },
+  { key: 'noSni', flag: '--no-sni' },
+  { key: 'noNotify', flag: '--no-notify' },
 ])
 
 const forwarded_flags = (flags) => [

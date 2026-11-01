@@ -11,6 +11,8 @@ export const DEFAULT_CONFIG = Object.freeze({
   software: false,
   tray: true,
   dock_width: 96,
+  notifications: true,
+  sni: true,
   theme: {},
 })
 
@@ -53,6 +55,8 @@ export const normalize_config = (raw = {}, overrides = {}) => {
     software: merged.software === true,
     tray: merged.tray !== false,
     dock_width: clamp(merged.dock_width, ...LIMITS.dock_width, DEFAULT_CONFIG.dock_width),
+    notifications: merged.notifications !== false,
+    sni: merged.sni !== false,
     theme: theme_of(raw),
   }
 }

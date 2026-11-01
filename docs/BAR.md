@@ -37,6 +37,14 @@ provider contract and [`TRAY-POPUP.md`](./TRAY-POPUP.md) for the menu host.
 * Menus are HTML rendered by WebKit offscreen and blitted into an
   override-redirect popup. WebKitGTK's own compositor needs EGL/GLX, which
   dominux's server does not provide, so the snapshot path is the portable one.
+* Modern (StatusNotifierItem) tray items are hosted over D-Bus by
+  `src/tray/sni` and painted in the icon strip left of the XEmbed dock; right
+  click maps their `com.canonical.dbusmenu` tree onto the same kit menus. See
+  [`TRAY-SNI.md`](./TRAY-SNI.md); `scripts/sni-probe.js` registers a test item
+  for diagnostics.
+* The bar also answers `org.freedesktop.Notifications` (`src/notify`) and shows
+  a toast top-right; the queue works with no bus or with someone else owning
+  the name. See [`NOTIFY.md`](./NOTIFY.md) and [`DBUS.md`](./DBUS.md).
 
 ## What runs on the GPU
 
@@ -113,6 +121,8 @@ raw X11 wire protocol over the native shim: no libX11, no GTK, no layer-shell.
   "software": false,
   "tray": true,
   "dock_width": 96,
+  "notifications": true,
+  "sni": true,
   "theme": {}
 }
 ```
@@ -127,6 +137,8 @@ raw X11 wire protocol over the native shim: no libX11, no GTK, no layer-shell.
 | `software` | skip wgpu |
 | `tray` | draw the net/bt/energy elements and own the icon dock |
 | `dock_width` | pixels reserved for XEmbed icons; `0` disables docking |
+| `notifications` | own `org.freedesktop.Notifications` and show toasts |
+| `sni` | own `org.kde.StatusNotifierWatcher` and draw StatusNotifierItems |
 | `theme` | any of `bg`, `panel`, `border`, `accent`, `text`, `dim`, `violet`, `good`, `warn`, `bad` as `#rrggbb` |
 
 CLI flags override the file. An unreadable or invalid file logs one line and

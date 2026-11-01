@@ -10,10 +10,14 @@ import { probe_shader } from './gpu.js'
 import { create_typeface } from './typeface.js'
 import { create_dock } from '../tray/dock.js'
 import { create_host } from '../tray/host.js'
+import { create_popup } from '../tray/popup.js'
 import { create_bt } from '../tray/bt/index.js'
 import { create_energy } from '../tray/energy/index.js'
 import { create_net } from '../tray/net/index.js'
 import { create_registry } from '../tray/registry.js'
+import { create_watcher } from '../tray/sni/index.js'
+import { connect as connect_bus } from '../dbus/index.js'
+import { create_notifications } from '../notify/index.js'
 import { connect_i3 } from './i3.js'
 import { connect_surface, pixel_of } from './x11.js'
 
@@ -32,6 +36,34 @@ const open_element = (host, id, x, window_y) => {
 }
 
 const create_providers = () => [create_net(), create_bt(), create_energy()]
+
+const STATUS_TONES = Object.freeze({ Active: 'text', NeedsAttention: 'warn', Passive: 'dim' })
+const ICON_GLYPH = '󰐃'
+const RIGHT_BUTTON = 3
+const MIDDLE_BUTTON = 2
+
+const icons_of = (items) =>
+  items.map((item) => ({
+    key: item.key,
+    icon: item.icon ?? null,
+    glyph: item.glyph ?? ICON_GLYPH,
+    tone: STATUS_TONES[item.status] ?? 'text',
+  }))
+
+const menu_proxy = ({ registry, sni_menus, watcher_of }) => ({
+  menu: (id) => registry.menu(id) ?? sni_menus.get(String(id)) ?? null,
+  act: async (id, action) => {
+    if (registry.has(id)) return registry.act(id, action)
+    sni_menus.delete(String(id))
+    const watcher = watcher_of()
+    return watcher === null ? false : watcher.select(id, action)
+  },
+})
+
+const bus_or_error = async (tray, notifications, sni) => {
+  if (!notifications && !(tray && sni)) return new Error('no D-Bus roles are enabled')
+  return connect_bus().catch(the_error)
+}
 
 const socket_of = (display) => {
   const match = /^:(\d+)/.exec(String(display ?? ''))
@@ -63,6 +95,8 @@ const parse = (argv) => {
     else if (arg === '--position') { if (value !== undefined) options.position = value; index += 1 }
     else if (arg === '--dock-width') { put('dock_width', value); index += 1 }
     else if (arg === '--no-tray') options.tray = false
+    else if (arg === '--no-sni') options.sni = false
+    else if (arg === '--no-notify') options.notifications = false
     else if (arg === '--software') options.software = true
     else if (arg.startsWith(':')) options.display = arg
   }
@@ -124,12 +158,30 @@ export const run = async (argv = []) => {
     position: config.position,
     background: config.theme.panel ?? DEFAULT_BACKGROUND,
   })
+  const popup = create_popup()
   const registry = config.tray ? create_registry(create_providers()) : null
-  const host = registry === null ? null : create_host({
-    registry,
-    theme: config.theme,
-    anchor: { width: surface.width, height: surface.height },
-  })
+  const sni_menus = new Map()
+  let watcher = null
+  let host = null
+  const bus = await bus_or_error(config.tray, config.notifications, config.sni)
+  const online = !(bus instanceof Error)
+  if (!online && config.tray) console.error(`dominux bar: dbus unavailable: ${bus.message}`)
+  const notifications = online && config.notifications
+    ? create_notifications({ bus, open_popup: () => popup, theme: config.theme, display: { width: surface.screen_width, height: surface.screen_height } })
+    : null
+  const open_icon = async (key, x, window_y, button) => {
+    if (watcher === null) return
+    const screen_y = (config.position === 'bottom' ? surface.screen_height - surface.height : 0) + window_y
+    if (button === RIGHT_BUTTON) {
+      const model = await watcher.menu_for(key).catch(the_error)
+      if (model instanceof Error || model === null) return
+      sni_menus.set(String(key), model)
+      if (host !== null) await host.open(key, x, window_y)
+      return
+    }
+    if (button === MIDDLE_BUTTON) await watcher.secondary(key, x, screen_y).catch(the_error)
+    else await watcher.activate(key, x, screen_y).catch(the_error)
+  }
   const bar = await create_bar({
     width: surface.width,
     height: surface.height,
@@ -141,7 +193,21 @@ export const run = async (argv = []) => {
     tray: config.tray,
     dock_width: config.tray ? config.dock_width : 0,
     on_element: (id, x, window_y) => open_element(host, id, x, window_y),
+    on_icon: open_icon,
   })
+  if (online && config.tray && config.sni) {
+    watcher = create_watcher({ bus })
+    await watcher.start().catch(the_error)
+  }
+  if (registry !== null) {
+    host = create_host({
+      registry: menu_proxy({ registry, sni_menus, watcher_of: () => watcher }),
+      theme: config.theme,
+      popup,
+      anchor: { width: surface.width, height: surface.height },
+    })
+  }
+  if (notifications !== null) await notifications.start().catch(the_error)
   console.error(`dominux bar: ${bar.backend} ${config.position} ${surface.width}x${surface.height} on ${socket}`)
   const interval = Math.max(MIN_INTERVAL, Math.floor(1000 / Math.max(1, config.fps)))
   const stop = onSignal(SIG.SIGTERM)
@@ -178,18 +244,24 @@ export const run = async (argv = []) => {
     }
     for (const event of await surface.pump()) {
       if (event.type === BUTTON_PRESS) {
-        const hit = bar.click(event.x, event.y)
-        if (host !== null && hit?.kind !== 'provider') await host.close()
+        const hit = bar.click(event.x, event.y, event.detail)
+        if (host !== null && hit?.kind !== 'provider' && hit?.kind !== 'sni') await host.close()
       }
       if (dock !== null) await dock.handle(event)
     }
+    if (online) await bus.pump().catch(the_error)
+    if (notifications !== null) await notifications.pump(now).catch(the_error)
+    if (watcher !== null) bar.set_icons(icons_of(watcher.items()))
     if (host !== null) await host.poll()
     if (dock !== null) await dock.place(bar.dock_rect())
     await surface.present(await bar.frame(now / 1000))
     await sleep(interval)
   }
   if (i3 !== null) i3.close()
+  if (watcher !== null) await watcher.stop().catch(the_error)
+  if (notifications !== null) await notifications.stop().catch(the_error)
   if (host !== null) await host.close()
+  if (online) await bus.close().catch(the_error)
   if (dock !== null) await dock.release()
   await surface.close()
   return 0

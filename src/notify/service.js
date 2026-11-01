@@ -1,0 +1,239 @@
+// service — org.freedesktop.Notifications on top of a `src/dbus` bus. It owns
+// the name, answers the four spec methods, and keeps the toast in step with the
+// queue. No socket, no X11, no blocking.
+
+import { CLOSE_DISMISSED, create_model } from './model.js'
+import { DISMISS_ACTION, toast_document, toast_height, toast_position, toast_width } from './kit.js'
+import { create_popup } from '../tray/popup.js'
+
+export const NOTIFICATIONS_NAME = 'org.freedesktop.Notifications'
+export const NOTIFICATIONS_PATH = '/org/freedesktop/Notifications'
+export const NOTIFICATIONS_INTERFACE = 'org.freedesktop.Notifications'
+export const CAPABILITIES = Object.freeze(['body', 'body-markup', 'actions', 'icon-static', 'persistence', 'replace'])
+export const SERVER_INFORMATION = Object.freeze(['dominux', 'dominux', '0.5', '1.2'])
+
+const DEFAULT_DISPLAY = Object.freeze({ width: 1920, height: 1080 })
+const UNKNOWN_METHOD = 'org.freedesktop.DBus.Error.UnknownMethod'
+const NAME_OWNED = 1
+const NAME_ALREADY_OWNED = 4
+const NAME_TAKEN = 3
+const TOP_INDEX = 0
+
+const the_error = (error) => error
+const noop = () => {}
+
+const call_rule = () => ({ type: 'method_call', path: NOTIFICATIONS_PATH, interface: NOTIFICATIONS_INTERFACE })
+
+export const create_notifications = ({
+  bus,
+  open_popup = () => create_popup(),
+  theme = {},
+  now = Date.now,
+  display = DEFAULT_DISPLAY,
+} = {}) => {
+  const model = create_model()
+  const state = {
+    owned: false,
+    started: null,
+    unsubscribe: null,
+    popup: undefined,
+    handle: null,
+    top_id: null,
+    rendered_key: null,
+  }
+
+  const safe_send = (fields) => {
+    try {
+      return Promise.resolve(bus.send(fields)).catch(noop)
+    } catch {
+      return Promise.resolve()
+    }
+  }
+
+  const safe_emit = (message) => {
+    try {
+      return Promise.resolve(bus.emit(message)).catch(noop)
+    } catch {
+      return Promise.resolve()
+    }
+  }
+
+  const emit = (events) => {
+    for (const event of events) emit_one(event)
+    return events.length
+  }
+
+  const emit_one = (event) =>
+    safe_emit({
+      path: NOTIFICATIONS_PATH,
+      interface: NOTIFICATIONS_INTERFACE,
+      member: event.member,
+      signature: event.signature,
+      body: event.body,
+      destination: null,
+    })
+
+  const reply = (message, signature, body) =>
+    safe_send({ type: 'method_return', destination: message.sender, replySerial: message.serial, signature, body })
+
+  const reply_error = (message, errorName) =>
+    safe_send({
+      type: 'error',
+      destination: message.sender,
+      replySerial: message.serial,
+      errorName,
+      signature: 's',
+      body: ['unknown method'],
+    })
+
+  const notify = (message) => {
+    const [app_name, replaces_id, app_icon, summary, body, actions, hints, expire_timeout] = message.body ?? []
+    const record = model.add({ app_name, replaces_id, app_icon, summary, body, actions, hints, expire_timeout }, now())
+    state.rendered_key = null
+    return reply(message, 'u', [record.id])
+  }
+
+  const close_notification = (message) => {
+    emit(model.close(Number(message.body?.[0]) || 0, CLOSE_DISMISSED))
+    state.rendered_key = null
+    return reply(message, '', [])
+  }
+
+  const dispatch_call = (message) => {
+    if (!state.owned) return null
+    switch (message.member) {
+      case 'Notify':
+        return notify(message)
+      case 'CloseNotification':
+        return close_notification(message)
+      case 'GetCapabilities':
+        return reply(message, 'as', [[...CAPABILITIES]])
+      case 'GetServerInformation':
+        // The spec declares four out args, not one struct: a struct here makes
+        // GDBus wrap it as ((ssss)) and libnotify rejects the reply.
+        return reply(message, 'ssss', [...SERVER_INFORMATION])
+      default:
+        return reply_error(message, UNKNOWN_METHOD)
+    }
+  }
+
+  const on_call = (message) => {
+    Promise.resolve().then(() => dispatch_call(message)).catch(noop)
+    return null
+  }
+
+  const request_name = () => Promise.resolve().then(() => bus.request_name(NOTIFICATIONS_NAME, 0)).catch(the_error)
+
+  const start = async () => {
+    if (state.started !== null) return state.started
+    const result = await request_name()
+    const code = result instanceof Error ? NAME_TAKEN : Math.trunc(Number(result?.code))
+    if (code === NAME_OWNED || code === NAME_ALREADY_OWNED) {
+      state.owned = true
+      const unsubscribe = await Promise.resolve().then(() => bus.on(call_rule(), on_call)).catch(the_error)
+      state.unsubscribe = typeof unsubscribe === 'function' ? unsubscribe : null
+    }
+    state.started = Object.freeze({ code: Number.isFinite(code) ? code : NAME_TAKEN })
+    return state.started
+  }
+
+  const dispatch_message = async (message) => {
+    const top = model.top()
+    if (top === null) return null
+    if (message.type === 'dismiss' || message.action === DISMISS_ACTION) {
+      emit(model.close(top.id, CLOSE_DISMISSED))
+      return close_handle()
+    }
+    if (message.type !== 'action') return null
+    emit(model.invoke(top.id, message.action === undefined ? '' : String(message.action)))
+    state.rendered_key = null
+    return null
+  }
+
+  const drain = async () => {
+    const handle = state.handle
+    if (handle === null) return
+    const message = await handle.poll().catch(the_error)
+    if (message === null || message instanceof Error) return
+    await dispatch_message(message).catch(the_error)
+  }
+
+  const popup_instance = async () => {
+    if (state.popup === false) return null
+    if (state.popup !== undefined) return state.popup
+    const factory = typeof open_popup === 'function' ? open_popup : () => open_popup
+    const created = await Promise.resolve().then(factory).catch(the_error)
+    if (created === null || created === undefined || created instanceof Error) {
+      state.popup = false
+      return null
+    }
+    state.popup = created
+    return created
+  }
+
+  const render_key = (top, at) => {
+    const remaining = top.expires === null ? 'never' : Math.max(0, Math.ceil((top.expires - at) / 1000))
+    return `${top.id}:${remaining}`
+  }
+
+  const toast_box = (top) => {
+    const width = toast_width(top)
+    const height = toast_height(top)
+    return { ...toast_position(display, width, TOP_INDEX), width, height }
+  }
+
+  const close_handle = async () => {
+    const handle = state.handle
+    state.handle = null
+    state.top_id = null
+    state.rendered_key = null
+    if (handle !== null) await handle.close().catch(the_error)
+  }
+
+  const place = async (popup, top, document, box) => {
+    if (state.handle !== null && state.top_id === top.id) {
+      const updated = await state.handle.update(document).catch(the_error)
+      const moved = await state.handle.move(box).catch(the_error)
+      return updated !== false && moved !== false && !(updated instanceof Error) && !(moved instanceof Error)
+    }
+    await close_handle()
+    const handle = await popup.open({ document, ...box }).catch(the_error)
+    if (handle === null || handle === undefined || handle instanceof Error) return false
+    state.handle = handle
+    state.top_id = top.id
+    return true
+  }
+
+  const render = async (at) => {
+    const top = model.top()
+    if (top === null) {
+      if (state.handle !== null) await close_handle()
+      return null
+    }
+    const key = render_key(top, at)
+    if (key === state.rendered_key) return null
+    const popup = await popup_instance()
+    if (popup === null) return null
+    const written = await place(popup, top, toast_document(top, theme), toast_box(top))
+    if (written) state.rendered_key = key
+    return null
+  }
+
+  const pump = async (at = now()) => {
+    if (!state.owned) return 0
+    const closed = emit(model.expire(Number(at) || 0))
+    await drain()
+    await render(Number(at) || 0)
+    return closed
+  }
+
+  const stop = async () => {
+    if (typeof state.unsubscribe === 'function') state.unsubscribe()
+    state.unsubscribe = null
+    if (state.owned && typeof bus.release_name === 'function') await Promise.resolve(bus.release_name(NOTIFICATIONS_NAME)).catch(noop)
+    state.owned = false
+    await close_handle()
+  }
+
+  return Object.freeze({ start, pump, stop })
+}

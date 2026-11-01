@@ -1,4 +1,5 @@
 import { GLYPH_HEIGHT, GLYPH_WIDTH, glyph_rows } from '../backend/font8x8.js'
+import { draw_icon } from './icons.js'
 import { gauge_pitch, gauge_zone } from './geometry.js'
 import { clamp01, mix } from './theme.js'
 
@@ -216,6 +217,23 @@ export const bar_layout = ({ width, height, model = {}, scale = 1, tray = true, 
     ? { x: Math.max(0, cursor - Math.round(dock_width)), width: Math.max(0, Math.min(Math.round(dock_width), cursor)) }
     : { x: cursor, width: 0 }
   if (dock.width > 0) cursor = dock.x - pad
+  const icons = tray ? (model.icons ?? []) : []
+  const icon_size = Math.max(12, height - 8)
+  const icon_gap = Math.max(3, Math.round(icon_size * 0.3))
+  const icon_width = icons.length === 0 ? 0 : icons.length * icon_size + (icons.length - 1) * icon_gap
+  const sni_x = Math.max(left_start, cursor - icon_width)
+  const sni = {
+    x: sni_x,
+    width: icons.length === 0 ? 0 : Math.max(0, cursor - sni_x),
+    size: icon_size,
+    y: Math.max(0, Math.floor((height - icon_size) / 2)),
+    slots: icons.map((entry, index) => ({
+      key: String(entry.key ?? ''),
+      x: sni_x + index * (icon_size + icon_gap),
+      size: icon_size,
+    })),
+  }
+  if (sni.width > 0) cursor = sni.x - pad
   const slots = []
   for (let index = elements.length - 1; index >= 0; index--) {
     const element = elements[index]
@@ -228,7 +246,24 @@ export const bar_layout = ({ width, height, model = {}, scale = 1, tray = true, 
   const title_right = Math.max(left_start, cursor - pad)
   return {
     pad, y, line_height, left_start, right_limit, clock, clock_x, clock_width,
-    dock, slots, providers_left: cursor, title_right,
+    dock, sni, slots, providers_left: cursor, title_right,
+  }
+}
+
+const draw_icons = (frame, width, height, sni, icons, text, palette) => {
+  for (let index = 0; index < sni.slots.length; index++) {
+    const slot = sni.slots[index]
+    const entry = icons[index]
+    if (entry === undefined) continue
+    if (entry.icon === null || entry.icon === undefined) {
+      const glyph = String(entry.glyph ?? '')
+      const color = palette[entry.tone] ?? palette.text
+      const glyph_width = text.width(glyph)
+      const y = Math.max(0, Math.floor((height - text.line_height) / 2))
+      text.draw(frame, width, height, glyph, slot.x + Math.max(0, Math.round((slot.size - glyph_width) / 2)), y, color, slot.x + slot.size)
+      continue
+    }
+    draw_icon(frame, width, height, entry.icon, slot.x, sni.y, slot.size)
   }
 }
 
@@ -237,6 +272,7 @@ const draw_labels = (frame, width, height, model, scale, palette, options) => {
   const layout = bar_layout({ width, height, model, scale, ...options, text: painter })
   const left_end = draw_left(frame, width, height, model, layout.left_start, layout.y, painter, palette, layout.title_right)
   draw_elements(frame, width, height, layout.slots, layout.y, painter, palette)
+  draw_icons(frame, width, height, layout.sni, model.icons ?? [], painter, palette)
   painter.draw(frame, width, height, layout.clock, layout.clock_x, layout.y, palette.text)
   const title_left = left_end + layout.pad * 2
   const title_right = layout.providers_left - layout.pad

@@ -48,6 +48,8 @@ flags:
   --scale N        force the text scale
   --no-tray        hide the tray elements and the icon dock
   --dock-width PX  pixels reserved for docked icons (default 96, 0 disables)
+  --no-sni         do not host StatusNotifierItems
+  --no-notify      do not own org.freedesktop.Notifications
   --software       rasterise the field on the CPU instead of wgpu
   --config PATH    config file (default ~/.config/dominux/bar.json)
   --dump-config    print the default config and exit

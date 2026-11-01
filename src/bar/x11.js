@@ -125,6 +125,8 @@ export const connect_surface = async ({ socket, title = 'dominux bar', width = 0
   return {
     width: surface_width,
     height: surface_height,
+    screen_width: setup.width,
+    screen_height: setup.height,
     depth: setup.depth,
     window,
     root: setup.root,
