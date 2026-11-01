@@ -27,6 +27,12 @@ export const cpu_sample = (text) => {
   return { total, idle }
 }
 
+export const core_samples = (text) =>
+  String(text)
+    .split('\n')
+    .filter((line) => /^cpu\d+\s/.test(line))
+    .map((line) => cpu_sample(line))
+
 export const cpu_usage = (current, previous) => {
   if (previous === null) return 0
   const total = current.total - previous.total
@@ -124,14 +130,19 @@ export const create_sensors = ({
     ])
     const at = clock()
     const cpu = cpu_sample(cpu_text)
+    const cores = core_samples(cpu_text)
     const net = network_sample(net_text)
     const seconds = previous === null ? 0 : (at - previous.at) / 1000
     const usage = previous === null ? 0 : cpu_usage(cpu, previous.cpu)
     const rate = previous === null ? { rx: 0, tx: 0 } : network_rate(net, previous.net, seconds)
-    previous = { at, cpu, net }
+    const coreUsage = previous === null || previous.cores.length !== cores.length
+      ? cores.map(() => 0)
+      : cores.map((sample, index) => cpu_usage(sample, previous.cores[index]))
+    previous = { at, cpu, cores, net }
     return {
       ...who,
       cpu: usage,
+      cores: coreUsage,
       memory: memory_used(memory_sample(mem_text)),
       net: rate_level(rate),
       rx: rate.rx,

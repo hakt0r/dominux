@@ -1,5 +1,6 @@
 import { clock_text, day_text } from './format.js'
 import { clamp01, level_color, palette_of } from './theme.js'
+import { HISTORY_ROWS } from './history.js'
 
 const TITLE_LIMIT = 56
 const BATTERY_FULL = 1
@@ -26,6 +27,17 @@ const gauges_of = (sensors, palette) => {
   return gauges
 }
 
+// The load graph rows, shaderbar-style: every core, then memory, network, the
+// hottest thermal zone and the battery.
+const series_of = (sensors) => {
+  const cores = Array.isArray(sensors.cores) && sensors.cores.length > 0 ? sensors.cores : [sensors.cpu ?? 0]
+  const extras = [sensors.memory ?? 0, sensors.net ?? 0]
+  if (typeof sensors.temperature === 'number') extras.push(sensors.temperature / TEMP_FULL)
+  if (sensors.battery !== null && sensors.battery !== undefined) extras.push(sensors.battery.level)
+  const coreRows = Math.max(1, HISTORY_ROWS - extras.length)
+  return [...cores.slice(0, coreRows), ...extras].slice(0, HISTORY_ROWS).map(clamp01)
+}
+
 export const bar_model = ({ sensors = {}, now = new Date(), title = '', workspaces = [], theme = {} } = {}) => {
   const palette = palette_of(theme)
   return {
@@ -41,6 +53,7 @@ export const bar_model = ({ sensors = {}, now = new Date(), title = '', workspac
     })),
     title: String(title ?? '').slice(0, TITLE_LIMIT),
     gauges: gauges_of(sensors, palette),
+    series: series_of(sensors),
     clock: clock_text(now),
     day: day_text(now),
   }

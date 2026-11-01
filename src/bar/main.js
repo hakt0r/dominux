@@ -10,7 +10,7 @@ import { probe_shader } from './gpu.js'
 import { connect_i3 } from './i3.js'
 import { connect_surface } from './x11.js'
 
-const SENSOR_MS = 1000
+const SENSOR_MS = 250
 const RECONNECT_MS = 3000
 const MIN_INTERVAL = 10
 const DEFAULT_BACKGROUND = '#12121d'

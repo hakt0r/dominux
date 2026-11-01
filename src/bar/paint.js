@@ -1,14 +1,17 @@
 import { GLYPH_HEIGHT, GLYPH_WIDTH, glyph_rows } from '../backend/font8x8.js'
-import { gauge_zone } from './geometry.js'
-import { mix, shade } from './theme.js'
+import { gauge_pitch, gauge_zone } from './geometry.js'
+import { clamp01, mix } from './theme.js'
 
 const GLYPH_STEP = GLYPH_WIDTH + 1
-const GAUGE_SEGMENTS = 5
-const GAUGE_BAR_WIDTH = 6
-const GAUGE_GAP = 2
 const STAMP_GAP = 3
 const WORKSPACE_GAP = 3
 const TITLE_COLOR = 'dim'
+const BAR_MAX = 5
+const HISTORY_WIDTH = 256
+const HISTORY_DIM = 0.8
+const GAUGE_SPACE = 4
+const TAU = 6.28318530718
+const WHITE = [255, 255, 255]
 
 const length_of = (text) => Array.from(String(text)).length
 
@@ -35,7 +38,7 @@ const draw_glyph = (frame, width, height, code, x, y, scale, color) => {
     const bits = rows[row]
     if (bits === 0) continue
     for (let column = 0; column < GLYPH_WIDTH; column++) {
-      if ((bits & (0x80 >> column)) === 0) continue
+      if ((bits & (1 << column)) === 0) continue
       fill_rect(frame, width, height, x + column * scale, y + row * scale, scale, scale, color)
     }
   }
@@ -50,27 +53,84 @@ export const draw_text = (frame, width, height, text, x, y, scale, color) => {
   return cursor - x
 }
 
-const draw_background = (frame, width, height, time, palette) => {
-  const span = width + 240
-  const beam_x = ((time * 0.05) % 1) * span - 120
-  const sigma = Math.max(48, width * 0.09)
-  const falloff = 2 * sigma * sigma
-  const bottom = height - 1
+// shaderbar's field: a five-pixel current bar per row followed by a 256-column
+// fading history, tinted by (x, y, 1).
+const draw_history = (frame, width, height, history, palette) => {
+  if (history === null || history === undefined) return
+  const columns = history.columns
+  const rows = history.rows
+  const span = Math.min(BAR_MAX + HISTORY_WIDTH, width)
   for (let y = 0; y < height; y++) {
-    const depth = height > 1 ? y / (height - 1) : 0
-    const base = mix(palette.bg, palette.panel, 0.2 + depth * 0.6)
-    const scanline = (y & 3) === 0
-    for (let x = 0; x < width; x++) {
-      const dx = x - beam_x
-      const glow = Math.exp(-(dx * dx) / falloff)
-      let color = mix(base, palette.accent, glow * 0.16)
-      const ripple = (Math.sin(x * 0.02 + time * 1.4 + y * 0.5) + 1) * 0.5
-      color = mix(color, palette.violet, ripple * glow * 0.06)
-      if (scanline) color = shade(color, 0.97)
-      if (y === bottom) color = mix(color, palette.accent, 0.55)
-      write_pixel(frame, width, height, x, y, color)
+    const row = Math.min(rows - 1, Math.floor((y * rows) / height))
+    const base = row * columns
+    for (let x = 0; x < span; x++) {
+      if (x < BAR_MAX) {
+        const value = history.data[base + history.head]
+        if (x >= BAR_MAX - BAR_MAX * value) {
+          write_pixel(frame, width, height, x, y, mix(palette.panel, WHITE, value))
+        }
+        continue
+      }
+      const index = x - BAR_MAX
+      if (index >= columns) break
+      const column = (columns + history.head - index) % columns
+      const value = history.data[base + column]
+      const fade = 1 - index / columns
+      const alpha = value * fade * HISTORY_DIM
+      if (alpha <= 0) continue
+      const tint = [
+        Math.min(255, Math.round((x / columns) * 255)),
+        Math.min(255, Math.round((y / height) * 255)),
+        255,
+      ]
+      write_pixel(frame, width, height, x, y, mix(palette.panel, tint, alpha))
     }
   }
+}
+
+const gauge_pixel = (gauges, index, x, y, width, height, pitch) => {
+  const gauge = gauges[index]
+  if (gauge === undefined) return null
+  const even = (index & 1) === 0
+  const radius = height * (even ? 0.29 : 0.17)
+  const half = height * (even ? 0.105 : 0.021)
+  const center = [width - pitch * Math.floor(index / 2) - pitch / 2, height / 2 - 0.5]
+  const distance = Math.hypot(x - center[0], center[1] - y)
+  const blend = 1.2
+  const edge0 = radius + half
+  const edge1 = radius - half
+  const outside = clamp01((distance - (edge1 - blend)) / (2 * blend))
+  const inside = clamp01((distance - (edge0 - blend)) / (2 * blend))
+  let angle = Math.atan2(center[1] - y, -(x - center[0])) + TAU / 4
+  if (angle < 0) angle += TAU
+  const within = angle <= gauge.value * TAU ? 1 : 0
+  const alpha = outside * (1 - inside) * within
+  return alpha <= 0 ? null : { alpha, color: gauge.color }
+}
+
+const draw_arcs = (frame, width, height, gauges) => {
+  if (gauges.length === 0) return
+  const pitch = gauge_pitch(height)
+  const groups = Math.ceil(gauges.length / 2)
+  const start = Math.max(0, width - pitch * groups)
+  for (let x = start; x < width; x++) {
+    const offset = (width - x) % pitch
+    if (offset < GAUGE_SPACE || offset > pitch - GAUGE_SPACE) continue
+    const index = Math.floor((width - x) / pitch) * 2
+    for (let y = 0; y < height; y++) {
+      for (const slot of [index, index + 1]) {
+        const pixel = gauge_pixel(gauges, slot, x, y, width, height, pitch)
+        if (pixel === null) continue
+        const at = (y * width + x) * 4
+        const current = [frame[at + 2], frame[at + 1], frame[at]]
+        write_pixel(frame, width, height, x, y, mix(current, pixel.color, pixel.alpha))
+      }
+    }
+  }
+}
+
+const draw_background = (frame, width, height, palette) => {
+  fill_rect(frame, width, height, 0, 0, width, height, palette.panel)
 }
 
 const draw_segments = (frame, width, height, segments, x, y, scale) => {
@@ -95,43 +155,11 @@ const draw_workspaces = (frame, width, height, workspaces, x, y, scale, palette,
   return cursor
 }
 
-const draw_left = (frame, width, height, model, pad, y, scale, palette) => {
+const draw_left = (frame, width, height, model, start, y, scale, palette) => {
   const workspaces = model.workspaces ?? []
-  if (workspaces.length === 0) return draw_segments(frame, width, height, model.left ?? [], pad, y, scale)
-  const end = draw_workspaces(frame, width, height, workspaces, pad, y, scale, palette, width * 0.45)
+  if (workspaces.length === 0) return draw_segments(frame, width, height, model.left ?? [], start, y, scale)
+  const end = draw_workspaces(frame, width, height, workspaces, start, y, scale, palette, width * 0.45)
   return draw_segments(frame, width, height, model.left ?? [], end + WORKSPACE_GAP * scale, y, scale)
-}
-
-export const gauge_width = (gauge, scale) =>
-  text_width(gauge.label, scale) + (GAUGE_GAP + GAUGE_BAR_WIDTH) * scale
-
-const draw_gauge = (frame, width, height, gauge, x, y, scale, palette) => {
-  const label_width = draw_text(frame, width, height, gauge.label, x, y, scale, gauge.color)
-  const bar_x = x + label_width + GAUGE_GAP * scale
-  const bar_width = GAUGE_BAR_WIDTH * scale
-  const top = y
-  const bottom = y + GLYPH_HEIGHT * scale
-  const gap = Math.max(1, scale)
-  const span = bottom - top
-  const segment_height = Math.max(1, Math.floor((span - gap * (GAUGE_SEGMENTS - 1)) / GAUGE_SEGMENTS))
-  const filled = Math.round(gauge.value * GAUGE_SEGMENTS)
-  for (let index = 0; index < GAUGE_SEGMENTS; index++) {
-    const segment_y = bottom - (index + 1) * segment_height - index * gap
-    const color = index < filled ? gauge.color : palette.border
-    fill_rect(frame, width, height, bar_x, segment_y, bar_width, segment_height, color)
-  }
-  return gauge_width(gauge, scale)
-}
-
-const draw_gauges = (frame, width, height, gauges, right, y, scale, palette) => {
-  let cursor = right
-  for (let index = gauges.length - 1; index >= 0; index--) {
-    const gauge = gauges[index]
-    cursor -= gauge_width(gauge, scale)
-    draw_gauge(frame, width, height, gauge, cursor, y, scale, palette)
-    cursor -= STAMP_GAP * scale
-  }
-  return cursor
 }
 
 const draw_stamp = (frame, width, height, model, right, y, scale, palette, left_limit = 0) => {
@@ -151,27 +179,30 @@ const draw_title = (frame, width, height, title, left, right, y, scale, palette)
   draw_text(frame, width, height, title, x, y, scale, palette[TITLE_COLOR])
 }
 
-export const paint_frame = (frame, width, height, model, time, palette, scale = 1) => {
-  draw_background(frame, width, height, time, palette)
+const draw_labels = (frame, width, height, model, scale, palette, right_limit) => {
   const pad = Math.max(3, Math.round(height * 0.16))
   const line_height = GLYPH_HEIGHT * scale
   const y = Math.max(0, Math.floor((height - line_height) / 2))
-  const left_end = draw_left(frame, width, height, model, pad, y, scale, palette)
-  let right = draw_stamp(frame, width, height, model, width - pad, y, scale, palette, left_end + pad)
-  right = draw_gauges(frame, width, height, model.gauges ?? [], right - pad * STAMP_GAP, y, scale, palette)
-  draw_title(frame, width, height, model.title ?? '', left_end + pad * 2, right - pad, y, scale, palette)
+  const field = BAR_MAX + HISTORY_WIDTH + pad * 2
+  const start = width >= 640 ? Math.min(field, Math.max(pad, right_limit - 160)) : pad
+  const left_end = draw_left(frame, width, height, model, start, y, scale, palette)
+  const stamp = draw_stamp(frame, width, height, model, right_limit, y, scale, palette, left_end + pad)
+  draw_title(frame, width, height, model.title ?? '', left_end + pad * 2, stamp - pad, y, scale, palette)
+}
+
+export const paint_frame = (frame, width, height, model, palette, scale = 1, history = null) => {
+  draw_background(frame, width, height, palette)
+  draw_history(frame, width, height, history, palette)
+  draw_arcs(frame, width, height, model.gauges ?? [])
+  const pad = Math.max(3, Math.round(height * 0.16))
+  draw_labels(frame, width, height, model, scale, palette, width - pad - gauge_zone((model.gauges ?? []).length, height))
   return frame
 }
 
-// The GPU shader owns the animated field and the gauge arcs; the overlay only
-// stamps the identity, the title and the clock into the pixels it leaves free.
+// The GPU shader owns the panel, the history and the arcs; the overlay only
+// stamps the identity, workspaces, title and clock into the pixels it leaves free.
 export const paint_overlay = (frame, width, height, model, palette, scale = 1) => {
   const pad = Math.max(3, Math.round(height * 0.16))
-  const line_height = GLYPH_HEIGHT * scale
-  const y = Math.max(0, Math.floor((height - line_height) / 2))
-  const right_limit = width - pad - gauge_zone((model.gauges ?? []).length, height)
-  const left_end = draw_left(frame, width, height, model, pad, y, scale, palette)
-  const stamp = draw_stamp(frame, width, height, model, right_limit, y, scale, palette, left_end + pad)
-  draw_title(frame, width, height, model.title ?? '', left_end + pad * 2, stamp - pad, y, scale, palette)
+  draw_labels(frame, width, height, model, scale, palette, width - pad - gauge_zone((model.gauges ?? []).length, height))
   return frame
 }

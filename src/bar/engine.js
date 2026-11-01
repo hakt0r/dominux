@@ -35,8 +35,8 @@ export const create_engine = ({ width = 1920, height = 24, theme = {}, scale = n
       frame = new Uint8Array(size.width * size.height * 4)
       return frame
     },
-    render(model, time) {
-      return paint_frame(frame, size.width, size.height, model, time, palette, scale_for())
+    render(model, history) {
+      return paint_frame(frame, size.width, size.height, model, palette, scale_for(), history)
     },
   }
 }
