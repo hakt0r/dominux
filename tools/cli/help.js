@@ -49,6 +49,21 @@ flags:
   --config PATH    config file (default ~/.config/dominux/bar.json)
   --dump-config    print the default config and exit
   --probe          print whether navigator.gpu and a Vulkan adapter exist`,
+  launcher: `dominux launcher [flags]
+
+search applications, $PATH commands and ~/.ssh/config hosts. Type a fragment,
+Enter runs the default verb, Tab walks into the verbs and then their argument;
+ranking learns from what you pick.
+
+flags:
+  --print [QUERY]  run one query, print the ranked rows and exit
+  --json           print the whole view model as JSON
+  --html           print the page document for --print's query
+  --dump-config    print the default launcher.json
+  --config PATH    config file (default ~/.config/dominux/launcher.json)
+  --no-desktop     skip .desktop entries
+  --no-path        skip $PATH executables
+  --no-hosts       skip ~/.ssh/config hosts`,
   install: `dominux install [flags]
 
 install this tree into ~/.local/share/dominux/versions/<version>, write the
