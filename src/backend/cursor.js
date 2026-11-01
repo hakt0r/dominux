@@ -59,6 +59,14 @@ const wait_rows = () => {
   return rows
 }
 
+const crosshair_rows = () => {
+  const rows = []
+  for (let y = 0; y < CURSOR_HEIGHT; y++) {
+    rows.push(y === 11 || y === 12 ? [[0, CURSOR_WIDTH - 1]] : [[11, 12]])
+  }
+  return rows
+}
+
 
 // The bundled sprite points north-east: (24, 1) is its tip, so that pixel must
 // sit on the pointer.
@@ -70,6 +78,7 @@ const BITMAPS = Object.freeze({
   left_ptr: ARROW,
   text: BITMAP_SHAPE(spans(text_rows()), 11, 12),
   wait: BITMAP_SHAPE(spans(wait_rows()), 11, 11),
+  crosshair: BITMAP_SHAPE(spans(crosshair_rows()), 11, 11),
 })
 
 export const cursor_names = () => Object.keys(BITMAPS)

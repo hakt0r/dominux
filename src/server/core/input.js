@@ -4,17 +4,7 @@ import { CORE, ERROR, EVENT, EVENT_MASK, FOCUS, NOTIFY_DETAIL, NOTIFY_MODE } fro
 import { focus_event } from '../../protocol/events.js'
 import { state_mask, warp, set_focus } from '../input.js'
 import { deliver_masked } from '../events.js'
-import { absolute_position, root_of } from '../windows.js'
-
-const child_at = (state, window, x, y) => {
-  for (let i = window.children.length - 1; i >= 0; i--) {
-    const child = state.resources.get(window.children[i])
-    if (child === undefined || !child.mapped || child.class === 2) continue
-    if (x < child.x || y < child.y || x >= child.x + child.width || y >= child.y + child.height) continue
-    return child.id
-  }
-  return 0
-}
+import { absolute_position, child_at, root_of } from '../windows.js'
 
 const query_pointer = (ctx) => {
   const { state } = ctx

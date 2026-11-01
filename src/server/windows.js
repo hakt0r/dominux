@@ -74,6 +74,16 @@ export const absolute_position = (state, window) => {
   return { x, y }
 }
 
+export const child_at = (state, window, x, y) => {
+  for (let index = window.children.length - 1; index >= 0; index--) {
+    const child = state.resources.get(window.children[index])
+    if (child === undefined || !child.mapped || child.class === 2) continue
+    if (x < child.x || y < child.y || x >= child.x + child.width || y >= child.y + child.height) continue
+    return child.id
+  }
+  return 0
+}
+
 export const scene_signature = (state) => {
   const root = root_window(state)
   if (root === null || root === undefined) return ''

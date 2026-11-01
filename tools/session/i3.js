@@ -41,7 +41,7 @@ const keybindings = (terminal, launcher) => [
   `bindsym $mod+Return exec ${terminal}`,
   `bindsym $mod+d exec ${launcher}`,
   'bindsym $mod+q kill',
-  'bindsym --release $mod+Shift+q exec xkill',
+  'bindsym $mod+Shift+q exec xkill',
   'bindsym $mod+Shift+r restart',
   'bindsym $mod+Shift+e exec i3-msg exit',
   'bindsym $mod+f fullscreen toggle',

@@ -10,7 +10,7 @@ import {
 } from '../protocol/xinput.js'
 import { ERROR } from '../protocol/opcodes.js'
 import { generic_event } from '../protocol/events.js'
-import { device_by_id, pointer_window, set_focus, warp, keyboard_mods } from '../server/input.js'
+import { device_by_id, pointer_window, set_focus, sync_pointer_cursor, warp, keyboard_mods } from '../server/input.js'
 import { absolute_position } from '../server/windows.js'
 import { active_keyboard, active_pointer, grab_keyboard, grab_pointer, ungrab_keyboard, ungrab_pointer } from '../server/grabs.js'
 import { KEYCODE_MAX, KEYCODE_MIN, TABLE } from '../server/keymap.js'
@@ -375,6 +375,7 @@ const grab_device = (ctx, r) => {
       client: ctx.client, window, ownerEvents, eventMask: 0, pointerMode: grabMode, keyboardMode: pairedMode,
       confineTo: 0, cursor, time,
     })
+  if (device.type !== 'keyboard') sync_pointer_cursor(ctx.state)
   return ctx.reply(XINPUT.XIGrabDevice, (w) => w.u8(status).pad(23))
 }
 const ungrab_device = (ctx, r) => {
@@ -384,7 +385,10 @@ const ungrab_device = (ctx, r) => {
   const device = device_by_id(ctx.state, deviceid)
   if (device === null) return bad_device(ctx, deviceid)
   if (device.type === 'keyboard') ungrab_keyboard(ctx.state, { client: ctx.client, time })
-  else ungrab_pointer(ctx.state, { client: ctx.client, time })
+  else {
+    ungrab_pointer(ctx.state, { client: ctx.client, time })
+    sync_pointer_cursor(ctx.state)
+  }
   return null
 }
 const allow_events = (ctx, r) => { r.skip(12); return null }

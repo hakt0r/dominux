@@ -14,6 +14,7 @@ import {
   ungrab_keyboard,
   ungrab_pointer,
 } from '../grabs.js'
+import { sync_pointer_cursor } from '../input.js'
 import { read_string } from './helpers.js'
 
 const query_extension = (ctx) => {
@@ -103,11 +104,13 @@ const grab_pointer_request = (ctx) => {
   const status = grab_pointer(ctx.state, {
     client: ctx.client, window, ownerEvents, eventMask, pointerMode, keyboardMode, confineTo, cursor, time,
   })
+  sync_pointer_cursor(ctx.state)
   return ctx.reply(status)
 }
 
 const ungrab_pointer_request = (ctx) => {
   ungrab_pointer(ctx.state, { client: ctx.client, time: ctx.req.r.u32() })
+  sync_pointer_cursor(ctx.state)
   return null
 }
 
@@ -118,6 +121,7 @@ const change_active_pointer_grab = (ctx) => {
   const eventMask = r.u16()
   r.pad(2)
   change_active_pointer(ctx.state, { client: ctx.client, cursor, eventMask, time })
+  sync_pointer_cursor(ctx.state)
   return null
 }
 

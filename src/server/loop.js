@@ -11,7 +11,8 @@ import { mark_damage } from './damage.js'
 import { notify_destroy } from './events.js'
 import { load_shim } from '../backend/shim.js'
 import { open_wayland } from '../wayland/index.js'
-import { repeat_key } from './input.js'
+import { repeat_key, sync_pointer_cursor } from './input.js'
+import { release_client_grabs } from './grabs.js'
 
 const POLLIN = 1
 const POLLOUT = 4
@@ -43,6 +44,17 @@ export const tick_error_reporter = (log) => {
 }
 
 export const guard_tick = (report, work) => Promise.resolve().then(work).catch(report)
+
+// A tick that takes longer than a handful of frames starves input and the
+// pointer, so it is worth a log line naming the phase that ate the time.
+const SLOW_TICK_MS = 120
+
+const timed_phase = async (timings, name, work) => {
+  const started = Date.now()
+  const result = await work()
+  timings.push([name, Date.now() - started])
+  return result
+}
 
 const outer_box = (state, window) => {
   const origin = absolute_position(state, window)
@@ -258,11 +270,13 @@ const free_client = (state, client) => {
 const reap = async (state, shim, log) => {
   const closed = state.clients.filter((client) => client.closed)
   for (const client of closed) {
+    release_client_grabs(state, client)
     free_client(state, client)
     await shim.close(client.fd).catch(noop)
     state.clients = state.clients.filter((other) => other !== client)
     log.debug('client', 'closed', { id: client.id })
   }
+  if (closed.length > 0) sync_pointer_cursor(state)
 }
 
 const poll_timeout_of = (display, state, now) => {
@@ -312,6 +326,8 @@ export const serve = async (state, display, config) => {
   try {
     let lastYield = Date.now()
     while (state.running && stop.value === 0 && interrupt.value === 0) {
+      const tickStart = Date.now()
+      const timings = []
       const entries = listeners.map((listener) => ({ fd: listener.fd, events: POLLIN, key: listener }))
       for (const client of state.clients) {
         entries.push({ fd: client.fd, events: POLLIN | (client.pending.length > 0 ? POLLOUT : 0), key: client })
@@ -320,7 +336,7 @@ export const serve = async (state, display, config) => {
       if (wayland !== null) entries.push({ fd: wayland.fd, events: POLLIN, key: 'wayland' })
       const now = Date.now()
       const timeout = Math.min(poll_timeout_of(display, state, now), repeat_timeout(state, now))
-      const ready = await poll_once(entries, timeout)
+      const ready = await timed_phase(timings, 'poll.wait', () => poll_once(entries, timeout))
       const busy = ready.size > 0
 
       for (const listener of listeners) {
@@ -337,18 +353,22 @@ export const serve = async (state, display, config) => {
         if ((revents & (POLLERR | POLLHUP)) !== 0) client.closed = true
       }
 
-      if (wayland !== null) await guard_tick(report_tick_error, () => wayland.dispatch(state))
-      await guard_tick(report_tick_error, () => display.drain(state))
+      if (wayland !== null) await guard_tick(report_tick_error, () => timed_phase(timings, 'wayland.dispatch', () => wayland.dispatch(state)))
+      await guard_tick(report_tick_error, () => timed_phase(timings, 'display.drain', () => display.drain(state)))
       await guard_tick(report_tick_error, () => pump_repeat(state, Date.now()))
-      await guard_tick(report_tick_error, () => display.present(state))
+      await guard_tick(report_tick_error, () => timed_phase(timings, 'display.present', () => display.present(state)))
       if (wayland !== null) await guard_tick(report_tick_error, () => wayland.present?.())
       await guard_tick(report_tick_error, () => state.damageFlush?.(state))
-      await guard_tick(report_tick_error, () => state.flushReadbacks?.(state))
+      await guard_tick(report_tick_error, () => timed_phase(timings, 'flush.pump', () => state.flushReadbacks?.(state)))
 
       for (const client of state.clients) {
-        if (!client.closed) await flush_client(state, shim, client, buffer)
+        if (!client.closed) await timed_phase(timings, 'flush.client', () => flush_client(state, shim, client, buffer))
       }
       await reap(state, shim, log)
+
+      if (Date.now() - tickStart >= SLOW_TICK_MS) {
+        log.warn('loop', 'slow tick', { ms: Date.now() - tickStart, clients: state.clients.length, presents: state.presents?.length ?? 0, busy, timings })
+      }
 
       if (busy && Date.now() - lastYield >= YIELD_MS) {
         lastYield = Date.now()

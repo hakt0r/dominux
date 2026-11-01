@@ -251,8 +251,13 @@ const owned_cursor = (state, window) => {
   return 0
 }
 
+const grab_cursor = (state) => {
+  const grab = active_pointer(state)
+  return grab === null ? 0 : grab.cursor
+}
+
 export const sync_pointer_cursor = (state) => {
-  const id = owned_cursor(state, pointer_window(state))
+  const id = grab_cursor(state) || owned_cursor(state, pointer_window(state))
   if (state.pointerCursor === id) return
   state.pointerCursor = id
   if (id === 0) set_cursor(state, 'default')

@@ -8,7 +8,7 @@
 import { GRAB_STATUS } from '../protocol/opcodes.js'
 import { key_event } from '../protocol/events.js'
 import { deliver_to_client } from './events.js'
-import { absolute_position, is_viewable } from './windows.js'
+import { absolute_position, child_at, is_viewable } from './windows.js'
 
 export const ANY_KEY = 0
 export const ANY_BUTTON = 0
@@ -70,7 +70,7 @@ const event_fields = (state, window, stateMask) => {
     time: state.time,
     root: state.screen.root,
     event: window.id,
-    child: 0,
+    child: child_at(state, window, x - origin.x, y - origin.y),
     rootX: x,
     rootY: y,
     eventX: x - origin.x,
@@ -212,10 +212,21 @@ export const ungrab_pointer = (state, { client, time }) => {
   if (held !== null && release_allowed(held, client, time)) grabs.pointer = null
 }
 
+// A closed client cannot send UngrabPointer, so its grabs are dropped eagerly;
+// otherwise the pointer stays frozen on a window that no longer exists.
+export const release_client_grabs = (state, client) => {
+  const grabs = store(state)
+  grabs.keys = grabs.keys.filter((grab) => grab.client !== client)
+  grabs.buttons = grabs.buttons.filter((grab) => grab.client !== client)
+  for (const field of ['key', 'button', 'keyboard', 'pointer']) {
+    if (grabs[field]?.client === client) grabs[field] = null
+  }
+}
+
 export const change_active_pointer = (state, { client, cursor, eventMask, time }) => {
   const held = active_pointer(state)
   if (held === null || held.client !== client) return
-  held.cursor = cursor
+  if (cursor !== 0) held.cursor = cursor
   held.eventMask = eventMask
   if (time !== 0) held.time = time >>> 0
 }

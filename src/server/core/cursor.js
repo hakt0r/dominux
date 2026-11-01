@@ -7,6 +7,8 @@ import { cursor_from_pixmaps, set_cursor } from '../../backend/cursor.js'
 const the_error = (error) => error
 
 const GLYPH_SHAPES = new Map([
+  [34, 'crosshair'],
+  [52, 'crosshair'],
   [68, 'default'],
   [130, 'default'],
   [152, 'text'],
