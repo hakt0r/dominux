@@ -4,7 +4,29 @@ Branch `main`. Host `user1@host1.local`: Intel Meteor Lake-P, 2880x1800 eDP at *
 Gate: `target/debug/jsrex test 'projects/dominux/tests/**/*.test.js'` -> **45 files / 408 tests, 0 failed**;
 `target/debug/jsrex test 'js/test/**/*.smoke.js'` -> **54 files / 542 tests**.
 
-## Latest round — gaming/video performance (unreleased, on top of 0.3.0)
+## Pacing is nominal on every client path (0.3.3)
+
+One panel clock (`vblank.js`, anchored on `DRM_EVENT_FLIP_COMPLETE`, 120.00 Hz)
+drives all four mechanisms, measured on hardware with probes kept in `scripts/`:
+
+| path | probe | result |
+| --- | --- | --- |
+| GLX swap interval | `vsyncprobe.c` (local) | 8.333 ms = **120.00 fps**, 0 late; interval 2 = 60.00; interval 0 = 496 fps |
+| XPresent | `presentprobe.c` | immediate **120.00 fps**, scheduled target **0 µs** error, divisor 2/3 = 60.00/40.00 fps, `NotifyMSC` 6 per 51 ms |
+| Wayland | `wlframe-client.c` | `wl_surface.frame` **120.02 Hz**, presented interval 8333 µs, vsync error 79.7 µs; `wp_presentation` reports `refresh_nsec` 8333333 |
+| XSync | `syncprobe.c` | alarm per counter bump (90/90), absolute MSC alarm on the requested vblank, `_NET_WM_SYNC_REQUEST` 20/20 |
+
+Fixes this round: presents queued to the next vblank, unclamped `target_msc`,
+real `Copy`/`Flip` mode, `IdleNotify` held until the CRTC is off the pixmap,
+Wayland frame callbacks paced to vblanks with a time-domain target, `wp_presentation`,
+XSync deadline publishing (alarms no longer need page flips), a closed client's
+Present eid is released, `nested.js`/headless tick XSync, and the engine watchdog
+honours a declared blocking poll (`expectBlock`) so an idle session is silent.
+
+Note: `i3` on this box is built without `libxcb-sync`, so **i3 itself never uses**
+`_NET_WM_SYNC_REQUEST`; the server side is complete and proven by `syncprobe`.
+
+## Previous round — gaming/video performance
 
 Measured on host1, real DRM session, `--session dominux`, 2880x1800 @ 120 Hz:
 

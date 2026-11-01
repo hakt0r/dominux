@@ -1,5 +1,11 @@
 // SYNC 3.1 minor opcodes, counter/alarm events, errors and trigger constants.
 
+const TWO32 = 4294967296
+
+export const read_i64 = (r) => r.i32() * TWO32 + r.u32()
+
+export const write_i64 = (w, value) => w.i32(Math.floor(value / TWO32)).u32(value % TWO32)
+
 export const SYNC = Object.freeze({
   Initialize: 0,
   ListSystemCounters: 1,
@@ -64,8 +70,4 @@ export const SYNC_CHANGE_ALARM = Object.freeze({
   TestType: 1 << 3,
   Delta: 1 << 4,
   Events: 1 << 5,
-})
-
-export const SYNC_AWAIT = Object.freeze({
-  AlarmNotify: 1 << 0,
 })

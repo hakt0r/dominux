@@ -150,19 +150,6 @@ await test('an X window destroyed by the WM closes the Wayland surface once', as
   assert.equal(mapper.surfaces.has(7), false)
 })
 
-await test('only one frame callback is outstanding per surface', async () => {
-  const { calls, mapper } = setup()
-  await open_surface(mapper)
-  await mapper.handle({ type: EVENT_TYPES.FRAME, a: 7, b: 11 })
-  await mapper.handle({ type: EVENT_TYPES.FRAME, a: 7, b: 12 })
-  assert.equal(calls.frame_done.length, 1, 'the older callback is retired when a new one arrives')
-  assert.equal(calls.frame_done[0][0], 7)
-  assert.equal(calls.frame_done[0][1], 11)
-  await mapper.present()
-  assert.equal(calls.frame_done.length, 2)
-  assert.equal(calls.frame_done[1][1], 12)
-})
-
 await test('a refused dmabuf fd falls back to dxwl_buffer_copy', async () => {
   const state = create_state({ width: 800, height: 600 })
   const { calls, commands } = recorder()

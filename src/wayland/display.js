@@ -16,6 +16,7 @@ const SYMBOLS = Object.freeze([
   ['socket', 'dxwl_socket', 'ptr()'],
   ['fd', 'dxwl_fd', 'i32()'],
   ['dispatch', 'dxwl_dispatch', 'i32(i32)'],
+  ['flush_clients', 'dxwl_flush', 'i32()'],
   ['stop', 'dxwl_stop', 'void()'],
   ['keyboard_enter', 'dxwl_keyboard_enter', 'i32(i32,i32)'],
   ['keyboard_leave', 'dxwl_keyboard_leave', 'i32(i32,i32)'],
@@ -125,5 +126,6 @@ export const open_display = async (name, on_event = noop, { library = LIBRARY } 
     return symbol.call(...args)
   }
   const set_keymap = (text) => Promise.resolve(call('set_keymap', text, text.length + 1)).catch(noop)
-  return { fd, socket, dispatch, stop, call, set_keymap }
+  const flush_clients = () => Promise.resolve(call('flush_clients')).catch(noop)
+  return { fd, socket, dispatch, stop, call, flush_clients, set_keymap }
 }

@@ -721,7 +721,6 @@ the strings `'nearest'`, `'bilinear'`, `'convolution'`, `'fast'`, `'good'`,
 | `SYNC_CHANGE_ALARM` | TestType | 8 |
 | `SYNC_CHANGE_ALARM` | Delta | 16 |
 | `SYNC_CHANGE_ALARM` | Events | 32 |
-| `SYNC_AWAIT` | AlarmNotify | 1 |
 
 ## `src/protocol/xcmisc.js`
 

@@ -16,7 +16,6 @@ import { align_msc, current_msc, period_of, vblank_ust } from '../backend/vblank
 import { with_pin } from '../backend/pixmap.js'
 
 const TWO32 = 0x100000000
-const MAX_AHEAD_FRAMES = 2
 const the_null = () => null
 const the_error = (error) => error
 
@@ -29,19 +28,25 @@ const report = (error) => {
 
 export { current_msc, vblank_ust }
 
-const target_of = (state, record) => {
-  const current = current_msc(state, now_us())
-  const wanted = record.targetMsc > current ? record.targetMsc : current + 1
-  const msc = align_msc(wanted, record.divisor, record.remainder ?? 0)
-  return { current, msc, ust: vblank_ust(state, msc) }
+const present_marks = (state) => state.presentMarks ?? (state.presentMarks = new Map())
+const pending_idles = (state) => state.presentIdles ?? (state.presentIdles = [])
+const pending_flips = (state) => state.presentFlips ?? (state.presentFlips = [])
+
+const resolve_target = (state, record, mark) => {
+  const now = current_msc(state, now_us())
+  const wanted = record.targetMsc > 0 ? record.targetMsc : now + 1
+  const msc = align_msc(Math.max(wanted, now + 1, mark + 1), record.divisor ?? 0, record.remainder ?? 0)
+  return { msc, ust: vblank_ust(state, msc) }
 }
 
-const frame_target = (state, record) => {
-  const target = target_of(state, record)
-  const horizon = Math.max(MAX_AHEAD_FRAMES, record.divisor ?? 0)
-  if (target.msc <= target.current + horizon) return target
-  const msc = target.current + horizon
-  return { msc, ust: vblank_ust(state, msc) }
+// Back-to-back presents without a target still need consecutive vblanks; the
+// per-window mark is what turns target_msc=0 into 120 Hz pacing instead of a
+// pile of completions on the same frame.
+const schedule = (state, record) => {
+  const marks = present_marks(state)
+  const target = resolve_target(state, record, marks.get(record.window) ?? 0)
+  marks.set(record.window, target.msc)
+  return target
 }
 
 // The server loop only yields to timers every YIELD_MS, so deadlines are
@@ -65,6 +70,8 @@ const install_pump = (state) => {
 }
 
 const pump = async (state) => {
+  await drain_flips(state)
+  await drain_idles(state)
   const queue = state.presents ?? []
   const lead = period_of(state) >> 4
   const now = now_us()
@@ -77,9 +84,19 @@ const pump = async (state) => {
 
 const selections = (state) => state.presentSelections ?? (state.presentSelections = new Map())
 
+// A selection is keyed by the client's event id, but the id belongs to the
+// client: once that connection is gone the id is free for the next client.
+const live_selection = (table, eid) => {
+  const existing = table.get(eid)
+  if (existing === undefined) return undefined
+  if (existing.client.closed !== true) return existing
+  table.delete(eid)
+  return undefined
+}
+
 export const select_input = (state, client, eid, window, mask) => {
   const table = selections(state)
-  const existing = table.get(eid)
+  const existing = live_selection(table, eid)
   if (existing !== undefined && existing.client !== client) return ERROR.IDChoice
   if (existing !== undefined && existing.window !== window) return ERROR.Match
   if (mask === 0) {
@@ -133,7 +150,7 @@ export const configure_event = (major, sequence, little, record) =>
     w.u16(record.pixmapWidth).u16(record.pixmapHeight).u32(record.pixmapFlags)
   })
 
-const notify_complete = (state, window, serial, ust, msc, kind) => {
+const notify_complete = (state, window, serial, ust, msc, kind, mode) => {
   const major = present_major(state)
   for (const entry of contexts(state, window, PRESENT_EVENT_MASK.CompleteNotify)) {
     const sequence = entry.client.sequence & 0xffff
@@ -142,7 +159,7 @@ const notify_complete = (state, window, serial, ust, msc, kind) => {
       window,
       serial,
       kind,
-      mode: PRESENT_COMPLETE_MODE.Copy,
+      mode,
       ust,
       msc,
     }))
@@ -152,13 +169,14 @@ const notify_complete = (state, window, serial, ust, msc, kind) => {
 export const notify_msc = (state, window, record) => {
   if (!(record.targetMsc > 0)) {
     const ust = now_us()
-    notify_complete(state, window, record.serial, ust, current_msc(state, ust), PRESENT_COMPLETE_KIND.NotifyMSC)
+    const msc = current_msc(state, ust)
+    notify_complete(state, window, record.serial, ust, msc, PRESENT_COMPLETE_KIND.NotifyMSC, PRESENT_COMPLETE_MODE.Copy)
     return null
   }
-  const stamp = target_of(state, record).ust
-  const msc = current_msc(state, stamp)
-  return enqueue(state, stamp, () => {
-    notify_complete(state, window, record.serial, stamp, msc, PRESENT_COMPLETE_KIND.NotifyMSC)
+  const target = resolve_target(state, record, 0)
+  return enqueue(state, target.ust, () => {
+    notify_complete(state, window, record.serial, target.ust, target.msc,
+      PRESENT_COMPLETE_KIND.NotifyMSC, PRESENT_COMPLETE_MODE.Copy)
     return null
   })
 }
@@ -225,11 +243,40 @@ const paint_present = async (state, record) => {
   const window = state.resources.get(record.window)
   const pixmap = state.resources.get(record.pixmap)
   const direct = state.backend?.presentDirect
-  if (typeof direct === 'function' && window !== undefined && pixmap !== undefined) {
+  const copy_only = (record.options & PRESENT_OPTION.Copy) !== 0
+  if (!copy_only && typeof direct === 'function' && window !== undefined && pixmap !== undefined) {
     const handled = await Promise.resolve(direct(state, window, pixmap)).catch(the_error)
-    if (handled === true) return null
+    if (handled === true) return PRESENT_COMPLETE_MODE.Flip
   }
-  return copy_pixmap(state, record)
+  await copy_pixmap(state, record)
+  return PRESENT_COMPLETE_MODE.Copy
+}
+
+// A flipped pixmap stays on screen until another flip replaces it. Reporting
+// idle earlier would invite the client to write into memory the CRTC is still
+// scanning, so the record waits for backend.direct to move off it.
+const released = (state, pixmap) => {
+  const backend = state.backend
+  const direct = backend?.direct
+  if (direct === null || direct === undefined) return true
+  if (direct.pixmap === pixmap) return false
+  return backend.directPending !== true
+}
+
+const drain_idles = async (state) => {
+  const queue = pending_idles(state)
+  if (queue.length === 0) return null
+  const remaining = []
+  for (const record of queue) {
+    if (!released(state, record.pixmap)) {
+      remaining.push(record)
+      continue
+    }
+    await trigger_fence(state, record.idleFence)
+    notify_idle(state, record)
+  }
+  state.presentIdles = remaining
+  return null
 }
 
 const notify_idle = (state, record) => {
@@ -246,27 +293,62 @@ const notify_idle = (state, record) => {
   }
 }
 
-const deliver = async (state, record, ready) => {
-  await ready
-  const msc = current_msc(state, now_us())
-  const ust = vblank_ust(state, msc)
-  state.frame = (state.frame ?? 0) + 1
-  notify_complete(state, record.window, record.serial, ust, msc, PRESENT_COMPLETE_KIND.Pixmap)
+const complete_present = async (state, record, mode, target) => {
+  const msc = target === null ? current_msc(state, now_us()) : target.msc
+  const ust = target === null ? now_us() : target.ust
+  notify_complete(state, record.window, record.serial, ust, msc, PRESENT_COMPLETE_KIND.Pixmap, mode)
   for (const notify of record.notifies) {
-    notify_complete(state, notify.window, notify.serial, ust, msc, PRESENT_COMPLETE_KIND.Pixmap)
+    notify_complete(state, notify.window, notify.serial, ust, msc, PRESENT_COMPLETE_KIND.Pixmap, mode)
+  }
+  await drain_idles(state)
+  if (!released(state, record.pixmap)) {
+    pending_idles(state).push(record)
+    install_pump(state)
+    return null
   }
   await trigger_fence(state, record.idleFence)
   notify_idle(state, record)
   return null
 }
 
-export const present = (state, record) => {
-  const immediate = (record.options & PRESENT_OPTION.Async) !== 0 || !(record.targetMsc > 0)
-  if (immediate) {
-    Promise.resolve().then(() => deliver(state, record, paint_present(state, record).catch(report))).catch(report)
+// A flip is real only when the kernel reports it; only then has the clock
+// anchored to that frame. Reporting from a pre-flip synthetic clock would make
+// the same client see MSC jump to the kernel frame domain on the first flip.
+const drain_flips = async (state) => {
+  const queue = pending_flips(state)
+  if (queue.length === 0) return null
+  if (state.backend?.directPending === true) return null
+  const remaining = []
+  for (const entry of queue) {
+    if (state.backend?.directPending === true) {
+      remaining.push(entry)
+      continue
+    }
+    const msc = (state.frame ?? 0) > 0 ? state.frame : current_msc(state, now_us())
+    await complete_present(state, entry.record, entry.mode, { msc, ust: vblank_ust(state, msc) })
+  }
+  state.presentFlips = remaining
+  return null
+}
+
+const deliver = async (state, record, ready, target) => {
+  const painted = await ready
+  const mode = painted === PRESENT_COMPLETE_MODE.Flip ? PRESENT_COMPLETE_MODE.Flip : PRESENT_COMPLETE_MODE.Copy
+  if (mode === PRESENT_COMPLETE_MODE.Flip && state.backend?.directPending === true) {
+    pending_flips(state).push({ record, mode, target })
+    install_pump(state)
     return null
   }
-  return enqueue(state, frame_target(state, record).ust, () => deliver(state, record, paint_present(state, record).catch(report)))
+  return complete_present(state, record, mode, target)
+}
+
+export const present = (state, record) => {
+  if ((record.options & PRESENT_OPTION.Async) !== 0) {
+    Promise.resolve().then(() => deliver(state, record, paint_present(state, record).catch(report), null)).catch(report)
+    return null
+  }
+  const target = schedule(state, record)
+  return enqueue(state, target.ust, () => deliver(state, record, paint_present(state, record).catch(report), target))
 }
 
 export const queue_present = (state, record) =>

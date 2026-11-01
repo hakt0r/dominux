@@ -53,7 +53,9 @@ enum dxwl_event_type {
     /* a = source id, b = token; text = mime type — answer with dxwl_data_supply */
     DXWL_EV_DATA_SEND = 23,
     /* a = source id: the client no longer wants it */
-    DXWL_EV_DATA_CANCELLED = 24
+    DXWL_EV_DATA_CANCELLED = 24,
+    /* a = surface id, b = wp_presentation_feedback id */
+    DXWL_EV_PRESENTATION = 25
 };
 
 typedef struct {
@@ -92,6 +94,10 @@ int dxwl_fd(void);
  * while this runs are delivered through the sink before it returns. */
 int dxwl_dispatch(int32_t timeout_ms);
 
+/* Push queued server events to the clients. Commands sent from the present
+ * hook (frame_done, presentation feedback) run after dxwl_dispatch. */
+int dxwl_flush(void);
+
 void dxwl_stop(void);
 
 /* --- server -> client ----------------------------------------------------- */
@@ -102,6 +108,11 @@ int dxwl_configure(int32_t surface, int32_t width, int32_t height, int32_t maxim
 
 /* Complete a frame callback (the token came with DXWL_EV_FRAME). */
 int dxwl_frame_done(int32_t surface, int32_t callback, uint32_t ms);
+
+/* Answer a DXWL_EV_PRESENTATION feedback with wp_presentation_feedback.presented.
+ * Times are nanoseconds on CLOCK_MONOTONIC; the feedback object is consumed. */
+int dxwl_presentation_done(int32_t feedback, uint32_t tv_sec_hi, uint32_t tv_sec_lo, uint32_t tv_nsec,
+                           uint32_t refresh, uint32_t seq_hi, uint32_t seq_lo, uint32_t flags);
 
 /* The server consumed the buffer contents. */
 int dxwl_release_buffer(int32_t buffer);

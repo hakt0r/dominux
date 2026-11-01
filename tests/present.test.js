@@ -10,6 +10,7 @@ import { create_client, receive, take_output } from '../src/server/connection.js
 import { install_software } from '../src/backend/vk/software.js'
 import { free_resource } from '../src/server/resources.js'
 import { load_shim } from '../src/backend/shim.js'
+import { current_msc } from '../src/backend/vblank.js'
 import { request, setup_request, u16, u32, i16 } from './wire.js'
 
 const MASK_CONFIGURE = 1
@@ -31,7 +32,7 @@ const view = (bytes) => new DataView(bytes.buffer, bytes.byteOffset, bytes.byteL
 
 const open = () => {
   const state = create_state({ width: 8, height: 8, config: { noauth: true } })
-  state.backend = { headless: true, display: { poll_fds: [] } }
+  state.backend = { headless: true, kms: { mode: { vrefresh: 120 } }, display: { poll_fds: [] } }
   install_extensions(state)
   install_software(state)
   const client = create_client(state, 0, 'test')
@@ -43,7 +44,9 @@ const open = () => {
 const major = (state, name) => state.byName.get(name).major
 const deliver = async (state, client, frame, fds = []) => {
   receive(state, client, frame, fds)
+  await state.flushReadbacks?.(state)
   await settle()
+  await state.flushReadbacks?.(state)
   return take_output(client)
 }
 
@@ -82,6 +85,24 @@ const present_body = (window, pixmap, serial, idleFence = 0, xOffset = 0, yOffse
   ...u32(0), ...u32(0), ...u32(0), ...u32(0), ...u32(0), ...u32(0),
 ]
 
+const present_timed_body = (window, pixmap, serial, options, target, divisor, remainder) => [
+  ...u32(window), ...u32(pixmap), ...u32(serial), ...u32(0), ...u32(0),
+  ...i16(0), ...i16(0), ...u32(0), ...u32(0), ...u32(0),
+  ...u32(options), 0, 0, 0, 0,
+  ...u32(target & 0xffffffff), ...u32(Math.floor(target / 0x100000000)),
+  ...u32(divisor & 0xffffffff), ...u32(Math.floor(divisor / 0x100000000)),
+  ...u32(remainder & 0xffffffff), ...u32(Math.floor(remainder / 0x100000000)),
+]
+
+const complete_at = (bytes, offset) => {
+  const data = view(bytes)
+  return {
+    mode: bytes[offset + 11],
+    ust: data.getUint32(offset + 24, true) + data.getUint32(offset + 28, true) * 0x100000000,
+    msc: data.getUint32(offset + 32, true) + data.getUint32(offset + 36, true) * 0x100000000,
+  }
+}
+
 const present_synced_body = (window, pixmap, serial, xOffset = 0, yOffset = 0) => [
   ...u32(window), ...u32(pixmap), ...u32(serial), ...u32(0), ...u32(0),
   ...i16(xOffset), ...i16(yOffset), ...u32(0),
@@ -111,13 +132,18 @@ const select_input = (state, client, eid, window, mask) =>
 const present = (state, client, body) =>
   deliver(state, client, request(major(state, 'PRESENT'), PRESENT.Pixmap, body))
 
-const is_complete = (bytes, offset, extension, eid, window, serial, kind = 0) => {
+const send_present = (state, client, body) =>
+  receive(state, client, request(major(state, 'PRESENT'), PRESENT.Pixmap, body))
+
+const pump = (state) => state.flushReadbacks?.(state)
+
+const is_complete = (bytes, offset, extension, eid, window, serial, kind = 0, mode = 0) => {
   assert.equal(bytes[offset], 35, 'GenericEvent')
   assert.equal(bytes[offset + 1], extension, 'extension byte is the Present major opcode')
   assert.equal(view(bytes).getUint32(offset + 4, true), 2, 'CompleteNotify length is two words')
   assert.equal(view(bytes).getUint16(offset + 8, true), 1, 'evtype CompleteNotify')
   assert.equal(bytes[offset + 10], kind, 'kind')
-  assert.equal(bytes[offset + 11], 0, 'mode Copy')
+  assert.equal(bytes[offset + 11], mode, 'mode')
   assert.equal(view(bytes).getUint32(offset + 12, true), eid, 'eid')
   assert.equal(view(bytes).getUint32(offset + 16, true), window, 'window')
   assert.equal(view(bytes).getUint32(offset + 20, true), serial, 'serial')
@@ -248,6 +274,32 @@ if (shim !== null) {
     free_resource(state, pixmap)
   })
 
+  await test('a closed client releases its event id to the next client', async () => {
+    const { state, client } = open()
+    const window = add_window(state, client, client.base | 0x143, 2, 2)
+    const eid = client.base | 0x144
+    assert.equal(await select_input(state, client, eid, window.id, MASK_ALL), null, 'the first client selects')
+    const next = create_client(state, 0, 'next')
+    receive(state, next, setup_request())
+    take_output(next)
+    client.closed = true
+    assert.equal(await select_input(state, next, eid, window.id, MASK_ALL), null, 'the freed id is reusable')
+    assert.equal(state.presentSelections.get(eid).client, next, 'the new client owns the id')
+  })
+
+  await test('a live client keeps its event id to itself', async () => {
+    const { state, client } = open()
+    const window = add_window(state, client, client.base | 0x145, 2, 2)
+    const eid = client.base | 0x146
+    assert.equal(await select_input(state, client, eid, window.id, MASK_ALL), null, 'the first client selects')
+    const output = await select_input(state, client, eid, window.id, MASK_ALL)
+    assert.equal(output, null, 'the same client may reselect')
+    const other = create_client(state, 0, 'other')
+    receive(state, other, setup_request())
+    take_output(other)
+    is_error(await select_input(state, other, eid, window.id, MASK_ALL), ERROR.IDChoice)
+  })
+
   await test('PresentPixmap without a selection copies but emits nothing', async () => {
     const { state, client } = open()
     const window = add_window(state, client, client.base | 0x150, 2, 2)
@@ -287,6 +339,129 @@ if (shim !== null) {
     const { state, client } = open()
     const output = await select_input(state, client, client.base | 0x190, client.base | 0x191, MASK_ALL)
     is_error(output, ERROR.Window)
+  })
+
+  await test('target_msc=0 queues consecutive vblanks', async () => {
+    const { state, client } = open()
+    const window = add_window(state, client, client.base | 0x200, 4, 4)
+    const pixmap = client.base | 0x201
+    await select_input(state, client, client.base | 0x202, window.id, MASK_COMPLETE)
+    await import_pixmap(state, client, shim, pixmap, window.id, Uint8Array.from([1, 2, 3, 4]), 1, 1)
+    send_present(state, client, present_body(window.id, pixmap, 1))
+    send_present(state, client, present_body(window.id, pixmap, 2))
+    await settle()
+    await pump(state)
+    const output = take_output(client)
+    assert.equal(output.bytes.length, 80, 'two completions')
+    const first = complete_at(output.bytes, 0)
+    const second = complete_at(output.bytes, 40)
+    assert.equal(second.msc - first.msc, 1, 'back-to-back presents take consecutive vblanks')
+    assert.equal(second.ust - first.ust, 8333, 'one panel period apart')
+    free_resource(state, pixmap)
+  })
+
+  await test('a scheduled target beyond two frames is honoured exactly', async () => {
+    const { state, client } = open()
+    const window = add_window(state, client, client.base | 0x210, 4, 4)
+    const pixmap = client.base | 0x211
+    await select_input(state, client, client.base | 0x212, window.id, MASK_COMPLETE)
+    await import_pixmap(state, client, shim, pixmap, window.id, Uint8Array.from([1, 2, 3, 4]), 1, 1)
+    const target = current_msc(state, Date.now() * 1000) + 5
+    const output = await present(state, client, present_timed_body(window.id, pixmap, 9, 0, target, 0, 0))
+    assert.equal(complete_at(output.bytes, 0).msc, target, 'the clamp to current+2 is gone')
+    free_resource(state, pixmap)
+  })
+
+  await test('divisor 2 presents every second vblank', async () => {
+    const { state, client } = open()
+    const window = add_window(state, client, client.base | 0x220, 4, 4)
+    const pixmap = client.base | 0x221
+    await select_input(state, client, client.base | 0x222, window.id, MASK_COMPLETE)
+    await import_pixmap(state, client, shim, pixmap, window.id, Uint8Array.from([1, 2, 3, 4]), 1, 1)
+    send_present(state, client, present_timed_body(window.id, pixmap, 1, 0, 0, 2, 0))
+    send_present(state, client, present_timed_body(window.id, pixmap, 2, 0, 0, 2, 0))
+    await settle()
+    await pump(state)
+    const output = take_output(client)
+    const first = complete_at(output.bytes, 0)
+    const second = complete_at(output.bytes, 40)
+    assert.equal(second.msc - first.msc, 2, 'two MSCs per present')
+    assert.equal(second.ust - first.ust, 16666, 'two panel periods')
+    free_resource(state, pixmap)
+  })
+
+  await test('Async bypasses the vblank target', async () => {
+    const { state, client } = open()
+    const window = add_window(state, client, client.base | 0x230, 4, 4)
+    const pixmap = client.base | 0x231
+    await select_input(state, client, client.base | 0x232, window.id, MASK_COMPLETE)
+    await import_pixmap(state, client, shim, pixmap, window.id, Uint8Array.from([1, 2, 3, 4]), 1, 1)
+    const target = current_msc(state, Date.now() * 1000) + 10
+    const output = await present(state, client, present_timed_body(window.id, pixmap, 3, 1, target, 0, 0))
+    assert.ok(output !== null, 'the async completion arrives without waiting for the target')
+    assert.ok(complete_at(output.bytes, 0).msc < target, 'it did not wait for the requested vblank')
+    free_resource(state, pixmap)
+  })
+
+  await test('a flip reports Flip and defers Idle until the CRTC moves off the pixmap', async () => {
+    const { state, client } = open()
+    const window = add_window(state, client, client.base | 0x240, 2, 2)
+    const pixmap = client.base | 0x241
+    const eid = client.base | 0x242
+    state.resources.set(pixmap, { type: 'pixmap', id: pixmap, owner: client.id, width: 2, height: 2, depth: 24 })
+    await select_input(state, client, eid, window.id, MASK_ALL)
+    state.backend.presentDirect = async () => true
+    state.backend.direct = { pixmap, window: window.id }
+    state.backend.directPending = false
+    const output = await present(state, client, present_body(window.id, pixmap, 41))
+    assert.equal(output.bytes.length, 40, 'Complete only, the pixmap is still scanned out')
+    is_complete(output.bytes, 0, major(state, 'PRESENT'), eid, window.id, 41, 0, 1)
+    state.backend.direct = { pixmap: client.base | 0x243, window: window.id }
+    await pump(state)
+    const idle = take_output(client)
+    assert.equal(idle.bytes.length, 32, 'Idle after the flip away')
+    is_idle(idle.bytes, 0, major(state, 'PRESENT'), eid, window.id, 41, pixmap, 0)
+  })
+
+  await test('a flip completion waits for the page flip to complete', async () => {
+    const { state, client } = open()
+    const window = add_window(state, client, client.base | 0x260, 2, 2)
+    const pixmap = client.base | 0x261
+    const eid = client.base | 0x262
+    state.resources.set(pixmap, { type: 'pixmap', id: pixmap, owner: client.id, width: 2, height: 2, depth: 24 })
+    await select_input(state, client, eid, window.id, MASK_ALL)
+    state.backend.presentDirect = async () => true
+    state.backend.direct = { pixmap, window: window.id }
+    state.backend.directPending = true
+    const waiting = await present(state, client, present_body(window.id, pixmap, 61))
+    assert.equal(waiting, null, 'nothing is reported before the kernel flip event')
+    state.backend.direct = { pixmap: client.base | 0x263, window: window.id }
+    state.backend.directPending = false
+    state.frame = 500
+    await pump(state)
+    const done = take_output(client)
+    assert.equal(done.bytes.length, 72, 'Complete then Idle once the CRTC moved off the pixmap')
+    is_complete(done.bytes, 0, major(state, 'PRESENT'), eid, window.id, 61, 0, 1)
+    assert.equal(complete_at(done.bytes, 0).msc, 500, 'the completion uses the flipped frame')
+    is_idle(done.bytes, 40, major(state, 'PRESENT'), eid, window.id, 61, pixmap, 0)
+  })
+
+  await test('PresentOptionCopy keeps the copy path', async () => {
+    const { state, client } = open()
+    const window = add_window(state, client, client.base | 0x250, 2, 2)
+    const pixmap = client.base | 0x251
+    const eid = client.base | 0x252
+    state.resources.set(pixmap, { type: 'pixmap', id: pixmap, owner: client.id, width: 2, height: 2, depth: 24 })
+    await select_input(state, client, eid, window.id, MASK_ALL)
+    let attempted = false
+    state.backend.presentDirect = async () => {
+      attempted = true
+      return true
+    }
+    const output = await present(state, client, present_timed_body(window.id, pixmap, 51, 2, 0, 0, 0))
+    assert.equal(attempted, false, 'direct scanout was not attempted')
+    is_complete(output.bytes, 0, major(state, 'PRESENT'), eid, window.id, 51, 0, 0)
+    assert.equal(output.bytes.length, 72, 'Complete and Idle')
   })
 }
 

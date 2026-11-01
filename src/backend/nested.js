@@ -371,6 +371,7 @@ export const open_nested = async (config, state) => {
 const drain_events = async (ctx, state) => {
   const events = []
   const pending = await ctx.x11.xpending(ctx.display)
+  state.syncTick?.(state)
   for (let read = 0; read < Math.min(pending, EVENT_LIMIT); read++) {
     await ctx.x11.xnext_event(ctx.display, ctx.event)
     const bytes = await read_bytes(ctx.event, EVENT_BYTES)
@@ -444,9 +445,15 @@ const frame_state = (ctx, target) => {
 }
 
 const nested_timeout = (ctx, target, now) => {
+  const sync = sync_wait(target, now)
   const { dirty } = frame_state(ctx, target)
-  if (!dirty && ctx.dump === null) return NO_DEADLINE
-  return Math.max(0, ctx.nextFrameAt - now)
+  if (!dirty && ctx.dump === null) return Math.min(NO_DEADLINE, sync)
+  return Math.min(Math.max(0, ctx.nextFrameAt - now), sync)
+}
+
+const sync_wait = (target, now) => {
+  const deadline = target.syncDeadline
+  return deadline === undefined ? NO_DEADLINE : Math.max(0, Math.floor(deadline - now))
 }
 
 const present = async (ctx, target) => {

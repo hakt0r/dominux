@@ -52,7 +52,10 @@ export const open_wayland = async (state, config = {}) => {
     await data.sync()
     await mapper.sync(target ?? state)
   }
-  const present = () => mapper.present()
+  const present = async () => {
+    await mapper.present()
+    await display.flush_clients()
+  }
   const stop = async () => {
     if (data !== null) await data.stop().catch(noop)
     await display.stop()

@@ -16,6 +16,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <time.h>
 #include <unistd.h>
 
 #define UNUSED(value) ((void)(value))
@@ -43,6 +44,41 @@
 #define DXWL_DMABUF_FORMATS 2
 #define DXWL_DMABUF_MODIFIERS 2
 #define DXWL_DMABUF_PLANES 4
+
+/* wp_presentation v2, spelled out here so the host needs no extra object. */
+extern const struct wl_interface dxwl_presentation_feedback_interface;
+
+static const struct wl_interface *dxwl_presentation_types[] = {
+    NULL, NULL, NULL, NULL, NULL, NULL, NULL,
+    &dxwl_iface_surface, &dxwl_presentation_feedback_interface, &dxwl_iface_output,
+};
+
+static const struct wl_message dxwl_presentation_requests[] = {
+    { "destroy", "", dxwl_presentation_types + 0 },
+    { "feedback", "on", dxwl_presentation_types + 7 },
+};
+
+static const struct wl_message dxwl_presentation_events[] = {
+    { "clock_id", "u", dxwl_presentation_types + 0 },
+};
+
+const struct wl_interface wp_presentation_interface = {
+    "wp_presentation", 2,
+    2, dxwl_presentation_requests,
+    1, dxwl_presentation_events,
+};
+
+static const struct wl_message dxwl_presentation_feedback_events[] = {
+    { "sync_output", "o", dxwl_presentation_types + 9 },
+    { "presented", "uuuuuuu", dxwl_presentation_types + 0 },
+    { "discarded", "", dxwl_presentation_types + 0 },
+};
+
+const struct wl_interface dxwl_presentation_feedback_interface = {
+    "wp_presentation_feedback", 2,
+    0, NULL,
+    3, dxwl_presentation_feedback_events,
+};
 
 struct dxwl_sink {
     dxwl_event_cb cb;
@@ -98,6 +134,13 @@ struct dxwl_callback {
     struct wl_resource *resource;
     int32_t surface;
     struct dxwl_callback *next;
+};
+
+struct dxwl_presentation_feedback {
+    int32_t id;
+    struct wl_resource *resource;
+    int32_t surface;
+    struct dxwl_presentation_feedback *next;
 };
 
 struct dxwl_surface {
@@ -194,6 +237,7 @@ struct dxwl_host {
     struct dxwl_buffer *buffers;
     struct dxwl_pool *pools;
     struct dxwl_callback *callbacks;
+    struct dxwl_presentation_feedback *feedbacks;
     struct dxwl_output_resource *outputs;
     struct dxwl_data_source *sources;
     struct dxwl_data_offer *offers;
@@ -208,6 +252,7 @@ struct dxwl_host {
     int32_t next_surface;
     int32_t next_buffer;
     int32_t next_callback;
+    int32_t next_presentation;
     int32_t next_source;
     int32_t next_offer;
     int32_t next_token;
@@ -372,6 +417,16 @@ static struct dxwl_callback *find_callback(int32_t id)
     return NULL;
 }
 
+static struct dxwl_presentation_feedback *find_feedback(int32_t id)
+{
+    struct dxwl_presentation_feedback *feedback;
+
+    for (feedback = host.feedbacks; feedback != NULL; feedback = feedback->next)
+        if (feedback->id == id)
+            return feedback;
+    return NULL;
+}
+
 static int32_t client_id_for(struct wl_client *client)
 {
     struct dxwl_client *entry;
@@ -426,6 +481,17 @@ static void unlink_callback(struct dxwl_callback *callback)
     callback->next = NULL;
 }
 
+static void unlink_feedback(struct dxwl_presentation_feedback *feedback)
+{
+    struct dxwl_presentation_feedback **link = &host.feedbacks;
+
+    while (*link != NULL && *link != feedback)
+        link = &(*link)->next;
+    if (*link != NULL)
+        *link = feedback->next;
+    feedback->next = NULL;
+}
+
 static void drop_pool_reference(struct dxwl_pool *pool)
 {
     if (pool == NULL || --pool->references > 0)
@@ -446,6 +512,16 @@ static void callback_destroyed(struct wl_resource *resource)
         return;
     unlink_callback(callback);
     free(callback);
+}
+
+static void feedback_destroyed(struct wl_resource *resource)
+{
+    struct dxwl_presentation_feedback *feedback = wl_resource_get_user_data(resource);
+
+    if (feedback == NULL)
+        return;
+    unlink_feedback(feedback);
+    free(feedback);
 }
 
 static void detach_children(struct dxwl_surface *surface)
@@ -2092,6 +2168,60 @@ static void client_created(struct wl_listener *listener, void *data)
     emit_event(DXWL_EV_CLIENT_ADD, entry->id, 0);
 }
 
+/* --- wp_presentation ------------------------------------------------------ */
+
+struct dxwl_presentation_interface {
+    void (*destroy)(struct wl_client *client, struct wl_resource *resource);
+    void (*feedback)(struct wl_client *client, struct wl_resource *resource,
+                     struct wl_resource *surface, uint32_t id);
+};
+
+static void presentation_destroy(struct wl_client *client, struct wl_resource *resource)
+{
+    UNUSED(client);
+    wl_resource_destroy(resource);
+}
+
+static void presentation_feedback(struct wl_client *client, struct wl_resource *resource,
+                                  struct wl_resource *surface_resource, uint32_t id)
+{
+    struct dxwl_surface *surface = wl_resource_get_user_data(surface_resource);
+    struct dxwl_presentation_feedback *feedback = calloc(1, sizeof(*feedback));
+
+    if (feedback == NULL)
+        return;
+    feedback->id = host.next_presentation++;
+    feedback->surface = surface == NULL ? -1 : surface->id;
+    feedback->resource = wl_resource_create(client, &dxwl_presentation_feedback_interface,
+                                            wl_resource_get_version(resource), id);
+    if (feedback->resource == NULL) {
+        free(feedback);
+        return;
+    }
+    wl_resource_set_implementation(feedback->resource, NULL, feedback, feedback_destroyed);
+    feedback->next = host.feedbacks;
+    host.feedbacks = feedback;
+    if (surface != NULL)
+        emit_event(DXWL_EV_PRESENTATION, surface->id, feedback->id);
+}
+
+static const struct dxwl_presentation_interface presentation_implementation = {
+    .destroy = presentation_destroy,
+    .feedback = presentation_feedback,
+};
+
+static void bind_presentation(struct wl_client *client, void *data, uint32_t version, uint32_t id)
+{
+    struct wl_resource *resource = wl_resource_create(client, &wp_presentation_interface,
+                                                      (int)version, id);
+
+    UNUSED(data);
+    if (resource == NULL)
+        return;
+    wl_resource_set_implementation(resource, &presentation_implementation, NULL, NULL);
+    dxwl_dyn_post_event(resource, 0, (unsigned int)CLOCK_MONOTONIC);
+}
+
 /* --- lifecycle ------------------------------------------------------------ */
 
 static void host_reset(void)
@@ -2124,6 +2254,7 @@ static void add_globals(void)
     wl_global_create(host.display, &zwp_linux_dmabuf_v1_interface, 3, NULL, bind_dmabuf);
     wl_global_create(host.display, &dxwl_iface_data_device_manager, 3, NULL,
                      bind_data_device_manager);
+    wl_global_create(host.display, &wp_presentation_interface, 2, NULL, bind_presentation);
 }
 
 int dxwl_start(const char *name)
@@ -2155,6 +2286,7 @@ int dxwl_start(const char *name)
     host.next_surface = 1;
     host.next_buffer = 1;
     host.next_callback = 1;
+    host.next_presentation = 1;
     host.next_source = 1;
     host.next_offer = 1;
     host.next_token = 1;
@@ -2203,6 +2335,14 @@ int dxwl_dispatch(int32_t timeout_ms)
     result = wl_event_loop_dispatch(host.loop, (int)timeout_ms);
     wl_display_flush_clients(host.display);
     return result < 0 ? DXWL_ERR : DXWL_OK;
+}
+
+int dxwl_flush(void)
+{
+    if (host.display == NULL)
+        return DXWL_ERR;
+    wl_display_flush_clients(host.display);
+    return DXWL_OK;
 }
 
 void dxwl_stop(void)
@@ -2256,6 +2396,21 @@ int dxwl_frame_done(int32_t surface_id, int32_t callback_id, uint32_t ms)
         return DXWL_ERR;
     resource = callback->resource;
     wl_callback_send_done(resource, ms);
+    wl_resource_destroy(resource);
+    return DXWL_OK;
+}
+
+int dxwl_presentation_done(int32_t feedback_id, uint32_t tv_sec_hi, uint32_t tv_sec_lo,
+                           uint32_t tv_nsec, uint32_t refresh, uint32_t seq_hi, uint32_t seq_lo,
+                           uint32_t flags)
+{
+    struct dxwl_presentation_feedback *feedback = find_feedback(feedback_id);
+    struct wl_resource *resource;
+
+    if (feedback == NULL)
+        return DXWL_ERR;
+    resource = feedback->resource;
+    dxwl_dyn_post_event(resource, 1, tv_sec_hi, tv_sec_lo, tv_nsec, refresh, seq_hi, seq_lo, flags);
     wl_resource_destroy(resource);
     return DXWL_OK;
 }

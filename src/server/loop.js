@@ -1,7 +1,7 @@
 // loop — one poll, one drain, one flush per tick. No per-event JS wakeups.
 
 import { mkdir, chmod, readFile, writeFile, remove } from 'rt:io'
-import { onSignal, SIG } from 'rt:os'
+import { onSignal, SIG, expectBlock } from 'rt:os'
 import { create_log } from '../log.js'
 import { create_client, receive, take_output, keep_remainder, close_client } from './connection.js'
 import { free_resource } from './resources.js'
@@ -253,6 +253,7 @@ export const serve = async (state, display, config) => {
       poll_block = await shim.alloc(poll_capacity * 8)
     }
     const count = await write_pollfds(shim, poll_block, entries)
+    expectBlock(timeout)
     const ready = await shim.poll(poll_block, entries.length, timeout)
     if (ready <= 0) return new Map()
     const revents = await read_revents(shim, poll_block, entries.length)

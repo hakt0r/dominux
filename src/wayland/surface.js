@@ -13,6 +13,7 @@ import { next_id } from '../server/resources.js'
 import { absolute_position, create_window, destroy_subtree, map_one, raise_window, root_window } from '../server/windows.js'
 import { EVENT_TYPES } from './events.js'
 import { drop_plane, plane_image } from './dmabuf.js'
+import { create_frame_clock } from './frames.js'
 
 const LIBRARY = 'libdominux-wl.so.1'
 const NULL_SIZE = Object.freeze({ width: 640, height: 480 })
@@ -36,9 +37,10 @@ const SYMBOLS = Object.freeze([
   ['popup_done', 'dxwl_popup_done', 'i32(i32)'],
   ['decoration', 'dxwl_decoration', 'i32(i32,i32)'],
   ['surface_scale', 'dxwl_surface_scale', 'i32(i32,i32)'],
+  ['presentation_done', 'dxwl_presentation_done', 'i32(i32,i32,i32,i32,i32,i32,i32,i32)'],
 ])
 
-const OPTIONAL = new Set(['buffer_fd', 'popup_done', 'decoration', 'surface_scale'])
+const OPTIONAL = new Set(['buffer_fd', 'popup_done', 'decoration', 'surface_scale', 'presentation_done'])
 const encoder = new TextEncoder()
 const noop = () => {}
 const the_null = () => null
@@ -178,7 +180,6 @@ const entry_for = (surfaces, state, id) => {
       promoted: false,
       shown: false,
       closed: false,
-      frame: null,
       kind: 'plain',
       parent: null,
       x: 0,
@@ -346,12 +347,13 @@ const decorate = async (state, commands, entry) => {
   await commands.surface_scale(entry.id, session_scale(state)).catch(the_error)
 }
 
-const sync_entry = async (state, surfaces, commands, entry) => {
+const sync_entry = async (state, surfaces, frames, commands, entry) => {
   if (entry.closed) return
   if (entry.window === null) return
   const window = state.resources.get(entry.window.id)
   if (window === null || window === undefined) {
     surfaces.delete(entry.id)
+    frames.forget(entry.id)
     entry.window = null
     drop_plane(state, entry)
     const command = entry.kind === 'popup' ? commands.popup_done : commands.close_surface
@@ -459,7 +461,7 @@ const create_popup = (state, surfaces, event) => {
   return null
 }
 
-const finish_popup = (state, surfaces, commands, id) => {
+const finish_popup = (state, surfaces, frames, commands, id) => {
   const entry = surfaces.get(id)
   if (entry === undefined || entry.closed) return null
   entry.closed = true
@@ -468,6 +470,7 @@ const finish_popup = (state, surfaces, commands, id) => {
   drop_plane(state, entry)
   drop_source(state, entry)
   surfaces.delete(id)
+  frames.forget(id)
   return commands.popup_done(id).catch(the_error)
 }
 
@@ -479,47 +482,26 @@ const forget_buffer = (state, surfaces, buffer) => {
   return null
 }
 
-const frame_time = () => Date.now() | 0
-
-const queue_frame = (commands, entry, callback) => {
-  if (entry.frame === null) {
-    entry.frame = callback
-    return null
-  }
-  const previous = entry.frame
-  entry.frame = callback
-  return commands.frame_done(entry.id, previous, frame_time()).catch(the_error)
-}
-
-const remove_surface = (state, surfaces, id) => {
+const remove_surface = (state, surfaces, frames, id) => {
   const entry = surfaces.get(id)
   if (entry === undefined) return null
   surfaces.delete(id)
+  frames.forget(id)
   if (entry.window !== null) destroy_entry_window(state, entry)
   drop_plane(state, entry)
   drop_source(state, entry)
   entry.buffer = null
-  entry.frame = null
   return null
-}
-
-const complete_frames = async (surfaces, commands) => {
-  const now = frame_time()
-  for (const entry of [...surfaces.values()]) {
-    if (entry.frame === null) continue
-    const callback = entry.frame
-    entry.frame = null
-    await commands.frame_done(entry.id, callback, now).catch(the_error)
-  }
 }
 
 export const create_surface_mapper = (state, commands) => {
   const surfaces = new Map()
+  const frames = create_frame_clock(state, commands)
   const entry = (id) => entry_for(surfaces, state, id)
   const handle = (event) => {
     switch (event.type) {
       case EVENT_TYPES.SURFACE_NEW: return create_window_for(state, entry(event.a))
-      case EVENT_TYPES.SURFACE_DEL: return remove_surface(state, surfaces, event.a)
+      case EVENT_TYPES.SURFACE_DEL: return remove_surface(state, surfaces, frames, event.a)
       case EVENT_TYPES.TOPLEVEL: {
         const item = entry(event.a)
         create_window_for(state, item)
@@ -539,19 +521,23 @@ export const create_surface_mapper = (state, commands) => {
         item.buffer = { id: event.b, width: event.width, height: event.height }
         return null
       }
-      case EVENT_TYPES.COMMIT: return commit_buffer(state, surfaces, entry(event.a), commands, event)
+      case EVENT_TYPES.COMMIT: {
+        const item = entry(event.a)
+        return commit_buffer(state, surfaces, item, commands, event).then(() => frames.commit(item.id))
+      }
       case EVENT_TYPES.BUFFER_GONE: return forget_buffer(state, surfaces, event.a)
-      case EVENT_TYPES.FRAME: return queue_frame(commands, entry(event.a), event.b)
+      case EVENT_TYPES.FRAME: return frames.request(event.a, event.b)
+      case EVENT_TYPES.PRESENTATION: return frames.feedback(event.a, event.b)
       case EVENT_TYPES.SUBSURFACE: return attach_subsurface(state, surfaces, event)
       case EVENT_TYPES.SUBSURFACE_PLACE: return place_subsurface(state, surfaces, event)
       case EVENT_TYPES.POPUP: return create_popup(state, surfaces, event)
-      case EVENT_TYPES.POPUP_DONE: return finish_popup(state, surfaces, commands, event.a)
+      case EVENT_TYPES.POPUP_DONE: return finish_popup(state, surfaces, frames, commands, event.a)
       default: return null
     }
   }
   const sync = async (target = state) => {
-    for (const item of [...surfaces.values()]) await sync_entry(target, surfaces, commands, item)
+    for (const item of [...surfaces.values()]) await sync_entry(target, surfaces, frames, commands, item)
   }
-  const present = () => complete_frames(surfaces, commands)
-  return { surfaces, handle, sync, present }
+  const present = () => frames.present()
+  return { surfaces, handle, sync, present, frames }
 }

@@ -47,6 +47,20 @@ const NO_DEADLINE = Infinity
 const FALLBACK_REFRESH = 60
 const the_error = (error) => error
 
+// A SYNC alarm or Await on a system counter names the wall-clock millisecond it
+// is due; the poll must wake then even when no page flip and no damage will
+// ever arrive, and must sleep forever when nothing is armed.
+const sync_wait = (target, now) => {
+  const deadline = target.syncDeadline
+  if (deadline === undefined) return NO_DEADLINE
+  return Math.max(0, Math.floor(deadline - now))
+}
+
+const tick_sync = (target, msc) => {
+  target.syncTick?.(target, msc)
+  return null
+}
+
 const apply_screen = (state, width, height, mmWidth, mmHeight) => {
   if (state?.screen !== undefined) {
     state.screen.width = width
@@ -88,8 +102,8 @@ const headless_display = (config, state) => {
       mmWidth, mmHeight, connected: true, primary: true, mode,
     }],
     poll_fds: [],
-    poll_timeout: () => NO_DEADLINE,
-    drain: async () => {},
+    poll_timeout: sync_wait,
+    drain: tick_sync,
     present: async () => null,
     flush_input: (target) => deliver_xi(target),
     close: async () => {},
@@ -325,6 +339,7 @@ const complete_flip = (target, flip) => {
   const backend = target.backend
   target.frame = flip.frame
   record_vblank(target, flip.frame, flip_ust(backend, flip))
+  tick_sync(target, flip.frame)
   if (backend.flipIndex !== null && backend.flipIndex !== undefined) {
     backend.frontIndex = backend.flipIndex
     backend.flipIndex = null
@@ -404,7 +419,8 @@ const present_deadline = (target, now) => {
 const kms_timeout = (target, now) => {
   const backend = target.backend
   const presents = present_deadline(target, now)
-  const cap = (value) => Math.min(value, presents)
+  const sync = sync_wait(target, now)
+  const cap = (value) => Math.min(value, presents, sync)
   let value
   if ((backend.residualDamage?.length ?? 0) > 0) value = cap(0)
   else if (backend.directPending === true || backend.flipPending === true) value = cap(remaining(backend.nextFrameAt, now))
@@ -496,6 +512,7 @@ export const open_display = async (config = {}, state) => {
         flips += 1
       }
       await flush_direct_queue(target)
+      tick_sync(target)
       target.inputEvents = await input.drain(target)
       await target.backend.syncCursor?.()
     },

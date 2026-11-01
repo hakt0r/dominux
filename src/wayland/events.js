@@ -46,6 +46,7 @@ export const EVENT_TYPES = Object.freeze({
   SELECTION: 22,
   DATA_SEND: 23,
   DATA_CANCELLED: 24,
+  PRESENTATION: 25,
 })
 
 const KNOWN_TYPES = new Set(Object.values(EVENT_TYPES))
