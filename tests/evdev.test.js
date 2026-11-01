@@ -82,18 +82,97 @@ await test('a touchpad seeds its position before emitting relative motion', () =
   assert.equal(pointer.x, 640, 'the caller owns the pointer position')
 })
 
-await test('a touchscreen maps absolute coordinates and clamps at the edges', () => {
+await test('a resting touchscreen is silent and a live touch follows the panel', () => {
   const device = multitouch({ direct: true })
+  abs_report(device, ABS_MT_POSITION_X, 0)
+  abs_report(device, ABS_MT_POSITION_Y, 0)
+  assert.equal(motion_event(device, { x: 640, y: 400 }, 4), null, 'an idle panel does not move the pointer')
+  abs_report(device_slot(device, 0), ABS_MT_TRACKING_ID, 1)
   abs_report(device, ABS_MT_POSITION_X, 2048)
   abs_report(device, ABS_MT_POSITION_Y, 4095)
-  const moved = motion_event(device, { x: 0, y: 0 }, 5)
+  const moved = motion_event(device, { x: 640, y: 400 }, 5)
   assert.equal(moved.x, 640, 'x is scaled from the MT range')
   assert.equal(moved.y, 799, 'y reaches the last screen row')
   abs_report(device, ABS_MT_POSITION_X, 9000)
-  abs_report(device, ABS_MT_POSITION_Y, -50)
-  const clamped = motion_event(device, { x: 0, y: 0 }, 6)
-  assert.equal(clamped.x, 1279, 'out-of-range x clamps high')
-  assert.equal(clamped.y, 0, 'out-of-range y clamps low')
+  assert.equal(motion_event(device, { x: 640, y: 400 }, 6), null, 'an out-of-range axis is not a corner warp')
+  abs_report(device, ABS_MT_POSITION_X, 0)
+  assert.equal(motion_event(device, { x: 640, y: 400 }, 7).x, 0, 'a live touch can reach the left edge')
+  abs_report(device_slot(device, 0), ABS_MT_TRACKING_ID, -1)
+  abs_report(device, ABS_MT_POSITION_X, 2048)
+  abs_report(device, ABS_MT_POSITION_Y, 2048)
+  assert.equal(motion_event(device, { x: 0, y: 0 }, 8), null, 'the lift leaves the pointer where it was')
+})
+
+await test('a touchscreen that reports BTN_TOUCH moves only between press and release', () => {
+  const device = multitouch({ direct: true, abs: axes(info(0, 4095, 0), info(0, 4095, 0)) })
+  abs_report(device, ABS_X, 0)
+  abs_report(device, ABS_Y, 0)
+  assert.equal(motion_event(device, { x: 500, y: 500 }, 1), null, 'no contact, no motion')
+  report(device, EV_KEY, BTN_TOUCH, 1)
+  abs_report(device, ABS_X, 2048)
+  abs_report(device, ABS_Y, 2048)
+  const moved = motion_event(device, { x: 500, y: 500 }, 2)
+  assert.equal(moved.x, 640)
+  assert.equal(moved.y, 400)
+  report(device, EV_KEY, BTN_TOUCH, 0)
+  abs_report(device, ABS_X, 0)
+  abs_report(device, ABS_Y, 0)
+  assert.equal(motion_event(device, { x: 640, y: 400 }, 3), null, 'the release stays put')
+})
+
+await test('a direct device that prefers ABS_X still waits for its MT tracking id', () => {
+  const device = create_device({
+    width: 1280,
+    height: 800,
+    abs: axes(info(0, 4095, 0), info(0, 4095, 0), { tracking: true }),
+    caps: { pointer: true },
+    direct: true,
+  })
+  abs_report(device, ABS_X, 0)
+  abs_report(device, ABS_Y, 0)
+  assert.equal(motion_event(device, { x: 500, y: 500 }, 1), null, 'no contact, no motion')
+  abs_report(device_slot(device, 0), ABS_MT_TRACKING_ID, 1)
+  abs_report(device, ABS_X, 2048)
+  abs_report(device, ABS_Y, 2048)
+  const moved = motion_event(device, { x: 500, y: 500 }, 2)
+  assert.equal(moved.x, 640)
+  assert.equal(moved.y, 400)
+  abs_report(device_slot(device, 0), ABS_MT_TRACKING_ID, -1)
+  abs_report(device, ABS_X, 0)
+  abs_report(device, ABS_Y, 0)
+  assert.equal(motion_event(device, { x: 640, y: 400 }, 3), null, 'the release stays put')
+})
+
+await test('a resting absolute touchpad never jumps to the origin', () => {
+  const device = multitouch({ caps: { pointer: true } })
+  const pointer = { x: 640, y: 400 }
+  abs_report(device_slot(device, 0), ABS_MT_TRACKING_ID, 1)
+  abs_report(device, ABS_MT_POSITION_X, 3000)
+  abs_report(device, ABS_MT_POSITION_Y, 2000)
+  assert.equal(motion_event(device, pointer, 1), null, 'the contact seeds the anchor')
+  abs_report(device_slot(device, 0), ABS_MT_TRACKING_ID, -1)
+  abs_report(device, ABS_MT_POSITION_X, 0)
+  abs_report(device, ABS_MT_POSITION_Y, 0)
+  assert.equal(motion_event(device, pointer, 2), null, 'an idle report is not a jump to 0,0')
+  abs_report(device, ABS_MT_POSITION_X, 0)
+  abs_report(device, ABS_MT_POSITION_Y, 0)
+  assert.equal(motion_event(device, pointer, 3), null, 'the pointer stays put')
+  assert.equal(device.lastX, null, 'no anchor is seeded while untouched')
+})
+
+await test('a touchpad absolute delta only moves the pointer during a contact', () => {
+  const device = multitouch({ caps: { pointer: true } })
+  const pointer = { x: 640, y: 400 }
+  abs_report(device, ABS_MT_POSITION_X, 100)
+  abs_report(device, ABS_MT_POSITION_Y, 100)
+  assert.equal(motion_event(device, pointer, 0), null, 'an idle report is ignored')
+  abs_report(device_slot(device, 0), ABS_MT_TRACKING_ID, 1)
+  abs_report(device, ABS_MT_POSITION_X, 100)
+  abs_report(device, ABS_MT_POSITION_Y, 100)
+  assert.equal(motion_event(device, pointer, 1), null, 'the contact seeds the anchor')
+  abs_report(device, ABS_MT_POSITION_X, 200)
+  const moved = motion_event(device, pointer, 2)
+  assert.equal(moved.x, 640 + touch_delta(100, 200, 4095, 1280), 'the delta is relative')
 })
 
 await test('a device with both REL and ABS axes counts only REL', () => {
@@ -109,10 +188,11 @@ await test('a device with both REL and ABS axes counts only REL', () => {
   assert.equal(motion_event(device, { x: 105, y: 97 }, 8), null, 'pending deltas are consumed once')
 })
 
-await test('a direct device ignores REL while a relative device ignores ABS', () => {
+await test('a direct device takes its position from ABS while a relative one takes REL', () => {
   const screen = multitouch({ direct: true })
   assert.equal(screen.useAbs, true)
   report(screen, EV_REL, REL_X, 50)
+  abs_report(device_slot(screen, 0), ABS_MT_TRACKING_ID, 1)
   abs_report(screen, ABS_MT_POSITION_X, 4095)
   abs_report(screen, ABS_MT_POSITION_Y, 0)
   const moved = motion_event(screen, { x: 10, y: 10 }, 9)

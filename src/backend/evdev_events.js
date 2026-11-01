@@ -17,10 +17,10 @@ export const REL_HWHEEL = 6
 export const REL_WHEEL = 8
 export const ABS_X = 0
 export const ABS_Y = 1
-const ABS_MT_SLOT = 0x2f
 export const ABS_MT_POSITION_X = 0x35
 export const ABS_MT_POSITION_Y = 0x36
-const ABS_MT_TRACKING_ID = 0x39
+const ABS_MT_SLOT = 0x2f
+export const ABS_MT_TRACKING_ID = 0x39
 
 export const TOUCHPAD_SENSITIVITY = 1.25
 const KEYCODE_LIMIT = KEYCODE_MAX - 8
@@ -45,7 +45,7 @@ const WHEEL_BUTTONS = new Map([
   [REL_HWHEEL, { positive: 7, negative: 6 }],
 ])
 
-export const EMPTY_ABS = Object.freeze({ x: null, y: null, xCode: null, yCode: null, mt: false })
+export const EMPTY_ABS = Object.freeze({ x: null, y: null, xCode: null, yCode: null, mt: false, tracking: false })
 const EMPTY_CAPS = Object.freeze({ keyboard: false, pointer: false, touch: false, left: false, relative: false })
 
 export const has_bit = (bytes, bit) => (bytes[bit >> 3] & (1 << (bit & 7))) !== 0
@@ -81,7 +81,7 @@ export const create_device = (fields = {}) => {
     dx: 0, dy: 0, absX: abs.x?.value ?? 0, absY: abs.y?.value ?? 0,
     moved: false, lastX: null, lastY: null, slot: 0, mtSlot: null,
     dropped: false, applied: false, leds, lastLeds: leds,
-    active: new Set(), tap: null,
+    active: new Set(), tap: null, touching: false,
   }
 }
 
@@ -104,6 +104,10 @@ const in_primary_slot = (device) => !device.abs.mt || device.slot === primary_sl
 const is_x_axis = (device, code) => code === device.abs.xCode && in_primary_slot(device)
 const is_y_axis = (device, code) => code === device.abs.yCode && in_primary_slot(device)
 
+const tracks_touch = (device) => device.caps.touch || device.abs.mt || device.abs.tracking === true
+const touch_active = (device) => device.touching || device.active.size > 0
+const in_range = (axis, value) => value >= axis.minimum && value <= axis.maximum
+
 const wheel_events = (event, time) => {
   const wheel = WHEEL_BUTTONS.get(event.code)
   const count = Math.min(Math.abs(event.value), 32)
@@ -123,6 +127,8 @@ const forget_anchor = (device) => {
 
 const touch_button = (device, pressed, time) => {
   forget_anchor(device)
+  device.moved = false
+  device.touching = pressed
   return device.direct ? [{ type: 'button', button: 1, pressed, time }] : []
 }
 
@@ -164,6 +170,7 @@ const tap_release = (device, time) => {
 const touch_down = (device, primary, time) => {
   tap_begin(device, time)
   device.active.add(device.slot)
+  device.moved = false
   device.tap.fingers = Math.max(device.tap.fingers, device.active.size)
   if (!primary || (device.mtSlot !== null && device.slot !== device.mtSlot)) return []
   device.mtSlot = device.slot
@@ -175,6 +182,7 @@ const touch_up = (device, primary, time) => {
   device.active.delete(device.slot)
   if (primary) {
     device.mtSlot = null
+    device.moved = false
     forget_anchor(device)
   }
   if (device.active.size > 0) return []
@@ -202,21 +210,24 @@ const translate_abs = (device, event, time) => {
   }
   if (event.code === ABS_MT_TRACKING_ID) return touch_tracking(device, event, time)
   if (!device.useAbs) return []
+  if (tracks_touch(device) && !touch_active(device)) return []
   const xAxis = is_x_axis(device, event.code)
   const yAxis = is_y_axis(device, event.code)
+  if (xAxis && !in_range(device.abs.x, event.value)) return []
+  if (yAxis && !in_range(device.abs.y, event.value)) return []
   if (xAxis) device.absX = event.value
   if (yAxis) device.absY = event.value
-  if (xAxis || yAxis) device.moved = true
-  if ((xAxis || yAxis) && device.tap !== null) {
-    if (xAxis) tap_move(device, 'x', device.absX)
-    if (yAxis) tap_move(device, 'y', device.absY)
-  }
+  if (!xAxis && !yAxis) return []
+  device.moved = true
+  if (device.tap !== null) tap_move(device, xAxis ? 'x' : 'y', event.value)
   return []
 }
 
 const translate_key = (device, event, time) => {
   if (event.code === BTN_TOUCH) return touch_button(device, event.value !== 0, time)
   if (event.code === BTN_TOOL_FINGER) {
+    device.touching = event.value !== 0
+    device.moved = false
     forget_anchor(device)
     return []
   }
@@ -243,24 +254,32 @@ const direct_motion = (device, time) => {
   return { type: 'motion', x, y, time }
 }
 
-const absolute_motion = (device, pointer, time) => {
-  device.moved = false
-  if (device.direct) return direct_motion(device, time)
-  const x = scale_float(device.absX, device.abs.x.minimum, device.abs.x.maximum, device.width)
-  const y = scale_float(device.absY, device.abs.y.minimum, device.abs.y.maximum, device.height)
-  if (device.lastX === null || device.lastY === null) {
-    device.lastX = x
-    device.lastY = y
-    return null
-  }
-  const dx = Math.round((x - device.lastX) * TOUCHPAD_SENSITIVITY)
-  const dy = Math.round((y - device.lastY) * TOUCHPAD_SENSITIVITY)
+const seed_anchor = (device, x, y) => {
   device.lastX = x
   device.lastY = y
-  if (dx === 0 && dy === 0) return null
+  return null
+}
+
+const touchpad_motion = (device, pointer, time) => {
+  const x = scale_float(device.absX, device.abs.x.minimum, device.abs.x.maximum, device.width)
+  const y = scale_float(device.absY, device.abs.y.minimum, device.abs.y.maximum, device.height)
+  if (device.lastX === null || device.lastY === null) return seed_anchor(device, x, y)
+  const dx = Math.round((x - device.lastX) * TOUCHPAD_SENSITIVITY)
+  const dy = Math.round((y - device.lastY) * TOUCHPAD_SENSITIVITY)
+  const jumped = Math.abs(dx) > device.width / 2 || Math.abs(dy) > device.height / 2
+  device.lastX = x
+  device.lastY = y
+  if (jumped || (dx === 0 && dy === 0)) return null
   const px = clamp(pointer.x + dx, 0, device.width - 1)
   const py = clamp(pointer.y + dy, 0, device.height - 1)
   return { type: 'motion', x: px, y: py, time }
+}
+
+const absolute_motion = (device, pointer, time) => {
+  device.moved = false
+  if (!device.direct) return touchpad_motion(device, pointer, time)
+  if (tracks_touch(device) && !touch_active(device)) return null
+  return direct_motion(device, time)
 }
 
 export const motion_event = (device, pointer, time) => {

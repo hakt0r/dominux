@@ -601,12 +601,21 @@ const device_event_body = (state, event, window, mods) => (w) => {
     fp3232(w, winY)
   }
 }
-const raw_event_body = (state, event, kind) => (w) => {
+const raw_event_body = (state, event) => (w) => {
+  const motion = event.type === 'motion'
   w.patch_u16(10, event.deviceid ?? (event.type === 'key' ? 3 : 2))
   w.patch_u32(12, event.time ?? state.time)
   w.patch_u32(16, event.type === 'key' ? event.keycode : event.button ?? 0)
-  w.patch_u16(20, 0)
-  w.patch_u16(22, 0).patch_u32(24, 0).patch_u32(28, 0)
+  w.patch_u16(20, event.sourceid ?? (event.type === 'key' ? 5 : 4))
+  w.patch_u16(22, motion ? 1 : 0).patch_u32(24, 0).patch_u32(28, 0)
+  if (!motion) return
+  const x = event.x ?? state.input.pointer.x
+  const y = event.y ?? state.input.pointer.y
+  w.u32(0x3)
+  fp3232(w, x)
+  fp3232(w, y)
+  fp3232(w, x)
+  fp3232(w, y)
 }
 // A grab owns the device: the grab client is the only audience until it ends,
 // even for toolkits that only select the XI2 event masks. owner-events only
@@ -632,8 +641,9 @@ const enter_body = (state, event, window, entered, mods) => (w) => {
   fp1616(w, pointer.y)
   fp1616(w, pointer.x - origin.x)
   fp1616(w, pointer.y - origin.y)
-  w.u8(1).u8(entered ? 1 : 0).u16(0)
+  w.u8(1).u8(entered ? 1 : 0).u16(1)
   write_mods(w, mods)
+  w.u32(pointer.buttons)
 }
 
 const dispatch_xi = (state, target, bit, eventType, format) => {
@@ -683,7 +693,7 @@ export const deliver_xi2 = (state, event) => {
     if (client.closed) continue
     if (has_raw_selection(state, client, kind.raw)) {
       client.out.push(generic_event(client.sequence & 0xffff,
-        { extension: entry.major, eventType: kind.rawType, body: raw_event_body(state, event, kind) }, client.little))
+        { extension: entry.major, eventType: kind.rawType, body: raw_event_body(state, event) }, client.little))
     }
   }
 }

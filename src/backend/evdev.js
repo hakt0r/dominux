@@ -8,6 +8,7 @@ import { motion, button, key } from '../server/input.js'
 import {
   ABS_MT_POSITION_X,
   ABS_MT_POSITION_Y,
+  ABS_MT_TRACKING_ID,
   ABS_X,
   ABS_Y,
   EV_ABS,
@@ -99,7 +100,8 @@ const abs_ranges = async (shim, fd) => {
   const x = await pick_axis(shim, fd, bytes, ABS_X, ABS_MT_POSITION_X)
   const y = await pick_axis(shim, fd, bytes, ABS_Y, ABS_MT_POSITION_Y)
   const mt = x.code === ABS_MT_POSITION_X || y.code === ABS_MT_POSITION_Y
-  return { x: x.info, y: y.info, xCode: x.code, yCode: y.code, mt }
+  const tracking = has_bit(bytes, ABS_MT_TRACKING_ID)
+  return { x: x.info, y: y.info, xCode: x.code, yCode: y.code, mt, tracking }
 }
 
 const read_key_state = async (shim, fd) => {

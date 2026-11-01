@@ -5,7 +5,8 @@
 import { test, assert } from 'test:runner'
 import { CORE } from '../src/protocol/opcodes.js'
 import { XINPUT, XINPUT_EVENT } from '../src/protocol/xinput.js'
-import { button, key } from '../src/server/input.js'
+import { XTEST } from '../src/protocol/xtest.js'
+import { button, key, motion } from '../src/server/input.js'
 import { grab_keyboard } from '../src/server/grabs.js'
 import { create_window, set_event_mask } from '../src/server/windows.js'
 import { create_client, receive } from '../src/server/connection.js'
@@ -109,14 +110,70 @@ await test('a GTK4 client is told the pointer entered before the click', () => {
   assert.ok(enter !== undefined, 'an Enter precedes the button event')
   assert.ok(client.out.indexOf(enter) < client.out.indexOf(pick(client, XINPUT_EVENT.ButtonPress)), 'Enter comes first')
   const e = view(enter)
-  assert.equal(enter.length, 72, 'the Enter event has no button or valuator words')
-  assert.equal(e.getUint32(4, true), 10, 'length in 4-byte units')
+  assert.equal(enter.length, 76, 'one button-mask word, no valuator words')
+  assert.equal(e.getUint32(4, true), 11, 'length in 4-byte units')
   assert.equal(e.getUint16(10, true), MASTER_POINTER, 'the master pointer is the device')
   assert.equal(e.getUint32(24, true), window.id, 'the window entered')
   assert.equal(e.getInt32(40, true), 5 * SLOT, 'event x is window-relative')
   assert.equal(enter[48], 1, 'same screen')
   assert.equal(enter[49], 1, 'focus follows the pointer')
-  assert.equal(e.getUint16(50, true), 0, 'no button words')
+  assert.equal(e.getUint16(50, true), 1, 'one button-mask word')
+  assert.equal(e.getUint32(72, true), 1, 'the button being pressed is in the mask')
+})
+
+await test('an XI2 Leave carries the button mask GPUI indexes at buttons[0]', () => {
+  const { state, client } = open_client()
+  const major = major_of(state, client)
+  const window = add_window(state, client, client.base | 0x200, { x: 40, y: 30, width: 120, height: 80 })
+  select(state, client, major, window.id, PRESS | ENTER | LEAVE)
+  state.input.pointer.x = 45
+  state.input.pointer.y = 35
+  button(state, 1, true)
+  client.out.length = 0
+
+  motion(state, 500, 500)
+  const leave = pick(client, XINPUT_EVENT.Leave)
+  assert.ok(leave !== undefined, 'the pointer left the window')
+  const l = view(leave)
+  assert.equal(leave.length, 76, 'the Leave has a button word')
+  assert.equal(l.getUint16(50, true), 1, 'buttons_len is one 4-byte unit, never zero')
+  assert.equal(l.getUint32(72, true), 1, 'the held button is reported')
+})
+
+await test('an XI2 Motion always carries a non-empty valuator mask with both axes', () => {
+  const { state, client } = open_client()
+  const major = major_of(state, client)
+  const window = add_window(state, client, client.base | 0x200, { x: 0, y: 0, width: 400, height: 300 })
+  select(state, client, major, window.id, MOTION)
+  state.input.pointer.x = 60
+  state.input.pointer.y = 70
+  client.out.length = 0
+
+  motion(state, 100, 120)
+  const event = pick(client, XINPUT_EVENT.Motion)
+  assert.ok(event !== undefined, 'the client sees the motion')
+  const m = view(event)
+  assert.equal(event.length, 104, 'one button word, one valuator word and two axes')
+  assert.equal(m.getUint32(4, true), 18, 'length in 4-byte units')
+  assert.equal(m.getUint16(48, true), 1, 'one button-mask word')
+  assert.equal(m.getUint16(50, true), 1, 'one valuator-mask word, never zero')
+  assert.equal(m.getUint32(84, true), 3, 'valuator_mask[0] names both axes')
+  assert.equal((m.getUint32(84, true) & 3), 3, 'GPUI reads valuator_mask[0] & 3')
+})
+
+await test('XTest fake motion reaches XI2 clients with the same valuator mask', () => {
+  const { state, client } = open_client()
+  const major = major_of(state, client)
+  const window = add_window(state, client, client.base | 0x200, { x: 0, y: 0, width: 400, height: 300 })
+  select(state, client, major, window.id, MOTION)
+  client.out.length = 0
+  const xtest = send(state, client, request(CORE.QueryExtension, 0, named_body('XTEST'))).bytes[9]
+  const body = [6, 0, 0, 0, ...u32(0), ...u32(state.screen.root), ...u32(0), ...u32(0), ...u16(150), ...u16(160), ...u32(0), ...u32(0)]
+  receive(state, client, request(xtest, XTEST.FakeInput, body))
+  const event = pick(client, XINPUT_EVENT.Motion)
+  assert.ok(event !== undefined, 'XTest motion is delivered as XI2 Motion')
+  assert.equal(view(event).getUint16(50, true), 1, 'one valuator word')
+  assert.equal(view(event).getUint32(84, true) & 3, 3, 'both axes are named')
 })
 
 await test('XIWarpPointer reads dst_x/dst_y, not the source rectangle', () => {
