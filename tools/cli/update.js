@@ -287,6 +287,12 @@ const perform = async (argv, flags) => {
   const same = version === latest.version
   const url = same ? latest.url : String(latest.url ?? '').replace(latest.version, version)
   const expected = same ? latest.sha256 : null
+  const installed = await stat(`${version_root(data_dir(flags), version)}/bin/dominux`).catch(the_error)
+  const current = !(installed instanceof Error)
+  if (requested === null && version === VERSION && current) {
+    console.log(`dominux ${version} is up to date`)
+    return 0
+  }
 
   if (flags.dryRun) {
     console.log(`would: update ${VERSION} -> ${version}`)

@@ -136,6 +136,7 @@ const wrapper = (call) => ({
 })
 
 const LIBRARY_CANDIDATES = ['libdominux.so.1', 'native/libdominux.so.1', 'projects/dominux/native/libdominux.so.1']
+const LIBRARY_NAME = 'libdominux.so.1'
 
 const the_error = (error) => error
 
@@ -153,12 +154,23 @@ const installed_library = async () => {
   const exe = await executable()
   if (exe === null) return null
   const root = exe.replace(/\/bin\/[^/]+$/, '')
-  return root === exe ? null : `${root}/lib/libdominux.so.1`
+  return root === exe ? null : `${root}/lib/${LIBRARY_NAME}`
+}
+
+// A compiled install keeps the native libraries in its version tree, not next to
+// the cwd: let the CLI's resolver materialise them from the embedded assets and
+// hand back the directory, so `dominux bar` works from any directory.
+const resolved_library = async () => {
+  const layout = await import('../../tools/cli/layout.js').catch(the_error)
+  if (layout instanceof Error) return null
+  const dir = await layout.lib_dir().catch(the_error)
+  return typeof dir === 'string' && dir !== '' ? `${dir}/${LIBRARY_NAME}` : null
 }
 
 const open_library = async () => {
   const installed = await installed_library()
-  const candidates = [env('DOMINUX_SHIM'), installed, ...LIBRARY_CANDIDATES].filter(Boolean)
+  const resolved = await resolved_library()
+  const candidates = [env('DOMINUX_SHIM'), installed, resolved, ...LIBRARY_CANDIDATES].filter(Boolean)
   let failure = null
   const remember = (error) => (failure = error, null)
   for (const candidate of candidates) {
