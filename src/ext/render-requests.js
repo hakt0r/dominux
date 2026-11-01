@@ -85,7 +85,7 @@ export const composite = (ctx, r) => {
   if (request.error !== undefined) return request.error
   if (component_alpha(request.source)) return ctx.error(RENDER_ERROR.BadPictOp, op)
   const box = rect(dstX, dstY, width, height)
-  const clip = clip_of(request.picture, box)
+  const clip = clip_of(ctx.state, request.picture, box)
   if (clip === null) return null
   const dest = { target: request.target, box, clip, blend: blend_of(op), picture: request.picture }
   if (blend_of(op) === 'dst') return null
@@ -114,7 +114,7 @@ export const fill_rectangles = (ctx, r) => {
   const target = drawable_record(ctx.state, picture)
   if (target === null) return ctx.error(BAD_DRAWABLE, picture.drawable)
   const blend = blend_of(op)
-  const clip = clip_of(picture, null)
+  const clip = clip_of(ctx.state, picture, null)
   const pixel = color_pixel(color)
   while (r.remaining >= 8) {
     const box = rect(r.i16(), r.i16(), r.u16(), r.u16())

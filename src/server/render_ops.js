@@ -4,6 +4,7 @@
 import { reply } from '../protocol/replies.js'
 import { GLYPH_WIDTH, GLYPH_HEIGHT, glyph_rows } from '../backend/font8x8.js'
 import { FILL_TILE_LIMIT, drawable_image, tile_pixmap } from './drawables.js'
+import { bitmap_copy, bitmap_fill, is_bitmap } from './bitmap.js'
 import { install_software } from '../backend/vk/software.js'
 
 const FULL = 255
@@ -124,12 +125,25 @@ const painted = (record) => {
   if (record !== null && record !== undefined && record.type === 'window') record.painted = true
 }
 
+// A depth-1 pixmap stores one bit per pixel; the renderer's colour model would
+// otherwise bake a core foreground of 1 into a nearly-black RGBA texel and a
+// Render A1 fill into transparent black, losing which pixels are set.
+const bitmap_color = (record, pixel) => (is_bitmap(record) ? (pixel === 0 ? 0xff000000 : 0xffffffff) : pixel)
+
+const shadow_fill = (record, rect, pixel, op, clip) => {
+  if (is_bitmap(record) && op !== 'dst') bitmap_fill(record, rect, pixel !== 0, clip)
+}
+
 export const fill = (state, record, rect, pixel, op = 'src', clip) =>
   submit(state, (renderer) => {
     const target = target_of(state, record)
     if (target === null) return null
     painted(record)
-    return { kind: 'fill', target, x: rect.x, y: rect.y, width: rect.width, height: rect.height, color: to_color(pixel), op, clip }
+    shadow_fill(record, rect, pixel, op, clip)
+    const color = to_color(bitmap_color(record, pixel))
+    return {
+      kind: 'fill', target, x: rect.x, y: rect.y, width: rect.width, height: rect.height, color, op, clip,
+    }
   })
 
 export const image = (state, target, source, srcRect, dstRect, op = 'over', opts = {}) =>
@@ -158,12 +172,17 @@ export const triangles = (state, target, vertices, op = 'over', clip, pixel = 0)
     return { kind: 'triangles', target: destination, vertices, color: to_color(pixel), op, clip }
   })
 
+const shadow_copy = (target, source, srcRect, dstRect) => {
+  if (is_bitmap(target) && is_bitmap(source)) bitmap_copy(target, source, srcRect, dstRect)
+}
+
 export const copy = (state, target, source, srcRect, dstRect) =>
   submit(state, (renderer) => {
     const destination = target_of(state, target)
     const origin = target_of(state, source)
     if (destination === null || origin === null) return null
     painted(target)
+    shadow_copy(target, source, srcRect, dstRect)
     return { kind: 'copy', target: destination, image: origin, src: srcRect, dst: dstRect, op: 'src' }
   })
 

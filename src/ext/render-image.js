@@ -19,13 +19,8 @@ export const constant_mask = (state, mask) => {
   return mask
 }
 
-export const draw_image = (ctx, dest, picture, layer, mask, coords, clipMask) => {
-  if (clipMask !== null) {
-    draw_image_clipped(ctx, dest, layer, coords, clipMask)
-    return
-  }
+export const draw_image = (ctx, dest, picture, layer, mask, coords) =>
   repeat_image(ctx, dest, layer, coords, picture.values.repeat ?? REPEAT.None, constant_mask(ctx.state, mask))
-}
 
 const alpha_texture = (state, alpha) => {
   const renderer = renderer_of(state)
@@ -118,32 +113,4 @@ const repeat_image = (ctx, dest, layer, coords, repeat, mask) => {
   }
 }
 
-const scratch_image = (ctx, picture, width, height) => {
-  const renderer = renderer_of(ctx.state)
-  if (renderer === null) return null
-  const cached = picture.clipScratch
-  const reusable = cached !== undefined && cached !== null && cached.renderer === renderer &&
-    cached.image.width === width && cached.image.height === height
-  if (reusable) return cached.image
-  const image = renderer.image(width, height)
-  if (image === null || image === undefined || image instanceof Error) return null
-  picture.clipScratch = { renderer, image }
-  return image
-}
 
-const draw_image_clipped = (ctx, dest, layer, coords, clipMask) => {
-  const box = dest.box
-  if (clipMask.image === undefined) {
-    repeat_image(ctx, dest, layer, coords, REPEAT.None, constant_mask(ctx.state, { alpha: clipMask.alpha ?? 1 }))
-    return
-  }
-  const originX = clipMask.originX ?? 0
-  const originY = clipMask.originY ?? 0
-  const target = dest.target
-  const scratch = scratch_image(ctx, dest.picture, target.width, target.height)
-  if (scratch === null) return
-  const shifted = { x: box.x - originX, y: box.y - originY, width: box.width, height: box.height }
-  const src = { x: coords.srcX, y: coords.srcY, width: box.width, height: box.height }
-  paint_image(ctx.state, scratch, layer.image, src, shifted, 'src')
-  paint_image(ctx.state, target, scratch, shifted, box, dest.blend, mask_opts(dest, clipMask))
-}

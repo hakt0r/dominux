@@ -275,7 +275,11 @@ export const set_clip_mask = (picture, values) => {
   picture.values.clip = null
 }
 
+// The origin is one picture attribute, shared by the region and the mask; a
+// later ChangePicture(CPClipXOrigin) moves whichever clip is set at the time.
 export const set_clip_rectangles = (picture, clip) => {
-  picture.values.clip = clip
+  picture.values.clip = { rectangles: clip.rectangles }
+  picture.values.clipXOrigin = clip.xOrigin
+  picture.values.clipYOrigin = clip.yOrigin
   picture.values.clipMask = 0
 }

@@ -1,7 +1,8 @@
 import { PICT_OP, RENDER_ERROR } from '../protocol/render.js'
 import { gradient_coverage } from '../server/pictures.js'
 import { mark_damage } from '../server/damage.js'
-import { rect, intersect_rect } from '../server/regions.js'
+import { rect, intersect, intersect_rect } from '../server/regions.js'
+import { bitmap_of, is_bitmap } from '../server/bitmap.js'
 import {
   fill, image as paint_image, mask as paint_mask, triangles as paint_triangles, renderer_of,
 } from '../server/render_ops.js'
@@ -21,19 +22,94 @@ export const drawable_record = (state, picture) => {
   return record !== undefined && (record.type === 'window' || record.type === 'pixmap') ? record : null
 }
 
-export const clip_of = (picture, box) => {
-  const clip = picture.values.clip
-  if (clip === undefined || clip === null) return box ?? undefined
-  const originX = clip.xOrigin ?? 0
-  const originY = clip.yOrigin ?? 0
-  const rectangles = []
-  for (const source of clip.rectangles) {
-    const moved = rect(source.x + originX, source.y + originY, source.width, source.height)
-    const piece = box === null || box === undefined ? moved : intersect_rect(box, moved)
-    if (piece !== null) rectangles.push(piece)
-  }
-  return rectangles.length === 0 ? null : rectangles
+const clip_origin = (picture) => ({
+  x: picture.values.clipXOrigin ?? 0,
+  y: picture.values.clipYOrigin ?? 0,
+})
+
+const limited = (pieces, box) => {
+  const kept = box === null || box === undefined
+    ? pieces
+    : pieces.map((piece) => intersect_rect(piece, box)).filter((piece) => piece !== null)
+  return kept.length === 0 ? null : kept
 }
+
+const region_clip = (picture, box) => {
+  const region = picture.values.clip
+  if (region === undefined || region === null) return undefined
+  const origin = clip_origin(picture)
+  const pieces = region.rectangles.map((source) =>
+    rect(source.x + origin.x, source.y + origin.y, source.width, source.height))
+  return limited(pieces, box)
+}
+
+const mask_record = (state, id) => {
+  const record = state.resources.get(id)
+  if (record === undefined || record === null) return null
+  if (record.type === 'pixmap') return record
+  return record.type === 'picture' ? state.resources.get(record.drawable) ?? null : null
+}
+
+// The mask is sampled at request time, while the fill that drew it may still be
+// queued for the renderer; the bitmap shadow is the only synchronous copy.
+const mask_source = (record) => {
+  if (!is_bitmap(record)) return null
+  const bits = bitmap_of(record)
+  return bits === null ? null : { width: record.width, height: record.height, pixels: bits }
+}
+
+const covered = (source, x, y) => source.pixels[y * source.width + x] !== 0
+
+const push_run = (runs, origin, y, start, end) => {
+  if (start !== null) runs.push(rect(origin.x + start, origin.y + y, end - start, 1))
+}
+
+const scan_row = (source, origin, y, left, right, runs) => {
+  let start = null
+  for (let x = left; x < right; x++) {
+    if (covered(source, x, y)) {
+      if (start === null) start = x
+      continue
+    }
+    push_run(runs, origin, y, start, x)
+    start = null
+  }
+  push_run(runs, origin, y, start, right)
+}
+
+const mask_runs = (source, origin, box) => {
+  const area = box ?? rect(origin.x, origin.y, source.width, source.height)
+  const left = Math.max(0, area.x - origin.x)
+  const top = Math.max(0, area.y - origin.y)
+  const right = Math.min(source.width, area.x + area.width - origin.x)
+  const bottom = Math.min(source.height, area.y + area.height - origin.y)
+  const runs = []
+  for (let y = top; y < bottom; y++) scan_row(source, origin, y, left, right, runs)
+  return runs
+}
+
+const mask_clip = (state, picture, box) => {
+  const id = picture.values.clipMask ?? 0
+  if (id === 0) return undefined
+  const record = mask_record(state, id)
+  if (record === null) return undefined
+  const source = mask_source(record)
+  if (source === null) return null
+  const runs = mask_runs(source, clip_origin(picture), box)
+  return runs.length === 0 ? null : runs
+}
+
+// A picture has one client clip: the last SetPictureClipRectangles or
+// ChangePicture(CPClipMask) wins, and None clears it (RENDER §14).
+const combine = (region, mask) => {
+  if (region === undefined) return mask
+  if (mask === undefined) return region
+  if (region === null || mask === null) return null
+  const pieces = intersect(region, mask)
+  return pieces.length === 0 ? null : pieces
+}
+
+export const clip_of = (state, picture, box) => combine(region_clip(picture, box), mask_clip(state, picture, box))
 
 const BLEND_OPS = new Map([
   [PICT_OP.Clear, 'clear'],
@@ -179,16 +255,9 @@ const draw_gradient = (ctx, dest, picture, mask) => {
   draw_gradient_texture(ctx, dest, picture, constant)
 }
 
-const draw_solid = (ctx, dest, layer, mask, clipMask) => {
+const draw_solid = (ctx, dest, layer, mask) => {
   let pixel = packed_color(layer.color)
   if (mask !== null && mask.alpha !== undefined) pixel = with_alpha(pixel, mask.alpha)
-  if (clipMask !== null) {
-    if (clipMask.alpha !== undefined) pixel = with_alpha(pixel, clipMask.alpha)
-    if (clipMask.image !== undefined) {
-      paint_mask(ctx.state, dest.target, clipMask.image, clipMask.rect, dest.box, pixel, dest.blend, dest.clip)
-      return
-    }
-  }
   if (mask !== null && mask.image !== undefined) {
     paint_mask(ctx.state, dest.target, mask.image, mask.rect, dest.box, pixel, dest.blend, dest.clip)
     return
@@ -196,46 +265,20 @@ const draw_solid = (ctx, dest, layer, mask, clipMask) => {
   fill(ctx.state, dest.target, dest.box, pixel, dest.blend, dest.clip)
 }
 
-const clip_mask_of = (ctx, picture, box) => {
-  const id = picture?.values?.clipMask ?? 0
-  if (id === 0) return null
-  const maskPicture = ctx.state.resources.get(id)
-  if (maskPicture === undefined || maskPicture.type !== 'picture') return null
-  const layer = mask_layer(ctx, maskPicture)
-  if (layer === null) return null
-  const originX = picture.values.clipXOrigin ?? 0
-  const originY = picture.values.clipYOrigin ?? 0
-  if (layer.alpha !== undefined) return { alpha: layer.alpha, originX, originY }
-  if (layer.image !== undefined) {
-    return {
-      image: layer.image, constant: false, originX, originY,
-      rect: { x: box.x - originX, y: box.y - originY, width: box.width, height: box.height },
-    }
-  }
-  if (layer.gradient !== undefined) {
-    const image = gradient_mask_image(ctx, layer.gradient, box)
-    return image === null ? null : {
-      image, constant: false, originX, originY, rect: { x: 0, y: 0, width: TEXTURE_SIZE, height: TEXTURE_SIZE },
-    }
-  }
-  return null
-}
-
 export const draw_source = (ctx, dest, source, mask, coords) => {
   if (dest.blend === 'dst') return
   const layer = source_layer(ctx, source)
   if (layer === null) return
   const explicit = resolve_mask(ctx, mask, dest.box, coords)
-  const clipMask = clip_mask_of(ctx, dest.picture, dest.box)
   if (layer.type === 'solid') {
-    draw_solid(ctx, dest, layer, explicit, clipMask)
+    draw_solid(ctx, dest, layer, explicit)
     return
   }
   if (layer.type === 'gradient') {
-    draw_gradient(ctx, dest, layer.picture, clipMask ?? explicit)
+    draw_gradient(ctx, dest, layer.picture, explicit)
     return
   }
-  draw_image(ctx, dest, source, layer, explicit, coords, clipMask)
+  draw_image(ctx, dest, source, layer, explicit, coords)
 }
 
 export const clear = (state, dest) => {
@@ -284,7 +327,7 @@ const bounds_of = (vertices) => {
 
 const draw_vertices = (ctx, picture, target, vertices, op) => {
   if (blend_of(op) === 'dst') return
-  const clip = clip_of(picture, null)
+  const clip = clip_of(ctx.state, picture, null)
   if (clip === null) return
   paint_triangles(ctx.state, target, vertices, blend_of(op), clip)
   mark(ctx.state, picture.drawable, damage_box(bounds_of(vertices), clip))
@@ -310,7 +353,7 @@ export const GLYPH_DRAW = {
     const target = drawable_record(ctx.state, picture)
     const atlasImage = ensure_atlas(ctx.state)?.image ?? null
     if (target === null || atlasImage === null) return
-    const clip = clip_of(picture, box)
+    const clip = clip_of(ctx.state, picture, box)
     if (clip === null) return
     const layer = source_layer(ctx, source)
     if (layer === null) return
@@ -335,5 +378,5 @@ export const GLYPH_DRAW = {
     const src = { x: box.x, y: box.y, width: box.width, height: box.height }
     paint_image(ctx.state, target, layer.image, src, box, blend, { clip, mask: atlasImage, maskSrc: atlas })
   },
-  mark: (ctx, picture, box) => mark(ctx.state, picture.drawable, damage_box(box, clip_of(picture, box))),
+  mark: (ctx, picture, box) => mark(ctx.state, picture.drawable, damage_box(box, clip_of(ctx.state, picture, box))),
 }
