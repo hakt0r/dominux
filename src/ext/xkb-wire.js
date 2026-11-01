@@ -45,10 +45,25 @@ export const NAMES_ORDER = ['keycodes', 'geometry', 'symbols', 'physSymbols', 't
 
 export const names_for = (state) => state.xkbNames ?? NAMES
 
+const map_parts = (state) => ({
+  modmap_keys: modifier_keycodes(state),
+  vmodmap_keys: virtual_mod_map(),
+  syms: key_syms_map(state),
+})
+
+export const write_map_body = (w, parts) => {
+  write_types(w)
+  write_syms(w, parts.syms)
+  write_actions_absent(w)
+  write_virtual_mods(w)
+  write_explicit(w)
+  write_modmap(w, parts.modmap_keys)
+  write_vmodmap(w, parts.vmodmap_keys)
+}
+
 export const write_get_map = (w, state) => {
-  const modmap_keys = modifier_keycodes(state)
-  const vmodmap_keys = virtual_mod_map()
-  const syms = key_syms_map(state)
+  const parts = map_parts(state)
+  const { modmap_keys, vmodmap_keys, syms } = parts
   write_map_header(w, {
     present: PRESENT,
     firstType: 0,
@@ -67,14 +82,9 @@ export const write_get_map = (w, state) => {
     totalVModMapKeys: vmodmap_keys.length,
     virtualMods: VIRTUAL_MODS_MASK,
   })
-  write_types(w)
-  write_syms(w, syms)
-  write_actions_absent(w)
-  write_virtual_mods(w)
-  write_explicit(w)
-  write_modmap(w, modmap_keys)
-  write_vmodmap(w, vmodmap_keys)
+  write_map_body(w, parts)
 }
+
 
 const patch8 = (w, offset, value) => {
   const next = w.at(offset + 1)
@@ -95,12 +105,16 @@ const write_map_header = (w, map) => {
   patch8(w, 37, 0); w.patch_u16(38, map.virtualMods)
 }
 
+// xkbKeyTypeWireDesc is 8 bytes and each xkbKTSetMapEntryWireDesc is exactly
+// 4 (level, realMods, virtualMods). An oversized entry shifts every following
+// type, and xkbcommon then refuses the whole keymap with
+// "type->num_levels == wire_num_levels"; Zed treats that as fatal.
 const write_types = (w) => {
   for (const type of KEY_TYPES) {
     const entries = TYPE_MAP_ENTRIES[type.name]
     w.u8(type.mask).u8(type.mods).u16(0)
     w.u8(type.levels).u8(entries.length).u8(0).u8(0)
-    for (const [mask, level, mods] of entries) w.u8(1).u8(mask).u8(level).u8(mods).u16(0).u16(0)
+    for (const [mask, level] of entries) w.u8(level).u8(mask).u16(0)
   }
 }
 
