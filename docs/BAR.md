@@ -111,6 +111,8 @@ raw X11 wire protocol over the native shim: no libX11, no GTK, no layer-shell.
   "width": 0,
   "position": "top",
   "software": false,
+  "tray": true,
+  "dock_width": 96,
   "theme": {}
 }
 ```
@@ -119,10 +121,12 @@ raw X11 wire protocol over the native shim: no libX11, no GTK, no layer-shell.
 | --- | --- |
 | `height` | strip height in pixels, 8–128 |
 | `fps` | animation and redraw rate, 1–120 |
-| `scale` | bitmap font scale; `null` follows the height |
+| `scale` | text scale; `null` follows the height (Nerd Font size 13 at 24 px) |
 | `width` | strip width; `0` is the full screen |
 | `position` | `top` or `bottom` |
 | `software` | skip wgpu |
+| `tray` | draw the net/bt/energy elements and own the icon dock |
+| `dock_width` | pixels reserved for XEmbed icons; `0` disables docking |
 | `theme` | any of `bg`, `panel`, `border`, `accent`, `text`, `dim`, `violet`, `good`, `warn`, `bad` as `#rrggbb` |
 
 CLI flags override the file. An unreadable or invalid file logs one line and

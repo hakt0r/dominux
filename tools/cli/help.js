@@ -33,9 +33,10 @@ log: ~/.local/state/dominux/dominux.log`,
 
 run the status strip: a shader-style dock window on the X display. It shows
 i3 workspaces, the focused title, user@host, CPU/memory/network/battery and
-temperature gauges, and the clock. The field is a WGSL compute pass on wgpu;
-without an adapter it falls back to a software raster. The session starts it
-automatically when the profile has "bar": true.
+temperature gauges, the network/bluetooth/energy tray elements, docked XEmbed
+icons and the clock. The field is a WGSL compute pass on wgpu; without an
+adapter it falls back to a software raster. The session starts it automatically
+when the profile has "bar": true.
 
 flags:
   --display N      display to connect to (default $DISPLAY, else :1)
@@ -44,7 +45,9 @@ flags:
   --width PX       strip width (default: full screen)
   --position EDGE  top or bottom (default top)
   --fps HZ         animation and redraw rate (default 20)
-  --scale N        force the bitmap font scale
+  --scale N        force the text scale
+  --no-tray        hide the tray elements and the icon dock
+  --dock-width PX  pixels reserved for docked icons (default 96, 0 disables)
   --software       rasterise the field on the CPU instead of wgpu
   --config PATH    config file (default ~/.config/dominux/bar.json)
   --dump-config    print the default config and exit
