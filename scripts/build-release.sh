@@ -211,6 +211,13 @@ json_escape() {
     printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e 's/	/\\t/g' -e 's/\r/\\r/g'
 }
 
+stamp_version() {
+    file=$1
+    tmp=$file.stamp
+    sed "s/^export const VERSION = '.*'/export const VERSION = '$VERSION'/" "$file" >"$tmp" || die "cannot stamp $file"
+    mv -f "$tmp" "$file"
+}
+
 json_escape_multiline() {
     sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e ':a' -e 'N' -e '$!ba' -e 's/\n/\\n/g'
 }
@@ -304,6 +311,8 @@ run rm -rf "$COMPILE_TREE" "$ARTIFACT"
 run mkdir -p "$COMPILE_TREE/contrib" "$COMPILE_TREE/native"
 run cp -a "$ROOT/src" "$ROOT/tools" "$ROOT/scripts" "$ROOT/systemd" "$COMPILE_TREE/"
 run cp -a "$ROOT/contrib/theme" "$ROOT/contrib/wallpaper" "$ROOT/contrib/apps" "$ROOT/contrib/bundle" "$COMPILE_TREE/contrib/"
+stamp_version "$COMPILE_TREE/src/version.js"
+audit "version:          embedded $VERSION"
 run install -m 0755 "$shim_real" "$COMPILE_TREE/native/libdominux.so.1"
 run install -m 0755 "$wl_real" "$COMPILE_TREE/native/libdominux-wl.so.1"
 run cp -a "$ROOT/LICENSE" "$ROOT/README.md" "$COMPILE_TREE/"
@@ -321,6 +330,8 @@ run "$OUT/.jsrex-compiler" compile "$COMPILE_TREE/scripts/standalone.js" --out "
 run chmod 0755 "$ARTIFACT"
 run rm -rf "$COMPILE_TREE" "$OUT/.jsrex-compiler"
 [ -s "$ARTIFACT" ] || die "compile did not produce $ARTIFACT"
+embedded=$("$ARTIFACT" version </dev/null 2>/dev/null | sed -n '1p')
+[ "$embedded" = "$VERSION" ] || die "artifact reports '$embedded', expected '$VERSION'"
 
 RIG_TARBALL=
 if [ "$RIG" -eq 1 ]; then
