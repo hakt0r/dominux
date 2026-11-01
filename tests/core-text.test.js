@@ -32,7 +32,7 @@ const draw = (state, client, packet) => {
 const setup = (state, client) => {
   draw(state, client, request(CORE.CreateWindow, 0, [
     ...u32(WINDOW), ...u32(ROOT_WINDOW), ...u16(0), ...u16(0), ...u16(32), ...u16(16),
-    ...u16(0), ...u16(1), ...u32(0), ...u32(0),
+    ...u16(0), ...u16(1), ...u32(0), ...u32(2), ...u32(0x00ffffff),
   ]))
   draw(state, client, request(CORE.OpenFont, 0, [...u32(FONT), ...u16(4), ...u16(0), 0x66, 0x69, 0x78, 0x65, 0, 0, 0, 0]))
   draw(state, client, request(CORE.CreateGC, 0, [...u32(GC), ...u32(WINDOW), ...u32(12), ...u32(0), ...u32(0x00ff00)]))

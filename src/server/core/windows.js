@@ -34,6 +34,9 @@ const notify_visibility = (state, window) =>
   deliver_masked(state, window, EVENT_MASK.VisibilityChange, (client, seq) =>
     visibility_event(seq, { window: window.id, state: VISIBILITY.Unobscured }, client.little))
 
+const background_defined = (values) =>
+  values.backgroundPixel !== undefined || (values.backgroundPixmap !== undefined && values.backgroundPixmap > 1)
+
 const expose_mapped_descendants = (state, window) => {
   for (const child of window.children) {
     const record = state.resources.get(child)
@@ -63,7 +66,7 @@ const create_window = (ctx) => {
   const values = read_cw_values(r, mask)
   const eventMask = values.eventMask ?? 0
   delete values.eventMask
-  if (values.backgroundPixmap !== undefined || values.backgroundPixel !== undefined) values.backgroundNone = false
+  if (values.backgroundPixmap !== undefined || values.backgroundPixel !== undefined) values.backgroundNone = !background_defined(values)
   const window = windows.create_window(state, client, parent, wid, {
     x, y, width, height, borderWidth,
     depth: 0,
@@ -97,7 +100,7 @@ const change_window_attributes = (ctx) => {
     windows.set_event_mask(window, ctx.client, values.eventMask)
     delete values.eventMask
   }
-  if (values.backgroundPixmap !== undefined || values.backgroundPixel !== undefined) values.backgroundNone = false
+  if (values.backgroundPixmap !== undefined || values.backgroundPixel !== undefined) values.backgroundNone = !background_defined(values)
   const previousPixel = window.attributes.backgroundPixel
   const previousPixmap = window.attributes.backgroundPixmap
   Object.assign(window.attributes, values)

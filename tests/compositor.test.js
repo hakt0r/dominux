@@ -16,7 +16,7 @@ const attach_child = (state, id, width, height, { x = 0, y = 0, depth = 24 } = {
   const record = {
     type: 'window', id, width, height, depth, visual: 0x21,
     parent: state.screen.root, mapped: true, class: 1, x, y,
-    borderWidth: 0, children: [],
+    borderWidth: 0, children: [], painted: true,
     attributes: { backgroundPixel: 0, borderPixel: 0 },
   }
   state.resources.set(id, record)

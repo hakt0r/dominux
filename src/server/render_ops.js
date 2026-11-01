@@ -116,10 +116,19 @@ const submit = (state, build) => {
   queue_clipped(renderer, queued)
   return queued.target
 }
+
+// A window only earns its own pixels once something has drawn into them; until
+// then the compositor must leave whatever is behind it visible instead of a
+// freshly allocated (black, or background-coloured) image.
+const painted = (record) => {
+  if (record !== null && record !== undefined && record.type === 'window') record.painted = true
+}
+
 export const fill = (state, record, rect, pixel, op = 'src', clip) =>
   submit(state, (renderer) => {
     const target = target_of(state, record)
     if (target === null) return null
+    painted(record)
     return { kind: 'fill', target, x: rect.x, y: rect.y, width: rect.width, height: rect.height, color: to_color(pixel), op, clip }
   })
 
@@ -128,6 +137,7 @@ export const image = (state, target, source, srcRect, dstRect, op = 'over', opts
     const destination = target_of(state, target)
     const origin = target_of(state, source)
     if (destination === null || origin === null) return null
+    painted(target)
     return { kind: 'image', target: destination, image: origin, src: srcRect, dst: dstRect, op, filter: 'nearest', ...opts }
   })
 
@@ -136,6 +146,7 @@ export const mask = (state, target, maskImage, maskRect, dstRect, pixel, op = 'o
     const destination = target_of(state, target)
     const source = target_of(state, maskImage)
     if (destination === null || source === null) return null
+    painted(target)
     return { kind: 'mask', target: destination, mask: source, maskSrc: maskRect, dst: dstRect, color: to_color(pixel), op, clip }
   })
 
@@ -143,6 +154,7 @@ export const triangles = (state, target, vertices, op = 'over', clip, pixel = 0)
   submit(state, (renderer) => {
     const destination = target_of(state, target)
     if (destination === null) return null
+    painted(target)
     return { kind: 'triangles', target: destination, vertices, color: to_color(pixel), op, clip }
   })
 
@@ -151,6 +163,7 @@ export const copy = (state, target, source, srcRect, dstRect) =>
     const destination = target_of(state, target)
     const origin = target_of(state, source)
     if (destination === null || origin === null) return null
+    painted(target)
     return { kind: 'copy', target: destination, image: origin, src: srcRect, dst: dstRect, op: 'src' }
   })
 

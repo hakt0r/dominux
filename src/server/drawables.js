@@ -162,20 +162,45 @@ const background_source = (state, record) => {
 const moved_parent = (record) =>
   record.backgroundParent !== undefined && record.backgroundParent !== record.parent
 
+// Background None means the server paints nothing; the window contents are
+// undefined until the client draws or handles Expose.
+const paints_background = (record) => record.attributes.backgroundNone !== true
+
+// A container (an i3 frame is the usual case) whose one mapped child already
+// spans it has no background pixel on screen at all. Painting it would flash
+// that colour over the whole workspace until the child presents its first
+// frame, which a composited desktop cannot afford.
+const covered_by_child = (state, record) =>
+  record.children.some((id) => {
+    const child = state.resources.get(id)
+    if (child === null || child === undefined || child.mapped !== true) return false
+    const right = child.x + child.width + child.borderWidth * 2
+    const bottom = child.y + child.height + child.borderWidth * 2
+    return child.x <= 0 && child.y <= 0 && right >= record.width && bottom >= record.height
+  })
+
+// Laying a background down is only correct while the window holds nothing the
+// client drew. Map, reparent and a late background change all arrive after a
+// Vulkan client has presented its first frame, and repainting then would eat
+// it: the client never sees an Expose and never draws it again.
 export const window_background = (state, record) => {
   if (renderer_of(state) === null || record === null || record === undefined || record.type !== 'window') return
   if (!(record.width > 0) || !(record.height > 0)) return
   const reparented = moved_parent(record)
   record.backgroundParent = record.parent
+  if (record.painted === true && record.id !== state.screen.root) return
+  if (!paints_background(record)) return
+  if (covered_by_child(state, record)) return
   const image = drawable_image(state, record)
   if (image === null) return
   const pixmap = background_source(state, record)
+  record.backgroundSource = pixmap
   if (!reparented || record.id === state.screen.root) {
     const area = { x: 0, y: 0, width: record.width, height: record.height }
     fill(state, image, area, record.attributes.backgroundPixel, 'src')
     if (pixmap !== null) tile_pixmap(state, image, pixmap, area)
   }
-  record.backgroundSource = pixmap
+  record.painted = true
   mark_window_damage(state, record, 0, 0, record.width, record.height)
 }
 

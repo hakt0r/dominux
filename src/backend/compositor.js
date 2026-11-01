@@ -77,12 +77,16 @@ const draw_window = (state, window, parentClip) => {
   const content = intersect_rect(box, clip)
   if (content === null) return
   draw_border(state, window, box, clip)
-  const image = drawable_image(state, window)
-  if (image === null) {
-    fill(state, state.backend.scanoutImage, box, window.attributes.backgroundPixel, 'src', content)
-  } else {
-    paint_image(state, state.backend.scanoutImage, image, { x: 0, y: 0, width: window.width, height: window.height },
-      { x: box.x, y: box.y, width: box.width, height: box.height }, 'over', { clip: content })
+  if (window.painted === true) {
+    const image = drawable_image(state, window)
+    if (image === null) {
+      if (window.attributes.backgroundNone !== true) {
+        fill(state, state.backend.scanoutImage, box, window.attributes.backgroundPixel, 'src', content)
+      }
+    } else {
+      paint_image(state, state.backend.scanoutImage, image, { x: 0, y: 0, width: window.width, height: window.height },
+        { x: box.x, y: box.y, width: box.width, height: box.height }, 'over', { clip: content })
+    }
   }
   for (const child of window.children) draw_window(state, state.resources.get(child), content)
 }

@@ -5,7 +5,7 @@ import { add_resource, get_typed, next_id } from './resources.js'
 
 export const default_attributes = (parent) => ({
   backgroundPixmap: 0,
-  backgroundPixel: parent?.backgroundPixel ?? 0xffffff,
+  backgroundPixel: parent?.backgroundPixel ?? 0x000000,
   backgroundNone: true,
   borderPixmap: 0,
   borderPixel: 0,
