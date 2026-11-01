@@ -1,4 +1,3 @@
-import { env, appendFile } from 'rt:io'
 import { rgb } from './theme.js'
 import { open_channel } from './x11/channel.js'
 import { concat, create_gc, create_window, get_input_focus, intern_atom, map_window } from './x11/wire.js'
@@ -25,9 +24,6 @@ const ATOM_NAMES = [
 ]
 
 const HEADER_BYTES = 24
-const noop = () => {}
-const env_debug = () => env('DOMINUX_BAR_DEBUG') === '1'
-const debug = (message) => (env_debug() ? appendFile('/tmp/bar-debug.log', `${message}\n`).catch(noop) : Promise.resolve())
 
 const pixel_of = (value) => {
   const [red, green, blue] = rgb(value)
@@ -59,13 +55,6 @@ const intern_all = async (channel, names) => {
   return atoms
 }
 
-const drain = async (channel) => {
-  for (;;) {
-    const packet = await channel.read_packet()
-    if (packet[0] === 0) console.error(`dominux bar: ${error_text(packet)}`)
-  }
-}
-
 const strut_values = (width, height, position) =>
   position === 'bottom'
     ? [0, 0, 0, height, 0, 0, 0, 0, 0, 0, 0, width - 1]
@@ -82,15 +71,11 @@ const read_setup_packet = async (channel) => {
 
 export const connect_surface = async ({ socket, title = 'dominux bar', width = 0, height = 24, position = 'top', background = '#12121d' }) => {
   const channel = await open_channel(socket)
-  await debug('channel open')
   await channel.send(setup_request())
-  await debug('setup sent')
   const setup = parse_setup(await read_setup_packet(channel))
-  await debug(`setup root=${setup.root} ${setup.width}x${setup.height} depth=${setup.depth}`)
   const surface_width = width > 0 ? Math.min(width, setup.width) : setup.width
   const surface_height = Math.max(1, height)
   const atoms = await intern_all(channel, ATOM_NAMES)
-  await debug('atoms interned')
   const window = setup.id_base | 1
   const gc = setup.id_base | 2
   const origin_y = position === 'bottom' ? Math.max(0, setup.height - surface_height) : 0
@@ -106,9 +91,7 @@ export const connect_surface = async ({ socket, title = 'dominux bar', width = 0
     map_window(window),
     get_input_focus(),
   ]))
-  await debug('requests sent')
   const sync = await channel.read_packet()
-  await debug(`mapped window=${window} sync=${sync[0]}`)
   if (sync[0] === 0) throw new Error(`dominux bar: ${error_text(sync)}`)
 
   const row_bytes = surface_width * 4
@@ -130,8 +113,6 @@ export const connect_surface = async ({ socket, title = 'dominux bar', width = 0
       }))
     }
   }
-
-  drain(channel).catch(noop)
 
   return {
     width: surface_width,

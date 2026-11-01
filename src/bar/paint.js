@@ -1,5 +1,5 @@
 import { GLYPH_HEIGHT, GLYPH_WIDTH, glyph_rows } from '../backend/font8x8.js'
-import { gauge_pitch, gauge_zone } from './geometry.js'
+import { gauge_zone } from './geometry.js'
 import { mix, shade } from './theme.js'
 
 const GLYPH_STEP = GLYPH_WIDTH + 1
