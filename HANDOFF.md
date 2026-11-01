@@ -18,10 +18,17 @@ host1 runs the working tree built as `0.6.2`:
   picture, masks are sampled in destination coordinates, depth-1 pixmaps keep a CPU shadow. A differential
   probe against Xvfb is byte-identical; htop/byobu static parts and scroll clears are both correct.
 - **Present copy order.** The copy waits for the client's fence page and the dma-buf write fence (both
-  bounded), and a copy that cannot happen is reported instead of being "completed". *Unproven for the Zed
+  bounded), and a copy that cannot happen is reported instead of being "completed". *Unproven for any
   flicker*: it removes a real race, nothing more.
 - **Input.** Interactive `xkill` works (grabbed events carry `child`, the grab cursor is installed and
   restored, a dead grabber's grabs are released). `Mod+Shift+q` = `xkill`, `Mod+q` = WM_DELETE.
+- **Zed (GPUI) no longer aborts.** Its own crash log said `client.rs:1314:76 index out of bounds: the len
+  is 0 but the index is 0`, which is `event.buttons[0]` in the XI2 Leave handler: our Enter/Leave bodies
+  wrote `buttons_len = 0`, so the first pointer leave killed the editor. Enter/Leave/Raw now carry a real
+  button array and Raw motion its valuator mask.
+- **Pointer no longer snaps to the top-left.** Every absolute axis report used to mark the device as moved,
+  so a resting touchscreen reporting `ABS_MT_POSITION 0,0` warped the pointer to the origin on every
+  report. Touch presence is tracked now; a direct device only moves the pointer during a live touch.
 
 ## Open
 
@@ -30,11 +37,11 @@ host1 runs the working tree built as `0.6.2`:
    over 120 ms now logs `slow tick` with per-phase timings — catch it there. Prime suspects: blocking GPU
    waits in `src/backend/vk/submit.js` (`vkWaitForFences` 5 s, `vkDeviceWaitIdle`), the serial present
    pump in `src/server/present.js`, or an await that outlives its client.
-2. **Zed flicker**, still reported by the user, not reproduced frame-for-frame since the background fix.
-3. Moving or unmapping a window leaves stale pixels on the root (damage coverage in
+2. Moving or unmapping a window leaves stale pixels on the root (damage coverage in
    `src/backend/compositor.js` / `src/server/damage.js`).
-4. Core GC clip rectangles are unimplemented; depth-1 masks written with `PutImage` or by scaled
-   composites have no shadow yet (`src/server/bitmap.js`).
+3. Core GC clip rectangles are unimplemented; depth-1 masks written with `PutImage` or by scaled
+   composites have no shadow yet (`src/server/bitmap.js`); an unreadable mask deliberately draws
+   unclipped rather than hiding the surface.
 
 ## Working on host1
 
