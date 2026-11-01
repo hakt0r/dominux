@@ -1,8 +1,39 @@
 # Handoff — dominux desktop on DRM
 
 Branch `main`. Host `user1@host1.local`: Intel Meteor Lake-P, 2880x1800 eDP at **120 Hz**, **244 DPI**, prime scanout.
-Gate: `target/debug/jsrex test 'projects/dominux/tests/**/*.test.js'` -> **45 files / 408 tests, 0 failed**;
-`target/debug/jsrex test 'js/test/**/*.smoke.js'` -> **54 files / 542 tests**.
+Gate: `target/release/jsrex test 'projects/dominux/tests/**/*.test.js'` -> **52 files / 482 tests, 0 failed**.
+
+## Xfr low-hanging fruit: network transparency, hierarchy, input filter
+
+Xfr's differentiators were re-read and the cheap ones landed:
+
+- **TCP transport** (`src/server/loop.js`, `native/dominux_shim.c`).
+  `-listen tcp` binds `0.0.0.0:(6000 + display)` with `-port` override;
+  `-nolisten tcp|unix` removes one; `-listen all` binds both. Accepted sockets
+  get `TCP_NODELAY`. `dx_socket_tcp`, `dx_bind_tcp`, `dx_set_nodelay`,
+  `dx_peer_addr` are the only new shim symbols. The lock file is unix-only.
+- **Access control** (`src/server/access.js`, `src/server/core/hosts.js`).
+  `ChangeHosts`/`ListHosts`/`SetAccessControl` back `xhost`; enabled by default;
+  unix clients and TCP loopback are always admitted; other TCP peers need an
+  entry. Verified with `xhost` from a non-loopback LAN address (refused, added,
+  allowed, removed, refused, `xhost +` allowed) and with a real
+  `MIT-MAGIC-COOKIE-1` file (correct cookie opens the TCP display, a wrong one
+  is refused).
+- **XInput2 hierarchy** (`src/ext/xinput.js`). `XIChangeHierarchy` now does
+  `AddMaster` (pointer/keyboard pair), `RemoveMaster` (honours `return_mode`),
+  `AttachSlave`, `DetachSlave`. `HierarchyChanged` is still not emitted and
+  routing still targets the core pair, so `xinput create-master/attach` works
+  but does not create a second live seat.
+- **Seat/input split** (`src/config.js`, `src/backend/evdev.js`). `-input
+  eventN,NAME,PATH` filters evdev devices per instance, so two GPUs plus two
+  input sets are two seats today. One card with two outputs is not split yet.
+- Docs: `docs/NETWORK.md`, `docs/CLI.md`, `docs/PROTOCOL.md`, `README.md`,
+  `ROADMAP.md`. Tests: `tests/access.test.js`, `tests/hosts.test.js`,
+  `tests/config-listen.test.js`, `tests/xinput-hierarchy.test.js`.
+
+Not taken: live window migration, uinput forwarding, per-master routing,
+SaveSet retention, namespaces. The first three need multiseat plumbing; the
+last two are protocol completeness rather than Xfr-only features.
 
 ## Pacing is nominal on every client path (0.3.3)
 

@@ -4,6 +4,7 @@ import { MAP_STATE } from '../protocol/opcodes.js'
 import { create_atoms } from '../protocol/atoms.js'
 import { create_selections } from './selections.js'
 import { create_input } from './input.js'
+import { create_access } from './access.js'
 
 export const ROOT_WINDOW = 0x100
 export const ROOT_VISUAL = 0x21
@@ -98,6 +99,7 @@ export const create_state = ({ width = 1920, height = 1080, mmWidth = 508, mmHei
     atoms: create_atoms(),
     selections: create_selections(),
     input: create_input(screen),
+    access: create_access(),
     focus: screen.root,
     damage: new Map(),
     presents: [],

@@ -30,6 +30,12 @@ int dx_open_card(const char *path);
 
 int dx_socket_unix(void);
 int dx_bind_unix(int fd, const char *path, int mode);
+int dx_socket_tcp(void);
+int dx_bind_tcp(int fd, int port);
+int dx_set_nodelay(int fd);
+/* Returns 4 or 6 for an internet peer, 0 for a unix peer, -1 on error. `out`
+   receives the numeric text (empty for unix) and is always NUL-terminated. */
+int dx_peer_addr(int fd, char *out, unsigned long len);
 int dx_listen(int fd, int backlog);
 int dx_accept(int fd);
 int dx_set_nonblock(int fd);

@@ -490,7 +490,11 @@ export const open_display = async (config = {}, state) => {
   const mmWidth = chosen.mmWidth > 0 ? chosen.mmWidth : Math.round((mode.hdisplay * 25.4) / 96)
   const mmHeight = chosen.mmHeight > 0 ? chosen.mmHeight : Math.round((mode.vdisplay * 25.4) / 96)
   apply_screen(state, mode.hdisplay, mode.vdisplay, mmWidth, mmHeight)
-  const input = await open_input({ screenWidth: mode.hdisplay, screenHeight: mode.vdisplay })
+  const input = await open_input({
+    screenWidth: mode.hdisplay,
+    screenHeight: mode.vdisplay,
+    filter: config.input ?? null,
+  })
   const shim = await load_shim()
   const outputs = drm.connectors.map((connector) => output_record(connector, chosen, mode))
   const display = {

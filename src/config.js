@@ -7,7 +7,9 @@ const DEFAULTS = Object.freeze({
   seat: 'seat0',
   authFile: '/root/.Xauthority',
   noauth: false,
-  nolisten: false,
+  listen: ['unix'],
+  tcpPort: null,
+  input: null,
   allowHeadless: false,
   scanout: null,
   nested: false,
@@ -34,11 +36,12 @@ const VALUE_FLAGS = new Map([
   ['-refresh', 'refresh'],
   ['-render-node', 'renderNode'],
   ['-scanout', 'scanout'],
+  ['-port', 'tcpPort'],
+  ['-input', 'input'],
 ])
 
 const BOOL_FLAGS = new Map([
   ['-noauth', ['noauth', true]],
-  ['-nolisten', ['nolisten', true]],
   ['+noauth', ['noauth', false]],
   ['-headless', ['allowHeadless', true]],
   ['-nested', ['nested', true]],
@@ -59,12 +62,46 @@ const parse_display = (token) => {
   return Number(match[1])
 }
 
+const TRANSPORTS = new Set(['unix', 'tcp'])
+
+const transport_tokens = (value) => {
+  const tokens = String(value).split(',').map((token) => token.trim()).filter(Boolean)
+  for (const token of tokens) {
+    if (token !== 'all' && !TRANSPORTS.has(token)) throw new Error(`dominux: unknown listen transport: ${token}`)
+  }
+  return tokens.flatMap((token) => (token === 'all' ? ['unix', 'tcp'] : [token]))
+}
+
+const is_transport = (value) => {
+  if (value === undefined) return false
+  const tokens = String(value).split(',').map((token) => token.trim()).filter(Boolean)
+  return tokens.length > 0 && tokens.every((token) => token === 'all' || TRANSPORTS.has(token))
+}
+
 const consume_pairs = (argv) => {
   const options = {}
+  const listen = []
   const rest = []
   for (let i = 0; i < argv.length; i++) {
     const token = String(argv[i])
-    if (token === '--' || token === '-listen') continue
+    if (token === '--') continue
+    if (token === '-listen') {
+      const value = argv[i + 1]
+      if (value === undefined) throw new Error('dominux: -listen needs a transport')
+      listen.push({ add: transport_tokens(value) })
+      i += 1
+      continue
+    }
+    if (token === '-nolisten') {
+      const value = argv[i + 1]
+      if (is_transport(value)) {
+        listen.push({ remove: transport_tokens(value) })
+        i += 1
+      } else {
+        listen.push({ clear: true })
+      }
+      continue
+    }
     const bool = BOOL_FLAGS.get(token)
     if (bool !== undefined) {
       options[bool[0]] = bool[1]
@@ -86,7 +123,35 @@ const consume_pairs = (argv) => {
     if (token.startsWith('-')) continue
     rest.push(token)
   }
+  if (listen.length > 0) options.listenOps = listen
   return { options, rest }
+}
+
+const base_listen = (value) => {
+  if (value === undefined || value === null) return ['unix']
+  const tokens = Array.isArray(value) ? value.flatMap((entry) => String(entry).split(',')) : String(value).split(',')
+  const out = tokens
+    .map((token) => token.trim())
+    .filter(Boolean)
+    .flatMap((token) => (token === 'all' ? ['unix', 'tcp'] : [token]))
+  for (const token of out) if (!TRANSPORTS.has(token)) throw new Error(`dominux: unknown listen transport: ${token}`)
+  return [...new Set(out)]
+}
+
+const apply_listen_ops = (base, ops = []) => {
+  let current = [...base]
+  for (const op of ops) {
+    if (op.clear === true) current = []
+    if (op.add !== undefined) current = [...new Set([...current, ...op.add])]
+    if (op.remove !== undefined) current = current.filter((transport) => !op.remove.includes(transport))
+  }
+  return current
+}
+
+const input_filter = (value) => {
+  if (value === undefined || value === null) return null
+  const entries = Array.isArray(value) ? value : String(value).split(',')
+  return entries.map((entry) => String(entry).trim()).filter(Boolean)
 }
 
 /**
@@ -95,11 +160,15 @@ const consume_pairs = (argv) => {
  */
 export const merge_config = (fileConfig, argv) => {
   const { options, rest } = consume_pairs(argv)
-  const merged = { ...DEFAULTS, ...(fileConfig ?? {}), ...options }
+  const { listenOps, ...flags } = options
+  const merged = { ...DEFAULTS, ...(fileConfig ?? {}), ...flags }
+  merged.listen = apply_listen_ops(base_listen((fileConfig ?? {}).listen ?? DEFAULTS.listen), listenOps)
+  merged.input = input_filter(merged.input)
   if (merged.displayfd !== null) merged.displayfd = parse_number(merged.displayfd, '-displayfd')
   if (merged.width !== null) merged.width = parse_number(merged.width, 'width')
   if (merged.height !== null) merged.height = parse_number(merged.height, 'height')
   if (merged.refresh !== null) merged.refresh = parse_number(merged.refresh, '-refresh')
+  if (merged.tcpPort !== null) merged.tcpPort = parse_number(merged.tcpPort, '-port')
   if (rest.length > 0) merged.extraArgs = rest
   return merged
 }

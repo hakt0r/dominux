@@ -7,6 +7,7 @@ import { cookie_matches, find_cookie } from '../protocol/xauth.js'
 import { PIXMAP_FORMATS, screen_setup } from './state.js'
 import { dispatch } from './dispatch.js'
 import { free_client_resources } from './resources.js'
+import { peer_allowed } from './access.js'
 
 export const ID_MASK = 0x1fffff
 const MAX_REQUEST_WORDS = 65535
@@ -24,13 +25,15 @@ const concat = (parts) => {
   return out
 }
 
-export const create_client = (state, fd, peer = '') => {
+export const create_client = (state, fd, peer = '', transport = 'unix') => {
   const id = state.nextClientId === 0 ? 1 : state.nextClientId
   state.nextClientId = id + 1
   const client = {
     id,
     fd,
     peer,
+    transport,
+    address: peer,
     base: state.nextClientBase * id,
     mask: ID_MASK,
     shift: 0,
@@ -53,7 +56,8 @@ export const create_client = (state, fd, peer = '') => {
   return client
 }
 
-export const accepts_setup = (state, setup) => {
+export const accepts_setup = (state, client, setup) => {
+  if (!peer_allowed(state.access, client.transport, client.address)) return false
   if (state.config.noauth === true) return true
   const entries = state.xauthEntries ?? null
   if (entries === null) return state.config.requireAuth !== true
@@ -66,7 +70,7 @@ const consume_setup = (state, client) => {
   const setup = parse_setup(client.input)
   if (setup === null) return false
   client.input = client.input.subarray(setup.consumed)
-  if (!accepts_setup(state, setup)) {
+  if (!accepts_setup(state, client, setup)) {
     client.out.push(setup_failure('Authorization required'))
     client.closed = true
     return true

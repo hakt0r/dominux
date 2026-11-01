@@ -1,12 +1,21 @@
 // XInputExtension 2.4 — XI1/XI2 devices, selections and the XI2 event path.
 
-import { XINPUT, XINPUT_EVENT, XINPUT_CLASS, XINPUT_ERROR, XI2_EVENT_MASK } from '../protocol/xinput.js'
+import {
+  XINPUT,
+  XINPUT_EVENT,
+  XINPUT_CLASS,
+  XINPUT_ERROR,
+  XINPUT_HIERARCHY,
+  XI2_EVENT_MASK,
+} from '../protocol/xinput.js'
+import { ERROR } from '../protocol/opcodes.js'
 import { generic_event } from '../protocol/events.js'
 import { device_by_id, pointer_window, set_focus, warp, keyboard_mods } from '../server/input.js'
 import { absolute_position } from '../server/windows.js'
 import { KEYCODE_MAX, KEYCODE_MIN, TABLE } from '../server/keymap.js'
 
 const BAD_DEVICE = XINPUT_ERROR.BadDevice
+const bad_device = (ctx, id) => ctx.error(ctx.extension.firstError + BAD_DEVICE, id)
 const SERVER_MAJOR = 2
 const SERVER_MINOR = 4
 const ALL_DEVICES = 0
@@ -103,7 +112,7 @@ const list_devices = (ctx) => {
 const device_request = (ctx, r, reply) => {
   const id = r.u8()
   r.pad(1)
-  if (device_by_id(ctx.state, id) === null) return ctx.error(BAD_DEVICE, id)
+  if (device_by_id(ctx.state, id) === null) return bad_device(ctx, id)
   return reply ? ctx.reply(XINPUT.OpenDevice) : null
 }
 const use_of = (device) => {
@@ -234,7 +243,97 @@ const change_cursor = (ctx, r) => {
   ctx.state.xiCursor = { window, cursor, deviceid }
   return null
 }
-const change_hierarchy = (ctx, r) => { r.skip(4); r.rest(); return null }
+const change_hierarchy = (ctx, r) => {
+  const count = r.u16()
+  r.pad(2)
+  let error = null
+  for (let i = 0; i < count && error === null; i++) {
+    const start = r.position
+    const type = r.u16()
+    const length = r.u16()
+    const end = start + length * 4
+    if (length < 1 || end > r.length) return ctx.error(ERROR.Value, type)
+    if (type === XINPUT_HIERARCHY.AddMaster) error = add_master_change(ctx, r)
+    else if (type === XINPUT_HIERARCHY.RemoveMaster) error = remove_master_change(ctx, r)
+    else if (type === XINPUT_HIERARCHY.AttachSlave) error = attach_slave_change(ctx, r)
+    else if (type === XINPUT_HIERARCHY.DetachSlave) error = detach_slave_change(ctx, r)
+    else error = ctx.error(ERROR.Value, type)
+    r.position = end
+  }
+  return error
+}
+
+const CORE_MASTER = Object.freeze({ pointer: 2, keyboard: 3 })
+
+const next_device_id = (state) => {
+  let id = 6
+  while (device_by_id(state, id) !== null) id += 1
+  return id
+}
+
+const create_master = (state, name, type, enabled) => {
+  const id = next_device_id(state)
+  const device = { id, name, use: 'master', type, attachment: 0, enabled }
+  if (type === 'pointer') Object.assign(device, { buttons: BUTTONS, axes: 2, scroll: true })
+  state.input.devices.push(device)
+}
+
+const add_master_change = (ctx, r) => {
+  const nameLength = r.u16()
+  r.u8()
+  const enabled = r.u8() !== 0
+  if (nameLength === 0) return ctx.error(ERROR.Value, XINPUT_HIERARCHY.AddMaster)
+  const name = r.string8(nameLength)
+  create_master(ctx.state, name, 'pointer', enabled)
+  create_master(ctx.state, name, 'keyboard', enabled)
+  return null
+}
+
+const detach_slaves = (state, masterId, returnMode, target) => {
+  for (const device of state.input.devices) {
+    if (device.use !== 'slave' || device.attachment !== masterId) continue
+    const destination = returnMode === XINPUT_HIERARCHY.AttachToMaster ? device_by_id(state, target) : null
+    device.attachment = destination !== null && destination.use === 'master' && destination.type === device.type
+      ? target
+      : 0
+  }
+}
+
+const remove_master_change = (ctx, r) => {
+  const id = r.u16()
+  const returnMode = r.u16()
+  const target = r.u16()
+  const device = device_by_id(ctx.state, id)
+  if (device === null || device.use !== 'master') return bad_device(ctx, id)
+  if (id === CORE_MASTER[device.type]) return bad_device(ctx, id)
+  if (returnMode !== XINPUT_HIERARCHY.AttachToMaster && returnMode !== XINPUT_HIERARCHY.Floating) {
+    return ctx.error(ERROR.Value, returnMode)
+  }
+  detach_slaves(ctx.state, id, returnMode, target)
+  ctx.state.input.devices = ctx.state.input.devices.filter((other) => other !== device)
+  return null
+}
+
+const attach_slave_change = (ctx, r) => {
+  const id = r.u16()
+  const masterId = r.u16()
+  const slave = device_by_id(ctx.state, id)
+  const master = device_by_id(ctx.state, masterId)
+  if (slave === null || slave.use !== 'slave') return bad_device(ctx, id)
+  if (master === null || master.use !== 'master') return bad_device(ctx, masterId)
+  if (slave.type !== master.type) return ctx.error(ERROR.Match, id)
+  slave.attachment = masterId
+  return null
+}
+
+const detach_slave_change = (ctx, r) => {
+  const id = r.u16()
+  r.pad(2)
+  const slave = device_by_id(ctx.state, id)
+  if (slave === null || slave.use !== 'slave') return bad_device(ctx, id)
+  slave.attachment = 0
+  return null
+}
 const set_client_pointer = (ctx, r) => {
   r.u32()
   const deviceid = r.u16()

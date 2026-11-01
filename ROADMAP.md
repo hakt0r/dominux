@@ -39,9 +39,12 @@ terminal, a browser, and a toolkit (GTK4/Qt6) with hardware rendering.
 - [x] dominux+i3 session, rofi launcher, terminal theme and generated wallpaper
 - [x] systemd display-manager mode with saved-previous restore
 - [ ] `Xephyr`-grade nested mode for development
+- [x] XInput2 master/slave hierarchy (`AddMaster`, `RemoveMaster`, attach/detach)
+- [x] `-input eventN|name` device filter, so two sessions can split a seat's devices
 - [ ] XTEST input synthesis used by automation
 - [ ] clipboard ownership across seats
 - [ ] multi-seat: one DRM master, several independent seats
+- [ ] input routing per master device (the hierarchy exists; the core pair still receives events)
 - [ ] RANDR hotplug through udev
 - [ ] compositor-less direct scanout for fullscreen windows
 - [ ] tear-free presentation with `VK_KHR_present_wait`
@@ -49,7 +52,8 @@ terminal, a browser, and a toolkit (GTK4/Qt6) with hardware rendering.
 
 ## 2 — beyond
 
-- [ ] network transparency (the X11 TCP transport, not a proxy)
+- [x] network transparency (the X11 TCP transport, not a proxy): `-listen tcp`
+  and `xhost` access control, see [docs/NETWORK.md](./docs/NETWORK.md)
 - [ ] GPU process isolation: protocol parsing in one isolate
 - [ ] live migration of a seat between dominux instances
 - [x] wayland clients through a native protocol, not XWayland

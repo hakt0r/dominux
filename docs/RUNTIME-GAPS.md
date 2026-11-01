@@ -33,12 +33,13 @@ milliseconds)`. Both are declared in `native/dominux_shim.h`, implemented in
 
 ## 3. Raw socket transport — still required
 
-`loop.js` accepts X11 clients with `dx_socket_unix` / `dx_bind_unix` /
-`dx_listen` / `dx_accept`, reads with `dx_recv_fds`, writes with `dx_send` or
-`dx_send_fds`, and passes DRI3 descriptors through `SCM_RIGHTS`. `rt:net` is an
-HTTP/1.1 server (`js/rt/net/server.js`), not a byte-stream listener, so the
-shim owns these calls. This is the largest piece of C in the project and it is
-still only syscalls.
+`loop.js` accepts X11 clients with `dx_socket_unix` / `dx_bind_unix`,
+`dx_socket_tcp` / `dx_bind_tcp`, `dx_listen` / `dx_accept`, reads with
+`dx_recv_fds`, writes with `dx_send` or `dx_send_fds`, and passes DRI3
+descriptors through `SCM_RIGHTS`. `rt:net` is an HTTP/1.1 server
+(`js/rt/net/server.js`), not a byte-stream listener, so the shim owns these
+calls. This is the largest piece of C in the project and it is still only
+syscalls. `dx_peer_addr` supplies the TCP peer for access control.
 
 ## 4. DRM event reads — still required
 

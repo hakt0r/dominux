@@ -11,6 +11,7 @@ import { FONT_HANDLERS } from './fonts.js'
 import { KEYBOARD_HANDLERS } from './keyboard.js'
 import { COLORMAP_HANDLERS } from './colormap.js'
 import { CURSOR_HANDLERS } from './cursor.js'
+import { HOSTS_HANDLERS } from './hosts.js'
 import { MISC_HANDLERS } from './misc.js'
 
 export const CORE_HANDLERS = Object.freeze({
@@ -25,5 +26,6 @@ export const CORE_HANDLERS = Object.freeze({
   ...KEYBOARD_HANDLERS,
   ...COLORMAP_HANDLERS,
   ...CURSOR_HANDLERS,
+  ...HOSTS_HANDLERS,
   ...MISC_HANDLERS,
 })

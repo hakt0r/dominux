@@ -55,7 +55,7 @@ export async function main(argv) {
     return
   }
   if (config.help === true) {
-    console.log('dominux [flags] [:display]\n  -auth FILE  -noauth  -seat NAME  -card PATH  -output NAME\n  -headless  -displayfd N  -logfile PATH  -logverbose LEVEL  -config FILE')
+    console.log('dominux [flags] [:display]\n  -auth FILE  -noauth  -seat NAME  -card PATH  -output NAME\n  -listen TRANSPORT  -nolisten TRANSPORT  -port N  -input LIST\n  -headless  -displayfd N  -logfile PATH  -logverbose LEVEL  -config FILE')
     return
   }
 

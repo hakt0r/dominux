@@ -230,6 +230,42 @@ DRM/KMS needs access to `/dev/dri/card0` (usually the `video`/`render` groups)
 and the seat. If the user manager runs outside the seat, use the embedded rig
 (`scripts/vmtest.sh`) or start the session from the VT.
 
+## Server transport
+
+The session runner starts the server with the local socket only. Start
+`dominux --server` yourself for a direct TCP display:
+
+```sh
+bin/dominux --server -- -listen tcp :1
+DISPLAY=host:1 xdpyinfo
+xhost +192.0.2.7          # add one TCP peer to the access list
+```
+
+| Flag | Meaning |
+| --- | --- |
+| `-listen unix` | `/tmp/.X11-unix/XN` (default) |
+| `-listen tcp` | `0.0.0.0:(6000 + N)` |
+| `-listen all` | both |
+| `-nolisten tcp` | remove a transport |
+| `-port N` | override the TCP port |
+| `-input LIST` | comma-separated `eventN`, device names, or paths |
+
+Access control is enabled by default and `xhost` speaks the normal protocol.
+`-input` is how two sessions split one machine's keyboards/pointers. See
+[NETWORK.md](./NETWORK.md) for the security model.
+
+Two DRM devices make two independent seats today; each instance owns its own
+cursor, focus, display number and input set:
+
+```sh
+bin/dominux --server -- -card /dev/dri/card0 -input 'event3,event5' :0
+bin/dominux --server -- -card /dev/dri/card1 -input 'event4,event6' :1
+```
+
+One card with several outputs is not a seat split yet; the backend scans out one
+CRTC. XInput2 masters exist (`xinput create-master`, `xinput attach`), but input
+still routes to the core pointer/keyboard pair.
+
 ## Doctor
 
 ```sh

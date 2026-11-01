@@ -61,6 +61,14 @@ const destroy_window = (state, window, silent = false) => {
 }
 
 const socket_path = (display) => `/tmp/.X11-unix/X${display}`
+const TCP_PORT_BASE = 6000
+const PEER_BYTES = 4096
+
+const tcp_port = (config) => {
+  const port = config.tcpPort ?? TCP_PORT_BASE + config.display
+  if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error(`dominux: invalid TCP port: ${port}`)
+  return port
+}
 
 const lock_pid = (text) => Number.parseInt(text.trim(), 10)
 
@@ -91,8 +99,38 @@ const bind_socket = async (shim, path, log) => {
   const bound = await shim.bind_unix(fd, path, 0o660)
   if (bound < 0) throw new Error(`dominux: bind(${path}) failed: ${await shim.strerror(await shim.errno())}`)
   if ((await shim.listen(fd, 128)) < 0) throw new Error('dominux: listen(2) failed')
-  log.info('server', 'listening', { path })
+  log.info('server', 'listening', { transport: 'unix', path })
   return fd
+}
+
+const bind_tcp = async (shim, port, log) => {
+  const fd = await shim.socket_tcp()
+  if (fd < 0) throw new Error(`dominux: socket(AF_INET) failed: ${await shim.strerror(await shim.errno())}`)
+  if ((await shim.bind_tcp(fd, port)) < 0) {
+    throw new Error(`dominux: bind tcp :${port} failed: ${await shim.strerror(await shim.errno())}`)
+  }
+  if ((await shim.listen(fd, 128)) < 0) throw new Error('dominux: listen(2) failed on tcp')
+  log.info('server', 'listening', { transport: 'tcp', port })
+  return fd
+}
+
+const prepare_listeners = async (config, log, shim) => {
+  const transports = Array.isArray(config.listen) ? config.listen : ['unix']
+  if (transports.length === 0) throw new Error('dominux: no listen transport selected')
+  const listeners = []
+  let lock = null
+  let unixPath = null
+  if (transports.includes('unix')) {
+    const prepared = await prepare_socket(config, log, shim)
+    lock = prepared.lock
+    unixPath = prepared.path
+    listeners.push({ fd: await bind_socket(shim, unixPath, log), transport: 'unix', name: unixPath })
+  }
+  if (transports.includes('tcp')) {
+    const port = tcp_port(config)
+    listeners.push({ fd: await bind_tcp(shim, port, log), transport: 'tcp', name: `:${port}` })
+  }
+  return { listeners, lock, unixPath }
 }
 
 const write_pollfds = async (shim, block, entries) => {
@@ -113,12 +151,22 @@ const read_revents = async (shim, block, count) => {
   return Array.from({ length: count }, (_, index) => view.getInt16(index * 8 + 6, true))
 }
 
-const accept_all = async (state, shim, listen_fd, log) => {
+const peer_address = async (shim, fd) => {
+  const block = await shim.alloc(PEER_BYTES)
+  const kind = await shim.peer_addr(fd, block, PEER_BYTES)
+  const text = kind > 0 ? await shim.cstring(block) : ''
+  await shim.free(block)
+  return text
+}
+
+const accept_all = async (state, shim, listener, log) => {
   for (;;) {
-    const fd = await shim.accept(listen_fd)
+    const fd = await shim.accept(listener.fd)
     if (fd < 0) break
-    const client = create_client(state, fd)
-    log.debug('client', 'accepted', { id: client.id, fd })
+    const address = listener.transport === 'tcp' ? await peer_address(shim, fd) : ''
+    if (listener.transport === 'tcp') await shim.set_nodelay(fd)
+    const client = create_client(state, fd, address, listener.transport)
+    log.debug('client', 'accepted', { id: client.id, fd, transport: listener.transport, address })
   }
 }
 
@@ -236,8 +284,7 @@ export const serve = async (state, display, config) => {
   const report_tick_error = tick_error_reporter(log)
   const shim = await load_shim()
   const wayland = await open_wayland(state, config).catch(no_wayland)
-  const { path, lock } = await prepare_socket(config, log, shim)
-  const listen_fd = await bind_socket(shim, path, log)
+  const { listeners, lock, unixPath } = await prepare_listeners(config, log, shim)
   const buffer = await shim.alloc(READ_CHUNK)
   const fd_block = await shim.alloc(MAX_FDS * 4)
   let poll_block = await shim.alloc(64 * 8)
@@ -265,7 +312,7 @@ export const serve = async (state, display, config) => {
   try {
     let lastYield = Date.now()
     while (state.running && stop.value === 0 && interrupt.value === 0) {
-      const entries = [{ fd: listen_fd, events: POLLIN, key: 'listen' }]
+      const entries = listeners.map((listener) => ({ fd: listener.fd, events: POLLIN, key: listener }))
       for (const client of state.clients) {
         entries.push({ fd: client.fd, events: POLLIN | (client.pending.length > 0 ? POLLOUT : 0), key: client })
       }
@@ -276,7 +323,9 @@ export const serve = async (state, display, config) => {
       const ready = await poll_once(entries, timeout)
       const busy = ready.size > 0
 
-      if ((ready.get('listen') ?? 0) & POLLIN) await accept_all(state, shim, listen_fd, log)
+      for (const listener of listeners) {
+        if (((ready.get(listener) ?? 0) & POLLIN) !== 0) await accept_all(state, shim, listener, log)
+      }
 
       for (const client of [...state.clients]) {
         const revents = ready.get(client) ?? 0
@@ -310,14 +359,14 @@ export const serve = async (state, display, config) => {
   } finally {
     for (const client of [...state.clients]) close_client(state, client, destroy_window)
     await reap(state, shim, log)
-    await shim.close(listen_fd).catch(noop)
+    for (const listener of listeners) await shim.close(listener.fd).catch(noop)
     await shim.free(buffer).catch(noop)
     await shim.free(fd_block).catch(noop)
     await shim.free(poll_block).catch(noop)
     if (fd_block_cache.block !== null) await shim.free(fd_block_cache.block).catch(noop)
     if (wayland !== null) await wayland.stop().catch(noop)
-    await remove(path).catch(noop)
-    await remove(lock).catch(noop)
+    if (unixPath !== null) await remove(unixPath).catch(noop)
+    if (lock !== null) await remove(lock).catch(noop)
     await display.close()
     log.info('server', 'stopped')
   }

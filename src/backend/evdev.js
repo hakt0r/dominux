@@ -167,6 +167,12 @@ const event_files = async () => {
   return entries.filter((entry) => /^event\d+$/.test(name_of(entry))).map((entry) => path_of(entry))
 }
 
+const wanted_device = (filter, device) => {
+  if (filter === null || filter === undefined || filter.length === 0) return true
+  const base = device.path.split('/').pop()
+  return filter.some((entry) => entry === device.path || entry === base || entry === device.name)
+}
+
 const read_chunk = async (shim, device, buffer) => {
   const got = await shim.read(device.fd, buffer, BATCH * S.INPUT_EVENT.size)
   if (got <= 0) return []
@@ -274,12 +280,17 @@ const handle_event = async (shim, state, device, event, emit) => {
   for (const translated of translate(device, event)) emit(translated)
 }
 
-export const open_input = async ({ screenWidth = 1280, screenHeight = 800 } = {}) => {
+export const open_input = async ({ screenWidth = 1280, screenHeight = 800, filter = null } = {}) => {
   const shim = await load_shim()
   const devices = []
   for (const path of await event_files()) {
     const device = await open_device(shim, path, screenWidth, screenHeight)
-    if (device !== null) devices.push(device)
+    if (device === null) continue
+    if (!wanted_device(filter, device)) {
+      await shim.close(device.fd)
+      continue
+    }
+    devices.push(device)
   }
   const drain = async (state) => {
     state.input.evdev = devices

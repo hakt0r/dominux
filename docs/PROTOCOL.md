@@ -23,6 +23,7 @@ maps. It contains 102 opcodes. Each entry is `opcode Name`.
 | 3 | GetWindowAttributes | `core/windows.js` |
 | 4 | DestroyWindow | `core/windows.js` |
 | 5 | DestroySubwindows | `core/windows.js` |
+| 6 | ChangeSaveSet | `core/misc.js` (accepted; windows are not retained) |
 | 7 | ReparentWindow | `core/windows.js` |
 | 8 | MapWindow | `core/windows.js` |
 | 9 | MapSubwindows | `core/windows.js` |
@@ -41,6 +42,9 @@ maps. It contains 102 opcodes. Each entry is `opcode Name`.
 | 22 | SetSelectionOwner | `core/selection.js` |
 | 23 | GetSelectionOwner | `core/selection.js` |
 | 24 | ConvertSelection | `core/selection.js` |
+| 25 | SendEvent | `core/misc.js` |
+| 26 | GrabServer | `core/misc.js` (accepted; no global server lock) |
+| 27 | UngrabServer | `core/misc.js` (accepted) |
 | 38 | QueryPointer | `core/input.js` |
 | 39 | GetMotionEvents | `core/input.js` |
 | 40 | TranslateCoordinates | `core/input.js` |
@@ -111,6 +115,9 @@ maps. It contains 102 opcodes. Each entry is `opcode Name`.
 | 106 | GetPointerControl | `core/keyboard.js` |
 | 107 | SetScreenSaver | `core/misc.js` |
 | 108 | GetScreenSaver | `core/misc.js` |
+| 109 | ChangeHosts | `core/hosts.js` |
+| 110 | ListHosts | `core/hosts.js` |
+| 111 | SetAccessControl | `core/hosts.js` |
 | 112 | SetCloseDownMode | `core/misc.js` |
 | 113 | KillClient | `core/misc.js` |
 | 114 | RotateProperties | `core/atoms.js` |
@@ -121,10 +128,13 @@ maps. It contains 102 opcodes. Each entry is `opcode Name`.
 | 119 | GetModifierMapping | `core/keyboard.js` |
 | 127 | NoOperation | `core/misc.js` |
 
-Not implemented: `ChangeSaveSet` (6), `SendEvent` (25), `GrabServer` (26),
-`UngrabServer` (27), `ChangeHosts` (109), `ListHosts` (110),
-`SetAccessControl` (111). `opcodes.js` defines no constants for 28-37 or
-120-126, so those cannot be dispatched by name.
+Not implemented: none of the requests above. `opcodes.js` defines no constants
+for 28-37 or 120-126, so those cannot be dispatched by name.
+
+Transport is not part of the wire format: the same codec runs over
+`/tmp/.X11-unix/XN` and over TCP (`-listen tcp`, port `6000 + display`).
+`ChangeHosts`/`ListHosts`/`SetAccessControl` are the `xhost` surface; see
+[NETWORK.md](./NETWORK.md).
 
 Drawables are recorded in server state and pixel-changing requests enqueue
 damage. Font requests answer from the built-in fixed metrics and are otherwise
@@ -190,6 +200,13 @@ allocates none).
   59 `XIGetProperty`, 60 `XIGetSelectedEvents`.
 - Not implemented: 5-39 (`SetDeviceMode` through `ListDeviceProperties`) and
   61 `XIBarrierReleasePointer`.
+
+`XIChangeHierarchy` implements `AddMaster` (a pointer/keyboard pair),
+`RemoveMaster` (slaves follow `return_mode`), `AttachSlave` and `DetachSlave`
+over the in-memory device tree. It does not yet emit `HierarchyChanged`, and
+input routing still targets the core pointer/keyboard, so the hierarchy is
+visible to toolkits (`xinput create-master`, `xinput attach`) but does not yet
+create a second independently routed seat.
 
 ### DRI3
 

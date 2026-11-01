@@ -12,6 +12,9 @@
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <netinet/tcp.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/time.h>
@@ -122,6 +125,75 @@ int dx_bind_unix(int fd, const char *path, int mode)
              (socklen_t)(offsetof(struct sockaddr_un, sun_path) + len + 1)) < 0)
         return -1;
     return chmod(path, (mode_t)mode);
+}
+
+int dx_socket_tcp(void)
+{
+    int fd;
+    int on = 1;
+
+    fd = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
+    if (fd < 0)
+        return -1;
+    if (setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &on, sizeof(on)) < 0) {
+        int saved = errno;
+
+        close(fd);
+        errno = saved;
+        return -1;
+    }
+    return fd;
+}
+
+int dx_bind_tcp(int fd, int port)
+{
+    struct sockaddr_in addr;
+
+    if (port < 0 || port > 65535) {
+        errno = EINVAL;
+        return -1;
+    }
+    memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_ANY);
+    addr.sin_port = htons((uint16_t)port);
+    return bind(fd, (struct sockaddr *)&addr, sizeof(addr));
+}
+
+int dx_set_nodelay(int fd)
+{
+    int on = 1;
+
+    return setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &on, sizeof(on));
+}
+
+int dx_peer_addr(int fd, char *out, unsigned long len)
+{
+    struct sockaddr_storage addr;
+    socklen_t size = sizeof(addr);
+
+    if (out == NULL || len == 0) {
+        errno = EINVAL;
+        return -1;
+    }
+    out[0] = '\0';
+    if (getpeername(fd, (struct sockaddr *)&addr, &size) < 0)
+        return -1;
+    if (addr.ss_family == AF_INET) {
+        const struct sockaddr_in *in = (const struct sockaddr_in *)&addr;
+
+        if (inet_ntop(AF_INET, &in->sin_addr, out, (socklen_t)len) == NULL)
+            return -1;
+        return 4;
+    }
+    if (addr.ss_family == AF_INET6) {
+        const struct sockaddr_in6 *in6 = (const struct sockaddr_in6 *)&addr;
+
+        if (inet_ntop(AF_INET6, &in6->sin6_addr, out, (socklen_t)len) == NULL)
+            return -1;
+        return 6;
+    }
+    return 0;
 }
 
 int dx_listen(int fd, int backlog)

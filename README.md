@@ -92,6 +92,7 @@ deliberately separated so either can be replaced without touching the protocol.
 | XFIXES | 35 minor opcodes |
 | DAMAGE | 5 minor opcodes |
 | XInput2 | 25 minor opcodes (device model, selection, warp, grabs) |
+| XInput2 hierarchy | `AddMaster`/`RemoveMaster`/attach/detach tree; routing is still the core pair |
 | DRI3 | 9 minor opcodes (fd passing, pixmap records, fences, modifiers reply) |
 | RENDER | 26 minor opcodes; clip lists, repeat modes, linear/radial/conical gradients, glyphs and traps draw through the Vulkan pipeline |
 | PRESENT | 6 minor opcodes |
@@ -107,6 +108,7 @@ deliberately separated so either can be replaced without touching the protocol.
 | Xinerama | 6 minor opcodes |
 | X-Resource | 6 minor opcodes |
 | DRM/KMS output | `SETCRTC` modeset plus double-buffered page flips with vblank completion, hardware cursor plane, dmabuf scanout |
+| Transport | unix socket by default, TCP with `-listen tcp`; `xhost` access control; see `docs/NETWORK.md` |
 | Vulkan | SPIR-V shaders, blend pipelines (over/src/add/in/out/atop/xor), textures, A8 glyph masks, triangle path, dmabuf import/export, device entry points via `vkGetDeviceProcAddr` |
 | Text rasterisation | 8x8 core font plus an A8 RENDER glyph atlas |
 | Compositor | walks the window tree, clips to parents, draws borders and the software cursor into the scanout image |
