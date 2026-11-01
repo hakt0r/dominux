@@ -33,7 +33,7 @@ usage. Flags accept both `--flag value` and `--flag=value`.
 | `~/.local/bin/dominux` | symlink to `current/bin/dominux` |
 | `~/.config/dominux/session.json` | session configuration |
 | `~/.config/dominux/sessions/<name>.json` | editable session profiles |
-| `~/.config/dominux/bar.json` | the status bar's height, position, fps and theme |
+| `~/.config/dominux/bar.json` | the status bar's height, position, fps, tray and theme |
 | `~/.config/dominux/theme/` | editable copies of the bundled theme assets |
 | `/var/lib/dominux/dm.json` | installed display manager, the resolved previous unit and its path |
 | `~/.config/dominux/env` | optional systemd environment file |

@@ -96,7 +96,7 @@ header .lb{font-weight:700;letter-spacing:.02em}
 header .dt{font-size:11px}
 .close{margin-left:auto;width:20px;height:20px;border:0;border-radius:5px;background:transparent;color:var(--dim);font-size:11px;cursor:pointer}
 .close:hover{background:rgba(255,255,255,.07);color:var(--text)}
-main{display:flex;flex-direction:column;padding:6px 6px 4px;max-height:70vh;overflow-y:auto}
+main{display:flex;flex-direction:column;padding:6px 6px 4px}
 section{display:flex;flex-direction:column;gap:2px;padding:2px 0}
 section+section{border-top:1px solid var(--border);margin-top:4px;padding-top:6px}
 h2{margin:2px 8px 4px;font-size:10px;font-weight:600;letter-spacing:.12em;text-transform:uppercase;color:var(--dim)}
@@ -154,8 +154,11 @@ window.__dominux_hit = (x, y, kind) => {
   else if (row === null) send({ type: 'dismiss' })
   else send({ type: 'action', action: row.dataset.action })
 }
+const report = () => send({ type: 'size', width: Math.ceil(document.body.scrollWidth), height: Math.ceil(document.body.scrollHeight) })
+const noop = () => {}
+requestAnimationFrame(() => requestAnimationFrame(report))
+if (document.fonts !== undefined) document.fonts.ready.then(report).catch(noop)
 if (typeof ResizeObserver !== 'undefined') {
-  const report = () => send({ type: 'size', width: Math.ceil(document.body.scrollWidth), height: Math.ceil(document.body.scrollHeight) })
   new ResizeObserver(report).observe(document.body)
 }
 `

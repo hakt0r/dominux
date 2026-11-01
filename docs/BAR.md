@@ -1,22 +1,42 @@
 # The bar
 
 The bundled status strip: i3 workspaces, the focused window title, user@host,
-GPU-drawn sensor gauges and the clock. Deliberately smaller than the reference
-projects — no GTK, no layer-shell protocol, no tray, no config language.
+GPU-drawn sensor gauges, the tray elements, docked XEmbed icons and the clock.
+Deliberately smaller than the reference projects — no toolkit dependency, no
+layer-shell protocol, no config language.
 
 ```
 run
  └─ src/bar/main.js          argv + config, redraw loop, sensor tick, i3 poll
-     ├─ src/bar/index.js     create_bar(): model → frame
+     ├─ src/bar/index.js     create_bar(): model → frame, hit testing
      │   ├─ src/bar/gpu.js   WGSL compute pass → BGRA (wgpu / Vulkan)
      │   ├─ src/bar/paint.js software field + text/workspace overlay
+     │   ├─ src/bar/font/*   TrueType outlines → anti-aliased bar text
+     │   ├─ src/bar/typeface.js  loads the bundled Nerd Font, or null
      │   └─ src/bar/engine.js frame buffer, scale
      ├─ src/bar/config.js    ~/.config/dominux/bar.json
      ├─ src/bar/sensors.js   /proc and /sys → one sensor record
-     ├─ src/bar/model.js     sensor record + workspaces + clock → segments
+     ├─ src/bar/model.js     sensor record + workspaces + elements → segments
      ├─ src/bar/i3.js        i3 IPC: workspace strip and focused title
-     └─ src/bar/x11.js       X11 dock window, PutImage, struts
+     ├─ src/bar/x11.js       X11 dock window, PutImage, struts, event pump
+     └─ src/tray/*           providers, menus and the XEmbed system tray
 ```
+
+## Tray
+
+The right side of the bar is the tray: the network, bluetooth and energy
+elements, then the icon dock, then the clock. See [`TRAY.md`](./TRAY.md) for the
+provider contract and [`TRAY-POPUP.md`](./TRAY-POPUP.md) for the menu host.
+
+* `src/tray/dock.js` owns the `_NET_SYSTEM_TRAY_Sn` selection and reparents
+  classic XEmbed icons into the bar window; the icons are real X windows the
+  server composites over the `PutImage` frame.
+* `create_net` / `create_bt` / `create_energy` (in `src/tray/net`, `bt`,
+  `energy`) are pure providers: a bar element plus a menu model. Each degrades
+  to an inert element when its service is missing.
+* Menus are HTML rendered by WebKit offscreen and blitted into an
+  override-redirect popup. WebKitGTK's own compositor needs EGL/GLX, which
+  dominux's server does not provide, so the snapshot path is the portable one.
 
 ## What runs on the GPU
 
@@ -27,8 +47,10 @@ buffer. wgpu (Vulkan backend) copies it to a mapped staging buffer; only that
 readback is touched by JS.
 
 The CPU pass over the mapped frame stamps the workspace strip, the identity, the
-title, the date and the clock with the 8x8 bitmap font. It never paints inside
-the gauge zone.
+title, the date, the tray elements and the clock. Text is SauceCodePro Nerd
+Font Mono, rasterised from the bundled TTF by `src/bar/font/` and cached per
+glyph; when the face is missing the bar falls back to the 8x8 bitmap font. The
+CPU pass never paints inside the gauge zone, the provider strip or the dock.
 
 This split is deliberate. shaderbar does the same: its GLSL pass draws the load
 history and gauge circles while the toolkit draws the labels. Here the toolkit is

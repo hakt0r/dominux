@@ -28,8 +28,7 @@ const the_error = (error) => error
 
 const open_element = (host, id, x, window_y) => {
   if (host === null) return
-  console.error(`dominux bar: open ${id} at ${x},${window_y}`)
-  Promise.resolve(host.open(id, x, window_y)).then((opened) => console.error(`dominux bar: opened ${opened}`)).catch(the_error)
+  Promise.resolve(host.open(id, x, window_y)).catch(the_error)
 }
 
 const create_providers = () => [create_net(), create_bt(), create_energy()]
@@ -178,7 +177,6 @@ export const run = async (argv = []) => {
       }
     }
     for (const event of await surface.pump()) {
-      console.error(`dominux bar: event ${event.type} at ${event.x},${event.y}`)
       if (event.type === BUTTON_PRESS) {
         const hit = bar.click(event.x, event.y)
         if (host !== null && hit?.kind !== 'provider') await host.close()
