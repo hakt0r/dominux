@@ -12,6 +12,7 @@ import { connect_surface } from './x11.js'
 
 const SENSOR_MS = 250
 const RECONNECT_MS = 3000
+const RECONNECT_MAX_MS = 60000
 const MIN_INTERVAL = 10
 const DEFAULT_BACKGROUND = '#12121d'
 
@@ -88,7 +89,8 @@ export const run = async (argv = []) => {
   const interrupt = onSignal(SIG.SIGINT)
   let last_sensors = 0
   let i3 = await connect_i3(env('I3SOCK')).catch(() => null)
-  let next_i3 = Date.now() + RECONNECT_MS
+  let retry_ms = RECONNECT_MS
+  let next_i3 = Date.now() + retry_ms
 
   await bar.update()
   while (stop.value === 0 && interrupt.value === 0) {
@@ -99,16 +101,25 @@ export const run = async (argv = []) => {
     }
     if (i3 === null && now >= next_i3) {
       i3 = await connect_i3(env('I3SOCK')).catch(() => null)
-      next_i3 = now + RECONNECT_MS
+      next_i3 = now + retry_ms
+      retry_ms = i3 === null ? Math.min(RECONNECT_MAX_MS, retry_ms * 2) : RECONNECT_MS
     }
     if (i3 !== null) {
       const status = await i3.poll().catch(() => ({ closed: true }))
-      if (status?.closed === true) i3 = null
-      else if (status !== null) bar.set_status(status)
+      if (status?.closed === true) {
+        i3.close()
+        i3 = null
+        next_i3 = now + retry_ms
+        retry_ms = Math.min(RECONNECT_MAX_MS, retry_ms * 2)
+      } else if (status !== null) {
+        retry_ms = RECONNECT_MS
+        bar.set_status(status)
+      }
     }
     await surface.present(await bar.frame(now / 1000))
     await sleep(interval)
   }
+  if (i3 !== null) i3.close()
   surface.close()
   return 0
 }

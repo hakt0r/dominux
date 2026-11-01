@@ -65,18 +65,32 @@ export const focused_title = (node) => {
   return ''
 }
 
+const POLL_MS = 200
+const the_noop = () => {}
+
 export const connect_i3 = async (socket) => {
   if (typeof socket !== 'string' || socket === '') return null
   const shim = await load_shim()
   const fd = await shim.connect_unix(socket).catch(() => -1)
   if (fd < 0) return null
+  await shim.set_timeout(fd, POLL_MS).catch(the_noop)
   const send_ptr = await shim.alloc(65536)
   const recv_ptr = await shim.alloc(65536)
   const poll_ptr = await shim.alloc(8)
+  let released = false
   let pending = new Uint8Array(0)
   let workspaces = []
   let title = ''
   let changed = false
+
+  const release = () => {
+    if (released) return
+    released = true
+    shim.close(fd).catch(the_noop)
+    shim.free(send_ptr).catch(the_noop)
+    shim.free(recv_ptr).catch(the_noop)
+    shim.free(poll_ptr).catch(the_noop)
+  }
 
   const send = async (bytes) => {
     await writeMemory(send_ptr, bytes)
@@ -144,9 +158,14 @@ export const connect_i3 = async (socket) => {
   }
 
   const poll = async () => {
+    if (released) return { closed: true }
     if (!await readable()) return null
     const got = await shim.recv(fd, recv_ptr, 65536).catch(() => 0)
-    if (got <= 0) return { closed: true }
+    if (got === 0) {
+      release()
+      return { closed: true }
+    }
+    if (got < 0) return null
     pending = concat([pending, await readMemory(recv_ptr, got)])
     consume()
     if (!changed) return null
@@ -158,5 +177,5 @@ export const connect_i3 = async (socket) => {
   await request(REQUEST.GET_TREE).catch(() => null)
   await request(REQUEST.SUBSCRIBE, JSON.stringify(['workspace', 'window'])).catch(() => null)
 
-  return { poll, close: () => shim.close(fd) }
+  return { poll, close: release }
 }

@@ -133,9 +133,22 @@ const draw_background = (frame, width, height, palette) => {
   fill_rect(frame, width, height, 0, 0, width, height, palette.panel)
 }
 
-const draw_segments = (frame, width, height, segments, x, y, scale) => {
+const draw_text_limited = (frame, width, height, text, x, y, scale, color, limit) => {
   let cursor = x
-  for (const segment of segments) cursor += draw_text(frame, width, height, segment.text, cursor, y, scale, segment.color)
+  for (const character of String(text)) {
+    if (cursor + GLYPH_WIDTH * scale > limit) break
+    draw_glyph(frame, width, height, character.codePointAt(0), cursor, y, scale, color)
+    cursor += GLYPH_STEP * scale
+  }
+  return cursor - x
+}
+
+const draw_segments = (frame, width, height, segments, x, y, scale, limit = Infinity) => {
+  let cursor = x
+  for (const segment of segments) {
+    if (cursor + GLYPH_WIDTH * scale > limit) break
+    cursor += draw_text_limited(frame, width, height, segment.text, cursor, y, scale, segment.color, limit)
+  }
   return cursor
 }
 
@@ -143,32 +156,25 @@ const draw_workspaces = (frame, width, height, workspaces, x, y, scale, palette,
   let cursor = x
   const underline = Math.max(1, scale)
   for (const workspace of workspaces) {
-    const workspace_width = text_width(workspace.label, scale)
-    if (cursor + workspace_width > limit) break
+    if (cursor + GLYPH_WIDTH * scale > limit) break
     const color = workspace.urgent ? palette.bad : workspace.focused ? palette.accent : palette.dim
-    draw_text(frame, width, height, workspace.label, cursor, y, scale, color)
-    if (workspace.focused) {
-      fill_rect(frame, width, height, cursor, y + GLYPH_HEIGHT * scale - underline, workspace_width, underline, palette.accent)
+    const drawn = draw_text_limited(frame, width, height, workspace.label, cursor, y, scale, color, limit)
+    if (workspace.focused && drawn > 0) {
+      fill_rect(frame, width, height, cursor, y + GLYPH_HEIGHT * scale - underline, drawn - scale, underline, palette.accent)
     }
-    cursor += workspace_width + WORKSPACE_GAP * scale
+    cursor += drawn + WORKSPACE_GAP * scale
   }
   return cursor
 }
 
-const draw_left = (frame, width, height, model, start, y, scale, palette) => {
+const draw_left = (frame, width, height, model, start, y, scale, palette, limit) => {
   const workspaces = model.workspaces ?? []
-  if (workspaces.length === 0) return draw_segments(frame, width, height, model.left ?? [], start, y, scale)
-  const end = draw_workspaces(frame, width, height, workspaces, start, y, scale, palette, width * 0.45)
-  return draw_segments(frame, width, height, model.left ?? [], end + WORKSPACE_GAP * scale, y, scale)
-}
-
-const draw_stamp = (frame, width, height, model, right, y, scale, palette, left_limit = 0) => {
-  const wide = text_width(`${model.day} ${model.clock}`, scale)
-  const stamp = right - wide >= left_limit ? `${model.day} ${model.clock}` : model.clock
-  const stamp_width = text_width(stamp, scale)
-  if (right - stamp_width < left_limit) return right
-  draw_text(frame, width, height, stamp, right - stamp_width, y, scale, palette.text)
-  return right - stamp_width
+  if (workspaces.length === 0) return draw_segments(frame, width, height, model.left ?? [], start, y, scale, limit)
+  const workspace_limit = Math.min(limit, start + (limit - start) * 0.5)
+  const end = draw_workspaces(frame, width, height, workspaces, start, y, scale, palette, workspace_limit)
+  const separator = end + WORKSPACE_GAP * scale
+  const separator_width = draw_text_limited(frame, width, height, '|', separator, y, scale, palette.border, limit)
+  return draw_segments(frame, width, height, model.left ?? [], separator + separator_width + WORKSPACE_GAP * scale, y, scale, limit)
 }
 
 const draw_title = (frame, width, height, title, left, right, y, scale, palette) => {
@@ -185,9 +191,14 @@ const draw_labels = (frame, width, height, model, scale, palette, right_limit) =
   const y = Math.max(0, Math.floor((height - line_height) / 2))
   const field = BAR_MAX + HISTORY_WIDTH + pad * 2
   const start = width >= 640 ? Math.min(field, Math.max(pad, right_limit - 160)) : pad
-  const left_end = draw_left(frame, width, height, model, start, y, scale, palette)
-  const stamp = draw_stamp(frame, width, height, model, right_limit, y, scale, palette, left_end + pad)
-  draw_title(frame, width, height, model.title ?? '', left_end + pad * 2, stamp - pad, y, scale, palette)
+  const wide = `${model.day} ${model.clock}`
+  const room = right_limit - (start + pad)
+  const stamp = text_width(wide, scale) <= room ? wide : model.clock
+  const stamp_width = text_width(stamp, scale)
+  const stamp_x = right_limit - stamp_width
+  const left_end = draw_left(frame, width, height, model, start, y, scale, palette, stamp_x - pad)
+  draw_text(frame, width, height, stamp, stamp_x, y, scale, palette.text)
+  draw_title(frame, width, height, model.title ?? '', left_end + pad * 2, stamp_x - pad, y, scale, palette)
 }
 
 export const paint_frame = (frame, width, height, model, palette, scale = 1, history = null) => {
