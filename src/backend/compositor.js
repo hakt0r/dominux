@@ -1,4 +1,6 @@
 // compositor — stacks mapped windows onto the scanout image through render_ops.
+// Only damaged rectangles are touched; the root wallpaper lives in its own
+// cached layer so a tiled background is rasterised once, not once per frame.
 
 import { intersect_rect } from '../server/regions.js'
 import { absolute_position, root_window } from '../server/windows.js'
@@ -88,7 +90,7 @@ const draw_window = (state, window, parentClip) => {
 export const cursor_in_backend = (state) =>
   state.backend?.cursorInHardware === true || state.backend?.cursorProxied === true
 
-const draw_cursor = (state) => {
+const draw_cursor = (state, clip) => {
   if (cursor_in_backend(state)) return
   const cursor = state.cursorImage
   if (cursor === null || cursor === undefined || state.cursorVisible === false) return
@@ -99,20 +101,49 @@ const draw_cursor = (state) => {
   const x = Math.round(pointer.x) - (state.cursor?.hotspotX ?? 0)
   const y = Math.round(pointer.y) - (state.cursor?.hotspotY ?? 0)
   const opts = state.cursorMask === null || state.cursorMask === undefined
-    ? {}
-    : { mask: state.cursorMask, maskSrc: { x: 0, y: 0, width, height } }
+    ? { clip }
+    : { clip, mask: state.cursorMask, maskSrc: { x: 0, y: 0, width, height } }
   paint_image(state, state.backend.scanoutImage, cursor, { x: 0, y: 0, width, height }, { x, y, width, height }, 'over', opts)
 }
 
-const draw_root_background = (state, root, screen) => {
+const wallpaper_pixmap = (state, root) => {
   const pixmap = root.backgroundState === undefined
     ? state.resources.get(root.attributes.backgroundPixmap)
     : root.backgroundSource
-  if (pixmap === null || pixmap === undefined || pixmap.type !== 'pixmap') return
-  tile_pixmap(state, state.backend.scanoutImage, pixmap, screen, 'src', screen, SCREEN_TILE_LIMIT)
+  return pixmap !== null && pixmap !== undefined && pixmap.type === 'pixmap' ? pixmap : null
 }
 
-export const compose = (state) => {
+const wallpaper_key = (state, root, pixmap) => [
+  state.screen.width, state.screen.height, root.attributes.backgroundPixel ?? 0,
+  pixmap?.id ?? 0, pixmap?.image ?? null, pixmap?.width ?? 0, pixmap?.height ?? 0,
+]
+
+const same_key = (left, right) =>
+  left.length === right.length && left.every((value, index) => value === right[index])
+
+const ensure_wallpaper = (state, root, screen) => {
+  const backend = state.backend
+  const pixmap = wallpaper_pixmap(state, root)
+  const key = wallpaper_key(state, root, pixmap)
+  const cached = backend.wallpaper
+  if (cached !== undefined && backend.wallpaperDirty !== true && same_key(cached.key, key)) return cached.image
+  const renderer = renderer_of(state)
+  const image = renderer.image(screen.width, screen.height)
+  if (image === null || image === undefined || image instanceof Error) return null
+  renderer.queue({ kind: 'fill', target: image, x: 0, y: 0, width: screen.width, height: screen.height,
+    color: to_color(root.attributes.backgroundPixel ?? 0), op: 'src' })
+  if (pixmap !== null) tile_pixmap(state, image, pixmap, screen, 'src', screen, SCREEN_TILE_LIMIT)
+  if (cached !== undefined && cached.image !== image) renderer.free_image(cached.image)
+  backend.wallpaper = { image, key }
+  backend.wallpaperDirty = false
+  return image
+}
+
+const paint_rect = (state, wallpaper, box) => {
+  paint_image(state, state.backend.scanoutImage, wallpaper, box, box, 'src', { clip: box })
+}
+
+const compose_rects = (state, rects) => {
   const backend = state.backend
   if (backend === null || backend === undefined) return false
   const renderer = renderer_of(state)
@@ -120,21 +151,32 @@ export const compose = (state) => {
   const root = root_window(state)
   if (renderer === null || scanout === null || scanout === undefined || root === null || root === undefined) return false
   const screen = { x: 0, y: 0, width: state.screen.width, height: state.screen.height }
-  renderer.queue({ kind: 'clear', target: scanout, color: to_color(root.attributes.backgroundPixel ?? 0) })
-  draw_root_background(state, root, screen)
-  for (const child of root.children) draw_window(state, state.resources.get(child), screen)
-  draw_cursor(state)
+  const wallpaper = ensure_wallpaper(state, root, screen)
+  if (wallpaper === null) return false
+  for (const box of rects) {
+    paint_rect(state, wallpaper, box)
+    for (const child of root.children) draw_window(state, state.resources.get(child), box)
+    draw_cursor(state, box)
+  }
   return true
 }
 
-export const compose_and_present = async (state) => {
-  if (!compose(state)) return null
+export const compose = (state) => {
+  const screen = { x: 0, y: 0, width: state.screen.width, height: state.screen.height }
+  return compose_rects(state, [screen])
+}
+
+export const compose_damage = (state, rects) =>
+  rects.length === 0 ? false : compose_rects(state, rects)
+
+export const compose_and_present = async (state, rects) => {
+  if (!compose_damage(state, rects)) return new Error('dominux: composition is unavailable')
   const renderer = renderer_of(state)
   if (state.backend.exportImage !== null && state.backend.exportImage !== undefined) {
-    renderer.transfer(state.backend.scanoutImage, state.backend.exportImage)
+    renderer.transfer(state.backend.scanoutImage, state.backend.exportImage, rects)
   }
-  const flushed = await Promise.resolve(renderer.flush({ wait: true })).catch(the_error)
+  const flushed = await Promise.resolve(renderer.flush({ wait: false })).catch(the_error)
   if (flushed instanceof Error) return flushed
   const present = state.backend.presentScanout
-  return typeof present === 'function' ? present(state) : null
+  return typeof present === 'function' ? present(state, rects) : null
 }

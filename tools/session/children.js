@@ -10,6 +10,8 @@ import { env_prefix } from './env.js'
 
 const MAX_RESTARTS = 3
 const RESTART_MS = 1000
+const PUMP_RETRY_MS = 250
+const SETTLE_MS = 2000
 
 export const spawn_shell = (command, env) =>
   new Command('/bin/sh', {
@@ -26,10 +28,26 @@ export const kill_quietly = (child, signal = 'SIGTERM') => {
   } catch {}
 }
 
-export const pump = async (stream, log) => {
-  if (stream === null) return
+const as_ended = () => true
+const as_interrupted = () => false
+
+const drain_once = async (stream, log) => {
   for await (const line of stream.lines()) await appendFile(log, `${line}\n`)
+  return true
 }
+
+// An idle child is not a dead pipe. A read may time out and be retried; only a
+// clean end-of-stream finishes the pump, so the agent's next write is not a
+// SIGPIPE against a reader that gave up.
+const pump_until_eof = async (stream, log) => {
+  const ended = await drain_once(stream, log).then(as_ended, as_interrupted)
+  if (ended === true) return null
+  await new Promise((resolve) => setTimeout(resolve, PUMP_RETRY_MS))
+  return pump_until_eof(stream, log)
+}
+
+export const pump = (stream, log) =>
+  stream === null || stream === undefined ? Promise.resolve(null) : pump_until_eof(stream, log)
 
 const as_status = (status) => ({
   code: status?.code ?? null,
@@ -37,8 +55,17 @@ const as_status = (status) => ({
   success: status?.success === true,
 })
 
+export const describe_status = (status) =>
+  `code=${status?.code ?? 'none'} signal=${status?.signal ?? 'none'}`
+
 const settled = (entry) =>
   Promise.resolve(entry.child.status).then(as_status, () => ({ code: null, signal: null, success: false }))
+
+const settle_within = (entry, ms) =>
+  Promise.race([
+    settled(entry),
+    new Promise((resolve) => setTimeout(resolve, ms)).then(() => null),
+  ])
 
 export const supervise = async (entries, service) => {
   const stopped = { signal: null }
@@ -73,8 +100,19 @@ export const supervise = async (entries, service) => {
     }, RESTART_MS * entry.attempts)
   }
 
+  const reported = new Set()
+
+  const report_exit = (entry, pid, status) => {
+    if (reported.has(pid)) return null
+    reported.add(pid)
+    console.error(`dominux: ${entry.id} pid=${pid} exited (${describe_status(status)})`)
+    return null
+  }
+
   const track = (entry) => {
+    const pid = entry.child.pid
     settled(entry).then((status) => {
+      report_exit(entry, pid, status)
       if (stopped.signal !== null) return
       if (entry.fatal) {
         if (ended.entry !== null) return
@@ -83,17 +121,31 @@ export const supervise = async (entries, service) => {
         finish()
         return
       }
-      console.error(`dominux: ${entry.id} exited (${status.code ?? status.signal ?? 'unknown'})`)
       if (typeof entry.respawn === 'function') restart(entry)
     })
+  }
+
+  // Teardown must observe every child, including the server; otherwise the
+  // runner exits before the server's pid/status is known and the death that
+  // caused the session to end is invisible.
+  const observe_exit = async (entry) => {
+    const pid = entry.child.pid
+    const status = await settle_within(entry, SETTLE_MS)
+    if (status === null) {
+      console.error(`dominux: ${entry.id} pid=${pid} still running after ${SETTLE_MS}ms`)
+      return null
+    }
+    report_exit(entry, pid, status)
+    return null
   }
 
   for (const entry of entries) track(entry)
   await done
   for (const entry of entries) kill_quietly(entry.child, 'SIGTERM')
+  await Promise.all(entries.map(observe_exit))
   if (stopped.signal !== null) return 0
-  const detail = ended.status?.code ?? ended.status?.signal ?? 'unknown'
-  console.error(`dominux: ${ended.entry.id} exited (${detail})`)
+  const detail = describe_status(ended.status)
+  console.error(`dominux: session ended by ${ended.entry.id} (${detail})`)
   if (!service) return ended.status?.code ?? 1
   return ended.status?.success === true ? 0 : 1
 }

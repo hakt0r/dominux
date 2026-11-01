@@ -1,8 +1,13 @@
 // RANDR 1.6 — screen resources, outputs, crtcs and monitors.
 
-import { RANDR, RANDR_CONNECTION, RANDR_ROTATION, RANDR_SET_CONFIG } from '../protocol/randr.js'
+import { RANDR, RANDR_CONNECTION, RANDR_ERROR, RANDR_ROTATION, RANDR_SET_CONFIG } from '../protocol/randr.js'
 
-const REFRESH_CLOCK = 148500
+const PROVIDER_ID = 1
+const PROVIDER_NAME = 'modesetting'
+const MODE_ID_BASE = 0x100
+const FALLBACK_REFRESH = 60
+const FALLBACK_HBLANK = 160
+const FALLBACK_VBLANK = 40
 
 export const extension = {
   name: 'RANDR',
@@ -35,7 +40,8 @@ export const extension = {
       case RANDR.GetScreenResourcesCurrent: return screen_resources(ctx, r)
       case RANDR.SetOutputPrimary: return set_output_primary(ctx, r)
       case RANDR.GetOutputPrimary: return get_output_primary(ctx, r)
-      case RANDR.GetProviders: return providers(ctx, r)
+      case RANDR.GetProviders: return providers(ctx)
+      case RANDR.GetProviderInfo: return provider_info(ctx, r)
       case RANDR.GetMonitors: return monitors(ctx, r)
       default: return ctx.bad()
     }
@@ -57,23 +63,57 @@ const outputs_of = (state) => state.backend?.outputs ?? [{
   mode: `${state.screen.width}x${state.screen.height}`,
 }]
 
-const crtcs_of = (state) => [...new Set(outputs_of(state).map((output) => output.crtc))]
+const crtcs_of = (state) => {
+  const outputs = outputs_of(state)
+  const active = outputs.filter((output) => output.crtc > 0).map((output) => output.crtc)
+  return active.length > 0 ? [...new Set(active)] : [...new Set(outputs.map((output) => output.crtc))]
+}
+
+const descriptor_of = (output) => (typeof output?.mode === 'object' ? output.mode : null)
+
+const mode_name = (output) => {
+  const raw = output?.mode
+  if (typeof raw === 'string') return raw
+  if (typeof raw?.name === 'string' && raw.name.length > 0) return raw.name
+  return `${output.width}x${output.height}`
+}
+
+const timing_of = (raw, width, height, refresh) => {
+  const htotal = raw?.htotal > 0 ? raw.htotal : width + FALLBACK_HBLANK
+  const vtotal = raw?.vtotal > 0 ? raw.vtotal : height + FALLBACK_VBLANK
+  return {
+    clock: raw?.clock > 0 ? raw.clock * 1000 : htotal * vtotal * refresh,
+    hdisplay: raw?.hdisplay > 0 ? raw.hdisplay : width,
+    hsyncStart: raw?.hsyncStart > 0 ? raw.hsyncStart : width + 8,
+    hsyncEnd: raw?.hsyncEnd > 0 ? raw.hsyncEnd : width + 16,
+    htotal,
+    hskew: raw?.hskew ?? 0,
+    vdisplay: raw?.vdisplay > 0 ? raw.vdisplay : height,
+    vsyncStart: raw?.vsyncStart > 0 ? raw.vsyncStart : height + 1,
+    vsyncEnd: raw?.vsyncEnd > 0 ? raw.vsyncEnd : height + 4,
+    vtotal,
+  }
+}
 
 const modes_of = (state) => {
   const modes = []
   const seen = new Set()
   for (const output of outputs_of(state)) {
-    const name = output.mode ?? `${output.width}x${output.height}`
+    if (output.connected === false || !(output.width > 0) || !(output.height > 0)) continue
+    const name = mode_name(output)
     if (seen.has(name)) continue
     seen.add(name)
-    const [width, height] = name.split('x').map(Number)
-    modes.push({ id: 0x100 + modes.length, name, width, height })
+    const raw = descriptor_of(output)
+    const width = raw?.hdisplay > 0 ? raw.hdisplay : output.width
+    const height = raw?.vdisplay > 0 ? raw.vdisplay : output.height
+    const refresh = raw?.vrefresh > 0 ? raw.vrefresh : FALLBACK_REFRESH
+    modes.push({ id: MODE_ID_BASE + modes.length, name, width, height, ...timing_of(raw, width, height, refresh) })
   }
   return modes
 }
 
 const mode_of = (state, output) => {
-  const name = output.mode ?? `${output.width}x${output.height}`
+  const name = mode_name(output)
   return modes_of(state).find((mode) => mode.name === name) ?? null
 }
 
@@ -85,10 +125,12 @@ const query_version = (ctx, r) => {
   return ctx.reply(0, (w) => { w.u32(version[0]); w.u32(version[1]) })
 }
 
+// XRRModeInfo.dotClock is in Hz: X clients divide it by 1e6 for the MHz in
+// `xrandr --verbose`, which is why the kernel's kHz value needs a x1000.
 const write_mode = (w, mode) => {
-  w.u32(mode.id).u16(mode.width).u16(mode.height).u32(REFRESH_CLOCK)
-  w.u16(mode.width).u16(mode.width + 88).u16(mode.width + 104).u16(0)
-  w.u16(mode.height).u16(mode.height + 4).u16(mode.height + 39).u16(mode.name.length)
+  w.u32(mode.id).u16(mode.width).u16(mode.height).u32(Math.round(mode.clock))
+  w.u16(mode.hsyncStart).u16(mode.hsyncEnd).u16(mode.htotal).u16(mode.hskew)
+  w.u16(mode.vsyncStart).u16(mode.vsyncEnd).u16(mode.vtotal).u16(mode.name.length)
   w.u32(0)
 }
 
@@ -114,10 +156,11 @@ const output_info = (ctx, r) => {
   const id = r.u32()
   r.u32()
   const output = outputs_of(ctx.state).find((candidate) => candidate.id === id)
-  const mode = output === undefined ? null : mode_of(ctx.state, output)
-  const status = output === undefined ? RANDR_CONNECTION.Disconnected : RANDR_CONNECTION.Connected
+  const mode = output === undefined || output.connected === false ? null : mode_of(ctx.state, output)
+  const connected = output !== undefined && output.connected !== false
+  const status = connected ? RANDR_CONNECTION.Connected : RANDR_CONNECTION.Disconnected
   const name = output?.name ?? ''
-  const crtcs = output === undefined ? [] : [output.crtc]
+  const crtcs = connected && output.crtc > 0 ? [output.crtc] : []
   const modes = mode === null ? [] : [mode.id]
   return ctx.reply(0, (w) => {
     w.u32(ctx.state.time).u32(output?.crtc ?? 0).u32(output?.mmWidth ?? 0).u32(output?.mmHeight ?? 0)
@@ -196,7 +239,7 @@ const set_crtc_config = (ctx, r) => {
   const outputs = []
   for (let i = 0; i < count; i++) outputs.push(r.u32())
   const record = ctx.state.backend?.outputs?.find((candidate) => candidate.crtc === id)
-  if (record !== undefined) Object.assign(record, { x, y, mode })
+  if (record !== undefined) Object.assign(record, { x, y, selectedMode: mode })
   ctx.state.randrCrtcs ??= new Map()
   ctx.state.randrCrtcs.set(id, { x, y, mode, outputs, rotation: 0 })
   return ctx.reply(RANDR_SET_CONFIG.Success, (w) => w.u32(ctx.state.time))
@@ -246,8 +289,30 @@ const get_output_primary = (ctx, r) => {
   return ctx.reply(0, (w) => w.u32(ctx.state.randrPrimary ?? output?.id ?? 0))
 }
 
+// We drive KMS directly, so the provider is the modesetting one. mpv and
+// modern toolkits enable XPresent only when a provider name matches a known
+// Mesa driver, which is what makes Direct Present reach PresentPixmap.
 const providers = (ctx) =>
-  ctx.reply(0, (w) => w.u32(0).pad(20))
+  ctx.reply(0, (w) => {
+    w.u32(ctx.state.time).u16(1).u16(0).pad(16).u32(PROVIDER_ID)
+  })
+
+const provider_info = (ctx, r) => {
+  const id = r.u32()
+  r.u32()
+  if (id !== PROVIDER_ID) return ctx.error(RANDR_ERROR.BadRRProvider, id)
+  const crtcs = crtcs_of(ctx.state)
+  const outputs = outputs_of(ctx.state).map((output) => output.id)
+  return ctx.reply(0, (w) => {
+    w.u32(ctx.state.time).u32(0)
+    w.u16(crtcs.length).u16(outputs.length).u16(0).u16(PROVIDER_NAME.length)
+    w.pad(8)
+    for (const crtc of crtcs) w.u32(crtc)
+    for (const output of outputs) w.u32(output)
+    w.string8(PROVIDER_NAME)
+    w.align()
+  })
+}
 
 const monitors = (ctx, r) => {
   r.u32()

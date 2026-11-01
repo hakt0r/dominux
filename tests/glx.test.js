@@ -2,7 +2,7 @@
 // the visual it names, and nested backends never advertise GLX or DRI3.
 
 import { test, assert } from 'test:runner'
-import { GLX, GLX_FBCONFIG, GLX_STRING } from '../src/protocol/glx.js'
+import { GLX, GLX_FBCONFIG, GLX_STRING, GLX_TEXTURE_TARGET } from '../src/protocol/glx.js'
 import { EXTENSIONS } from '../src/protocol/extensions.js'
 import { open_client, request, send, u32 } from './wire.js'
 import { create_state } from '../src/server/state.js'
@@ -87,6 +87,29 @@ await test('FBConfigs bind RGB and ARGB to consistent visuals', () => {
   assert.equal(rgb.get(GLX_FBCONFIG.BufferSize), 24, 'RGB buffer size matches its components')
 })
 
+await test('FBConfigs advertise every texture target the driver exposes', () => {
+  const { state, client } = open_client()
+  const { configs } = parse_fbconfigs(fbconfigs_of(state, client))
+  const all_targets = GLX_TEXTURE_TARGET.Bit1D | GLX_TEXTURE_TARGET.Bit2D | GLX_TEXTURE_TARGET.BitRectangle
+  assert.equal(GLX_TEXTURE_TARGET.Bit1D, 0x1, 'GLX_TEXTURE_1D_BIT_EXT')
+  assert.equal(GLX_TEXTURE_TARGET.Bit2D, 0x2, 'GLX_TEXTURE_2D_BIT_EXT')
+  assert.equal(GLX_TEXTURE_TARGET.BitRectangle, 0x4, 'GLX_TEXTURE_RECTANGLE_BIT_EXT')
+  for (const pairs of configs) {
+    assert.equal(pairs.get(GLX_FBCONFIG.BindToTextureTargets), all_targets, 'targets match the DRI config')
+  }
+})
+
+await test('GetVisualConfigs prelude pairs the visual id with its alpha size', () => {
+  const { state, client } = open_client()
+  const bytes = visual_configs_of(state, client)
+  const props = u32_at(bytes, 12)
+  const word = (index, offset) => u32_at(bytes, 32 + index * props * 4 + offset * 4)
+  assert.equal(word(0, 0), state.screen.rootVisual, 'first visual is the root visual')
+  assert.equal(word(0, 6), 0, 'root visual has no alpha')
+  assert.equal(word(1, 0), state.screen.rootVisual + 2, 'second visual is the ARGB visual')
+  assert.equal(word(1, 6), 8, 'ARGB visual has an alpha channel')
+})
+
 await test('GLX version, vendor and extension strings agree', () => {
   const { state, client } = open_client()
   const major = glx_major(state)
@@ -119,14 +142,14 @@ await test('GLX version, vendor and extension strings agree', () => {
   assert.ok(extensions_by_query.split(' ').includes('GLX_ARB_create_context'), 'known extension is advertised')
 })
 
-await test('nested and headless backends hide GLX and DRI3, DRM keeps them', () => {
+await test('nested backends hide GLX and DRI3, headless and DRM keep them', () => {
   const nested = { config: { nested: true } }
   const headless = { config: { allowHeadless: true } }
   const drm = { config: {} }
   assert.equal(advertised(nested, 'GLX'), false)
   assert.equal(advertised(nested, 'DRI3'), false)
-  assert.equal(advertised(headless, 'GLX'), false, 'a headless screen owns no DRM node')
-  assert.equal(advertised(headless, 'DRI3'), false)
+  assert.equal(advertised(headless, 'GLX'), true, 'DRI3 opens its own render node')
+  assert.equal(advertised(headless, 'DRI3'), true)
   assert.equal(advertised(drm, 'GLX'), true)
   assert.equal(advertised(drm, 'DRI3'), true)
   assert.equal(advertised(nested, 'RENDER'), true, 'non-DRM extensions stay advertised')

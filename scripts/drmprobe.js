@@ -1,7 +1,7 @@
 // drmprobe — print the KMS resource model the server sees. Diagnostic only.
 
 import { args } from 'rt:os'
-import { open_drm, IOCTL } from '../src/backend/drm.js'
+import { open_drm, cursor_max_size, IOCTL } from '../src/backend/drm.js'
 import { object_properties } from '../src/backend/drm_atomic.js'
 import { load_shim } from '../src/backend/shim.js'
 import { u32_array, DRM_MODE_OBJECT_PLANE } from '../src/backend/drm_common.js'
@@ -16,6 +16,8 @@ const main = async () => {
   const drm = await open_drm(card)
   const shim = await load_shim()
   console.log(`DRMPROBE card=${card} fd=${drm.fd} crtcs=${drm.resources.crtcs.join(',')}`)
+  const cursorMax = await cursor_max_size(drm.fd)
+  console.log(`DRMPROBE cursor-max=${cursorMax.width}x${cursorMax.height}`)
   console.log(`DRMPROBE connectors=${drm.connectors.map((c) => `${c.name}:${c.connected}:crtc=${c.crtcId}`).join(',')}`)
 
   const res = await shim.alloc(S.PLANE_RES.size)

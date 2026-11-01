@@ -96,6 +96,7 @@ export const FB_CMD2 = Object.freeze({
 export const FB_CMD = Object.freeze({ size: 28, fbId: 0, width: 4, height: 8, pitch: 12, bpp: 16, depth: 20, handle: 24 })
 export const PAGE_FLIP = Object.freeze({ size: 24, crtcId: 0, fbId: 4, flags: 8, reserved: 12, userData: 16 })
 export const WAIT_VBLANK = Object.freeze({ size: 24 })
+export const GET_CAP = Object.freeze({ size: 16, capability: 0, value: 8 })
 
 export const write_pollfd = (ptr, event) =>
   emit(ptr, build(POLLFD.size, (view) => {
@@ -333,4 +334,12 @@ export const write_fb_cmd2 = (ptr, fb) =>
 export const read_fb_cmd2 = async (ptr) => {
   const view = await view_of(ptr, FB_CMD2.size)
   return { fbId: view.getUint32(FB_CMD2.fbId, true) }
+}
+
+export const write_get_cap = (ptr, capability) =>
+  emit(ptr, build(GET_CAP.size, (view) => view.setBigUint64(GET_CAP.capability, BigInt(capability), true)))
+
+export const read_get_cap = async (ptr) => {
+  const view = await view_of(ptr, GET_CAP.size)
+  return Number(view.getBigUint64(GET_CAP.value, true))
 }

@@ -15,6 +15,9 @@ import {
   DRM_CLIENT_CAP_CURSOR_PLANE_HOTSPOT,
   DRM_FORMAT_XRGB8888,
   DRM_FORMAT_MOD_LINEAR,
+  DRM_CAP_CURSOR_WIDTH,
+  DRM_CAP_CURSOR_HEIGHT,
+  CURSOR_FALLBACK_SIZE,
   connector_name,
   error_for,
   u32_array,
@@ -35,6 +38,7 @@ export {
   DRM_EVENT_FLIP_COMPLETE,
   DRM_FORMAT_XRGB8888,
   DRM_FORMAT_ARGB8888,
+  CURSOR_FALLBACK_SIZE,
 } from './drm_common.js'
 export {
   object_properties,
@@ -176,6 +180,32 @@ const try_client_cap = async (fd, capability, value) => {
   await set_client_cap(fd, capability, value).catch(the_error)
 }
 
+export const get_cap = async (fd, capability) => {
+  const shim = await load_shim()
+  const ptr = await shim.alloc(S.GET_CAP.size)
+  await S.write_get_cap(ptr, capability)
+  const rc = await shim.ioctl(fd, IOCTL.GET_CAP, ptr)
+  if (rc < 0) {
+    const error = await error_for(shim, `GET_CAP ${capability}`)
+    await shim.free(ptr)
+    throw error
+  }
+  const value = await S.read_get_cap(ptr)
+  await shim.free(ptr)
+  return value
+}
+
+// The kernel documents 64x64 as the fallback when a driver exposes no cursor
+// size. i915 reports 256x256 but only accepts square power-of-two cursors.
+export const cursor_max_size = async (fd) => {
+  const width = await get_cap(fd, DRM_CAP_CURSOR_WIDTH).catch(the_error)
+  const height = await get_cap(fd, DRM_CAP_CURSOR_HEIGHT).catch(the_error)
+  return {
+    width: width instanceof Error || width <= 0 ? CURSOR_FALLBACK_SIZE : width,
+    height: height instanceof Error || height <= 0 ? CURSOR_FALLBACK_SIZE : height,
+  }
+}
+
 export const open_drm = async (card_path) => {
   const shim = await load_shim()
   const fd = await shim.open_card(card_path)
@@ -230,6 +260,30 @@ export const add_fb2 = async (fd, dumb, width, height, pixelFormat = DRM_FORMAT_
   const { fbId } = await S.read_fb_cmd2(ptr)
   await shim.free(ptr)
   return fbId
+}
+
+export const rm_fb = async (fd, fbId) => {
+  const shim = await load_shim()
+  const ptr = await shim.alloc(4)
+  const bytes = new Uint8Array(4)
+  new DataView(bytes.buffer).setUint32(0, fbId, true)
+  await write_bytes(ptr, bytes)
+  const rc = await shim.ioctl(fd, IOCTL.RMFB, ptr)
+  await shim.free(ptr)
+  if (rc < 0) throw await error_for(shim, `RMFB ${fbId}`)
+  return null
+}
+
+export const gem_close = async (fd, handle) => {
+  const shim = await load_shim()
+  const ptr = await shim.alloc(8)
+  const bytes = new Uint8Array(8)
+  new DataView(bytes.buffer).setUint32(0, handle, true)
+  await write_bytes(ptr, bytes)
+  const rc = await shim.ioctl(fd, IOCTL.GEM_CLOSE, ptr)
+  await shim.free(ptr)
+  if (rc < 0) throw await error_for(shim, `GEM_CLOSE ${handle}`)
+  return null
 }
 
 export const prime_fd_to_handle = async (fd, dmabuf) => {

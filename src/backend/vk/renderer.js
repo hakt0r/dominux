@@ -115,8 +115,8 @@ const attach_api = (renderer) => {
       stride: area.stride, bytes: area.bytes,
     })
   }
-  renderer.transfer = (source, target) => {
-    renderer.ops.push({ kind: 'transfer', source, target })
+  renderer.transfer = (source, target, rects) => {
+    renderer.ops.push({ kind: 'transfer', source, target, rects: rects ?? null })
   }
   renderer.flush = (options) => exclusive(renderer, () => flush_renderer(renderer, options))
   renderer.readback = (image, area) => exclusive(renderer, () => readback_image(renderer, image, area))

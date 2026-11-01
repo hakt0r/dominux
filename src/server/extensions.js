@@ -4,9 +4,10 @@ import { EXTENSIONS } from '../protocol/extensions.js'
 import { MODULES } from '../ext/index.js'
 
 // DRI3 hands out a render node fd and GLX direct rendering rides on it, so
-// both are only truthful when dominux owns a DRM node itself.
+// both work wherever a client can reach the GPU. Only nesting a screen inside
+// another X server forwards the request to the host and hides them.
 const OWNS_DRM_NODE = (state) =>
-  state.config.nested !== true && state.config.allowHeadless !== true
+  state.config.nested !== true
 
 const GATE = new Map([
   ['GLX', OWNS_DRM_NODE],

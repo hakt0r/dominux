@@ -88,6 +88,7 @@ const parse_args = (rest) => {
     width: 320,
     height: 240,
     idle: false,
+    full: false,
   }
   for (let index = 0; index < rest.length; index++) {
     const token = String(rest[index])
@@ -101,6 +102,7 @@ const parse_args = (rest) => {
         options.height = Number(match[2])
       }
     } else if (token === '--idle') options.idle = true
+    else if (token === '--full') options.full = true
     else if (token.startsWith(':')) options.display = token
     else if (!token.startsWith('-')) options.log = token
   }
@@ -257,8 +259,13 @@ const run = async () => {
   let now = Date.now()
   while (now - started.time < duration * 1000) {
     if (!options.idle) {
-      const x = Math.round((frames % 120) * (width - size) / 119)
-      previous = await draw_frame(shim, fd, buffer, window, gc, x, previous, size, y)
+      if (options.full) {
+        await send_all(shim, fd, buffer, change_gc(gc, frames % 2 === 0 ? RED : BLACK))
+        await send_all(shim, fd, buffer, fill_rectangle(window, gc, 0, 0, width, height))
+      } else {
+        const x = Math.round((frames % 120) * (width - size) / 119)
+        previous = await draw_frame(shim, fd, buffer, window, gc, x, previous, size, y)
+      }
       frames += 1
       if (frames % SYNC_EVERY === 0) await sync(shim, fd, buffer, read)
     } else {

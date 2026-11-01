@@ -20,8 +20,7 @@ const POLLHUP = 16
 const READ_CHUNK = 65536
 const READ_BUDGET = 8
 const MAX_FDS = 16
-const DEFAULT_POLL_MS = 10
-const MAX_POLL_MS = 1000
+const IDLE_WAIT_MS = 60000
 const YIELD_MS = 250
 
 const noop = () => {}
@@ -220,12 +219,12 @@ const reap = async (state, shim, log) => {
 
 const poll_timeout_of = (display, state, now) => {
   const requested = display.poll_timeout?.(state, now)
-  if (!Number.isFinite(requested)) return DEFAULT_POLL_MS
-  return Math.max(0, Math.min(MAX_POLL_MS, Math.floor(requested)))
+  if (!Number.isFinite(requested)) return IDLE_WAIT_MS
+  return Math.max(0, Math.min(IDLE_WAIT_MS, Math.floor(requested)))
 }
 
 const repeat_timeout = (state, now) => {
-  let next = MAX_POLL_MS
+  let next = IDLE_WAIT_MS
   for (const due of state.input.repeatTimers.values()) next = Math.min(next, due - now)
   return Math.max(0, Math.floor(next))
 }
@@ -274,6 +273,7 @@ export const serve = async (state, display, config) => {
       const now = Date.now()
       const timeout = Math.min(poll_timeout_of(display, state, now), repeat_timeout(state, now))
       const ready = await poll_once(entries, timeout)
+      const busy = ready.size > 0
 
       if ((ready.get('listen') ?? 0) & POLLIN) await accept_all(state, shim, listen_fd, log)
 
@@ -301,7 +301,7 @@ export const serve = async (state, display, config) => {
       }
       await reap(state, shim, log)
 
-      if (Date.now() - lastYield >= YIELD_MS) {
+      if (busy && Date.now() - lastYield >= YIELD_MS) {
         lastYield = Date.now()
         await yield_engine()
       }

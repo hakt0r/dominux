@@ -26,7 +26,7 @@ const COORD_OFFSET = 64
 const KEYCODE_OFFSET = 84
 const DEFAULT_DUMP_EVERY = 30
 const FALLBACK_REFRESH = 60
-const IDLE_POLL_MS = 1000
+const NO_DEADLINE = Infinity
 const KEY_PRESS = 2
 const KEY_RELEASE = 3
 const BUTTON_PRESS = 4
@@ -445,7 +445,7 @@ const frame_state = (ctx, target) => {
 
 const nested_timeout = (ctx, target, now) => {
   const { dirty } = frame_state(ctx, target)
-  if (!dirty && ctx.dump === null) return IDLE_POLL_MS
+  if (!dirty && ctx.dump === null) return NO_DEADLINE
   return Math.max(0, ctx.nextFrameAt - now)
 }
 

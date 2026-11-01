@@ -10,7 +10,7 @@ import { MODES, COMPONENTS, component_env, package_manager, packages_for, resolv
 import { launcher_command, terminal_command, wm_command } from '../tools/session/plan.js'
 import { wallpaper_ppm, wallpaper_command, WALLPAPER_WIDTH, WALLPAPER_HEIGHT } from '../tools/session/wallpaper.js'
 import { session_runtime, session_socket } from '../tools/session/runtime.js'
-import { spawn_shell, supervise } from '../tools/session/children.js'
+import { describe_status, pump, spawn_shell, supervise } from '../tools/session/children.js'
 import { ensure_wallpaper, wallpaper_file } from '../tools/session/assets.js'
 
 const keys = (rows) => rows.map((row) => row.key)
@@ -238,6 +238,32 @@ await test('a dying session daemon is restarted instead of ending the session', 
   ], false)
   assert.equal(code, 3, 'the fatal server status decides the session code')
   assert.ok(sound.attempts >= 1, 'the daemon went through the restart path')
+})
+
+await test('a child exit reports its code and signal name', () => {
+  assert.equal(describe_status({ code: 1, signal: null }), 'code=1 signal=none')
+  assert.equal(describe_status({ code: null, signal: 'SIGSEGV' }), 'code=none signal=SIGSEGV')
+})
+
+const flaky_stream = () => {
+  let attempts = 0
+  return {
+    attempts: () => attempts,
+    lines: async function* () {
+      attempts += 1
+      if (attempts === 1) throw new Error('rt:process: operation timed out')
+      yield 'still here'
+    },
+  }
+}
+
+await test('the log pump retries a timed-out read instead of dropping the pipe', async () => {
+  const log = `/tmp/dominux-pump-${Date.now()}`
+  const stream = flaky_stream()
+  await pump(stream, log)
+  assert.equal(await readFile(log, { encoding: 'utf8' }), 'still here\n')
+  assert.equal(stream.attempts(), 2, 'the deadline is retried, not treated as EOF')
+  await remove(log)
 })
 
 await test('a bundled wallpaper wins over the generated PPM', async () => {

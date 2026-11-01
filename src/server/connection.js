@@ -46,6 +46,7 @@ export const create_client = (state, fd, peer = '') => {
     fds: [],
     pending: new Uint8Array(0),
     closed: false,
+    closeDownMode: 0,
     authName: '',
   }
   state.clients.push(client)

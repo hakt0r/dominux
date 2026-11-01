@@ -104,11 +104,11 @@ const notify_msc_request = (ctx, r) => {
   const window = r.u32()
   const serial = r.u32()
   r.pad(4)
-  read_u64(r)
-  read_u64(r)
-  read_u64(r)
+  const targetMsc = read_u64(r)
+  const divisor = read_u64(r)
+  const remainder = read_u64(r)
   if (ctx.res(window, 'window') === null) return ctx.error(ERROR.Window, window)
-  return notify_msc(ctx.state, window, serial)
+  return notify_msc(ctx.state, window, { serial, targetMsc, divisor, remainder })
 }
 
 const select = (ctx, r) => {

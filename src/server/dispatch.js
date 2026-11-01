@@ -17,7 +17,13 @@ const route = (state, client, req, ctx) => {
   return ctx.bad()
 }
 
+const note_close_down_mode = (client, req) => {
+  if (req.opcode === CORE.SetCloseDownMode) client.closeDownMode = req.data & 0xff
+  return null
+}
+
 export const dispatch = (state, client, req) => {
+  note_close_down_mode(client, req)
   const ctx = make_ctx(state, client, req)
   return route(state, client, req, ctx)
 }

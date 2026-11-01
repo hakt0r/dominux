@@ -2,22 +2,32 @@
 
 import { renderer_of } from '../server/render_ops.js'
 import { drawable_image, image_for_pixmap } from '../server/drawables.js'
+import { mark_damage } from '../server/damage.js'
 import {
   create_dumb,
-  add_fb2,
   cursor_ioctl,
   cursor_ioctl_legacy,
-  DRM_FORMAT_ARGB8888,
-  DRM_FORMAT_MOD_LINEAR,
   DRM_MODE_CURSOR_FLAGS,
 } from './drm.js'
 import { load_shim } from './shim.js'
 
 export const CURSOR_WIDTH = 24
 export const CURSOR_HEIGHT = 24
-const CURSOR_MIN = 32
+const CURSOR_MIN = 64
 const FULL = 0xff
 const the_error = (error) => error
+
+// i9xx-class Intel hardware only accepts square, power-of-two cursors (64, 128,
+// 256) even though DRM_CAP_CURSOR_WIDTH/HEIGHT advertise 256. The kernel builds
+// the cursor framebuffer itself from the GEM handle, so the dumb buffer pitch
+// must also be exactly size * 4.
+export const cursor_plane_size = (width, height, maxWidth = CURSOR_MIN, maxHeight = CURSOR_MIN) => {
+  const limit = Math.min(maxWidth, maxHeight)
+  if (!(width > 0) || !(height > 0) || limit < CURSOR_MIN) return 0
+  let size = CURSOR_MIN
+  while (size < width || size < height) size *= 2
+  return size <= limit ? size : 0
+}
 
 const spans = (rows) => {
   const bitmap = new Uint32Array(CURSOR_HEIGHT)
@@ -209,32 +219,36 @@ const hardware_state = (state) => {
   return cursor
 }
 
-const store_pixels = async (shim, dumb, pixels, width, height, bufferHeight) => {
+const store_pixels = async (shim, dumb, pixels, width, height, bufferSize) => {
   const row = width * 4
-  const padded = new Uint8Array(dumb.pitch * bufferHeight)
+  const padded = new Uint8Array(dumb.pitch * bufferSize)
   for (let y = 0; y < height; y++) padded.set(pixels.subarray(y * row, (y + 1) * row), y * dumb.pitch)
   await shim.write_bytes(dumb.mapPtr, padded)
 }
 
 const load_image = async (state, cursor) => {
   const { width, height } = cursor_size(state)
-  const bufferWidth = Math.max(CURSOR_MIN, width)
-  const bufferHeight = Math.max(CURSOR_MIN, height)
-  const unchanged = cursor.image === state.cursorImage && cursor.width === width && cursor.height === height && cursor.handle !== 0
+  const bufferSize = cursor_plane_size(width, height, cursor.maxWidth, cursor.maxHeight)
+  if (bufferSize === 0) {
+    const limit = `${cursor.maxWidth}x${cursor.maxHeight}`
+    return new Error(`dominux: cursor ${width}x${height} does not fit the ${limit} plane`)
+  }
+  const unchanged = cursor.image === state.cursorImage && cursor.width === width && cursor.height === height &&
+    cursor.bufferSize === bufferSize && cursor.handle !== 0
   if (unchanged) return null
   const pixels = await read_pixels(state, state.cursorImage, width, height)
   if (pixels === null) return new Error('dominux: cursor image has no readable pixels')
   const backend = state.backend
   const shim = await load_shim()
-  const dumb = await create_dumb(backend.drmFd, bufferWidth, bufferHeight, 32)
-  await store_pixels(shim, dumb, pixels, width, height, bufferHeight)
-  const fbId = await add_fb2(backend.drmFd, dumb, bufferWidth, bufferHeight, DRM_FORMAT_ARGB8888, DRM_FORMAT_MOD_LINEAR)
+  const dumb = await create_dumb(backend.drmFd, bufferSize, bufferSize, 32)
+  if (dumb.pitch !== bufferSize * 4) {
+    return new Error(`dominux: cursor pitch ${dumb.pitch} is not ${bufferSize * 4}`)
+  }
+  await store_pixels(shim, dumb, pixels, width, height, bufferSize)
   cursor.image = state.cursorImage
   cursor.width = width
   cursor.height = height
-  cursor.bufferWidth = bufferWidth
-  cursor.bufferHeight = bufferHeight
-  cursor.fbId = fbId
+  cursor.bufferSize = bufferSize
   cursor.handle = dumb.handle
   cursor.reload = true
   cursor.enabled = false
@@ -247,10 +261,23 @@ const cursor_position = (state) => ({
 })
 
 const cursor_failed = (state, error) => {
-  const cursor = state.backend?.cursorState
-  if (cursor !== null && cursor !== undefined) cursor.failed = true
-  if (state.backend !== null && state.backend !== undefined) state.backend.cursorInHardware = false
+  const backend = state.backend
+  const cursor = backend?.cursorState
+  if (cursor !== null && cursor !== undefined) {
+    cursor.failed = true
+    cursor.enabled = false
+  }
+  if (backend !== null && backend !== undefined) {
+    backend.cursorInHardware = false
+    backend.cursorAt = null
+    const off = {
+      flags: DRM_MODE_CURSOR_FLAGS.BO, crtcId: backend.kms?.crtcId,
+      x: 0, y: 0, width: 0, height: 0, handle: 0, hotX: 0, hotY: 0,
+    }
+    cursor_ioctl(backend.drmFd, off).catch(the_error)
+  }
   state.cursorVisible = true
+  mark_damage(state, state.screen.root, 0, 0, state.screen.width, state.screen.height)
   console.error(`dominux: hardware cursor disabled: ${error.message}`)
   return null
 }
@@ -277,8 +304,8 @@ const send_cursor = async (state, cursor, reload, position) => {
     crtcId: state.backend.kms.crtcId,
     x: position.x,
     y: position.y,
-    width: reload ? cursor.bufferWidth : 0,
-    height: reload ? cursor.bufferHeight : 0,
+    width: reload ? cursor.bufferSize : 0,
+    height: reload ? cursor.bufferSize : 0,
     handle: reload ? cursor.handle : 0,
     hotX: state.cursor?.hotspotX ?? 0,
     hotY: state.cursor?.hotspotY ?? 0,
@@ -330,7 +357,7 @@ export const hide_hardware_cursor = async (state) => {
   return null
 }
 
-export const install_hardware_cursor = (state, plane) => {
+export const install_hardware_cursor = (state, plane, caps = {}) => {
   const backend = state.backend
   if (backend === null || backend === undefined) return
   backend.cursorPlane = plane ?? null
@@ -338,7 +365,25 @@ export const install_hardware_cursor = (state, plane) => {
   backend.cursorProxied = false
   backend.cursorState = plane === null || plane === undefined
     ? null
-    : { plane, fbId: 0, handle: 0, image: null, width: 0, height: 0, bufferWidth: 0, bufferHeight: 0, x: null, y: null, reload: false, enabled: false, failed: false, reported: false, moved: false, legacy: false, legacyLogged: false }
+    : {
+      plane,
+      maxWidth: caps.width ?? CURSOR_MIN,
+      maxHeight: caps.height ?? CURSOR_MIN,
+      handle: 0,
+      image: null,
+      width: 0,
+      height: 0,
+      bufferSize: 0,
+      x: null,
+      y: null,
+      reload: false,
+      enabled: false,
+      failed: false,
+      reported: false,
+      moved: false,
+      legacy: false,
+      legacyLogged: false,
+    }
   backend.set_cursor = () => null
   backend.syncCursor = () => sync_cursor(state)
   backend.hide_cursor = () => hide_hardware_cursor(state)

@@ -1,11 +1,13 @@
 // display — the integration contract main.js drives: KMS + Vulkan + evdev, or a
 // headless screen with no fds. Startup failures reject with the original Error.
 
+import { env } from 'rt:io'
 import {
   open_drm,
   pick_mode,
   find_primary_plane,
   find_cursor_plane,
+  cursor_max_size,
   create_mode_blob,
   add_fb2,
   create_scanout_buffers,
@@ -25,15 +27,24 @@ import { open_input } from './evdev.js'
 import { load_shim } from './shim.js'
 import { open_nested } from './nested.js'
 import { set_cursor, install_hardware_cursor } from './cursor.js'
-import { compose_and_present } from './compositor.js'
-import { take_pending } from '../server/damage.js'
-import { absolute_position } from '../server/windows.js'
-import { extents } from '../server/regions.js'
+import { compose, compose_and_present } from './compositor.js'
+import { carry_damage, take_screen_damage } from '../server/damage.js'
+import {
+  direct_still_valid,
+  flush_direct_queue,
+  leave_direct,
+  present_direct,
+  reap_pixmap_fbs,
+  sync_direct_content,
+} from './direct.js'
+import { record_vblank, refresh_of_mode } from './vblank.js'
 
-const COALESCE_LIMIT = 16
 const EINVAL = 22
+// No deadline means "sleep until an fd is ready": an idle desktop must not
+// wake, and JS timers can only run between poll iterations, so the loop caps
+// an infinite request at its own safety interval.
+const NO_DEADLINE = Infinity
 const FALLBACK_REFRESH = 60
-const IDLE_POLL_MS = 1000
 const the_error = (error) => error
 
 const apply_screen = (state, width, height, mmWidth, mmHeight) => {
@@ -77,7 +88,7 @@ const headless_display = (config, state) => {
       mmWidth, mmHeight, connected: true, primary: true, mode,
     }],
     poll_fds: [],
-    poll_timeout: () => 1000 / refresh,
+    poll_timeout: () => NO_DEADLINE,
     drain: async () => {},
     present: async () => null,
     flush_input: (target) => deliver_xi(target),
@@ -121,12 +132,6 @@ const commit_plane = (target, fbId) => {
   })
 }
 
-const origin_of = (state, id) => {
-  const record = state.resources.get(id)
-  if (record === undefined || record === null || record.type !== 'window') return { x: 0, y: 0 }
-  return absolute_position(state, record)
-}
-
 const pointer_of = (state) => {
   const pointer = state.input?.pointer
   return pointer === undefined ? null : { x: Math.round(pointer.x), y: Math.round(pointer.y) }
@@ -142,53 +147,9 @@ const cursor_damaged = (state) => {
   return previous === null || previous.x !== pointer.x || previous.y !== pointer.y
 }
 
-const refresh_of = (mode) => (mode?.vrefresh > 0 ? mode.vrefresh : FALLBACK_REFRESH)
-
-const frame_period = (backend) => 1000 / refresh_of(backend.kms?.mode)
+const frame_period = (backend) => 1000 / refresh_of_mode(backend.kms?.mode)
 
 const remaining = (deadline, now) => Math.max(0, (deadline ?? 0) - now)
-
-const cursor_rects = (state) => {
-  const backend = state.backend
-  const pointer = pointer_of(state)
-  if (pointer === null) return []
-  const previous = backend.cursorAt ?? null
-  if (previous !== null && previous.x === pointer.x && previous.y === pointer.y) return []
-  backend.cursorAt = pointer
-  if (state.cursorVisible === false) return []
-  const cursor = state.cursor
-  if (cursor === undefined || cursor === null) return []
-  const box = (x, y) => ({
-    x: x - (cursor.hotspotX ?? 0),
-    y: y - (cursor.hotspotY ?? 0),
-    width: cursor.width ?? 0,
-    height: cursor.height ?? 0,
-  })
-  return previous === null ? [box(pointer.x, pointer.y)] : [box(previous.x, previous.y), box(pointer.x, pointer.y)]
-}
-
-const clamp_rect = (state, rect) => {
-  const x = Math.max(0, Math.floor(rect.x))
-  const y = Math.max(0, Math.floor(rect.y))
-  const right = Math.min(state.screen.width, Math.ceil(rect.x + rect.width))
-  const bottom = Math.min(state.screen.height, Math.ceil(rect.y + rect.height))
-  return right > x && bottom > y ? { x, y, width: right - x, height: bottom - y } : null
-}
-
-const coalesce = (rects) => {
-  if (rects.length <= COALESCE_LIMIT) return rects
-  const box = extents(rects)
-  return box === null ? [] : [box]
-}
-
-const scanout_damage = (state) => {
-  const pending = take_pending(state).map((entry) => {
-    const origin = origin_of(state, entry.drawable)
-    return { x: entry.x + origin.x, y: entry.y + origin.y, width: entry.width, height: entry.height }
-  })
-  const rects = [...pending, ...cursor_rects(state)].map((rect) => clamp_rect(state, rect)).filter((rect) => rect !== null)
-  return coalesce(rects)
-}
 
 const copy_rects = async (target, buffer, rects) => {
   const backend = target.backend
@@ -208,15 +169,16 @@ const copy_rects = async (target, buffer, rects) => {
 const first_frame = async (target) => {
   const backend = target.backend
   const kms = backend.kms
-  const buffer = backend.buffers[0]
-  take_pending(target)
   const rect = { x: 0, y: 0, width: kms.width, height: kms.height }
-  const copied = await copy_rects(target, buffer, [rect])
-  if (copied instanceof Error) return copied
-  const committed = await commit_plane(target, buffer.fbId).catch(the_error)
+  for (const buffer of backend.buffers) {
+    const copied = await copy_rects(target, buffer, [rect])
+    if (copied instanceof Error) return copied
+  }
+  const committed = await commit_plane(target, backend.buffers[0].fbId).catch(the_error)
   if (committed instanceof Error) return committed
   backend.frontIndex = 0
-  backend.kms.fbId = buffer.fbId
+  backend.kms.fbId = backend.buffers[0].fbId
+  backend.scanoutFb = backend.buffers[0].fbId
   backend.modeSet = true
   backend.cursorAt = pointer_of(target)
   return null
@@ -230,6 +192,9 @@ const flip_to = async (target, index) => {
   if (result.ok === true) {
     backend.flipPending = true
     backend.flipIndex = index
+    backend.scanoutFb = front
+    backend.nextFrameAt = Date.now() + frame_period(backend)
+    backend.flipIssuedAt = Date.now()
     return null
   }
   if (result.errno === EINVAL) {
@@ -243,15 +208,35 @@ const flip_to = async (target, index) => {
     if (!(atomic instanceof Error) && atomic.ok === true) {
       backend.flipPending = true
       backend.flipIndex = index
+      backend.scanoutFb = front
+      backend.nextFrameAt = Date.now() + frame_period(backend)
+      backend.flipIssuedAt = Date.now()
       return null
     }
     const committed = await commit_plane(target, front).catch(the_error)
     if (committed instanceof Error) return committed
     backend.frontIndex = index
+    backend.scanoutFb = front
     backend.flipFallbacks = (backend.flipFallbacks ?? 0) + 1
     return null
   }
   return new Error(`dominux: PAGE_FLIP crtc=${kms.crtcId}: ${result.message}`)
+}
+
+// XFixes hide/show must also silence a software cursor: a client that hides the
+// pointer expects frames without one.
+const wrap_cursor_visibility = (state) => {
+  const backend = state.backend
+  const hide = backend.hide_cursor
+  const show = backend.show_cursor
+  backend.hide_cursor = () => {
+    state.cursorVisible = false
+    return typeof hide === 'function' ? hide() : null
+  }
+  backend.show_cursor = () => {
+    state.cursorVisible = true
+    return typeof show === 'function' ? show() : null
+  }
 }
 
 const bind_root_scanout = (state, image) => {
@@ -263,11 +248,10 @@ const bind_root_scanout = (state, image) => {
   root.imageHeight = state.screen.height
 }
 
-const present_cpu = async (target) => {
+const present_cpu = async (target, rects) => {
   const backend = target.backend
   if (backend.flipPending === true) return null
   if (backend.modeSet !== true) return first_frame(target)
-  const rects = scanout_damage(target)
   if (rects.length === 0) return null
   const index = 1 - backend.frontIndex
   const copied = await copy_rects(target, backend.buffers[index], rects)
@@ -278,56 +262,156 @@ const present_cpu = async (target) => {
 // The export buffer is scanned out continuously, so a completed transfer is
 // already visible: the KMS modeset only has to happen once, at mode set. A
 // SETCRTC per damaged frame costs ~9ms and delays every keystroke by a frame.
+const return_to_composed = async (target) => {
+  const backend = target.backend
+  const kms = backend.kms
+  const front = kms.fbId
+  const result = await page_flip(backend.drmFd, kms.crtcId, front)
+  if (result.ok === true) {
+    backend.flipPending = true
+    backend.scanoutFb = front
+    backend.nextFrameAt = Date.now() + frame_period(backend)
+    backend.flipIssuedAt = Date.now()
+    return null
+  }
+  if (result.errno === EINVAL) {
+    const atomic = await atomic_flip(backend.drmFd, {
+      crtcId: kms.crtcId,
+      planeId: kms.planeId,
+      fbId: front,
+      width: kms.width,
+      height: kms.height,
+    }).catch(the_error)
+    if (!(atomic instanceof Error) && atomic.ok === true) {
+      backend.flipPending = true
+      backend.scanoutFb = front
+      backend.nextFrameAt = Date.now() + frame_period(backend)
+      backend.flipIssuedAt = Date.now()
+      return null
+    }
+    const committed = await commit_plane(target, front).catch(the_error)
+    if (committed instanceof Error) return committed
+    backend.scanoutFb = front
+    return null
+  }
+  return new Error(`dominux: PAGE_FLIP crtc=${kms.crtcId}: ${result.message}`)
+}
+
 const present_prime = async (target) => {
   const backend = target.backend
   if (backend.modeSet === true) {
-    scanout_damage(target)
-    return null
+    if (backend.primeReturn !== true) return null
+    backend.primeReturn = false
+    return return_to_composed(target)
   }
-  take_pending(target)
   const committed = await commit_plane(target, backend.kms.fbId).catch(the_error)
   if (committed instanceof Error) return committed
   backend.modeSet = true
+  backend.scanoutFb = backend.kms.fbId
   backend.cursorAt = pointer_of(target)
   return null
+}
+
+// DRM event timestamps are CLOCK_MONOTONIC while the server schedules in
+// Date.now() microseconds; one captured offset keeps both in one time base.
+const flip_ust = (backend, flip) => {
+  const mono = flip.tvSec * 1000000 + flip.tvUsec
+  if (!(mono > 0)) return Date.now() * 1000
+  if (!(backend.monoOffset > 0)) backend.monoOffset = Date.now() * 1000 - mono
+  return mono + backend.monoOffset
 }
 
 const complete_flip = (target, flip) => {
   const backend = target.backend
   target.frame = flip.frame
+  record_vblank(target, flip.frame, flip_ust(backend, flip))
   if (backend.flipIndex !== null && backend.flipIndex !== undefined) {
     backend.frontIndex = backend.flipIndex
     backend.flipIndex = null
   }
   backend.flipPending = false
+  backend.directPending = false
   backend.nextFrameAt = Date.now()
   backend.flipCount = (backend.flipCount ?? 0) + 1
+  reap_pixmap_fbs(backend)
 }
 
 const unmapped = async (shim, backend) => {
   for (const buffer of backend.buffers ?? []) await shim.munmap(buffer.dumb.mapPtr, buffer.dumb.size)
 }
 
+export const readback_pending = (target) => (target.pendingReadbacks?.length ?? 0) > 0
+
+// A pending GetImage must see the composited truth, including before the first
+// client frame has reached the scanout.
+export const compose_for_readback = async (target) => {
+  const backend = target.backend
+  if (backend.direct !== null && backend.direct !== undefined) await sync_direct_content(target, backend.direct)
+  compose(target)
+  return null
+}
+
 // Damage is the only reason to compose. An idle tick must stay silent: the
 // kernel wakes the loop for input, client traffic and page flips, so a timer
 // that recomposes the whole screen once a second is pure waste.
+const stale_flip = (backend, now) => {
+  if (backend.flipPending !== true && backend.directPending !== true) return false
+  return (backend.flipIssuedAt ?? 0) > 0 && now - backend.flipIssuedAt > frame_period(backend) * 4
+}
+
 const present_kms = async (target) => {
   const backend = target.backend
-  if (backend.flipPending === true) return null
   if (backend.renderer === null || backend.renderer === undefined) return null
-  if (!drawable_damage(target) && !cursor_damaged(target)) return null
+  if (readback_pending(target) === true) {
+    await compose_for_readback(target)
+    return null
+  }
+  if (stale_flip(backend, Date.now()) === true) {
+    backend.flipPending = false
+    backend.directPending = false
+  }
+  if (backend.flipPending === true) return null
+  if (backend.directPending === true) return null
+  const damage = take_screen_damage(target)
+  const first = backend.modeSet !== true
+  const stale = backend.direct !== null && direct_still_valid(target, backend.direct) !== true
+  if (!first && !stale && damage.length === 0) return null
+  const leaving = backend.direct !== null && (stale || damage.length > 0)
+  const rects = first || leaving ? [{ x: 0, y: 0, width: target.screen.width, height: target.screen.height }] : damage
+  if (leaving) await leave_direct(target)
   const now = Date.now()
-  const result = await compose_and_present(target)
-  if (!(result instanceof Error)) backend.nextFrameAt = now + frame_period(backend)
+  const result = await compose_and_present(target, rects)
+  if (result instanceof Error) {
+    if (backend.composeErrorLogged !== true) {
+      backend.composeErrorLogged = true
+      console.error(`dominux: composition failed: ${result.message}`)
+    }
+    carry_damage(target, rects)
+  } else backend.nextFrameAt = now + frame_period(backend)
   return result
+}
+
+// A Present completion is a scheduled event, not damage. Direct scanout in
+// particular leaves the compositor idle between flips, so without this cap the
+// loop would sleep for a full second and starve the client's idle fence.
+const present_deadline = (target, now) => {
+  let earliest = Infinity
+  for (const entry of target.presents ?? []) earliest = Math.min(earliest, entry.ust)
+  if (earliest === Infinity) return NO_DEADLINE
+  return Math.max(0, Math.floor((earliest - now * 1000) / 1000))
 }
 
 const kms_timeout = (target, now) => {
   const backend = target.backend
-  if (backend.flipPending === true) return remaining(backend.nextFrameAt, now)
-  if (backend.modeSet !== true) return drawable_damage(target) ? 0 : IDLE_POLL_MS
-  if (!drawable_damage(target) && !cursor_damaged(target)) return IDLE_POLL_MS
-  return remaining(backend.nextFrameAt, now)
+  const presents = present_deadline(target, now)
+  const cap = (value) => Math.min(value, presents)
+  let value
+  if ((backend.residualDamage?.length ?? 0) > 0) value = cap(0)
+  else if (backend.directPending === true || backend.flipPending === true) value = cap(remaining(backend.nextFrameAt, now))
+  else if (backend.modeSet !== true) value = cap(drawable_damage(target) ? 0 : NO_DEADLINE)
+  else if (!drawable_damage(target) && !cursor_damaged(target)) value = cap(NO_DEADLINE)
+  else value = cap(remaining(backend.nextFrameAt, now))
+  return value
 }
 
 export const open_display = async (config = {}, state) => {
@@ -347,9 +431,11 @@ export const open_display = async (config = {}, state) => {
   if (mode === null) throw new Error(`dominux: connector ${chosen.name} reports no modes`)
   const crtcId = chosen.crtcId !== 0 ? chosen.crtcId : drm.resources.crtcs[0]
   if (crtcId === undefined) throw new Error(`dominux: ${config.card} has no CRTC`)
+  chosen.crtcId = crtcId
   const plane = await find_primary_plane(drm.fd, drm.resources, crtcId)
   if (plane === null) throw new Error(`dominux: CRTC ${crtcId} has no primary plane`)
   const cursorPlane = await find_cursor_plane(drm.fd, drm.resources, crtcId)
+  const cursorCaps = await cursor_max_size(drm.fd)
   const vulkan = await create_vulkan({ enableValidation: config.validation === true })
   const renderer = await create_renderer(vulkan)
   const forceCpu = config.scanout === 'cpu'
@@ -409,6 +495,7 @@ export const open_display = async (config = {}, state) => {
         complete_flip(target, flip)
         flips += 1
       }
+      await flush_direct_queue(target)
       target.inputEvents = await input.drain(target)
       await target.backend.syncCursor?.()
     },
@@ -435,9 +522,11 @@ export const open_display = async (config = {}, state) => {
     height: mode.vdisplay,
     fbId,
   }
+  const directEnabled = config.directScanout !== false && env('DOMINUX_DIRECT_SCANOUT') !== '0'
   state.backend = {
     ...(state.backend ?? {}),
     display,
+    outputs,
     vulkan,
     renderer,
     scanoutImage,
@@ -455,18 +544,29 @@ export const open_display = async (config = {}, state) => {
     flipFallbacks: 0,
     modeSet: false,
     nextFrameAt: 0,
+    flipIssuedAt: 0,
     cursorAt: null,
     cursorInHardware: false,
     planeModifiers,
     scanoutModifier: planeModifiers[0] ?? DRM_FORMAT_MOD_LINEAR,
     scanoutModifierApplied: false,
+    scanoutFb: fbId,
+    directEnabled,
+    direct: null,
+    directQueued: null,
+    directPending: false,
+    primeReturn: false,
+    monoOffset: 0,
+    pixmapFbs: new Set(),
+    presentDirect: (target, window, pixmap) => present_direct(target, window, pixmap),
   }
   state.backend.presentScanout = cpuScanout ? present_cpu : present_prime
   bind_root_scanout(state, scanoutImage)
   if (canPrime) {
     console.log(`dominux: scanout uses the prime fd path with a linear transfer; requested modifier ${DRM_FORMAT_MOD_LINEAR}`)
   }
-  install_hardware_cursor(state, cursorPlane)
+  install_hardware_cursor(state, env('DOMINUX_HW_CURSOR') === '0' ? null : cursorPlane, cursorCaps)
+  wrap_cursor_visibility(state)
   set_cursor(state, 'default')
   return display
 }

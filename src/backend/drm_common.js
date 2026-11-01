@@ -41,6 +41,9 @@ export const IOCTL = Object.freeze({
   CURSOR: drm_iowr(0xb1, S.CURSOR.size),
   PRIME_FD_TO_HANDLE: drm_iowr(0x2e, S.PRIME_HANDLE.size),
   WAIT_VBLANK: drm_iowr(0x3a, S.WAIT_VBLANK.size),
+  GET_CAP: drm_iowr(0x0c, S.GET_CAP.size),
+  RMFB: drm_iowr(0xaf, 4),
+  GEM_CLOSE: ioc(1, IOC.DRM_TYPE, 0x09, 8),
   SET_CLIENT_CAP: ioc(1, IOC.DRM_TYPE, 0x0d, 16),
 })
 
@@ -64,6 +67,10 @@ export const DRM_MODE_ATOMIC_FLAGS = Object.freeze({ PAGE_FLIP_EVENT: 1, ALLOW_M
 export const DRM_MODE_CURSOR_FLAGS = Object.freeze({ BO: 1, MOVE: 2 })
 export const DRM_EVENT_VBLANK = 0x01
 export const DRM_EVENT_FLIP_COMPLETE = 0x02
+
+export const DRM_CAP_CURSOR_WIDTH = 0x8
+export const DRM_CAP_CURSOR_HEIGHT = 0x9
+export const CURSOR_FALLBACK_SIZE = 64
 
 const fourcc = (a, b, c, d) => a | (b << 8) | (c << 16) | (d << 24)
 export const DRM_FORMAT_XRGB8888 = fourcc(0x58, 0x52, 0x32, 0x34)

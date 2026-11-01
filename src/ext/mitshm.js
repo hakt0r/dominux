@@ -1,5 +1,5 @@
 // MIT-SHM 1.2 — shared-memory segments and their drawable operations.
-import { MIT_SHM, MIT_SHM_ERROR } from '../protocol/mitshm.js'
+import { MIT_SHM, MIT_SHM_ERROR, completion_event } from '../protocol/mitshm.js'
 import { ERROR } from '../protocol/opcodes.js'
 import { add_resource, client_owns, free_resource } from '../server/resources.js'
 import { isPointer, pointerHandle, readMemory, writeMemory } from 'rt:ffi'
@@ -143,8 +143,8 @@ const put_image = (ctx, r) => {
   const totalWidth = r.u16(), totalHeight = r.u16()
   const srcX = r.u16(), srcY = r.u16(), srcWidth = r.u16(), srcHeight = r.u16()
   const dstX = r.i16(), dstY = r.i16()
-  const depth = r.u8(), format = r.u8()
-  r.skip(2)
+  const depth = r.u8(), format = r.u8(), sendEvent = r.u8() !== 0
+  r.skip(1)
   const shmseg = r.u32(), offset = r.u32()
   const target = ctx.res(drawable, 'drawable')
   if (target === null) return ctx.error(ERROR.Drawable, drawable)
@@ -157,7 +157,9 @@ const put_image = (ctx, r) => {
   const byteOffset = offset + srcY * stride + srcX * BPP
   const length = (srcHeight - 1) * stride + srcWidth * BPP
   if (record.mapping.size > 0 && byteOffset + length > record.mapping.size) return ctx.error(ERROR.Value, offset)
-  schedule_put(ctx, record, { drawable, target, byteOffset, length, stride, x: dstX, y: dstY, width: srcWidth, height: srcHeight })
+  schedule_put(ctx, record, {
+    drawable, target, byteOffset, length, stride, x: dstX, y: dstY, width: srcWidth, height: srcHeight, sendEvent,
+  })
   return null
 }
 const schedule_put = (ctx, record, request) => {
@@ -176,8 +178,23 @@ const schedule_put = (ctx, record, request) => {
     if (image === null || renderer === null) return null
     bind_segment(ctx.state, request.target, mapping)
     mark_damage(ctx.state, request.drawable, request.x, request.y, request.width, request.height)
-    return queue_upload(ctx.state, renderer, image, request, pointer)
+    await queue_upload(ctx.state, renderer, image, request, pointer)
+    if (request.sendEvent) send_completion(ctx, record, request)
+    return null
   }).then(release, release)
+}
+const send_completion = (ctx, record, request) => {
+  // The upload is deferred, so the event leaves after later requests. xcb
+  // rejects an event whose sequence is older than the last request it read.
+  ctx.client.out.push(completion_event(ctx.client.sequence, {
+    eventBase: ctx.extension.firstEvent,
+    drawable: request.drawable,
+    minor: MIT_SHM.PutImage,
+    major: ctx.extension.major,
+    shmseg: record.id,
+    offset: request.byteOffset,
+  }, ctx.client.little))
+  return null
 }
 const pack_bits = (pixels, width, height, planeMask) => {
   const stride = Math.ceil(width / 32) * 4

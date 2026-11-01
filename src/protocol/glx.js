@@ -159,6 +159,7 @@ export const GLX_SWAP_METHOD = Object.freeze({
 })
 
 export const GLX_TEXTURE_TARGET = Object.freeze({
-  Bit2D: 0x1,
-  BitRectangle: 0x2,
+  Bit1D: 0x1,
+  Bit2D: 0x2,
+  BitRectangle: 0x4,
 })

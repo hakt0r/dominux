@@ -1,8 +1,8 @@
 // mitshm — segment lifecycle and pixel round-trips through the real shim.
 
 import { test, assert } from 'test:runner'
-import { MIT_SHM, MIT_SHM_ERROR } from '../src/protocol/mitshm.js'
-import { ERROR } from '../src/protocol/opcodes.js'
+import { MIT_SHM, MIT_SHM_ERROR, completion_event } from '../src/protocol/mitshm.js'
+import { CORE, ERROR } from '../src/protocol/opcodes.js'
 import { create_state } from '../src/server/state.js'
 import { install_extensions } from '../src/server/extensions.js'
 import { create_client, receive, take_output } from '../src/server/connection.js'
@@ -45,12 +45,12 @@ const attach_fd_body = (shmseg, readOnly = 0) => [...u32(shmseg), readOnly, 0, 0
 const detach_body = (shmseg) => [...u32(shmseg)]
 const create_segment_body = (shmseg, size) => [...u32(shmseg), ...u32(size), 0, 0, 0, 0]
 
-const put_body = (drawable, width, height, shmseg, offset, depth = 24) => [
+const put_body = (drawable, width, height, shmseg, offset, depth = 24, sendEvent = 0) => [
   ...u32(drawable), ...u32(0),
   ...u16(width), ...u16(height),
   ...u16(0), ...u16(0), ...u16(width), ...u16(height),
   ...i16(0), ...i16(0),
-  ...u8(depth), 2, 0, 0,
+  ...u8(depth), 2, sendEvent ? 1 : 0, 0,
   ...u32(shmseg), ...u32(offset),
 ]
 
@@ -168,6 +168,58 @@ if (shim !== null) {
     for (let at = 3; at < expected.length; at += BPP) expected[at] = 0
     assert.deepEqual([...result], [...expected], 'the segment holds the pixels that were drawn')
 
+    await deliver(state, client, packet(state, MIT_SHM.Detach, detach_body(shmseg)))
+    await shim.shm_free(shmid)
+  })
+
+  await test('ShmPutImage with sendEvent emits one MIT-SHM Completion event', async () => {
+    const { state, client } = open()
+    const shmid = await shim.shm_new(4096)
+    const shmseg = client.base | 0x1c0
+    const drawable = client.base | 0x1c1
+    await write_segment(shim, shmid, 0, new Uint8Array(16))
+    await deliver(state, client, packet(state, MIT_SHM.Attach, attach_body(shmseg, shmid)))
+    add_drawable(state, client, drawable, 2, 2)
+    const seq = client.sequence + 1
+    const output = await deliver(state, client,
+      packet(state, MIT_SHM.PutImage, put_body(drawable, 2, 2, shmseg, 0, 24, 1)))
+    assert.ok(output !== null, 'the completion event is flushed')
+    assert.equal(output.bytes.length, 32, 'one 32-byte event')
+    const view = new DataView(output.bytes.buffer, output.bytes.byteOffset, output.bytes.byteLength)
+    const entry = state.byName.get('MIT-SHM')
+    assert.equal(output.bytes[0], entry.firstEvent + 0, 'event base + Completion')
+    assert.equal(output.bytes[1], 0, 'bpad0')
+    assert.equal(view.getUint16(2, true), seq & 0xffff, 'the PutImage sequence')
+    assert.equal(view.getUint32(4, true), drawable, 'the event names the drawable')
+    assert.equal(view.getUint16(8, true), MIT_SHM.PutImage, 'minor event')
+    assert.equal(output.bytes[10], entry.major, 'major event')
+    assert.equal(view.getUint32(12, true), shmseg, 'the segment')
+    assert.equal(view.getUint32(16, true), 0, 'the source offset')
+    await deliver(state, client, packet(state, MIT_SHM.Detach, detach_body(shmseg)))
+    await shim.shm_free(shmid)
+  })
+
+  await test('a deferred completion event carries the sequence current at emission', async () => {
+    const { state, client } = open()
+    const shmid = await shim.shm_new(4096)
+    const shmseg = client.base | 0x1d0
+    const drawable = client.base | 0x1d1
+    await write_segment(shim, shmid, 0, new Uint8Array(16))
+    await deliver(state, client, packet(state, MIT_SHM.Attach, attach_body(shmseg, shmid)))
+    add_drawable(state, client, drawable, 2, 2)
+    const put = packet(state, MIT_SHM.PutImage, put_body(drawable, 2, 2, shmseg, 0, 24, 1))
+    const later = request(CORE.NoOperation, 0)
+    const joined = new Uint8Array(put.length + later.length)
+    joined.set(put, 0)
+    joined.set(later, put.length)
+    receive(state, client, joined)
+    await settle()
+    const output = take_output(client)
+    assert.ok(output !== null, 'the completion event is flushed')
+    const view = new DataView(output.bytes.buffer, output.bytes.byteOffset, output.bytes.byteLength)
+    assert.equal(output.bytes[0], state.byName.get('MIT-SHM').firstEvent, 'Completion event')
+    assert.equal(view.getUint16(2, true), client.sequence & 0xffff, 'the sequence at emission')
+    assert.notEqual(view.getUint16(2, true), (client.sequence - 1) & 0xffff, 'not the older PutImage sequence')
     await deliver(state, client, packet(state, MIT_SHM.Detach, detach_body(shmseg)))
     await shim.shm_free(shmid)
   })
@@ -302,6 +354,21 @@ await test('AttachFd without an fd is a protocol error, not BadRequest', async (
   const output = await deliver(state, client, packet(state, MIT_SHM.AttachFd, attach_fd_body(shmseg)))
   is_error(output, ERROR.Access)
   assert.equal(client.closed, false, 'the connection survives')
+})
+
+await test('completion_event lays out the 32-byte MIT-SHM event', () => {
+  const bytes = completion_event(7, { eventBase: 97, drawable: 0x1234, major: 138, shmseg: 0x55, offset: 64 })
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  assert.equal(bytes.length, 32)
+  assert.equal(bytes[0], 97)
+  assert.equal(bytes[1], 0)
+  assert.equal(view.getUint16(2, true), 7)
+  assert.equal(view.getUint32(4, true), 0x1234)
+  assert.equal(view.getUint16(8, true), MIT_SHM.PutImage)
+  assert.equal(bytes[10], 138)
+  assert.equal(bytes[11], 0)
+  assert.equal(view.getUint32(12, true), 0x55)
+  assert.equal(view.getUint32(16, true), 64)
 })
 
 await test('Detach of an unknown shmseg is BadSeg', async () => {

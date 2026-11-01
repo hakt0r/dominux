@@ -31,15 +31,35 @@ const wait_fence = async (renderer) => {
   check(await wait(ctx.device, 1, renderer.scratch.fences, 1, FENCE_TIMEOUT), 'vkWaitForFences')
 }
 
+const clamp_region = (box, width, height) => {
+  const left = Math.max(0, Math.floor(box.x))
+  const top = Math.max(0, Math.floor(box.y))
+  const right = Math.min(width, Math.ceil(box.x + box.width))
+  const bottom = Math.min(height, Math.ceil(box.y + box.height))
+  return right > left && bottom > top ? { x: left, y: top, width: right - left, height: bottom - top } : null
+}
+
+const transfer_regions = (transfer, width, height) => {
+  const rects = Array.isArray(transfer.rects) && transfer.rects.length > 0
+    ? transfer.rects
+    : [{ x: 0, y: 0, width, height }]
+  return rects.map((box) => clamp_region(box, width, height)).filter((box) => box !== null)
+}
+
 const record_transfer = async (renderer, cmd, transfer) => {
   const ctx = renderer.ctx
   const source = transfer.source
   const target = transfer.target
   await transition(renderer, cmd, source, LAYOUT_TRANSFER_SRC_OPTIMAL)
   await transition(renderer, cmd, target, LAYOUT_TRANSFER_DST_OPTIMAL)
-  await write_image_copy(renderer.scratch.imageCopy, { width: target.width, height: target.height })
   const copy = await entry(ctx, 'vkCmdCopyImage', 'void(i64, i64, i32, i64, i32, i32, ptr)')
-  await copy(cmd, source.handle, LAYOUT_TRANSFER_SRC_OPTIMAL, target.handle, LAYOUT_TRANSFER_DST_OPTIMAL, 1, renderer.scratch.imageCopy)
+  for (const region of transfer_regions(transfer, target.width, target.height)) {
+    await write_image_copy(renderer.scratch.imageCopy, {
+      width: region.width, height: region.height,
+      srcX: region.x, srcY: region.y, dstX: region.x, dstY: region.y,
+    })
+    await copy(cmd, source.handle, LAYOUT_TRANSFER_SRC_OPTIMAL, target.handle, LAYOUT_TRANSFER_DST_OPTIMAL, 1, renderer.scratch.imageCopy)
+  }
 }
 
 const references = (op, image) =>

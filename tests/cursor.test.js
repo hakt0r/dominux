@@ -2,11 +2,15 @@
 
 import { test, assert } from 'test:runner'
 import { compose, cursor_in_backend } from '../src/backend/compositor.js'
-import { CURSOR_WIDTH, set_cursor, cursor_from_pixmaps } from '../src/backend/cursor.js'
+import { CURSOR_WIDTH, cursor_plane_size, set_cursor, cursor_from_pixmaps } from '../src/backend/cursor.js'
+import { load_shim, read_bytes } from '../src/backend/shim.js'
+import * as S from '../src/backend/structs.js'
 import { renderer_of } from '../src/server/render_ops.js'
 import { drawable_image } from '../src/server/drawables.js'
 import { create_state } from '../src/server/state.js'
 import { apply_cursor } from '../src/server/core/cursor.js'
+
+const the_null = () => null
 
 const headless = () => {
   const state = create_state({ width: 16, height: 8 })
@@ -113,3 +117,40 @@ await test('an unknown cursor record is ignored', () => {
   assert.equal(apply_cursor(state, { type: 'window', id: 0x400002 }), null, 'a non-cursor record is ignored')
   assert.equal(state.cursor, active, 'the active cursor is unchanged')
 })
+
+// i9xx accepts only square power-of-two cursor sizes: a 32x32 framebuffer is
+// rejected with EINVAL even though the reported cap is 256x256.
+await test('cursor framebuffers are square powers of two within the hardware cap', () => {
+  assert.equal(cursor_plane_size(24, 24, 256, 256), 64, 'the smallest supported buffer is 64x64')
+  assert.equal(cursor_plane_size(64, 24, 256, 256), 64, 'a 64-wide image still fits 64x64')
+  assert.equal(cursor_plane_size(96, 40, 256, 256), 128, 'a larger image grows to the next power of two')
+  assert.equal(cursor_plane_size(256, 256, 256, 256), 256, 'the cap itself is usable')
+  assert.equal(cursor_plane_size(257, 24, 256, 256), 0, 'an image above the cap has no valid buffer')
+  assert.equal(cursor_plane_size(24, 24, 32, 32), 0, 'a cap below 64 cannot host a cursor')
+  assert.equal(cursor_plane_size(0, 24, 256, 256), 0, 'an empty image is invalid')
+})
+
+const shim = await load_shim().catch(the_null)
+
+if (shim !== null) {
+  await test('drm_mode_cursor2 carries signed coordinates and hotspots in the kernel layout', async () => {
+    assert.equal(S.CURSOR2.size, 36, 'drm_mode_cursor2 is 36 bytes on x86-64')
+    assert.equal(S.CURSOR.size, 28, 'the legacy drm_mode_cursor is 28 bytes')
+    const ptr = await shim.alloc(S.CURSOR2.size)
+    await S.write_cursor2(ptr, {
+      flags: 3, crtcId: 0x97, x: -5, y: 7, width: 64, height: 64, handle: 0x1234, hotX: -2, hotY: 3,
+    })
+    const bytes = await read_bytes(ptr, S.CURSOR2.size)
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+    await shim.free(ptr)
+    assert.equal(view.getUint32(0, true), 3, 'BO|MOVE')
+    assert.equal(view.getUint32(4, true), 0x97, 'crtc id')
+    assert.equal(view.getInt32(8, true), -5, 'x is signed')
+    assert.equal(view.getInt32(12, true), 7, 'y is signed')
+    assert.equal(view.getUint32(16, true), 64, 'framebuffer width')
+    assert.equal(view.getUint32(20, true), 64, 'framebuffer height')
+    assert.equal(view.getUint32(24, true), 0x1234, 'gem handle')
+    assert.equal(view.getInt32(28, true), -2, 'hot_x is signed')
+    assert.equal(view.getInt32(32, true), 3, 'hot_y is signed')
+  })
+}

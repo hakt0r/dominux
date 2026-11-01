@@ -60,6 +60,15 @@ const fence_body = (drawable, fence, triggered = 0) => [
   ...u32(drawable), ...u32(fence), ...u8(triggered), 0, 0, 0,
 ]
 
+const pixmap_from_buffers_body = (pixmap, drawable, width, height, stride, depth = 24, bpp = 32) => [
+  ...u32(pixmap), ...u32(drawable), 1, 0, 0, 0,
+  ...u16(width), ...u16(height),
+  ...u32(stride), ...u32(0),
+  ...u32(0), ...u32(0), ...u32(0), ...u32(0), ...u32(0), ...u32(0),
+  ...u8(depth), ...u8(bpp), 0, 0,
+  ...u32(0), ...u32(0),
+]
+
 const make_buffer = async (shim, bytes, size = bytes.length) => {
   const fd = await shim.memfd_create('dri3-test', size)
   const mapping = await shim.mmap(size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0)
@@ -144,6 +153,25 @@ if (shim !== null) {
     const output = await deliver(state, client, packet(state, DRI3.PixmapFromBuffer, pixmap_body(client.base | 0x131, drawable, 8, 2, 2, 8)), [fd])
     is_error(output, ERROR.Alloc)
     assert.equal(client.closed, false, 'the connection survives')
+  })
+
+  await test('PixmapFromBuffers reads the fixed four-plane layout', async () => {
+    const { state, client } = open()
+    const drawable = drawable_body(state, client, client.base | 0x170, 3, 2)
+    const pixmap = client.base | 0x171
+    const pixels = Uint8Array.from(Array.from({ length: 24 }, (_, index) => index + 1))
+    const fd = await make_buffer(shim, pixels)
+    const body = pixmap_from_buffers_body(pixmap, drawable, 3, 2, 12)
+    assert.equal(body.length, 60, 'four stride/offset slots precede depth')
+    assert.equal(await deliver(state, client, packet(state, DRI3.PixmapFromBuffers, body), [fd]), null)
+    const record = state.resources.get(pixmap)
+    assert.ok(record !== undefined, 'the pixmap is a resource')
+    assert.equal(record.width, 3)
+    assert.equal(record.height, 2)
+    assert.equal(record.stride, 12)
+    const frame = await record.read()
+    assert.deepEqual([...frame.bytes], [...pixels], 'the dma-buf bytes are visible')
+    free_resource(state, pixmap)
   })
 
   await test('BufferFromPixmap reopens the dma-buf without stealing it', async () => {

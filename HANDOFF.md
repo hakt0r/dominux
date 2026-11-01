@@ -1,11 +1,79 @@
 # Handoff — dominux desktop on DRM
 
-Branch `main`. Host `user1@host1.local`: Intel Meteor Lake-P, 2880x1800 eDP at **244 DPI**, prime scanout.
-Gate: `target/debug/jsrex test 'projects/dominux/tests/**/*.test.js'` -> **34 files / 306 tests, 0 failed**;
-`target/debug/jsrex test 'js/test/**/*.smoke.js'` -> **52 files / 537 tests**.
-`dominux doctor` on host1 is all-green for 0.2.4 (`install` reports `self-contained binary 0.2.4`).
+Branch `main`. Host `user1@host1.local`: Intel Meteor Lake-P, 2880x1800 eDP at **120 Hz**, **244 DPI**, prime scanout.
+Gate: `target/debug/jsrex test 'projects/dominux/tests/**/*.test.js'` -> **45 files / 408 tests, 0 failed**;
+`target/debug/jsrex test 'js/test/**/*.smoke.js'` -> **54 files / 542 tests**.
 
-## Latest round (0.3.0, waylandX complete)
+## Latest round — gaming/video performance (unreleased, on top of 0.3.0)
+
+Measured on host1, real DRM session, `--session dominux`, 2880x1800 @ 120 Hz:
+
+| | before | after |
+| --- | --- | --- |
+| OpenGL | **no GLX at all** (`No matching fbConfigs`) | `direct rendering: Yes`, Mesa iris, GL 4.6 |
+| `glxgears` | — | **116–120 fps** (vsync to the real panel refresh) |
+| panel refresh seen by clients | `0.03 Hz` (fake 60 Hz Present clock) | **119.9996 fps**, RANDR dotclock fixed |
+| `mpv --vo=x11` 1080p60 | **hung forever** (no MIT-SHM Completion) | plays, exits, ~60 fps |
+| `mpv --vo=gpu` fullscreen 1080p60 | 6 drops, ~20 % server CPU | **0–1 drops**, **~12 %** server CPU |
+| direct scanout | — | fullscreen client buffer flips the primary plane (`fb=568`), composed fallback |
+| idle server CPU | 4.7 % | **1.1 %** |
+| compositor cost, moving rect | full-screen repaint + 20 MB transfer + GPU wait | damage-only compose, cached wallpaper, damage-sized copy, no per-frame wait |
+
+What made it work:
+
+- **GLX/DRI3.** `GLX_TEXTURE_TARGET` had the wrong protocol values (`Bit2D=0x1`);
+  Mesa compares `BIND_TO_TEXTURE_TARGETS` and rejected every FBConfig. Also
+  fixed the `DRI3.PixmapFromBuffers` four-slot wire layout.
+- **Present.** Real vblank clock (`src/backend/vblank.js`) anchored on
+  `DRM_EVENT_FLIP_COMPLETE`; `target_msc`/divisor/remainder honoured.
+- **RANDR providers.** `RRGetProviders`/`RRGetProviderInfo` report one
+  `modesetting` provider; without it **mpv disables XPresent** (its
+  `has_mesa` heuristic) and never reaches the present path.
+- **Direct scanout** (`src/backend/direct.js`, `scanout.js`): fullscreen,
+  borderless, no occluding sibling, no ink cursor → KMS framebuffer on the
+  client's dma-buf and a page flip; safe exit on any damage/geometry change.
+  `DOMINUX_DIRECT_SCANOUT=0` or `"directScanout": false` disables it.
+- **Damage-driven compositor** (`compositor.js` + `damage.js`): scene snapshot
+  dirties old+new boxes for move/resize/unmap/z-order, wallpaper is rasterised
+  once, `renderer.transfer` copies only damage rects, no `flush({wait:true})`.
+- **Lifetime bugs.** MIT-SHM `sendEvent`/Completion was never implemented (mpv
+  spun), `SetCloseDownMode(RetainPermanent)` was ignored (wallpaper vanished
+  when `feh` exited), `DRI3.close` could close a reused fd (42 % idle spin),
+  and client dma-bufs are now pinned across async import/readback.
+- **Engine.** `op_os_read` treated its 30 s deadline as EOF and closed the
+  child's pipe; the session runner then SIGPIPE-killed the server on its next
+  log line (the `direct scanout` message when mpv went fullscreen). The pipe now
+  stays open on timeout and the runner retries; every child exit is logged with
+  code and signal.
+
+Closed since the measurements above:
+
+- **Hardware cursor.** i915 only accepts square power-of-two cursor widths of
+  64/128/256 with pitch `width * 4`; the buffer was 32×32, so `CURSOR2`
+  answered `EINVAL` and every session fell back to the software cursor. The
+  plane is now sized from `DRM_CAP_CURSOR_WIDTH/HEIGHT`, installed as an
+  overlay, and direct scanout stays active while the pointer is visible
+  (`DOMINUX_HW_CURSOR=0` forces the old path). Fullscreen 1080p60 with the
+  pointer moving: **~12.5 %** of one core, 1 dropped frame in 10 s, versus
+  ~30 % composed.
+- **Captures before the first client frame** compose the scene (wallpaper, bar,
+  window frame) instead of replaying a client buffer. `import -window root`
+  150 ms into a fullscreen `mpv` returns the wallpaper, not black.
+- **Idle wakeups.** `server/loop.js` now sleeps up to 60 s when no fd, present
+  deadline or repeat timer is pending, and only yields to the engine after an
+  iteration that saw work. The server's main thread measured **0 jiffies in
+  30 s**; the loop is silent when nothing changes.
+- **Closed stdout.** `op_core_print` routes through a fallible write: `EPIPE`
+  drops the line instead of aborting (`console.log` inside a V8 callback used to
+  escalate a panic into a non-unwinding abort). `jsrex eval '…console.log…' |
+  head -2` exits 0.
+
+Remaining, engine-level: the `jsrex-ring-driver` thread still parks on 1–2 ms
+slices, which costs ~0.5 % of one core continuously even with a silent server
+loop. That is `crates/rt-ring`, unrelated to dominux, and the file already has
+uncommitted changes from other work.
+
+## Previous round (0.3.0, waylandX complete)
 
 - **dmabuf.** `zwp_linux_dmabuf_v1` (linear, plane 0) with `dxwl_buffer_fd`
   handing the X side a duplicated plane fd; the mapper imports it through the

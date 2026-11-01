@@ -5,6 +5,7 @@ import { ERROR } from '../protocol/opcodes.js'
 import { import_pixmap } from '../server/pictures.js'
 import { client_owns } from '../server/resources.js'
 import { load_shim, is_null } from '../backend/shim.js'
+import { with_pin } from '../backend/pixmap.js'
 
 const SERVER_MAJOR = 1
 const SERVER_MINOR = 4
@@ -18,6 +19,7 @@ const POLLIN = 1
 const DRM_XRGB8888 = 0x34325258
 const DRM_ARGB8888 = 0x34325241
 const FENCE_SET = Uint8Array.of(1, 0, 0, 0)
+const PLANE_SLOTS = 4
 const RENDER_NODES = ['/dev/dri/renderD128', '/dev/dri/renderD129', '/dev/dri/renderD130', '/dev/dri/renderD131']
 const the_null = () => null
 const the_error = (error) => error
@@ -107,18 +109,37 @@ const adopt = (state, record) => {
   return record
 }
 
+const fd_matches = async (shim, fd, expected) => {
+  if (!(fd >= 0)) return false
+  const size = await shim.fd_size(fd).catch(the_minus_one)
+  return size > 0 && (expected === undefined || size === expected)
+}
+
+// The close is deferred until the shim is ready, so the descriptor number may
+// already belong to a freshly accepted client socket. Clearing it here and
+// checking its size before closing keeps that socket out of reach.
 const release_pixmap = (state, record) => {
-  if (record.gpu !== undefined && record.gpu !== null && state.dri3Vk !== undefined && state.dri3Vk !== null) {
-    Promise.resolve(state.dri3Vk.renderer.free_image(record.gpu)).catch(the_error)
-    record.gpu = null
+  const fd = record.fd
+  const expected = record.fdSize
+  record.fd = -1
+  record.released = true
+  const finish = () => {
+    if (record.gpu !== undefined && record.gpu !== null && state.dri3Vk !== undefined && state.dri3Vk !== null) {
+      Promise.resolve(state.dri3Vk.renderer.free_image(record.gpu)).catch(the_error)
+      record.gpu = null
+    }
+    with_shim(state, async (shim) => {
+      if (record.dma !== undefined) await shim.munmap(record.dma.pointer, record.dma.span).catch(the_error)
+      record.dma = undefined
+      if (await fd_matches(shim, fd, expected)) await shim.close(fd).catch(the_error)
+      return null
+    })
   }
-  with_shim(state, async (shim) => {
-    if (record.dma !== undefined) await shim.munmap(record.dma.pointer, record.dma.span).catch(the_error)
-    record.dma = undefined
-    if (record.fd >= 0) await shim.close(record.fd).catch(the_error)
-    record.fd = -1
-    return null
-  })
+  if ((record.pins ?? 0) > 0) {
+    record.releaseWhenFree = finish
+    return
+  }
+  finish()
 }
 
 const poll_ready = async (shim, fd) => {
@@ -134,9 +155,9 @@ const poll_ready = async (shim, fd) => {
   return null
 }
 
-const map_pixmap = async (shim, record, length) => {
-  await poll_ready(shim, record.fd)
-  const direct = await shim.mmap(length, PROT_READ, MAP_SHARED, record.fd, 0).catch(the_null)
+const map_pixmap = async (shim, fd, length) => {
+  await poll_ready(shim, fd)
+  const direct = await shim.mmap(length, PROT_READ, MAP_SHARED, fd, 0).catch(the_null)
   return direct === null ? null : { pointer: direct, span: length }
 }
 
@@ -160,13 +181,13 @@ const gpu_context = async (state) => {
   return state.dri3Vk
 }
 
-const read_gpu = async (state, record) => {
+const read_gpu = async (state, record, fd) => {
   const context = await gpu_context(state)
   if (context === null) return null
   if (record.gpu === undefined) {
     const stride = record.stride > 0 ? record.stride : record.width * 4
     const format = (record.depth ?? 24) === 32 ? DRM_ARGB8888 : DRM_XRGB8888
-    const image = await context.module.import_dmabuf(context.vulkan, record.fd, record.width, record.height, stride, format).catch(the_error)
+    const image = await context.module.import_dmabuf(context.vulkan, fd, record.width, record.height, stride, format).catch(the_error)
     record.gpu = image instanceof Error ? null : image
   }
   if (record.gpu === null) return null
@@ -176,22 +197,25 @@ const read_gpu = async (state, record) => {
   return { bytes, stride: record.width * 4 }
 }
 
-const read_pixmap = async (state, record) => {
-  if (!(record.fd >= 0)) return null
+const read_pixmap_body = async (state, record) => {
+  const fd = record.fd
+  if (!(fd >= 0)) return null
   const shim = await shim_or_null(state)
   if (shim === null) return null
   const stride = record.stride > 0 ? record.stride : record.width * 4
   const offset = record.offsets?.[0] ?? 0
   const length = stride * record.height
   if (!(length > 0)) return null
-  if (record.dma === undefined) record.dma = await map_pixmap(shim, record, offset + length)
+  if (record.dma === undefined) record.dma = await map_pixmap(shim, fd, offset + length)
   if (record.dma !== null && record.dma !== undefined) {
     const at = await shim.ptr_offset(record.dma.pointer, offset)
     const bytes = is_null(at) ? null : await shim.read_bytes(at, length).catch(the_error)
     if (bytes !== null && !(bytes instanceof Error)) return { bytes, stride }
   }
-  return read_gpu(state, record)
+  return read_gpu(state, record, fd)
 }
+
+const read_pixmap = (state, record) => with_pin(record, () => read_pixmap_body(state, record))
 
 const check = (ctx, spec) => {
   if (!client_owns(ctx.client, spec.pixmap) || ctx.state.resources.has(spec.pixmap)) {
@@ -215,7 +239,10 @@ const import_buffer = (ctx, spec, fds) => {
     close_fds(ctx.state, fds)
     return failure
   }
-  adopt(ctx.state, import_pixmap(ctx.state, ctx.client, spec.pixmap, spec))
+  const record = import_pixmap(ctx.state, ctx.client, spec.pixmap, spec)
+  const stride = spec.stride > 0 ? spec.stride : spec.width * 4
+  record.fdSize = spec.size > 0 ? spec.size : stride * spec.height
+  adopt(ctx.state, record)
   close_fds(ctx.state, fds.slice(1))
   return null
 }
@@ -241,14 +268,14 @@ const pixmap_from_buffers = (ctx, r) => {
   const drawable = r.u32()
   const count = r.u8()
   r.pad(3)
+  const width = r.u16()
+  const height = r.u16()
   const strides = []
   const offsets = []
-  for (let index = 0; index < count; index++) {
+  for (let index = 0; index < PLANE_SLOTS; index++) {
     strides.push(r.u32())
     offsets.push(r.u32())
   }
-  const width = r.u16()
-  const height = r.u16()
   const depth = r.u8()
   const bpp = r.u8()
   r.pad(2)

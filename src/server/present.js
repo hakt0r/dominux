@@ -7,14 +7,73 @@ import {
   PRESENT_EVENT_MASK,
   PRESENT_COMPLETE_KIND,
   PRESENT_COMPLETE_MODE,
+  PRESENT_OPTION,
 } from '../protocol/present.js'
 import { image as paint_image, renderer_of } from './render_ops.js'
 import { image_for_pixmap } from './drawables.js'
 import { mark_damage } from './damage.js'
+import { align_msc, current_msc, period_of, vblank_ust } from '../backend/vblank.js'
+import { with_pin } from '../backend/pixmap.js'
 
 const TWO32 = 0x100000000
+const MAX_AHEAD_FRAMES = 2
 const the_null = () => null
 const the_error = (error) => error
+
+const now_us = () => Date.now() * 1000
+
+const report = (error) => {
+  console.error('dominux: present failed:', error?.stack ?? error)
+  return error
+}
+
+export { current_msc, vblank_ust }
+
+const target_of = (state, record) => {
+  const current = current_msc(state, now_us())
+  const wanted = record.targetMsc > current ? record.targetMsc : current + 1
+  const msc = align_msc(wanted, record.divisor, record.remainder ?? 0)
+  return { current, msc, ust: vblank_ust(state, msc) }
+}
+
+const frame_target = (state, record) => {
+  const target = target_of(state, record)
+  const horizon = Math.max(MAX_AHEAD_FRAMES, record.divisor ?? 0)
+  if (target.msc <= target.current + horizon) return target
+  const msc = target.current + horizon
+  return { msc, ust: vblank_ust(state, msc) }
+}
+
+// The server loop only yields to timers every YIELD_MS, so deadlines are
+// drained from the per-iteration hook instead of sleeping on setTimeout.
+const enqueue = (state, ust, task) => {
+  const queue = state.presents ?? (state.presents = [])
+  queue.push({ ust, task })
+  install_pump(state)
+  return null
+}
+
+const install_pump = (state) => {
+  if (state.presentPump === true) return null
+  state.presentPump = true
+  const flush = state.flushReadbacks
+  state.flushReadbacks = async (target) => {
+    await pump(target)
+    return flush === undefined ? null : flush(target)
+  }
+  return null
+}
+
+const pump = async (state) => {
+  const queue = state.presents ?? []
+  const lead = period_of(state) >> 4
+  const now = now_us()
+  const due = queue.filter((entry) => entry.ust - now <= lead)
+  if (due.length === 0) return null
+  state.presents = queue.filter((entry) => entry.ust - now > lead)
+  for (const entry of due) await Promise.resolve().then(entry.task).catch(report)
+  return null
+}
 
 const selections = (state) => state.presentSelections ?? (state.presentSelections = new Map())
 
@@ -90,9 +149,18 @@ const notify_complete = (state, window, serial, ust, msc, kind) => {
   }
 }
 
-export const notify_msc = (state, window, serial) => {
-  notify_complete(state, window, serial, Date.now() * 1000, state.frame ?? 0, PRESENT_COMPLETE_KIND.NotifyMSC)
-  return null
+export const notify_msc = (state, window, record) => {
+  if (!(record.targetMsc > 0)) {
+    const ust = now_us()
+    notify_complete(state, window, record.serial, ust, current_msc(state, ust), PRESENT_COMPLETE_KIND.NotifyMSC)
+    return null
+  }
+  const stamp = target_of(state, record).ust
+  const msc = current_msc(state, stamp)
+  return enqueue(state, stamp, () => {
+    notify_complete(state, window, record.serial, stamp, msc, PRESENT_COMPLETE_KIND.NotifyMSC)
+    return null
+  })
 }
 
 export const notify_configure = (state, window) => {
@@ -129,7 +197,7 @@ const trigger_fence = async (state, id) => {
 
 const upload = async (renderer, pixmap, image) => {
   if (renderer.software !== true || typeof pixmap.read !== 'function') return null
-  const frame = await pixmap.read().catch(the_error)
+  const frame = await with_pin(pixmap, () => pixmap.read()).catch(the_error)
   if (frame === null || frame instanceof Error) return null
   const area = { x: 0, y: 0, width: pixmap.width, height: pixmap.height, stride: frame.stride, bytes: frame.bytes }
   await Promise.resolve(renderer.upload(image, area)).catch(the_error)
@@ -141,7 +209,7 @@ const copy_pixmap = async (state, record) => {
   const pixmap = state.resources.get(record.pixmap)
   const renderer = renderer_of(state)
   if (window === undefined || pixmap === undefined || renderer === null) return null
-  const source = await image_for_pixmap(state, pixmap)
+  const source = await with_pin(pixmap, () => image_for_pixmap(state, pixmap))
   if (source === null) return null
   await upload(renderer, pixmap, source)
   const box = { x: 0, y: 0, width: pixmap.width, height: pixmap.height }
@@ -149,6 +217,19 @@ const copy_pixmap = async (state, record) => {
   mark_damage(state, record.window, 0, 0, window.width, window.height)
   await Promise.resolve(renderer.flush({ wait: true })).catch(the_error)
   return null
+}
+
+// A direct scanout owns the CRTC itself; copying into the window would negate
+// the whole point, so only the composed path reaches copy_pixmap for it.
+const paint_present = async (state, record) => {
+  const window = state.resources.get(record.window)
+  const pixmap = state.resources.get(record.pixmap)
+  const direct = state.backend?.presentDirect
+  if (typeof direct === 'function' && window !== undefined && pixmap !== undefined) {
+    const handled = await Promise.resolve(direct(state, window, pixmap)).catch(the_error)
+    if (handled === true) return null
+  }
+  return copy_pixmap(state, record)
 }
 
 const notify_idle = (state, record) => {
@@ -165,31 +246,28 @@ const notify_idle = (state, record) => {
   }
 }
 
-const deliver = async (state, record) => {
-  await copy_pixmap(state, record)
+const deliver = async (state, record, ready) => {
+  await ready
+  const msc = current_msc(state, now_us())
+  const ust = vblank_ust(state, msc)
   state.frame = (state.frame ?? 0) + 1
-  const ust = Date.now() * 1000
-  notify_complete(state, record.window, record.serial, ust, state.frame, PRESENT_COMPLETE_KIND.Pixmap)
+  notify_complete(state, record.window, record.serial, ust, msc, PRESENT_COMPLETE_KIND.Pixmap)
   for (const notify of record.notifies) {
-    notify_complete(state, notify.window, notify.serial, ust, state.frame, PRESENT_COMPLETE_KIND.Pixmap)
+    notify_complete(state, notify.window, notify.serial, ust, msc, PRESENT_COMPLETE_KIND.Pixmap)
   }
   await trigger_fence(state, record.idleFence)
   notify_idle(state, record)
   return null
 }
 
-const report = (error) => {
-  console.error('dominux: present failed:', error?.stack ?? error)
-  return error
-}
-
 export const present = (state, record) => {
-  Promise.resolve().then(() => deliver(state, record)).catch(report)
-  return null
+  const immediate = (record.options & PRESENT_OPTION.Async) !== 0 || !(record.targetMsc > 0)
+  if (immediate) {
+    Promise.resolve().then(() => deliver(state, record, paint_present(state, record).catch(report))).catch(report)
+    return null
+  }
+  return enqueue(state, frame_target(state, record).ust, () => deliver(state, record, paint_present(state, record).catch(report)))
 }
 
-export const queue_present = (state, record) => {
-  const queue = state.presents ?? (state.presents = [])
-  queue.push(record)
-  return record
-}
+export const queue_present = (state, record) =>
+  enqueue(state, now_us(), () => copy_pixmap(state, record))
