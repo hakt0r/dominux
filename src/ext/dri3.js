@@ -6,6 +6,7 @@ import { import_pixmap } from '../server/pictures.js'
 import { client_owns } from '../server/resources.js'
 import { load_shim, is_null } from '../backend/shim.js'
 import { with_pin } from '../backend/pixmap.js'
+import { read_fence_value } from '../server/present-fence.js'
 
 const SERVER_MAJOR = 1
 const SERVER_MINOR = 4
@@ -343,6 +344,7 @@ const map_fence = async (state, record, fd) => {
   if (pointer === null) return null
   record.shim = shim
   record.pointer = pointer
+  record.fenceValue = await read_fence_value(shim, pointer)
   return pointer
 }
 

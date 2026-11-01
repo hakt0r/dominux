@@ -6,12 +6,31 @@ import { test, assert } from 'test:runner'
 import { create_state } from '../src/server/state.js'
 import { create_client } from '../src/server/connection.js'
 import { present } from '../src/server/present.js'
-import { create_fence, set_fence_triggered } from '../src/server/sync-fence.js'
 import { PRESENT_OPTION } from '../src/protocol/present.js'
 
 const WINDOW = 0x400001
 const PIXMAP = 0x400002
 const FENCE = 0x400003
+
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
+
+const page = (value) => {
+  const bytes = new Uint8Array(8)
+  new DataView(bytes.buffer).setBigUint64(0, value, true)
+  return bytes
+}
+
+const page_shim = (value) => ({ read_bytes: () => Promise.resolve(page(value)) })
+
+const quiet = async (task) => {
+  const original = console.error
+  console.error = () => {}
+  try {
+    return await task()
+  } finally {
+    console.error = original
+  }
+}
 
 const setup = () => {
   const state = create_state({ width: 64, height: 32 })
@@ -25,6 +44,11 @@ const setup = () => {
   state.resources.set(PIXMAP, { type: 'pixmap', id: PIXMAP, owner: client.id, width: 16, height: 16, depth: 24 })
   return { state, client }
 }
+
+const fence_record = (client, imported, current = imported) => ({
+  type: 'fence', id: FENCE, owner: client.id, drawable: PIXMAP, triggered: false,
+  shim: page_shim(current), pointer: {}, fenceValue: imported,
+})
 
 const record = (waitFence) => ({
   window: WINDOW,
@@ -41,20 +65,45 @@ const record = (waitFence) => ({
   notifies: [],
 })
 
-await test('a present waits for its fence before the pixmap is read', async () => {
+await test('a present waits until the fence page advances', async () => {
   const { state, client } = setup()
-  assert.equal(create_fence(state, client, FENCE, PIXMAP, false), null, 'the fence starts untriggered')
-  present(state, record(FENCE))
-  await Promise.resolve()
-  assert.equal(state.presentFences.length, 1, 'the copy is held until the fence signals')
-  set_fence_triggered(state, state.resources.get(FENCE), true)
-  await state.flushReadbacks(state)
-  assert.equal(state.presentFences.length, 0, 'the triggered fence releases the copy')
+  const fence = fence_record(client, 0n)
+  state.resources.set(FENCE, fence)
+  await quiet(async () => {
+    present(state, record(FENCE))
+    await settle()
+    assert.equal(state.presentFences.length, 1, 'the copy is held until the page advances')
+    fence.shim = page_shim(1n)
+    await state.flushReadbacks(state)
+    assert.equal(state.presentFences.length, 0, 'the advanced page releases the copy')
+  })
+})
+
+await test('a fence whose page already advanced does not delay the present', async () => {
+  const { state, client } = setup()
+  state.resources.set(FENCE, fence_record(client, 0n, 1n))
+  await quiet(async () => {
+    present(state, record(FENCE))
+    await settle()
+    assert.equal((state.presentFences ?? []).length, 0, 'the advanced page is already done')
+  })
+})
+
+await test('a fence without a readable page never wedges the present', async () => {
+  const { state, client } = setup()
+  state.resources.set(FENCE, { type: 'fence', id: FENCE, owner: client.id, triggered: false })
+  await quiet(async () => {
+    present(state, record(FENCE))
+    await settle()
+    assert.equal((state.presentFences ?? []).length, 0, 'an unmapped fence degrades to ready')
+  })
 })
 
 await test('a present with no fence is delivered immediately', async () => {
   const { state } = setup()
-  present(state, record(0))
-  await Promise.resolve()
-  assert.equal((state.presentFences ?? []).length, 0, 'nothing to wait for')
+  await quiet(async () => {
+    present(state, record(0))
+    await settle()
+    assert.equal((state.presentFences ?? []).length, 0, 'nothing to wait for')
+  })
 })

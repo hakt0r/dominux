@@ -1,0 +1,197 @@
+// present-sync — the fence page reader, the dma-buf sync-file wait and the
+// Present 1.4 PixmapSynced wire layout.
+
+import { test, assert } from 'test:runner'
+import {
+  read_fence_value,
+  fence_done,
+  wait_sync_file,
+  wait_dmabuf_read,
+} from '../src/server/present-fence.js'
+import { create_state } from '../src/server/state.js'
+import { install_extensions } from '../src/server/extensions.js'
+import { create_client, receive, take_output } from '../src/server/connection.js'
+import { select_input } from '../src/server/present.js'
+import { PRESENT } from '../src/protocol/present.js'
+import { request, setup_request, u32, i16 } from './wire.js'
+
+const POINTER = { at: 0 }
+const MASK_ALL = 7
+const EXPORT_SYNC_FILE = 0xC0086203
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
+
+const page = (value) => {
+  const bytes = new Uint8Array(8)
+  new DataView(bytes.buffer).setBigUint64(0, value, true)
+  return bytes
+}
+
+const page_shim = (value) => ({ read_bytes: () => Promise.resolve(page(value)) })
+
+const quiet = async (task) => {
+  const original = console.error
+  console.error = () => {}
+  try {
+    return await task()
+  } finally {
+    console.error = original
+  }
+}
+
+const fake_shim = ({ poll_result = 1, ioctl_result = 0, exported = 77 } = {}) => {
+  const memory = new Map()
+  const calls = { ioctl: [], poll: [], close: [], writes: [] }
+  let next = 0
+  const alloc = () => {
+    const block = { id: next++ }
+    memory.set(block, new Uint8Array(8))
+    return block
+  }
+  const write_bytes = (block, bytes) => {
+    memory.set(block, Uint8Array.from(bytes))
+    calls.writes.push(Uint8Array.from(bytes))
+    return 0
+  }
+  const read_bytes = (block, length) => memory.get(block).slice(0, length)
+  const ioctl = async (fd, request_number, block) => {
+    calls.ioctl.push({ fd, request: request_number })
+    if (ioctl_result !== 0) return ioctl_result
+    new DataView(memory.get(block).buffer).setInt32(4, exported, true)
+    return 0
+  }
+  const poll = async (block, count, timeout) => {
+    calls.poll.push({ count, timeout })
+    return poll_result
+  }
+  const free = () => 0
+  const close = async (fd) => {
+    calls.close.push(fd)
+    return 0
+  }
+  return { alloc, write_bytes, read_bytes, ioctl, poll, free, close, calls }
+}
+
+await test('read_fence_value reads the little-endian page value', async () => {
+  assert.equal(await read_fence_value(page_shim(0n), POINTER), 0n, 'a zero page')
+  assert.equal(await read_fence_value(page_shim(7n), POINTER), 7n, 'an advanced page')
+})
+
+await test('read_fence_value degrades to null without a page, shim or read', async () => {
+  assert.equal(await read_fence_value(page_shim(1n), null), null, 'no pointer')
+  assert.equal(await read_fence_value(null, POINTER), null, 'no shim')
+  const broken = { read_bytes: () => Promise.reject(new Error('gone')) }
+  assert.equal(await read_fence_value(broken, POINTER), null, 'a read error')
+})
+
+await test('fence_done compares the page with the value read at import', async () => {
+  const fence = { triggered: false, pointer: POINTER, shim: page_shim(0n), fenceValue: 0n }
+  assert.equal(await fence_done(fence), false, 'an unchanged page is not done')
+  fence.shim = page_shim(1n)
+  assert.equal(await fence_done(fence), true, 'an advanced page is done')
+  assert.equal(await fence_done({ ...fence, pointer: null }), true, 'an unreadable page is done')
+  assert.equal(await fence_done({ ...fence, triggered: true }), true, 'an explicitly triggered fence is done')
+})
+
+await test('wait_sync_file exports a read fence, polls it and closes it', async () => {
+  const shim = fake_shim()
+  assert.equal(await wait_sync_file(shim, 9, 4000), true)
+  assert.deepEqual(shim.calls.ioctl, [{ fd: 9, request: EXPORT_SYNC_FILE }])
+  assert.deepEqual([...shim.calls.writes[0]], [2, 0, 0, 0, 0, 0, 0, 0], 'flags = DMA_BUF_SYNC_READ')
+  assert.deepEqual(shim.calls.poll, [{ count: 1, timeout: 4 }])
+  assert.deepEqual(shim.calls.close, [77], 'the sync file is closed')
+})
+
+await test('a timed-out dma-buf wait still closes the sync file', async () => {
+  const shim = fake_shim({ poll_result: 0 })
+  assert.equal(await wait_sync_file(shim, 9, 2000), false)
+  assert.deepEqual(shim.calls.close, [77])
+})
+
+await test('an export failure skips the poll and the close', async () => {
+  const shim = fake_shim({ ioctl_result: -1 })
+  assert.equal(await wait_sync_file(shim, 9, 1000), false)
+  assert.equal(shim.calls.poll.length, 0)
+  assert.equal(shim.calls.close.length, 0)
+})
+
+await test('wait_dmabuf_read skips a pixmap without a dma-buf descriptor', async () => {
+  assert.equal(await wait_dmabuf_read({}, { width: 4 }, 4000), false)
+})
+
+await test('wait_dmabuf_read waits through the state shim', async () => {
+  const shim = fake_shim()
+  const state = { presentShim: Promise.resolve(shim) }
+  assert.equal(await wait_dmabuf_read(state, { fd: 4 }, 4000), true)
+  assert.deepEqual(shim.calls.ioctl, [{ fd: 4, request: EXPORT_SYNC_FILE }])
+})
+
+const open = () => {
+  const state = create_state({ config: { noauth: true } })
+  install_extensions(state)
+  const client = create_client(state, 0, 'test')
+  receive(state, client, setup_request())
+  take_output(client)
+  return { state, client }
+}
+
+const add_drawables = (state, client) => {
+  const window = client.base | 0x100
+  const pixmap = client.base | 0x101
+  state.resources.set(window, {
+    type: 'window', id: window, owner: client.id, parent: state.screen.root, children: [],
+    x: 0, y: 0, width: 4, height: 4, borderWidth: 0, depth: 24, class: 1, mapped: true,
+    attributes: { backgroundPixel: 0, eventMasks: new Map() }, properties: new Map(),
+  })
+  state.resources.set(pixmap, { type: 'pixmap', id: pixmap, owner: client.id, width: 4, height: 4, depth: 24 })
+  select_input(state, client, client.base | 0x102, window, MASK_ALL)
+  return { window, pixmap }
+}
+
+const plain_body = (window, pixmap, serial, options) => [
+  ...u32(window), ...u32(pixmap), ...u32(serial), ...u32(0), ...u32(0),
+  ...i16(0), ...i16(0), ...u32(0), ...u32(0), ...u32(0),
+  ...u32(options), 0, 0, 0, 0,
+  ...u32(0), ...u32(0), ...u32(0), ...u32(0), ...u32(0), ...u32(0),
+]
+
+const synced_body = (window, pixmap, serial, options, target) => [
+  ...u32(window), ...u32(pixmap), ...u32(serial), ...u32(0x11111111), ...u32(0x22222222),
+  ...i16(-3), ...i16(7), ...u32(0x33333333),
+  ...u32(0x44444444), ...u32(0x55555555),
+  ...u32(0x66666666), ...u32(0x77777777), ...u32(0x88888888), ...u32(0x99999999),
+  ...u32(options), 0, 0, 0, 0,
+  ...u32(target & 0xffffffff), ...u32(Math.floor(target / 0x100000000)),
+  ...u32(0), ...u32(0), ...u32(0), ...u32(0),
+]
+
+await test('PixmapSynced reads options after the syncobj record', async () => {
+  const { state, client } = open()
+  const { window, pixmap } = add_drawables(state, client)
+  const major = state.byName.get('PRESENT').major
+  const target = 0x123456788
+  await quiet(async () => {
+    receive(state, client, request(major, PRESENT.PixmapSynced, synced_body(window, pixmap, 9, 1, target)))
+    await settle()
+    const output = take_output(client)
+    assert.ok(output !== null, 'Async was read from the offset after the syncobjs')
+    assert.equal(output.bytes.length, 72, 'one CompleteNotify and one IdleNotify')
+  })
+})
+
+await test('a failed copy is reported while the present still completes', async () => {
+  const { state, client } = open()
+  const { window, pixmap } = add_drawables(state, client)
+  const major = state.byName.get('PRESENT').major
+  const messages = []
+  const original = console.error
+  console.error = (...args) => messages.push(args.map(String).join(' '))
+  try {
+    receive(state, client, request(major, PRESENT.Pixmap, plain_body(window, pixmap, 5, 1)))
+    await settle()
+    const output = take_output(client)
+    assert.ok(messages.some((message) => message.includes('PresentCopyError')), 'the failure is logged')
+    assert.equal(output.bytes.length, 72, 'Complete and Idle still reach the client')
+  } finally {
+    console.error = original
+  }
+})

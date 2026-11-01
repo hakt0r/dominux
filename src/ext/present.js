@@ -7,6 +7,8 @@ import { select_input, present, notify_msc } from '../server/present.js'
 const SERVER_MAJOR = 1
 const SERVER_MINOR = 4
 const TWO32 = 0x100000000
+// PixmapSynced carries acquire_syncobj, release_syncobj and two CARD64 points.
+const SYNCED_SYNCOBJS = 24
 
 export const extension = {
   name: 'PRESENT',
@@ -59,8 +61,7 @@ const read_synced = (r) => {
   const xOffset = r.i16()
   const yOffset = r.i16()
   const targetCrtc = r.u32()
-  r.skip(8)
-  r.skip(16)
+  r.skip(SYNCED_SYNCOBJS)
   return { xOffset, yOffset, targetCrtc, waitFence: 0, idleFence: 0, ...read_tail(r) }
 }
 

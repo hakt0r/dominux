@@ -14,6 +14,7 @@ import { image_for_pixmap } from './drawables.js'
 import { mark_damage } from './damage.js'
 import { align_msc, current_msc, period_of, vblank_ust } from '../backend/vblank.js'
 import { with_pin } from '../backend/pixmap.js'
+import { fence_done, wait_dmabuf_read } from './present-fence.js'
 
 const TWO32 = 0x100000000
 const the_null = () => null
@@ -230,19 +231,28 @@ const upload = async (renderer, pixmap, image) => {
   return null
 }
 
+const copy_failed = (reason) => report(Object.assign(new Error(reason), { name: 'PresentCopyError' }))
+
+const blank_import = (renderer, pixmap, image) =>
+  renderer.software !== true && pixmap.fd >= 0 && image.imported !== true
+
 const copy_pixmap = async (state, record) => {
   const window = state.resources.get(record.window)
   const pixmap = state.resources.get(record.pixmap)
   const renderer = renderer_of(state)
-  if (window === undefined || pixmap === undefined || renderer === null) return null
+  if (window === undefined || pixmap === undefined || renderer === null) {
+    return copy_failed('no window, pixmap or renderer')
+  }
+  await wait_dmabuf_read(state, pixmap, present_lead(period_of(state)))
   const source = await with_pin(pixmap, () => image_for_pixmap(state, pixmap))
-  if (source === null) return null
+  if (source === null) return copy_failed('the pixmap has no image')
+  if (blank_import(renderer, pixmap, source)) return copy_failed('the dma-buf import fell back to a blank image')
   await upload(renderer, pixmap, source)
   const box = { x: 0, y: 0, width: pixmap.width, height: pixmap.height }
   paint_image(state, window, source, box, { ...box, x: record.xOffset, y: record.yOffset }, 'src')
   mark_damage(state, record.window, 0, 0, window.width, window.height)
-  await Promise.resolve(renderer.flush({ wait: true })).catch(the_error)
-  return null
+  const flushed = await Promise.resolve(renderer.flush({ wait: true })).catch(the_error)
+  return flushed instanceof Error ? copy_failed(flushed.message) : null
 }
 
 // A direct scanout owns the CRTC itself; copying into the window would negate
@@ -354,18 +364,18 @@ const FENCE_WAIT_MS = 250
 const fence_waits = (state) => state.presentFences ?? (state.presentFences = [])
 
 const fence_ready = (state, id) => {
-  if (!(id > 0)) return true
+  if (!(id > 0)) return Promise.resolve(true)
   const fence = state.resources.get(id)
-  return fence === undefined || fence.triggered === true
+  return fence === undefined ? Promise.resolve(true) : fence_done(fence)
 }
 
 // A client that renders on the GPU presents a pixmap before its own fence
 // signals. Copying it earlier reads a half-drawn buffer, which is exactly the
 // flicker a GPU-rendered window shows, so the present waits for the fence and a
 // missed signal falls through rather than wedging the queue.
-const deliver_when_ready = (state, record, target) => {
-  if (fence_ready(state, record.waitFence)) {
-    return Promise.resolve().then(() => deliver(state, record, paint_present(state, record).catch(report), target)).catch(report)
+const deliver_when_ready = async (state, record, target) => {
+  if (await fence_ready(state, record.waitFence)) {
+    return deliver(state, record, paint_present(state, record).catch(report), target)
   }
   fence_waits(state).push({ record, target, until: Date.now() + FENCE_WAIT_MS })
   install_pump(state)
@@ -376,12 +386,15 @@ const drain_fences = async (state) => {
   const queue = fence_waits(state)
   if (queue.length === 0) return null
   const now = Date.now()
-  const waiting = queue.filter((entry) => !fence_ready(state, entry.record.waitFence) && now < entry.until)
-  state.presentFences = waiting
+  const waiting = []
   for (const entry of queue) {
-    if (waiting.includes(entry)) continue
+    if (!(await fence_ready(state, entry.record.waitFence)) && now < entry.until) {
+      waiting.push(entry)
+      continue
+    }
     await deliver(state, entry.record, paint_present(state, entry.record).catch(report), entry.target)
   }
+  state.presentFences = waiting
   return null
 }
 
@@ -395,4 +408,4 @@ export const present = (state, record) => {
 }
 
 export const queue_present = (state, record) =>
-  enqueue(state, now_us(), () => copy_pixmap(state, record))
+  record.pixmap > 0 ? enqueue(state, now_us(), () => copy_pixmap(state, record)) : null
