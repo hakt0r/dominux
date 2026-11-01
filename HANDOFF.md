@@ -68,10 +68,10 @@ Closed since the measurements above:
   escalate a panic into a non-unwinding abort). `jsrex eval '…console.log…' |
   head -2` exits 0.
 
-Remaining, engine-level: the `jsrex-ring-driver` thread still parks on 1–2 ms
-slices, which costs ~0.5 % of one core continuously even with a silent server
-loop. That is `crates/rt-ring`, unrelated to dominux, and the file already has
-uncommitted changes from other work.
+Remaining, engine-level: none for idle. The `jsrex-ring-driver` thread used
+to park on 1–2 ms slices and cost ~0.5 % of a core continuously with a silent
+server loop; it now blocks in `io_uring_enter` until a completion or a `poke`,
+measured at 0 jiffies and 0 wakeups per 30 s idle.
 
 ## Previous round (0.3.0, waylandX complete)
 
