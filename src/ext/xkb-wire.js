@@ -105,16 +105,15 @@ const write_map_header = (w, map) => {
   patch8(w, 37, 0); w.patch_u16(38, map.virtualMods)
 }
 
-// xkbKeyTypeWireDesc is 8 bytes and each xkbKTSetMapEntryWireDesc is exactly
-// 4 (level, realMods, virtualMods). An oversized entry shifts every following
-// type, and xkbcommon then refuses the whole keymap with
-// "type->num_levels == wire_num_levels"; Zed treats that as fatal.
+// GetMap uses xkbKTMapEntryWireDesc's sibling KTMapEntry, which is 8 bytes:
+// active, mods_mask, level, mods_mods, vmods, pad. The 4-byte KTSetMapEntry
+// is the SetMap shape; using it here shifts every following type.
 const write_types = (w) => {
   for (const type of KEY_TYPES) {
     const entries = TYPE_MAP_ENTRIES[type.name]
     w.u8(type.mask).u8(type.mods).u16(0)
     w.u8(type.levels).u8(entries.length).u8(0).u8(0)
-    for (const [mask, level] of entries) w.u8(level).u8(mask).u16(0)
+    for (const [mask, level, mods] of entries) w.u8(1).u8(mask).u8(level).u8(mods).u16(0).u16(0)
   }
 }
 

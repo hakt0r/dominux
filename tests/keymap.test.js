@@ -95,7 +95,7 @@ await test('XKB GetMap is structurally consistent', () => {
   assert.equal(view.getUint16(38, true), 0x07, 'virtual mods mask')
 
   const totalSyms = view.getUint16(18, true)
-  const typeLength = 5 * 8 + (0 + 1 + 2 + 2 + 3) * 4
+  const typeLength = 5 * 8 + (0 + 1 + 2 + 2 + 3) * 8
   const symsLength = 248 * 8 + totalSyms * 4
   const expected = 40 + typeLength + symsLength + 248 + 4 + 248 * 2 + 24 + 4 * 4
   assert.equal(bytes.length, expected, 'payload matches the declared counts')
@@ -105,14 +105,15 @@ await test('XKB GetMap is structurally consistent', () => {
   assert.equal(view.getUint8(firstType + 8), 0x01, 'TWO_LEVEL uses Shift')
   assert.equal(view.getUint8(firstType + 8 + 4), 2, 'TWO_LEVEL has two levels')
   assert.equal(view.getUint8(firstType + 8 + 5), 1, 'TWO_LEVEL has one map entry')
-  assert.equal(view.getUint8(firstType + 16), 1, 'the TWO_LEVEL entry targets level 1')
-  assert.equal(view.getUint8(firstType + 17), 0x01, 'the TWO_LEVEL entry requires Shift')
-  assert.equal(view.getUint16(firstType + 18, true), 0, 'the entry uses a real modifier, not a virtual one')
-  const fourLevel = firstType + 52
+  assert.equal(view.getUint8(firstType + 16), 1, 'the TWO_LEVEL entry is active')
+  assert.equal(view.getUint8(firstType + 17), 0x01, 'the TWO_LEVEL entry matches Shift')
+  assert.equal(view.getUint8(firstType + 18), 1, 'the TWO_LEVEL entry targets level 1')
+  assert.equal(view.getUint8(firstType + 19), 0x01, 'the TWO_LEVEL entry applies Shift')
+  const fourLevel = firstType + 8 + 16 + 24 + 24
   assert.equal(view.getUint8(fourLevel + 4), 4, 'FOUR_LEVEL has four levels')
   assert.equal(view.getUint8(fourLevel + 5), 3, 'FOUR_LEVEL has three map entries')
-  assert.equal(view.getUint8(fourLevel + 16), 3, 'the last FOUR_LEVEL entry targets level 3')
-  assert.equal(view.getUint8(fourLevel + 17), 0x81, 'the last FOUR_LEVEL entry needs Shift+Mod5')
+  assert.equal(view.getUint8(fourLevel + 25), 0x81, 'the last FOUR_LEVEL entry matches Shift+Mod5')
+  assert.equal(view.getUint8(fourLevel + 26), 3, 'the last FOUR_LEVEL entry targets level 3')
   assert.equal(KEYSYM.NoSymbol, 0)
 })
 

@@ -195,6 +195,11 @@ const get_map = (ctx, request) => {
   return ctx.reply(DEVICE_ID, (w) => write_get_map(w, ctx.state))
 }
 
+// nLevelsPerType must equal each type's level count: xkbcommon compares it
+// against the type's numLevels and refuses the whole keymap when they differ.
+const level_name_count = () => KEY_TYPES.reduce((total, type) => total + type.levels, 0)
+const LEVEL_NAMES = Object.freeze(['Level1', 'Level2', 'Level3', 'Level4', 'Level5'])
+
 const get_names = (ctx, request) => {
   request.u16()
   request.u16()
@@ -215,13 +220,16 @@ const get_names = (ctx, request) => {
     w.patch_u32(20, 0)
     patch8(w, 24, 0)
     patch8(w, 25, 0)
-    w.patch_u16(26, 0)
+    w.patch_u16(26, level_name_count())
     w.patch_u32(28, 0)
     w.length = 32
     for (const name of NAMES_ORDER) w.u32(ctx.atom(names[name]))
     for (const type of KEY_TYPES) w.u32(ctx.atom(type.name))
-    for (let type = 0; type < KEY_TYPES.length; type++) w.u8(0)
+    for (const type of KEY_TYPES) w.u8(type.levels)
     w.align()
+    for (const type of KEY_TYPES) {
+      for (let level = 0; level < type.levels; level++) w.u32(ctx.atom(LEVEL_NAMES[level]))
+    }
     for (const name of VIRTUAL_MOD_NAMES) w.u32(ctx.atom(name))
     for (let code = KEYCODE_FIRST; code <= KEYCODE_LAST; code++) w.string8(key_name(code))
   })
