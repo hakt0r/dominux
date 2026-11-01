@@ -134,6 +134,28 @@ await test('XIWarpPointer reads dst_x/dst_y, not the source rectangle', () => {
   assert.equal(state.input.pointer.y, 220, 'dst_y follows dst_x')
 })
 
+await test('XIQueryPointer replies with the XI2 layout instead of a BadRequest', () => {
+  const { state, client } = open_client()
+  const major = major_of(state, client)
+  const window = add_window(state, client, client.base | 0x200, { x: 10, y: 20, width: 100, height: 50 })
+  state.input.pointer.x = 30
+  state.input.pointer.y = 40
+  state.input.pointer.buttons = 0
+  const body = [...u32(window.id), ...u32(0), ...u16(MASTER_POINTER), ...u16(0)]
+  const reply = send(state, client, request(major, XINPUT.XIQueryPointer, body)).bytes
+  assert.equal(reply[0], 1, 'a reply, not an error')
+  assert.equal(reply.length, 60, 'root, child, four FP1616, mods, group and one button word')
+  const r = view(reply)
+  assert.equal(r.getUint32(4, true), 7, 'length in 4-byte units past the header')
+  assert.equal(r.getUint32(8, true), state.screen.root, 'root window')
+  assert.equal(r.getUint32(12, true), 0, 'no child')
+  assert.equal(r.getInt32(24, true), 20 * SLOT, 'window x is the pointer x minus the window origin')
+  assert.equal(r.getInt32(28, true), 20 * SLOT, 'window y is the pointer y minus the window origin')
+  assert.equal(r.getUint16(34, true), 1, 'one button-mask word')
+  assert.equal(r.getUint32(48, true), 0, 'effective modifiers')
+  assert.equal(r.getUint32(56, true), 0, 'no buttons held')
+})
+
 await test('a key during an XI2 keyboard grab is delivered only to the grab owner', () => {
   const { state, client } = open_client()
   const major = major_of(state, client)

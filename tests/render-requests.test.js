@@ -46,6 +46,19 @@ await test('CreateConicalGradient and SetPictureFilter are accepted, not BadRequ
   assert.equal(new DataView(reply.buffer, reply.byteOffset, reply.byteLength).getUint32(8, true), 0, 'no filters')
 })
 
+await test('SetPictureTransform is accepted, not BadRequest', () => {
+  const { state, client } = open_client()
+  const render = extension_major(state, client, 'RENDER')
+  create_window(state, client)
+  assert.equal(send(state, client, request(render, 4, [...u32(PICTURE), ...u32(WINDOW), ...u32(picture_format(32).id), ...u32(0)])), null, 'CreatePicture')
+  const matrix = [2 << 16, 0, 0, 0, 2 << 16, 0, 0, 0, 0x10000]
+  const tail = matrix.flatMap((value) => u32(value >>> 0))
+  assert.equal(send(state, client, request(render, 28, [...u32(PICTURE), ...tail])), null, 'SetPictureTransform')
+  const picture = state.resources.get(PICTURE)
+  assert.equal(picture.transform[0], 2, 'the x scale is kept as a float')
+  assert.equal(picture.transform[4], 2, 'the y scale follows')
+})
+
 await test('CreateCursor reads source then hotspot, with no trailing mask', () => {
   const { state, client } = open_client()
   const render = extension_major(state, client, 'RENDER')

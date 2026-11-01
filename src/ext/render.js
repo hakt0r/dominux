@@ -7,7 +7,7 @@ import {
   create_glyph_set, reference_glyph_set, free_glyph_set, add_glyphs, free_glyphs, composite_glyphs,
 } from './render-glyphs.js'
 import {
-  create, change, set_clip, free, composite, fill_rectangles, solid_fill,
+  create, change, set_clip, set_transform, free, composite, fill_rectangles, solid_fill,
   linear_gradient, radial_gradient, conical_gradient, create_cursor,
   set_picture_filter, query_filters,
 } from './render-requests.js'
@@ -27,6 +27,7 @@ export const extension = {
       case RENDER.ChangePicture: return change(ctx, r)
       case RENDER.SetPictureClipRectangles: return set_clip(ctx, r)
       case RENDER.FreePicture: return free(ctx, r)
+      case RENDER.SetPictureTransform: return set_transform(ctx, r)
       case RENDER.Composite: return composite(ctx, r)
       case RENDER.FillRectangles: return fill_rectangles(ctx, r)
       case RENDER.CreateSolidFill: return solid_fill(ctx, r)

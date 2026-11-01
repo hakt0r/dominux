@@ -227,7 +227,10 @@ const query_pointer = (ctx, r) => {
   const mods = keyboard_mods(state)
   return ctx.reply(XINPUT.XIQueryPointer, (w) => {
     w.u32(state.screen.root).u32(0)
-    fp1616(w, pointer.x).fp1616(w, pointer.y).fp1616(w, winX).fp1616(w, winY)
+    fp1616(w, pointer.x)
+    fp1616(w, pointer.y)
+    fp1616(w, winX)
+    fp1616(w, winY)
     w.u8(1).u8(0).u16(1)
     write_mods(w, mods)
     w.u32(pointer.buttons)

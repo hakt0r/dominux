@@ -11,6 +11,8 @@ import {
 } from './render-paint.js'
 
 const BAD_ID_CHOICE = 14
+const MATRIX_ELEMENTS = 9
+const FIXED_ONE = 65536
 
 export const create = (ctx, r) => {
   const pid = r.u32()
@@ -50,6 +52,17 @@ export const free = (ctx, r) => {
   const id = r.u32()
   if (ctx.res(id, 'picture') === null) return ctx.error(BAD_PICTURE, id)
   free_picture(ctx.state, id)
+  return null
+}
+
+export const set_transform = (ctx, r) => {
+  const id = r.u32()
+  const transform = Array.from({ length: MATRIX_ELEMENTS }, () => r.i32() / FIXED_ONE)
+  const picture = ctx.res(id, 'picture')
+  if (picture === null) return ctx.error(BAD_PICTURE, id)
+  picture.transform = transform
+  picture.gradientImage = null
+  picture.gradientMask = null
   return null
 }
 
