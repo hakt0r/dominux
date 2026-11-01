@@ -267,3 +267,15 @@ export const read_picture_values = (r, mask) => {
   if (mask & CP.ComponentAlpha) values.componentAlpha = r.u32()
   return values
 }
+
+// The clip-mask and the clip rectangles are one attribute: whichever request
+// touched it last wins, and a None clip-mask never clips (RENDER §14).
+export const set_clip_mask = (picture, values) => {
+  if (!('clipMask' in values)) return
+  picture.values.clip = null
+}
+
+export const set_clip_rectangles = (picture, clip) => {
+  picture.values.clip = clip
+  picture.values.clipMask = 0
+}

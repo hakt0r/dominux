@@ -1,7 +1,7 @@
 import { RENDER_ERROR, PICT_OP } from '../protocol/render.js'
 import {
   create_picture, free_picture, picture_format, read_picture_values, read_linear_gradient,
-  read_radial_gradient, read_conical_gradient,
+  read_radial_gradient, read_conical_gradient, set_clip_mask, set_clip_rectangles,
 } from '../server/pictures.js'
 import { rect } from '../server/regions.js'
 import { fill } from '../server/render_ops.js'
@@ -30,6 +30,7 @@ export const change = (ctx, r) => {
   const values = read_picture_values(r, r.u32())
   const picture = ctx.res(id, 'picture')
   if (picture === null) return ctx.error(BAD_PICTURE, id)
+  set_clip_mask(picture, values)
   picture.values = { ...picture.values, ...values }
   picture.gradientImage = null
   picture.gradientMask = null
@@ -44,7 +45,7 @@ export const set_clip = (ctx, r) => {
   const rectangles = []
   while (r.remaining >= 8) rectangles.push(rect(r.i16(), r.i16(), r.u16(), r.u16()))
   if (picture === null) return ctx.error(BAD_PICTURE, id)
-  picture.values.clip = { xOrigin, yOrigin, rectangles }
+  set_clip_rectangles(picture, { xOrigin, yOrigin, rectangles })
   return null
 }
 
