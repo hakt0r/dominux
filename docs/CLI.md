@@ -9,6 +9,7 @@ under the paths below.
 dominux                  launcher TUI on a terminal, a summary otherwise
 dominux session          start the server, the WM, the components and the apps
 dominux bar              run the shader-style status bar as a dock window
+dominux launcher ...     search applications, $PATH commands and ssh hosts
 dominux dm ...           install/switch the systemd display manager
 dominux bundle ...       list/install the host packages for a profile
 dominux install          install this tree into ~/.local
@@ -293,6 +294,17 @@ Services, Doctor, About. `↑↓`/`j k` move, `Enter` activates, `Esc` goes back
 (or quits from Home), `1…9` jump, `?` toggles the key map, `q` quits. Actions
 that need the terminal suspend the TUI, restore the tty, run, and redraw when
 they return. Off a terminal the launcher prints a compact summary instead.
+
+## Desktop launcher
+
+`dominux launcher` is the window launcher: applications from the XDG data
+dirs, executables on `$PATH` and the hosts in `~/.ssh/config`, searched with
+Quicksilver's three-pane sentence (object, action, argument) and a ranking that
+learns from what you pick. `--print QUERY` prints the ranked rows, `--json`
+dumps the view model and `--html` prints the page document, so the whole model
+can be inspected without a window. See [`LAUNCHER.md`](./LAUNCHER.md).
+
+The interactive window is not wired yet; sessions still bind `$mod+d` to rofi.
 
 ## Troubleshooting
 

@@ -12,6 +12,7 @@ const COMMANDS = Object.freeze({
   service: './cli/service.js',
   session: './cli/session.js',
   bar: './cli/bar.js',
+  launcher: './cli/launcher.js',
   dm: './cli/dm.js',
   bundle: './cli/bundle.js',
   doctor: './cli/doctor.js',
@@ -27,6 +28,7 @@ usage: dominux [command] [flags]
   (no command)   the launcher TUI (a plain summary off a terminal)
   session        start the server, the window manager and the session apps
   bar            run the shader-style status strip on the X display
+  launcher       search applications, commands and ssh hosts (--print QUERY)
   dm             install or switch the systemd display manager
   bundle         list or install the host packages for a session profile
   install        install dominux and its systemd user units
