@@ -226,3 +226,63 @@ await test('LED masks translate between evdev and X bit order', () => {
   assert.equal(leds_to_evdev(0x01), 0x02, 'X Caps Lock becomes evdev LED_CAPSL')
   assert.equal(leds_to_evdev(leds_from_evdev(0x07)), 0x07, 'the conversion is symmetric')
 })
+
+const tap_pad = () => multitouch({ caps: { pointer: true } })
+const at = (type, code, value, ms) => ({ type, code, value, sec: Math.floor(ms / 1000), usec: (ms % 1000) * 1000 })
+const feed = (device, events) => events.flatMap((item) => translate(device, item))
+const contact = (device, slot, id, x, y, ms) => feed(device, [
+  at(EV_ABS, ABS_MT_SLOT, slot, ms),
+  at(EV_ABS, ABS_MT_TRACKING_ID, id, ms),
+  at(EV_ABS, ABS_MT_POSITION_X, x, ms),
+  at(EV_ABS, ABS_MT_POSITION_Y, y, ms),
+])
+const liftoff = (device, slot, ms) => feed(device, [
+  at(EV_ABS, ABS_MT_SLOT, slot, ms),
+  at(EV_ABS, ABS_MT_TRACKING_ID, -1, ms),
+])
+
+await test('a one-finger tap clicks button 1 on liftoff', () => {
+  const device = tap_pad()
+  contact(device, 0, 1, 2000, 2000, 0)
+  assert.deepEqual(liftoff(device, 0, 120), [
+    { type: 'button', button: 1, pressed: true, time: 120 },
+    { type: 'button', button: 1, pressed: false, time: 120 },
+  ])
+})
+
+await test('a moving finger is a drag, not a tap', () => {
+  const device = tap_pad()
+  contact(device, 0, 1, 1000, 1000, 0)
+  contact(device, 0, 1, 1700, 1000, 40)
+  assert.deepEqual(liftoff(device, 0, 120), [], 'travel beyond the slop suppresses the click')
+})
+
+await test('a slow press is not a tap', () => {
+  const device = tap_pad()
+  contact(device, 0, 1, 1000, 1000, 0)
+  assert.deepEqual(liftoff(device, 0, 400), [], 'a held finger belongs to the drag path')
+})
+
+await test('a two-finger tap clicks button 3', () => {
+  const device = tap_pad()
+  contact(device, 0, 1, 1000, 1000, 0)
+  contact(device, 1, 2, 3000, 3000, 10)
+  assert.deepEqual(liftoff(device, 0, 130), [], 'the first finger lifting does not click')
+  assert.deepEqual(liftoff(device, 1, 140), [
+    { type: 'button', button: 3, pressed: true, time: 140 },
+    { type: 'button', button: 3, pressed: false, time: 140 },
+  ])
+})
+
+await test('a physical button during the gesture cancels the tap', () => {
+  const device = tap_pad()
+  contact(device, 0, 1, 1000, 1000, 0)
+  report(device, EV_KEY, BTN_LEFT, 1)
+  assert.deepEqual(liftoff(device, 0, 120), [], 'the physical click already reported the button')
+})
+
+await test('a direct touchscreen never synthesises a tap', () => {
+  const screen = multitouch({ direct: true })
+  contact(screen, 0, 1, 1000, 1000, 0)
+  assert.deepEqual(liftoff(screen, 0, 120), [], 'touchscreens click through BTN_TOUCH instead')
+})

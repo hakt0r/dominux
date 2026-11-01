@@ -14,7 +14,7 @@ import {
   i3_config_path,
   wm_basename,
 } from '../session/i3.js'
-import { spawn_shell, supervise, pump, kill_quietly } from '../session/children.js'
+import { spawn_shell, supervise, pump, kill_quietly, describe_status } from '../session/children.js'
 import { DEFAULT_SESSION, ensure_profiles, list_profiles, read_profile } from '../session/profile.js'
 import { MODES, package_manager, packages_for, resolve_all } from '../session/components.js'
 import {
@@ -293,10 +293,19 @@ const start_daemons = async (commands, env) => {
   return { error: null, entries }
 }
 
+// A theme command that fails is otherwise invisible: the desktop simply comes up
+// without the wallpaper or the terminal palette and no one knows why.
+const report_theme = (command) => (status) => {
+  if (status?.success === true) return null
+  console.error(`dominux: theme ${command.id} exited (${describe_status(status)})`)
+  return null
+}
+
 const start_theme = async (commands, env) => {
   for (const command of commands) {
     const child = spawn_shell(command_line(command.argv), env)
-    if (command.id === 'xresources') await child.status.catch(the_error)
+    const observed = child.status.then(report_theme(command), report_theme(command))
+    if (command.id === 'xresources') await observed
   }
 }
 
@@ -402,7 +411,6 @@ const launch = async (config, flags) => {
     return 1
   }
 
-  await start_theme(theme, child_env)
   const entries = [{ id: 'server', child, fatal: true, respawn: null, attempts: 0 }, ...daemon_result.entries]
   if (wm !== null) entries.push({ id: 'wm', child: spawn_shell(wm, wm_env), fatal: true, respawn: null, attempts: 0 })
   if (bar !== null) {
@@ -411,6 +419,9 @@ const launch = async (config, flags) => {
     entries.push({ id: 'bar', child: respawn(), fatal: false, respawn, attempts: 0 })
   }
   for (const app of apps) entries.push({ id: app, child: spawn_shell(app, child_env), fatal: false, respawn: null, attempts: 0 })
+  // The wallpaper setter must run after the window manager: i3 takes the root
+  // window over on startup and drops a background pixmap set before it.
+  await start_theme(theme, child_env)
   await write_lock(child, display, profile.name, entries.map((entry) => entry.child.pid))
 
   const code = await supervise(entries, flag_set(flags, 'service'))

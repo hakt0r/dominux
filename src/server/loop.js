@@ -339,7 +339,6 @@ export const serve = async (state, display, config) => {
 
       if (wayland !== null) await guard_tick(report_tick_error, () => wayland.dispatch(state))
       await guard_tick(report_tick_error, () => display.drain(state))
-      await guard_tick(report_tick_error, () => display.flush_input?.(state))
       await guard_tick(report_tick_error, () => pump_repeat(state, Date.now()))
       await guard_tick(report_tick_error, () => display.present(state))
       if (wayland !== null) await guard_tick(report_tick_error, () => wayland.present?.())

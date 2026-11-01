@@ -346,7 +346,6 @@ export const open_nested = async (config, state) => {
     drain: (target) => drain_events(ctx, target),
     present: (target) => present(ctx, target),
     poll_timeout: (target, now) => nested_timeout(ctx, target, now),
-    flush_input: deliver_xi,
     close: () => close(ctx),
   }
   state.backend = {
@@ -369,56 +368,45 @@ export const open_nested = async (config, state) => {
 }
 
 const drain_events = async (ctx, state) => {
-  const events = []
   const pending = await ctx.x11.xpending(ctx.display)
   state.syncTick?.(state)
   for (let read = 0; read < Math.min(pending, EVENT_LIMIT); read++) {
     await ctx.x11.xnext_event(ctx.display, ctx.event)
     const bytes = await read_bytes(ctx.event, EVENT_BYTES)
-    translate_event(ctx, state, bytes, events)
+    translate_event(ctx, state, bytes)
   }
-  state.inputEvents = events
-  return events
 }
 
-const translate_event = (ctx, state, bytes, events) => {
+const translate_event = (ctx, state, bytes) => {
   const view = view_of(bytes)
   const type = view.getInt32(0, true)
   if (type === EXPOSE) {
     ctx.expose = true
     return
   }
-  if (type === KEY_PRESS || type === KEY_RELEASE) return emit_key(ctx, state, view, events, type === KEY_PRESS)
-  if (type === BUTTON_PRESS || type === BUTTON_RELEASE) return emit_button(state, view, events, type === BUTTON_PRESS)
-  if (type === MOTION_NOTIFY) return emit_motion(state, view, events)
+  if (type === KEY_PRESS || type === KEY_RELEASE) return emit_key(ctx, state, view, type === KEY_PRESS)
+  if (type === BUTTON_PRESS || type === BUTTON_RELEASE) return emit_button(state, view, type === BUTTON_PRESS)
+  if (type === MOTION_NOTIFY) return emit_motion(state, view)
 }
 
-const emit_key = (ctx, state, view, events, pressed) => {
+const emit_key = (ctx, state, view, pressed) => {
   const host = view.getUint32(KEYCODE_OFFSET, true)
   const keycode = clamp(host + KEYCODE_MIN - ctx.setup.minKeycode, KEYCODE_MIN, KEYCODE_MAX)
   state.time = time_of(view)
   key_event(state, keycode, pressed)
-  events.push({ type: 'key', keycode, pressed, time: state.time })
 }
 
-const emit_button = (state, view, events, pressed) => {
+const emit_button = (state, view, pressed) => {
   const number = view.getUint32(KEYCODE_OFFSET, true)
   state.time = time_of(view)
   button(state, number, pressed)
-  events.push({ type: 'button', button: number, pressed, time: state.time })
 }
 
-const emit_motion = (state, view, events) => {
+const emit_motion = (state, view) => {
   const x = clamp(view.getInt32(COORD_OFFSET, true), 0, state.screen.width - 1)
   const y = clamp(view.getInt32(COORD_OFFSET + 4, true), 0, state.screen.height - 1)
   state.time = time_of(view)
-  if (!track_motion(state, x, y)) return
-  events.push({ type: 'motion', x, y, time: state.time })
-}
-
-const track_motion = (state, x, y) => {
   motion(state, x, y)
-  return true
 }
 
 const time_of = (view) => Number(view.getBigUint64(TIME_OFFSET, true))
@@ -502,13 +490,6 @@ const dump_frame = async (ctx, pixels) => {
     out[target++] = pixels[index]
   }
   await writeFile(ctx.dump.path, out).catch(the_error)
-}
-
-const deliver_xi = (state) => {
-  const events = state.inputEvents ?? []
-  state.inputEvents = []
-  if (typeof state.xiDeliver !== 'function') return
-  for (const event of events) state.xiDeliver(event)
 }
 
 const close = async (ctx) => {

@@ -32,8 +32,7 @@ const query_version = (ctx) => {
 const read_rect = (r) => rect(r.i16(), r.i16(), r.u16(), r.u16())
 
 const read_rects = (r) => {
-  const count = r.u16()
-  r.skip(2)
+  const count = Math.floor(r.remaining / 8)
   const out = []
   for (let i = 0; i < count; i++) out.push(read_rect(r))
   return out
@@ -151,8 +150,7 @@ const get_rectangles = (ctx, r) => {
   r.skip(3)
   const rects = window === null ? [] : shapes_of(window)[kind_name(kind)] ?? []
   return ctx.reply(0, (w) => {
-    w.u16(rects.length)
-    w.pad(22)
+    w.u32(rects.length).pad(20)
     for (const box of rects) write_rect(w, box)
   })
 }

@@ -12,6 +12,7 @@ import { ERROR } from '../protocol/opcodes.js'
 import { generic_event } from '../protocol/events.js'
 import { device_by_id, pointer_window, set_focus, warp, keyboard_mods } from '../server/input.js'
 import { absolute_position } from '../server/windows.js'
+import { active_keyboard, active_pointer, grab_keyboard, grab_pointer, ungrab_keyboard, ungrab_pointer } from '../server/grabs.js'
 import { KEYCODE_MAX, KEYCODE_MIN, TABLE } from '../server/keymap.js'
 
 const BAD_DEVICE = XINPUT_ERROR.BadDevice
@@ -187,25 +188,32 @@ const query_device = (ctx, r) => {
     for (const device of devices) write_device(w, ctx.state, device)
   })
 }
+const read_mask = (r) => {
+  const deviceid = r.u16()
+  const length = r.u16()
+  const words = new Uint32Array(length)
+  for (let i = 0; i < length; i++) words[i] = r.u32()
+  return { deviceid, words }
+}
+const set_mask = (masks, { deviceid, words }) => {
+  if (words.length === 0) masks.delete(deviceid)
+  else masks.set(deviceid, words)
+}
+// XISelectEvents replaces the mask of each listed device, not the client's
+// whole selection: GTK4 selects button events on the master devices and
+// device/hierarchy changes on all devices in two separate requests, and both
+// must survive.
 const select_events = (ctx, r) => {
   const window = r.u32()
   const count = r.u16()
   r.pad(2)
+  if (count === 0) return ctx.error(ERROR.Value)
   const selections = ctx.state.xiSelections ?? (ctx.state.xiSelections = new Map())
   const key = `${ctx.client.id}:${window}`
-  if (count === 0) {
-    selections.delete(key)
-    return null
-  }
-  const masks = new Map()
-  for (let i = 0; i < count; i++) {
-    const deviceid = r.u16()
-    const length = r.u16()
-    const words = new Uint32Array(length)
-    for (let j = 0; j < length; j++) words[j] = r.u32()
-    masks.set(deviceid, words)
-  }
-  selections.set(key, masks)
+  const masks = selections.get(key) ?? new Map()
+  for (let i = 0; i < count; i++) set_mask(masks, read_mask(r))
+  if (masks.size === 0) selections.delete(key)
+  else selections.set(key, masks)
   return null
 }
 const query_pointer = (ctx, r) => {
@@ -226,9 +234,9 @@ const query_pointer = (ctx, r) => {
   })
 }
 const warp_pointer = (ctx, r) => {
-  r.skip(16)
-  const dstX = r.i16()
-  const dstY = r.i16()
+  r.skip(20)
+  const dstX = Math.round(r.i32() / 65536)
+  const dstY = Math.round(r.i32() / 65536)
   const deviceid = r.u16()
   r.pad(2)
   if (device_by_id(ctx.state, deviceid) === null) return ctx.error(BAD_DEVICE, deviceid)
@@ -346,19 +354,36 @@ const get_client_pointer = (ctx, r) => { r.u32(); const table = ctx.state.client
 const set_focus_device = (ctx, r) => { const focus = r.u32(); r.skip(8); set_focus(ctx.state, focus); return null }
 const get_focus = (ctx, r) => { r.skip(4); return ctx.reply(XINPUT.XIGetFocus, (w) => w.u32(ctx.state.input.keyboard.focus)) }
 const grab_device = (ctx, r) => {
+  const window = r.u32()
+  const time = r.u32()
+  const cursor = r.u32()
   const deviceid = r.u16()
-  r.pad(2)
-  const time = r.u32(); const cursor = r.u32(); const window = r.u32()
-  const grabMode = r.u8(); const pairedMode = r.u8(); const ownerEvents = r.u8()
+  const grabMode = r.u8()
+  const pairedMode = r.u8()
+  const ownerEvents = r.u8()
   r.pad(1)
   const maskLen = r.u16()
-  const mask = []
-  for (let i = 0; i < maskLen; i++) mask.push(r.u32())
-  if (device_by_id(ctx.state, deviceid) === null) return ctx.error(BAD_DEVICE, deviceid)
-  ctx.state.xiGrab = { deviceid, time, cursor, window, grabMode, pairedMode, ownerEvents, mask }
-  return ctx.reply(XINPUT.XIGrabDevice, () => {})
+  for (let i = 0; i < maskLen; i++) r.u32()
+  const device = device_by_id(ctx.state, deviceid)
+  if (device === null) return bad_device(ctx, deviceid)
+  const status = device.type === 'keyboard'
+    ? grab_keyboard(ctx.state, { client: ctx.client, window, ownerEvents, pointerMode: grabMode, keyboardMode: pairedMode, time })
+    : grab_pointer(ctx.state, {
+      client: ctx.client, window, ownerEvents, eventMask: 0, pointerMode: grabMode, keyboardMode: pairedMode,
+      confineTo: 0, cursor, time,
+    })
+  return ctx.reply(XINPUT.XIGrabDevice, (w) => w.u8(status).pad(23))
 }
-const ungrab_device = (ctx, r) => { r.skip(4); r.u32(); ctx.state.xiGrab = null; return null }
+const ungrab_device = (ctx, r) => {
+  const time = r.u32()
+  const deviceid = r.u16()
+  r.pad(2)
+  const device = device_by_id(ctx.state, deviceid)
+  if (device === null) return bad_device(ctx, deviceid)
+  if (device.type === 'keyboard') ungrab_keyboard(ctx.state, { client: ctx.client, time })
+  else ungrab_pointer(ctx.state, { client: ctx.client, time })
+  return null
+}
 const allow_events = (ctx, r) => { r.skip(12); return null }
 const passive_grab = (ctx, r) => {
   const deviceid = r.u16()
@@ -390,20 +415,22 @@ const list_properties = (ctx, r) => {
     for (const atom of atoms) w.u32(atom)
   })
 }
-const change_property = (ctx, r) => {
+const read_change = (r) => {
   const deviceid = r.u16()
-  r.pad(2)
+  const mode = r.u8()
+  const format = r.u8()
   const property = r.u32()
   const type = r.u32()
   const numItems = r.u32()
-  const format = r.u8()
-  const mode = r.u8()
-  r.pad(2)
   const data = r.take(Math.ceil((numItems * format) / 8))
   r.align()
-  const device = device_by_id(ctx.state, deviceid)
-  if (device === null) return ctx.error(BAD_DEVICE, deviceid)
-  store_property(device, { property, type, format, mode, data })
+  return { deviceid, mode, format, property, type, data }
+}
+const change_property = (ctx, r) => {
+  const change = read_change(r)
+  const device = device_by_id(ctx.state, change.deviceid)
+  if (device === null) return ctx.error(BAD_DEVICE, change.deviceid)
+  store_property(device, change)
   return null
 }
 const delete_property = (ctx, r) => {
@@ -428,17 +455,21 @@ const write_property = (w, value, offset, length) => {
   w.u8(value?.format ?? 0).u8(0).u16(0).u32(0).u32(0)
   w.bytes(slice)
 }
-const get_property = (ctx, r) => {
+const read_query = (r) => {
   const deviceid = r.u16()
-  r.pad(2)
+  r.skip(2)
   const property = r.u32()
   r.u32()
-  const offset = r.u32(); const length = r.u32()
-  r.skip(4)
-  const device = device_by_id(ctx.state, deviceid)
-  if (device === null) return ctx.error(BAD_DEVICE, deviceid)
-  const value = properties_of(device).get(property) ?? null
-  return ctx.reply(XINPUT.XIGetProperty, (w) => write_property(w, value, offset, length))
+  const offset = r.u32()
+  const length = r.u32()
+  return { deviceid, property, offset, length }
+}
+const get_property = (ctx, r) => {
+  const query = read_query(r)
+  const device = device_by_id(ctx.state, query.deviceid)
+  if (device === null) return ctx.error(BAD_DEVICE, query.deviceid)
+  const value = properties_of(device).get(query.property) ?? null
+  return ctx.reply(XINPUT.XIGetProperty, (w) => write_property(w, value, query.offset, query.length))
 }
 const legacy_list_properties = (ctx, r) => {
   const deviceid = r.u8()
@@ -504,7 +535,7 @@ const get_selected_events = (ctx, r) => {
   const masks = (ctx.state.xiSelections ?? new Map()).get(`${ctx.client.id}:${window}`) ?? new Map()
   return ctx.reply(XINPUT.XIGetSelectedEvents, (w) => {
     w.u16(masks.size).pad(22)
-    for (const [deviceid, words] of masks) {
+    for (const [deviceid, words] of [...masks].sort(([left], [right]) => left - right)) {
       w.u16(deviceid).u16(words.length)
       for (const word of words) w.u32(word)
     }
@@ -570,23 +601,79 @@ const raw_event_body = (state, event, kind) => (w) => {
   w.patch_u16(20, 0)
   w.patch_u16(22, 0).patch_u32(24, 0).patch_u32(28, 0)
 }
-export const deliver_xi2 = (state, event) => {
+// A grab owns the device: the grab client is the only audience until it ends,
+// even for toolkits that only select the XI2 event masks. owner-events only
+// redirects to the focus when that focus already belongs to the grab client.
+const grab_target = (state, event, focus) => {
+  const grab = event.type === 'key' ? active_keyboard(state) : active_pointer(state)
+  if (grab === null) return null
+  if (grab.ownerEvents === true && focus !== null && focus.owner === grab.client.id) return null
+  return state.resources.get(grab.window) ?? null
+}
+
+const enter_body = (state, event, window, entered, mods) => (w) => {
+  const pointer = state.input.pointer
+  const origin = absolute_position(state, window)
+  w.patch_u16(10, event.deviceid ?? 2)
+  w.patch_u32(12, event.time ?? state.time)
+  w.patch_u16(16, event.sourceid ?? 4)
+  w.patch_u16(18, entered ? 0 : 3 << 8)
+  w.patch_u32(20, state.screen.root)
+  w.patch_u32(24, window.id)
+  w.patch_u32(28, 0)
+  fp1616(w, pointer.x)
+  fp1616(w, pointer.y)
+  fp1616(w, pointer.x - origin.x)
+  fp1616(w, pointer.y - origin.y)
+  w.u8(1).u8(entered ? 1 : 0).u16(0)
+  write_mods(w, mods)
+}
+
+const dispatch_xi = (state, target, bit, eventType, format) => {
   const entry = state.byName?.get('XInputExtension')
-  const selections = state.xiSelections
-  const kind = describe_event(event)
-  if (entry === undefined || selections === undefined || kind === null) return
-  const target = event.type === 'key' ? focus_window(state) : pointer_window(state)
+  if (entry === undefined) return
   const chain = chain_of(state, target)
   const mods = keyboard_mods(state)
   for (const client of state.clients) {
     if (client.closed) continue
     for (const window of chain) {
-      const masks = selections.get(`${client.id}:${window.id}`)
-      if (masks === undefined || !has_event(masks, kind.bit)) continue
+      const masks = state.xiSelections.get(`${client.id}:${window.id}`)
+      if (masks === undefined || !has_event(masks, bit)) continue
       client.out.push(generic_event(client.sequence & 0xffff,
-        { extension: entry.major, eventType: kind.type, body: device_event_body(state, event, window, mods) }, client.little))
+        { extension: entry.major, eventType, body: format(window, mods) }, client.little))
       break
     }
+  }
+}
+
+// GTK4 tracks the pointer's surface from XI2 Enter/Leave, not from core events;
+// without them a click reaches GDK but no widget under the pointer is picked.
+const sync_pointer_boundary = (state, event) => {
+  const current = pointer_window(state)
+  const previous = state.xiPointerWindow == null ? null : state.resources.get(state.xiPointerWindow) ?? null
+  if ((previous?.id ?? null) === (current?.id ?? null)) return
+  if (previous !== null) {
+    dispatch_xi(state, previous, XI2_EVENT_MASK.Leave, XINPUT_EVENT.Leave,
+      (window, mods) => enter_body(state, event, window, false, mods))
+  }
+  if (current !== null) {
+    dispatch_xi(state, current, XI2_EVENT_MASK.Enter, XINPUT_EVENT.Enter,
+      (window, mods) => enter_body(state, event, window, true, mods))
+  }
+  state.xiPointerWindow = current?.id ?? null
+}
+
+export const deliver_xi2 = (state, event) => {
+  const entry = state.byName?.get('XInputExtension')
+  const selections = state.xiSelections
+  const kind = describe_event(event)
+  if (entry === undefined || selections === undefined || kind === null) return
+  if (event.type === 'motion' || event.type === 'button') sync_pointer_boundary(state, event)
+  const focus = event.type === 'key' ? focus_window(state) : pointer_window(state)
+  const target = grab_target(state, event, focus) ?? focus
+  dispatch_xi(state, target, kind.bit, kind.type, (window, mods) => device_event_body(state, event, window, mods))
+  for (const client of state.clients) {
+    if (client.closed) continue
     if (has_raw_selection(state, client, kind.raw)) {
       client.out.push(generic_event(client.sequence & 0xffff,
         { extension: entry.major, eventType: kind.rawType, body: raw_event_body(state, event, kind) }, client.little))

@@ -169,14 +169,50 @@ export const compose = (state) => {
 export const compose_damage = (state, rects) =>
   rects.length === 0 ? false : compose_rects(state, rects)
 
+// A composed frame can only land in a buffer the CRTC is not showing, is not
+// about to show, and does not already hold a prepared frame. Three exports make
+// that buffer available while a flip is in flight; with two the compositor would
+// have to wait for every flip completion and would cap below one frame per
+// vblank, which shows up as an uneven 1/2-vblank cadence on a 120 Hz panel.
+export const free_export = (backend) => {
+  const images = backend.exportImages
+  if (images === null || images === undefined) return null
+  for (let index = 0; index < images.length; index++) {
+    if (index === backend.primeFront || index === backend.primeFlipTo || index === backend.primeStaged) continue
+    return index
+  }
+  return null
+}
+
+// Every export buffer must also receive the damage that landed while it was off
+// screen, so each one carries its own list of missed rectangles.
+const missed_for = (backend, index) => {
+  const lists = backend.primeMissed
+  if (lists === null || lists === undefined) return []
+  return lists[index] ?? []
+}
+
+const record_missed = (backend, index, rects) => {
+  const lists = backend.primeMissed
+  if (lists === null || lists === undefined) return
+  for (let other = 0; other < lists.length; other++) {
+    if (other === index) lists[other] = []
+    else lists[other] = [...lists[other], ...rects]
+  }
+}
+
 export const compose_and_present = async (state, rects) => {
   if (!compose_damage(state, rects)) return new Error('dominux: composition is unavailable')
   const renderer = renderer_of(state)
-  if (state.backend.exportImage !== null && state.backend.exportImage !== undefined) {
-    renderer.transfer(state.backend.scanoutImage, state.backend.exportImage, rects)
-  }
+  const backend = state.backend
+  const index = free_export(backend)
+  if (index !== null) backend.primeBack = index
+  const target = index === null ? null : backend.exportImages[index]
+  const missed = index === null ? [] : missed_for(backend, index)
+  if (target !== null) renderer.transfer(backend.scanoutImage, target, [...missed, ...rects])
   const flushed = await Promise.resolve(renderer.flush({ wait: false })).catch(the_error)
   if (flushed instanceof Error) return flushed
+  if (index !== null) record_missed(backend, index, rects)
   const present = state.backend.presentScanout
   return typeof present === 'function' ? present(state, rects) : null
 }

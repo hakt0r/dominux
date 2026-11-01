@@ -16,6 +16,7 @@ import {
 import { is_modifier } from './keymap.js'
 import { set_cursor } from '../backend/cursor.js'
 import { apply_cursor } from './core/cursor.js'
+import { absolute_position } from './windows.js'
 
 const DEFAULT_REPEAT_DELAY = 660
 const DEFAULT_REPEAT_INTERVAL = 40
@@ -172,15 +173,47 @@ const ancestors = (state, window) => {
   return chain
 }
 
+// A client that selected XI2 events for a device must not also see the core
+// event: Xorg stops core delivery to that client, and a toolkit that receives
+// both types types every keystroke twice.
+const XI2_BIT = Object.freeze([
+  [EVENT_MASK.KeyPress, 1 << 2],
+  [EVENT_MASK.KeyRelease, 1 << 3],
+  [EVENT_MASK.ButtonPress, 1 << 4],
+  [EVENT_MASK.ButtonRelease, 1 << 5],
+  [EVENT_MASK.PointerMotion, 1 << 6],
+  [EVENT_MASK.ButtonMotion, 1 << 6],
+])
+
+const xi2_bits = (mask) =>
+  XI2_BIT.reduce((bits, [core, bit]) => ((mask & core) !== 0 ? bits | bit : bits), 0)
+
+const xi2_selected = (state, client, chain, depth, bits) => {
+  const selections = state.xiSelections
+  if (bits === 0 || selections === undefined) return false
+  for (let index = 0; index <= depth; index++) {
+    const masks = selections.get(`${client.id}:${chain[index].id}`)
+    if (masks === undefined) continue
+    for (const words of masks.values()) {
+      if (((words[0] ?? 0) & bits) !== 0) return true
+    }
+  }
+  return false
+}
+
 const deliver_propagating = (state, start, mask, build) => {
   if (start === undefined || start === null) return
   const chain = ancestors(state, start)
+  const bits = xi2_bits(mask)
   for (const client of state.clients) {
     if (client.closed) continue
-    for (const window of chain) {
+    for (let index = 0; index < chain.length; index++) {
+      const window = chain[index]
       const selected = client_mask(window, client)
       if ((selected & mask) !== 0) {
-        client.out.push(build(client, window, client.sequence & 0xffff))
+        if (xi2_selected(state, client, chain, index, bits)) break
+        const child = index > 0 ? chain[index - 1].id : 0
+        client.out.push(build(client, window, client.sequence & 0xffff, child))
         break
       }
       if ((window.attributes.dontPropagate & mask) !== 0) break
@@ -188,18 +221,19 @@ const deliver_propagating = (state, start, mask, build) => {
   }
 }
 
-const pointer_fields = (state, eventWindow) => {
+const pointer_fields = (state, eventWindow, child = 0) => {
   const { x, y } = state.input.pointer
   const root = state.resources.get(state.screen.root)
+  const origin = absolute_position(state, eventWindow)
   return {
     time: state.time,
     root: root.id,
     event: eventWindow.id,
-    child: 0,
+    child,
     rootX: x,
     rootY: y,
-    eventX: x,
-    eventY: y,
+    eventX: x - origin.x,
+    eventY: y - origin.y,
     state: state_mask(state),
     sameScreen: true,
   }
@@ -229,8 +263,8 @@ export const motion = (state, x, y) => {
   state.input.pointer.x = clamp(x, 0, state.screen.width - 1)
   state.input.pointer.y = clamp(y, 0, state.screen.height - 1)
   const window = pointer_window(state)
-  deliver_propagating(state, window, EVENT_MASK.PointerMotion | EVENT_MASK.ButtonMotion, (client, target, seq) =>
-    motion_event(seq, pointer_fields(state, target), client.little))
+  deliver_propagating(state, window, EVENT_MASK.PointerMotion | EVENT_MASK.ButtonMotion, (client, target, seq, child) =>
+    motion_event(seq, pointer_fields(state, target, child), client.little))
   sync_pointer_cursor(state)
   xi_notify(state, { type: 'motion', x, y, deviceid: 2 })
   wayland_pointer(state)
@@ -255,8 +289,8 @@ const route_button = (state, window, number, pressed) => {
   })
   if (claimed) return
   const mask = pressed ? EVENT_MASK.ButtonPress : EVENT_MASK.ButtonRelease
-  deliver_propagating(state, window, mask, (client, target, seq) =>
-    button_event(pressed ? 4 : 5, seq, { ...pointer_fields(state, target), keycode: number }, client.little))
+  deliver_propagating(state, window, mask, (client, target, seq, child) =>
+    button_event(pressed ? 4 : 5, seq, { ...pointer_fields(state, target, child), keycode: number }, client.little))
 }
 
 export const button = (state, number, pressed) => {
@@ -287,8 +321,8 @@ const key_state_bit = (keycode) => {
 const deliver_key = (state, keycode, pressed) => {
   const window = FOCUS_WINDOW(state)
   const mask = pressed ? EVENT_MASK.KeyPress : EVENT_MASK.KeyRelease
-  deliver_propagating(state, window, mask, (client, target, seq) =>
-    key_event(pressed ? 2 : 3, seq, { ...pointer_fields(state, target), keycode }, client.little))
+  deliver_propagating(state, window, mask, (client, target, seq, child) =>
+    key_event(pressed ? 2 : 3, seq, { ...pointer_fields(state, target, child), keycode }, client.little))
   xi_notify(state, { type: 'key', pressed, keycode, deviceid: 3 })
 }
 

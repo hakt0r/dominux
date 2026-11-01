@@ -226,6 +226,7 @@ const resync = async (shim, device, time) => {
   const keys = await read_key_state(shim, device.fd)
   Object.assign(device, {
     keys, dx: 0, dy: 0, moved: false, dropped: false, slot: 0, mtSlot: null, lastX: null, lastY: null,
+    active: new Set(), tap: null,
   })
   if (device.abs.x !== null) {
     const info = await read_absinfo(shim, device.fd, device.abs.xCode)
@@ -294,11 +295,7 @@ export const open_input = async ({ screenWidth = 1280, screenHeight = 800, filte
   }
   const drain = async (state) => {
     state.input.evdev = devices
-    const events = []
-    const emit = (event) => {
-      events.push(event)
-      feed(state, [event])
-    }
+    const emit = (event) => feed(state, [event])
     const buffer = await shim.alloc(BATCH * S.INPUT_EVENT.size)
     for (const device of devices) {
       apply_device_defaults(state, device)
@@ -312,7 +309,6 @@ export const open_input = async ({ screenWidth = 1280, screenHeight = 800, filte
     }
     await shim.free(buffer)
     await sync_leds(shim, state)
-    return events
   }
   const close = async () => {
     for (const device of devices) await shim.close(device.fd)

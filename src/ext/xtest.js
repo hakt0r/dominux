@@ -52,9 +52,6 @@ const fake_input = (ctx, r) => {
 }
 
 const grab_control = (ctx, r) => {
-  r.skip(3)
-  r.u32()
-  r.u8()
-  r.skip(3)
+  r.skip(4)
   return null
 }

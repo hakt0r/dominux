@@ -33,6 +33,9 @@ const INPUT_PROP_DIRECT = 0x01
 const BTN_LEFT = 0x110
 const BTN_TOOL_FINGER = 0x145
 const BTN_TOUCH = 0x14a
+const TAP_MS = 180
+const TAP_FINGERS = 2
+const TAP_SLOP_DIVISOR = 100
 
 const BUTTONS = new Map([
   [0x110, 1], [0x111, 3], [0x112, 2], [0x113, 8], [0x114, 9], [0x115, 9], [0x116, 8],
@@ -78,6 +81,7 @@ export const create_device = (fields = {}) => {
     dx: 0, dy: 0, absX: abs.x?.value ?? 0, absY: abs.y?.value ?? 0,
     moved: false, lastX: null, lastY: null, slot: 0, mtSlot: null,
     dropped: false, applied: false, leds, lastLeds: leds,
+    active: new Set(), tap: null,
   }
 }
 
@@ -122,17 +126,65 @@ const touch_button = (device, pressed, time) => {
   return device.direct ? [{ type: 'button', button: 1, pressed, time }] : []
 }
 
-const touch_tracking = (device, event, time) => {
-  if (event.value >= 0) {
-    if (device.mtSlot !== null && device.slot !== device.mtSlot) return []
-    device.mtSlot = device.slot
-    forget_anchor(device)
-    return device.direct && !device.caps.touch ? [{ type: 'button', button: 1, pressed: true, time }] : []
+const tap_slop = (device) => {
+  const axis = device.abs.x
+  if (axis === null) return 4
+  return Math.max(4, Math.round((axis.maximum - axis.minimum) / TAP_SLOP_DIVISOR))
+}
+
+const tap_begin = (device, time) => {
+  if (device.tap !== null) return
+  device.tap = { time, x: null, y: null, moved: false, fingers: 0 }
+}
+
+const tap_move = (device, axis, value) => {
+  const tap = device.tap
+  if (tap[axis] === null) {
+    tap[axis] = value
+    return
   }
-  if (device.slot !== primary_slot(device)) return []
-  device.mtSlot = null
+  if (Math.abs(value - tap[axis]) > tap_slop(device)) tap.moved = true
+}
+
+const tap_cancel = (device) => {
+  if (device.tap !== null) device.tap.moved = true
+}
+
+const tap_release = (device, time) => {
+  const tap = device.tap
+  device.tap = null
+  if (tap === null || tap.moved || tap.fingers > TAP_FINGERS || time - tap.time > TAP_MS) return []
+  const button = tap.fingers >= 2 ? 3 : 1
+  return [
+    { type: 'button', button, pressed: true, time },
+    { type: 'button', button, pressed: false, time },
+  ]
+}
+
+const touch_down = (device, primary, time) => {
+  tap_begin(device, time)
+  device.active.add(device.slot)
+  device.tap.fingers = Math.max(device.tap.fingers, device.active.size)
+  if (!primary || (device.mtSlot !== null && device.slot !== device.mtSlot)) return []
+  device.mtSlot = device.slot
   forget_anchor(device)
-  return device.direct && !device.caps.touch ? [{ type: 'button', button: 1, pressed: false, time }] : []
+  return device.direct && !device.caps.touch ? [{ type: 'button', button: 1, pressed: true, time }] : []
+}
+
+const touch_up = (device, primary, time) => {
+  device.active.delete(device.slot)
+  if (primary) {
+    device.mtSlot = null
+    forget_anchor(device)
+  }
+  if (device.active.size > 0) return []
+  if (device.direct) return primary && !device.caps.touch ? [{ type: 'button', button: 1, pressed: false, time }] : []
+  return tap_release(device, time)
+}
+
+const touch_tracking = (device, event, time) => {
+  const primary = device.slot === primary_slot(device)
+  return event.value >= 0 ? touch_down(device, primary, time) : touch_up(device, primary, time)
 }
 
 const translate_rel = (device, event, time) => {
@@ -155,6 +207,10 @@ const translate_abs = (device, event, time) => {
   if (xAxis) device.absX = event.value
   if (yAxis) device.absY = event.value
   if (xAxis || yAxis) device.moved = true
+  if ((xAxis || yAxis) && device.tap !== null) {
+    if (xAxis) tap_move(device, 'x', device.absX)
+    if (yAxis) tap_move(device, 'y', device.absY)
+  }
   return []
 }
 
@@ -165,6 +221,7 @@ const translate_key = (device, event, time) => {
     return []
   }
   if (BUTTONS.has(event.code)) {
+    if (event.value !== 0) tap_cancel(device)
     return [{ type: 'button', button: BUTTONS.get(event.code), pressed: event.value !== 0, time }]
   }
   const keycode = x_keycode(event.code)

@@ -56,6 +56,14 @@ const resolve_socket = (options) =>
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
+// A bar without i3 silently loses its workspaces; the reason must be visible.
+const connect = async (socket) => {
+  const connected = await connect_i3(socket).catch((error) => error)
+  if (!(connected instanceof Error)) return connected
+  console.error(`dominux bar: i3 ipc unavailable: ${connected.message}`)
+  return null
+}
+
 export const run = async (argv = []) => {
   const { options, flags } = parse(argv)
   if (flags.probe) {
@@ -88,7 +96,7 @@ export const run = async (argv = []) => {
   const stop = onSignal(SIG.SIGTERM)
   const interrupt = onSignal(SIG.SIGINT)
   let last_sensors = 0
-  let i3 = await connect_i3(env('I3SOCK')).catch(() => null)
+  let i3 = await connect(env('I3SOCK'))
   let retry_ms = RECONNECT_MS
   let next_i3 = Date.now() + retry_ms
 
@@ -100,7 +108,7 @@ export const run = async (argv = []) => {
       last_sensors = now
     }
     if (i3 === null && now >= next_i3) {
-      i3 = await connect_i3(env('I3SOCK')).catch(() => null)
+      i3 = await connect(env('I3SOCK'))
       next_i3 = now + retry_ms
       retry_ms = i3 === null ? Math.min(RECONNECT_MAX_MS, retry_ms * 2) : RECONNECT_MS
     }

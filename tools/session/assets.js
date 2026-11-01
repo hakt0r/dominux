@@ -2,7 +2,6 @@
 // the theme, and materialise the generated wallpaper.
 
 import { readDir, readFile, writeFile, mkdir, stat } from 'rt:io'
-import { wallpaper_ppm } from './wallpaper.js'
 
 const the_error = (error) => error
 const the_null = () => null
@@ -107,23 +106,18 @@ const bundled_wallpaper = async (share) => {
   return null
 }
 
+const cache_of = (cache_dir, bundled) => `${cache_dir}/${bundled.split('/').pop()}`
+
 export const wallpaper_file = async (cache_dir, share) => {
   const bundled = await bundled_wallpaper(share)
-  return bundled === null ? `${cache_dir}/wallpaper.ppm` : `${cache_dir}/${bundled.split('/').pop()}`
+  return bundled === null ? null : cache_of(cache_dir, bundled)
 }
 
 export const ensure_wallpaper = async (cache_dir, share) => {
-  await mkdir(cache_dir)
   const bundled = await bundled_wallpaper(share)
-  if (bundled !== null) {
-    const target = `${cache_dir}/${bundled.split('/').pop()}`
-    await sync_file(bundled, target)
-    return target
-  }
-  const path = `${cache_dir}/wallpaper.ppm`
-  const bytes = wallpaper_ppm()
-  const current = await readFile(path).catch(the_error)
-  if (!(current instanceof Error) && current.length === bytes.length) return path
-  await writeFile(path, bytes)
-  return path
+  if (bundled === null) return null
+  await mkdir(cache_dir)
+  const target = cache_of(cache_dir, bundled)
+  await sync_file(bundled, target)
+  return target
 }

@@ -69,11 +69,19 @@ const install_pump = (state) => {
   return null
 }
 
+// A present is completed, not displayed, by this path: the compositor flips the
+// copied frame on a later vblank. Completing at the target vblank would leave a
+// vsync-paced client no time to render and present again before the next one, so
+// it could only ever reach every second vblank — half the panel rate. Running
+// the present half a period early hands the client the whole following period.
+export const present_lead = (period) => period >> 1
+
 const pump = async (state) => {
+  await drain_fences(state)
   await drain_flips(state)
   await drain_idles(state)
   const queue = state.presents ?? []
-  const lead = period_of(state) >> 4
+  const lead = present_lead(period_of(state))
   const now = now_us()
   const due = queue.filter((entry) => entry.ust - now <= lead)
   if (due.length === 0) return null
@@ -342,13 +350,48 @@ const deliver = async (state, record, ready, target) => {
   return complete_present(state, record, mode, target)
 }
 
+const FENCE_WAIT_MS = 250
+const fence_waits = (state) => state.presentFences ?? (state.presentFences = [])
+
+const fence_ready = (state, id) => {
+  if (!(id > 0)) return true
+  const fence = state.resources.get(id)
+  return fence === undefined || fence.triggered === true
+}
+
+// A client that renders on the GPU presents a pixmap before its own fence
+// signals. Copying it earlier reads a half-drawn buffer, which is exactly the
+// flicker a GPU-rendered window shows, so the present waits for the fence and a
+// missed signal falls through rather than wedging the queue.
+const deliver_when_ready = (state, record, target) => {
+  if (fence_ready(state, record.waitFence)) {
+    return Promise.resolve().then(() => deliver(state, record, paint_present(state, record).catch(report), target)).catch(report)
+  }
+  fence_waits(state).push({ record, target, until: Date.now() + FENCE_WAIT_MS })
+  install_pump(state)
+  return null
+}
+
+const drain_fences = async (state) => {
+  const queue = fence_waits(state)
+  if (queue.length === 0) return null
+  const now = Date.now()
+  const waiting = queue.filter((entry) => !fence_ready(state, entry.record.waitFence) && now < entry.until)
+  state.presentFences = waiting
+  for (const entry of queue) {
+    if (waiting.includes(entry)) continue
+    await deliver(state, entry.record, paint_present(state, entry.record).catch(report), entry.target)
+  }
+  return null
+}
+
 export const present = (state, record) => {
   if ((record.options & PRESENT_OPTION.Async) !== 0) {
-    Promise.resolve().then(() => deliver(state, record, paint_present(state, record).catch(report), null)).catch(report)
+    Promise.resolve().then(() => deliver_when_ready(state, record, null)).catch(report)
     return null
   }
   const target = schedule(state, record)
-  return enqueue(state, target.ust, () => deliver(state, record, paint_present(state, record).catch(report), target))
+  return enqueue(state, target.ust, () => deliver_when_ready(state, record, target))
 }
 
 export const queue_present = (state, record) =>

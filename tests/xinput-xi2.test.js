@@ -1,0 +1,192 @@
+// xinput-xi2 — the XI2 device-event wire format a GTK4/Chrome toolkit parses,
+// and the rule that a grab owns the device even for clients that only select
+// XI2 masks. The byte offsets come straight from XI2proto.h's xXIDeviceEvent.
+
+import { test, assert } from 'test:runner'
+import { CORE } from '../src/protocol/opcodes.js'
+import { XINPUT, XINPUT_EVENT } from '../src/protocol/xinput.js'
+import { button, key } from '../src/server/input.js'
+import { grab_keyboard } from '../src/server/grabs.js'
+import { create_window, set_event_mask } from '../src/server/windows.js'
+import { create_client, receive } from '../src/server/connection.js'
+import { named_body, open_client, request, send, setup_request, u16, u32 } from './wire.js'
+
+const ALL_MASTER = 1
+const MASTER_POINTER = 2
+const MASTER_KEYBOARD = 3
+const SLAVE_POINTER = 4
+const SLOT = 65536
+
+const PRESS = 1 << 4
+const RELEASE = 1 << 5
+const MOTION = 1 << 6
+const ENTER = 1 << 7
+const LEAVE = 1 << 8
+const KEY_PRESS = 1 << 2
+const KEY_RELEASE = 1 << 3
+const CoreEventMask = Object.freeze({ KeyPress: 1 << 0, KeyRelease: 1 << 1 })
+
+const view = (bytes) => new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+const evtype = (bytes) => view(bytes).getUint16(8, true)
+
+const major_of = (state, client) =>
+  send(state, client, request(CORE.QueryExtension, 0, named_body('XInputExtension'))).bytes[9]
+
+const mask_entry = (deviceid, mask) => [...u16(deviceid), ...u16(1), ...u32(mask)]
+
+const select = (state, client, major, window, mask) =>
+  send(state, client, request(major, XINPUT.XISelectEvents,
+    [...u32(window), ...u16(1), ...u16(0), ...mask_entry(ALL_MASTER, mask)]))
+
+const add_window = (state, client, id, box) => {
+  const record = create_window(state, client, state.resources.get(state.screen.root), id, {
+    x: box.x, y: box.y, width: box.width, height: box.height, borderWidth: 0,
+    depth: 24, windowClass: 1, visual: state.screen.rootVisual, attributes: {},
+  })
+  record.mapped = true
+  return record
+}
+
+const add_focus = (state, major) => {
+  const owner = create_client(state, 0, 'focus')
+  receive(state, owner, setup_request())
+  owner.out.length = 0
+  const window = add_window(state, owner, owner.base | 0x300, { x: 0, y: 0, width: 200, height: 100 })
+  state.input.keyboard.focus = window.id
+  select(state, owner, major, window.id, KEY_PRESS | KEY_RELEASE)
+  return { owner, window }
+}
+
+const pick = (client, type) => client.out.find((bytes) => evtype(bytes) === type)
+
+await test('a GTK4-style XI2 ButtonPress carries device, button mask and window coords', () => {
+  const { state, client } = open_client()
+  const major = major_of(state, client)
+  const window = add_window(state, client, client.base | 0x200, { x: 100, y: 50, width: 320, height: 200 })
+  select(state, client, major, window.id, PRESS | RELEASE | MOTION | ENTER | LEAVE)
+  state.input.pointer.x = 110
+  state.input.pointer.y = 70
+
+  button(state, 1, true)
+  const press = pick(client, XINPUT_EVENT.ButtonPress)
+  assert.ok(press !== undefined, 'the press is delivered to the XI2-only client')
+  const p = view(press)
+  assert.equal(press[0], 35, 'GenericEvent')
+  assert.equal(press[1], major, 'the extension opcode')
+  assert.equal(press.length, 84, 'one button word, no valuators')
+  assert.equal(p.getUint32(4, true), 13, 'length in 4-byte units past the header')
+  assert.equal(p.getUint16(10, true), MASTER_POINTER, 'the master pointer is the device')
+  assert.equal(p.getUint32(16, true), 1, 'detail is the X button')
+  assert.equal(p.getUint32(20, true), state.screen.root, 'root window')
+  assert.equal(p.getUint32(24, true), window.id, 'the selected event window')
+  assert.equal(p.getUint32(28, true), 0, 'no child')
+  assert.equal(p.getInt32(32, true), 110 * SLOT, 'root x is FP1616')
+  assert.equal(p.getInt32(36, true), 70 * SLOT, 'root y is FP1616')
+  assert.equal(p.getInt32(40, true), 10 * SLOT, 'event x is window-relative FP1616')
+  assert.equal(p.getInt32(44, true), 20 * SLOT, 'event y is window-relative FP1616')
+  assert.equal(p.getUint16(48, true), 1, 'one button-mask word')
+  assert.equal(p.getUint16(50, true), 0, 'no valuator words on a button event')
+  assert.equal(p.getUint16(52, true), SLAVE_POINTER, 'sourceid names the slave')
+  assert.equal(p.getUint32(56, true), 0, 'no flags')
+  assert.equal(p.getUint32(80, true), 1, 'button 1 is held in the mask')
+
+  button(state, 1, false)
+  const release = pick(client, XINPUT_EVENT.ButtonRelease)
+  assert.ok(release !== undefined, 'the release follows')
+  assert.equal(view(release).getUint32(80, true), 0, 'the release clears the button mask')
+})
+
+await test('a GTK4 client is told the pointer entered before the click', () => {
+  const { state, client } = open_client()
+  const major = major_of(state, client)
+  const window = add_window(state, client, client.base | 0x200, { x: 40, y: 30, width: 120, height: 80 })
+  select(state, client, major, window.id, PRESS | ENTER | LEAVE)
+  state.input.pointer.x = 45
+  state.input.pointer.y = 35
+
+  button(state, 1, true)
+  const enter = pick(client, XINPUT_EVENT.Enter)
+  assert.ok(enter !== undefined, 'an Enter precedes the button event')
+  assert.ok(client.out.indexOf(enter) < client.out.indexOf(pick(client, XINPUT_EVENT.ButtonPress)), 'Enter comes first')
+  const e = view(enter)
+  assert.equal(enter.length, 72, 'the Enter event has no button or valuator words')
+  assert.equal(e.getUint32(4, true), 10, 'length in 4-byte units')
+  assert.equal(e.getUint16(10, true), MASTER_POINTER, 'the master pointer is the device')
+  assert.equal(e.getUint32(24, true), window.id, 'the window entered')
+  assert.equal(e.getInt32(40, true), 5 * SLOT, 'event x is window-relative')
+  assert.equal(enter[48], 1, 'same screen')
+  assert.equal(enter[49], 1, 'focus follows the pointer')
+  assert.equal(e.getUint16(50, true), 0, 'no button words')
+})
+
+await test('XIWarpPointer reads dst_x/dst_y, not the source rectangle', () => {
+  const { state, client } = open_client()
+  const major = major_of(state, client)
+  const body = [
+    ...u32(0), ...u32(0),
+    ...u32(0), ...u32(0),
+    ...u16(50), ...u16(60),
+    ...u32(300 * SLOT), ...u32(220 * SLOT),
+    ...u16(MASTER_POINTER), ...u16(0),
+  ]
+  send(state, client, request(major, XINPUT.XIWarpPointer, body))
+  assert.equal(state.input.pointer.x, 300, 'dst_x is the FP1616 field after the source rectangle')
+  assert.equal(state.input.pointer.y, 220, 'dst_y follows dst_x')
+})
+
+await test('a key during an XI2 keyboard grab is delivered only to the grab owner', () => {
+  const { state, client } = open_client()
+  const major = major_of(state, client)
+  const focus = add_focus(state, major)
+  const body = [
+    ...u32(state.screen.root), ...u32(0), ...u32(0),
+    ...u16(MASTER_KEYBOARD), 1, 1, 1, 0,
+    ...u16(1), ...u32(KEY_PRESS),
+  ]
+  send(state, client, request(major, XINPUT.XIGrabDevice, body))
+  assert.equal(state.input.grabs.keyboard.client, client, 'XIGrabDevice installs the keyboard grab')
+
+  key(state, 40, true)
+  assert.equal(focus.owner.out.length, 0, 'the XI2 focus client sees no duplicate')
+  assert.ok(client.out.some((bytes) => bytes[0] === 2 && bytes[1] === 40), 'the grab owner saw the core press')
+})
+
+await test('a core owner-events keyboard grab does not leak the key to the XI2 focus', () => {
+  const { state, client } = open_client()
+  const major = major_of(state, client)
+  const focus = add_focus(state, major)
+  grab_keyboard(state, {
+    client, window: state.screen.root, ownerEvents: true, pointerMode: 1, keyboardMode: 1, time: 0,
+  })
+
+  key(state, 40, true)
+  assert.equal(focus.owner.out.length, 0, 'dmenu-style grabs suppress XI2 delivery to the old focus')
+  assert.ok(client.out.some((bytes) => bytes[0] === 2 && bytes[1] === 40), 'the grab owner saw the core press')
+})
+
+// Xorg stops core delivery to a client once that client selects XI2 for the
+// device; a toolkit that gets both types of the same press types it twice.
+await test('a client selecting XI2 key events receives no duplicate core press', () => {
+  const { state, client } = open_client()
+  const major = major_of(state, client)
+  const window = add_window(state, client, client.base | 0x500, { x: 0, y: 0, width: 200, height: 100 })
+  set_event_mask(window, client, CoreEventMask.KeyPress | CoreEventMask.KeyRelease)
+  select(state, client, major, window.id, KEY_PRESS | KEY_RELEASE)
+  state.input.keyboard.focus = window.id
+  client.out.length = 0
+
+  key(state, 40, true)
+  assert.equal(client.out.filter((bytes) => bytes[0] === 2).length, 0, 'no core KeyPress alongside the XI2 one')
+  assert.ok(pick(client, XINPUT_EVENT.KeyPress) !== undefined, 'the XI2 KeyPress still arrives')
+})
+
+await test('a client without an XI2 selection still receives core key events', () => {
+  const { state, client } = open_client()
+  const window = add_window(state, client, client.base | 0x501, { x: 0, y: 0, width: 200, height: 100 })
+  set_event_mask(window, client, CoreEventMask.KeyPress | CoreEventMask.KeyRelease)
+  state.input.keyboard.focus = window.id
+  client.out.length = 0
+
+  key(state, 40, true)
+  assert.equal(client.out.filter((bytes) => bytes[0] === 2).length, 1, 'a plain Xlib client keeps its core press')
+})

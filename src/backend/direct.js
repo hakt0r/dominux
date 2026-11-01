@@ -203,7 +203,6 @@ export const leave_direct = async (target) => {
   backend.direct = null
   backend.directQueued = null
   await sync_direct_content(target, direct)
-  if (backend.cpuScanout !== true) backend.primeReturn = true
   return null
 }
 

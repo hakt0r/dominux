@@ -8,7 +8,7 @@
 import { GRAB_STATUS } from '../protocol/opcodes.js'
 import { key_event } from '../protocol/events.js'
 import { deliver_to_client } from './events.js'
-import { is_viewable } from './windows.js'
+import { absolute_position, is_viewable } from './windows.js'
 
 export const ANY_KEY = 0
 export const ANY_BUTTON = 0
@@ -65,6 +65,7 @@ const choose = (grabs, chain, code, anyCode, modifiers) => {
 
 const event_fields = (state, window, stateMask) => {
   const { x, y } = state.input.pointer
+  const origin = absolute_position(state, window)
   return {
     time: state.time,
     root: state.screen.root,
@@ -72,8 +73,8 @@ const event_fields = (state, window, stateMask) => {
     child: 0,
     rootX: x,
     rootY: y,
-    eventX: x,
-    eventY: y,
+    eventX: x - origin.x,
+    eventY: y - origin.y,
     state: stateMask,
     sameScreen: true,
   }

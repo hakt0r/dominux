@@ -1,5 +1,6 @@
 // cursor — built-in shapes plus BGRA cursor images sourced from pixmaps.
 
+import { ARROW_WIDTH, ARROW_HEIGHT, arrow_bytes } from './cursor-art.js'
 import { renderer_of } from '../server/render_ops.js'
 import { drawable_image, image_for_pixmap } from '../server/drawables.js'
 import { mark_damage } from '../server/damage.js'
@@ -39,12 +40,6 @@ const spans = (rows) => {
   return bitmap
 }
 
-const arrow_rows = () => {
-  const rows = []
-  for (let y = 0; y < 16; y++) rows.push([[0, Math.min(y, 8)]])
-  for (let y = 16; y < CURSOR_HEIGHT; y++) rows.push([[4, 7]])
-  return rows
-}
 
 const text_rows = () => {
   const rows = []
@@ -64,13 +59,17 @@ const wait_rows = () => {
   return rows
 }
 
-const arrow = spans(arrow_rows())
+
+// The bundled sprite points north-east: (24, 1) is its tip, so that pixel must
+// sit on the pointer.
+const ARROW = Object.freeze({ width: ARROW_WIDTH, height: ARROW_HEIGHT, hotspotX: 24, hotspotY: 1, bytes: arrow_bytes() })
+const BITMAP_SHAPE = (bitmap, hotspotX, hotspotY) => Object.freeze({ width: CURSOR_WIDTH, height: CURSOR_HEIGHT, hotspotX, hotspotY, bitmap })
 
 const BITMAPS = Object.freeze({
-  default: { bitmap: arrow, hotspotX: 0, hotspotY: 0 },
-  left_ptr: { bitmap: arrow, hotspotX: 0, hotspotY: 0 },
-  text: { bitmap: spans(text_rows()), hotspotX: 11, hotspotY: 12 },
-  wait: { bitmap: spans(wait_rows()), hotspotX: 11, hotspotY: 11 },
+  default: ARROW,
+  left_ptr: ARROW,
+  text: BITMAP_SHAPE(spans(text_rows()), 11, 12),
+  wait: BITMAP_SHAPE(spans(wait_rows()), 11, 11),
 })
 
 export const cursor_names = () => Object.keys(BITMAPS)
@@ -88,14 +87,14 @@ const upload_cursor = (state, bytes, width, height) => {
 
 const BITMAP_BYTES = new WeakMap()
 
-const bitmap_bytes = (bitmap) => {
+const bitmap_bytes = (bitmap, width, height) => {
   const cached = BITMAP_BYTES.get(bitmap)
   if (cached !== undefined) return cached
-  const bytes = new Uint8Array(CURSOR_WIDTH * CURSOR_HEIGHT * 4)
-  for (let y = 0; y < CURSOR_HEIGHT; y++) {
-    for (let x = 0; x < CURSOR_WIDTH; x++) {
+  const bytes = new Uint8Array(width * height * 4)
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
       if ((bitmap[y] & (1 << x)) === 0) continue
-      bytes[(y * CURSOR_WIDTH + x) * 4 + 3] = FULL
+      bytes[(y * width + x) * 4 + 3] = FULL
     }
   }
   BITMAP_BYTES.set(bitmap, bytes)
@@ -107,8 +106,8 @@ const upload = (state) => {
 }
 
 const remember_builtin = (state, shape) => {
-  const bytes = bitmap_bytes(shape.bitmap)
-  state.cursorImage = upload_cursor(state, bytes, CURSOR_WIDTH, CURSOR_HEIGHT)
+  const bytes = shape.bytes ?? bitmap_bytes(shape.bitmap, shape.width, shape.height)
+  state.cursorImage = upload_cursor(state, bytes, shape.width, shape.height)
   state.cursorPixels = bytes
   state.cursorMask = null
   state.cursorHot = { x: shape.hotspotX, y: shape.hotspotY }
@@ -118,11 +117,10 @@ export const set_cursor = (state, name = 'default') => {
   const known = BITMAPS[name] ?? BITMAPS.default
   state.cursor = {
     name: BITMAPS[name] === undefined ? 'default' : name,
-    width: CURSOR_WIDTH,
-    height: CURSOR_HEIGHT,
+    width: known.width,
+    height: known.height,
     hotspotX: known.hotspotX,
     hotspotY: known.hotspotY,
-    bitmap: known.bitmap,
   }
   state.cursorVisible = true
   remember_builtin(state, known)

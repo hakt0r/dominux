@@ -27,7 +27,7 @@ import { open_input } from './evdev.js'
 import { load_shim } from './shim.js'
 import { open_nested } from './nested.js'
 import { set_cursor, install_hardware_cursor } from './cursor.js'
-import { compose, compose_and_present } from './compositor.js'
+import { compose, compose_and_present, free_export } from './compositor.js'
 import { carry_damage, take_screen_damage } from '../server/damage.js'
 import {
   direct_still_valid,
@@ -37,13 +37,15 @@ import {
   reap_pixmap_fbs,
   sync_direct_content,
 } from './direct.js'
-import { record_vblank, refresh_of_mode } from './vblank.js'
+import { record_vblank, refresh_of_mode, period_of } from './vblank.js'
+import { present_lead } from '../server/present.js'
 
 const EINVAL = 22
 // No deadline means "sleep until an fd is ready": an idle desktop must not
 // wake, and JS timers can only run between poll iterations, so the loop caps
 // an infinite request at its own safety interval.
 const NO_DEADLINE = Infinity
+const FLIP_WAIT_FRAMES = 4
 const FALLBACK_REFRESH = 60
 const the_error = (error) => error
 
@@ -78,12 +80,6 @@ const apply_screen = (state, width, height, mmWidth, mmHeight) => {
     state.input.pointer.y = Math.min(state.input.pointer.y, height - 1)
   }
 }
-const deliver_xi = (state) => {
-  const events = state.inputEvents ?? []
-  state.inputEvents = []
-  if (typeof state.xiDeliver !== 'function') return
-  for (const event of events) state.xiDeliver(event)
-}
 const headless_display = (config, state) => {
   const width = config.width ?? 1280
   const height = config.height ?? 800
@@ -105,7 +101,6 @@ const headless_display = (config, state) => {
     poll_timeout: sync_wait,
     drain: tick_sync,
     present: async () => null,
-    flush_input: (target) => deliver_xi(target),
     close: async () => {},
   }
   state.backend = { ...(state.backend ?? {}), display, headless: true }
@@ -273,57 +268,112 @@ const present_cpu = async (target, rects) => {
   return flip_to(target, index)
 }
 
-// The export buffer is scanned out continuously, so a completed transfer is
-// already visible: the KMS modeset only has to happen once, at mode set. A
-// SETCRTC per damaged frame costs ~9ms and delays every keystroke by a frame.
-const return_to_composed = async (target) => {
+const EXPORT_BUFFERS = 3
+
+// The prime path scans out a linear export buffer, so the composed frame must
+// land in a buffer that is not on screen and not already queued for the screen.
+// Three exports keep one free while a flip is in flight, so composition of the
+// next frame overlaps the flip instead of waiting for it.
+const create_export_images = async (vulkan, mode) => {
+  const images = []
+  for (let index = 0; index < EXPORT_BUFFERS; index++) {
+    const image = await create_scanout_image(vulkan, mode.hdisplay, mode.vdisplay, DRM_FORMAT_XRGB8888).catch(the_error)
+    if (image instanceof Error) {
+      await close_export_images(images)
+      return image
+    }
+    images.push(image)
+  }
+  return images
+}
+
+const close_export_images = async (images) => {
+  if (images === null || images === undefined || images.length === 0) return
+  const shim = await load_shim()
+  for (const image of images) {
+    if (Number.isInteger(image.fd) && image.fd >= 0) await shim.close(image.fd)
+  }
+}
+
+const export_framebuffers = async (drm, images) => {
+  const fbs = []
+  for (const image of images) {
+    const handle = await prime_fd_to_handle(drm.fd, image.fd)
+    fbs.push(await add_fb2(
+      drm.fd,
+      { handle, pitch: image.stride },
+      image.width,
+      image.height,
+      DRM_FORMAT_XRGB8888,
+      DRM_FORMAT_MOD_LINEAR,
+    ))
+  }
+  return fbs
+}
+
+const flip_plane = async (target, fbId) => {
   const backend = target.backend
   const kms = backend.kms
-  const front = kms.fbId
-  const result = await page_flip(backend.drmFd, kms.crtcId, front)
+  const result = await page_flip(backend.drmFd, kms.crtcId, fbId)
   if (result.ok === true) {
+    return true
+  }
+  if (result.errno !== EINVAL) return new Error(`dominux: PAGE_FLIP crtc=${kms.crtcId}: ${result.message}`)
+  const atomic = await atomic_flip(backend.drmFd, {
+    crtcId: kms.crtcId,
+    planeId: kms.planeId,
+    fbId,
+    width: kms.width,
+    height: kms.height,
+  }).catch(the_error)
+  if (!(atomic instanceof Error) && atomic.ok === true) {
+    return true
+  }
+  const committed = await commit_plane(target, fbId).catch(the_error)
+  if (committed instanceof Error) return committed
+  return false
+}
+
+// Copying into the exported buffer is not a scanout event: a pipe that has
+// already latched its framebuffer, and a panel holding a self-refresh frame,
+// keep showing the old pixels until KMS commits. Flipping the composed buffer
+// is that commit, and its completion is the real vblank anchor on this path.
+const commit_prime = async (target, index) => {
+  const backend = target.backend
+  await backend.renderer.flush({ wait: true })
+  const flipped = await flip_plane(target, backend.exportFbs[index]).catch(the_error)
+  if (flipped instanceof Error) return flipped
+  backend.scanoutFb = backend.exportFbs[index]
+  backend.nextFrameAt = Date.now() + frame_period(backend)
+  backend.flipIssuedAt = Date.now()
+  if (flipped === true) {
     backend.flipPending = true
-    backend.scanoutFb = front
-    backend.nextFrameAt = Date.now() + frame_period(backend)
-    backend.flipIssuedAt = Date.now()
+    backend.primeFlipTo = index
     return null
   }
-  if (result.errno === EINVAL) {
-    const atomic = await atomic_flip(backend.drmFd, {
-      crtcId: kms.crtcId,
-      planeId: kms.planeId,
-      fbId: front,
-      width: kms.width,
-      height: kms.height,
-    }).catch(the_error)
-    if (!(atomic instanceof Error) && atomic.ok === true) {
-      backend.flipPending = true
-      backend.scanoutFb = front
-      backend.nextFrameAt = Date.now() + frame_period(backend)
-      backend.flipIssuedAt = Date.now()
-      return null
-    }
-    const committed = await commit_plane(target, front).catch(the_error)
-    if (committed instanceof Error) return committed
-    backend.scanoutFb = front
-    return null
-  }
-  return new Error(`dominux: PAGE_FLIP crtc=${kms.crtcId}: ${result.message}`)
+  backend.primeFront = index
+  backend.kms.fbId = backend.exportFbs[index]
+  return null
 }
 
 const present_prime = async (target) => {
   const backend = target.backend
-  if (backend.modeSet === true) {
-    if (backend.primeReturn !== true) return null
-    backend.primeReturn = false
-    return return_to_composed(target)
+  const index = backend.primeBack
+  if (backend.modeSet !== true) {
+    const committed = await commit_plane(target, backend.exportFbs[index]).catch(the_error)
+    if (committed instanceof Error) return committed
+    backend.kms.fbId = backend.exportFbs[index]
+    backend.primeFront = index
+    backend.modeSet = true
+    backend.scanoutFb = backend.kms.fbId
+    backend.cursorAt = pointer_of(target)
+    return null
   }
-  const committed = await commit_plane(target, backend.kms.fbId).catch(the_error)
-  if (committed instanceof Error) return committed
-  backend.modeSet = true
-  backend.scanoutFb = backend.kms.fbId
-  backend.cursorAt = pointer_of(target)
-  return null
+  if (backend.flipPending === true) {
+    backend.primeStaged = index
+    return null
+  }
+  return commit_prime(target, index)
 }
 
 // DRM event timestamps are CLOCK_MONOTONIC while the server schedules in
@@ -335,6 +385,14 @@ const flip_ust = (backend, flip) => {
   return mono + backend.monoOffset
 }
 
+const settle_prime_flip = (backend) => {
+  if (backend.primeFlipTo === null || backend.primeFlipTo === undefined) return null
+  backend.primeFront = backend.primeFlipTo
+  backend.kms.fbId = backend.exportFbs[backend.primeFront]
+  backend.primeFlipTo = null
+  return null
+}
+
 const complete_flip = (target, flip) => {
   const backend = target.backend
   target.frame = flip.frame
@@ -344,6 +402,7 @@ const complete_flip = (target, flip) => {
     backend.frontIndex = backend.flipIndex
     backend.flipIndex = null
   }
+  settle_prime_flip(backend)
   backend.flipPending = false
   backend.directPending = false
   backend.nextFrameAt = Date.now()
@@ -374,6 +433,13 @@ const stale_flip = (backend, now) => {
   return (backend.flipIssuedAt ?? 0) > 0 && now - backend.flipIssuedAt > frame_period(backend) * 4
 }
 
+const commit_staged = async (target) => {
+  const backend = target.backend
+  const index = backend.primeStaged
+  backend.primeStaged = null
+  return commit_prime(target, index)
+}
+
 const present_kms = async (target) => {
   const backend = target.backend
   if (backend.renderer === null || backend.renderer === undefined) return null
@@ -382,11 +448,15 @@ const present_kms = async (target) => {
     return null
   }
   if (stale_flip(backend, Date.now()) === true) {
+    settle_prime_flip(backend)
     backend.flipPending = false
     backend.directPending = false
   }
-  if (backend.flipPending === true) return null
+  if (backend.primeStaged !== null) {
+    return backend.flipPending === true ? null : commit_staged(target)
+  }
   if (backend.directPending === true) return null
+  if (backend.exportImages !== null && backend.exportImages !== undefined && free_export(backend) === null) return null
   const damage = take_screen_damage(target)
   const first = backend.modeSet !== true
   const stale = backend.direct !== null && direct_still_valid(target, backend.direct) !== true
@@ -413,7 +483,8 @@ const present_deadline = (target, now) => {
   let earliest = Infinity
   for (const entry of target.presents ?? []) earliest = Math.min(earliest, entry.ust)
   if (earliest === Infinity) return NO_DEADLINE
-  return Math.max(0, Math.floor((earliest - now * 1000) / 1000))
+  const lead = present_lead(period_of(target))
+  return Math.max(0, Math.floor((earliest - lead - now * 1000) / 1000))
 }
 
 const kms_timeout = (target, now) => {
@@ -423,7 +494,11 @@ const kms_timeout = (target, now) => {
   const cap = (value) => Math.min(value, presents, sync)
   let value
   if ((backend.residualDamage?.length ?? 0) > 0) value = cap(0)
-  else if (backend.directPending === true || backend.flipPending === true) value = cap(remaining(backend.nextFrameAt, now))
+  else if (backend.directPending === true || backend.flipPending === true) {
+    // The DRM fd wakes the poll when the flip completes; this timer only exists
+    // to run the stale-flip check, and must never be zero or the loop spins.
+    value = cap(Math.max(remaining(backend.nextFrameAt, now), frame_period(backend) * FLIP_WAIT_FRAMES))
+  }
   else if (backend.modeSet !== true) value = cap(drawable_damage(target) ? 0 : NO_DEADLINE)
   else if (!drawable_damage(target) && !cursor_damaged(target)) value = cap(NO_DEADLINE)
   else value = cap(remaining(backend.nextFrameAt, now))
@@ -456,29 +531,22 @@ export const open_display = async (config = {}, state) => {
   const renderer = await create_renderer(vulkan)
   const forceCpu = config.scanout === 'cpu'
   let scanoutImage = null
-  let exportImage = null
+  let exportImages = null
   if (!forceCpu) {
-    const exported = await create_scanout_image(vulkan, mode.hdisplay, mode.vdisplay, DRM_FORMAT_XRGB8888).catch(the_error)
-    if (!(exported instanceof Error)) {
-      exportImage = exported
+    const images = await create_export_images(vulkan, mode)
+    if (images instanceof Error) console.error(`dominux: dmabuf scanout unavailable: ${images.message}`)
+    else {
+      exportImages = images
       scanoutImage = renderer.image(mode.hdisplay, mode.vdisplay)
-    } else {
-      console.error(`dominux: dmabuf scanout unavailable: ${exported.message}`)
     }
   }
-  const canPrime = exportImage !== null
+  const canPrime = exportImages !== null
   if (scanoutImage === null) scanoutImage = renderer.image(mode.hdisplay, mode.vdisplay)
   let fbId = 0
+  let exportFbs = null
   if (canPrime) {
-    const gemHandle = await prime_fd_to_handle(drm.fd, exportImage.fd)
-    fbId = await add_fb2(
-      drm.fd,
-      { handle: gemHandle, pitch: exportImage.stride },
-      mode.hdisplay,
-      mode.vdisplay,
-      DRM_FORMAT_XRGB8888,
-      DRM_FORMAT_MOD_LINEAR,
-    )
+    exportFbs = await export_framebuffers(drm, exportImages)
+    fbId = exportFbs[0]
   }
   const found = await plane_modifiers(drm.fd, plane.properties).catch(the_error)
   const planeModifiers = found instanceof Error ? [] : found
@@ -517,15 +585,14 @@ export const open_display = async (config = {}, state) => {
       }
       await flush_direct_queue(target)
       tick_sync(target)
-      target.inputEvents = await input.drain(target)
+      await input.drain(target)
       await target.backend.syncCursor?.()
     },
     present: (target) => present_kms(target),
     poll_timeout: (target, now) => kms_timeout(target, now),
-    flush_input: (target) => deliver_xi(target),
     close: async () => {
       await input.close()
-      if (exportImage !== null && Number.isInteger(exportImage.fd) && exportImage.fd >= 0) await shim.close(exportImage.fd)
+      await close_export_images(exportImages)
       await unmapped(shim, state.backend)
       await renderer.destroy()
       await vulkan.destroy()
@@ -551,7 +618,8 @@ export const open_display = async (config = {}, state) => {
     vulkan,
     renderer,
     scanoutImage,
-    exportImage,
+    exportImages,
+    exportFbs,
     headless: false,
     drmFd: drm.fd,
     kms,
@@ -559,6 +627,11 @@ export const open_display = async (config = {}, state) => {
     buffers,
     scanoutShadow,
     frontIndex: 0,
+    primeFront: 0,
+    primeBack: 0,
+    primeFlipTo: null,
+    primeStaged: null,
+    primeMissed: (exportImages ?? []).map(() => []),
     flipPending: false,
     flipIndex: null,
     flipCount: 0,
@@ -576,7 +649,6 @@ export const open_display = async (config = {}, state) => {
     direct: null,
     directQueued: null,
     directPending: false,
-    primeReturn: false,
     monoOffset: 0,
     pixmapFbs: new Set(),
     presentDirect: (target, window, pixmap) => present_direct(target, window, pixmap),

@@ -35,9 +35,14 @@ const proc_exe = async () => {
   return null
 }
 
+// A compiled install has no share/ tree at all, so a DOMINUX_ROOT that names one
+// (the systemd unit's, or the source wrapper's) must not shadow the embedded
+// assets: the wallpaper and the theme would resolve to paths that do not exist.
 const resolve_source = async () => {
   const prefix = env('DOMINUX_ROOT')
-  if (prefix !== null && prefix !== '') return { prefix, share: share_from_root(prefix) }
+  if (prefix !== null && prefix !== '' && await is_directory(share_from_root(prefix))) {
+    return { prefix, share: share_from_root(prefix) }
+  }
   if (!is_compiled()) return { prefix: null, share: url_root() }
   const exe = await proc_exe()
   const root = exe === null ? null : dirname(dirname(exe))

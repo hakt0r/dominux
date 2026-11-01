@@ -70,6 +70,34 @@ await test('the nested backend proxies the pointer instead of compositing it', a
   assert.deepEqual(await pixel_at(state, renderer, 2, 2), [0, 0, 0, 0xff], 'no cursor is burned into the frame')
 })
 
+await test('the default pointer is the bundled 32x32 arrow with its tip on the hotspot', () => {
+  const state = headless()
+  set_cursor(state, 'default')
+  const pixels = state.cursorPixels
+  assert.equal(state.cursor.width, 32, 'the sprite keeps its own size')
+  assert.equal(state.cursor.height, 32, 'the sprite keeps its own size')
+  assert.equal(state.cursor.hotspotX, 24, 'the hotspot sits on the tip')
+  assert.equal(state.cursor.hotspotY, 1, 'the hotspot sits on the tip')
+  assert.equal(pixels.length, 32 * 32 * 4, 'the sprite is a straight-alpha BGRA image')
+  assert.ok(pixels[(1 * 32 + 24) * 4 + 3] > 0, 'the tip is painted')
+  assert.equal(pixels[(31 * 32 + 31) * 4 + 3], 0, 'the far corner stays transparent')
+})
+
+await test('the default pointer paints the bundled arrow with its tip on the pointer', async () => {
+  const state = create_state({ width: 320, height: 200 })
+  state.backend = { headless: true, display: { poll_fds: [] } }
+  state.input.pointer.x = 100
+  state.input.pointer.y = 100
+  set_cursor(state, 'default')
+  const renderer = renderer_of(state)
+  compose(state)
+  await renderer.flush({ wait: true })
+  const tip = await renderer.readback(state.backend.scanoutImage, { x: 100, y: 100, width: 1, height: 1 })
+  assert.ok(tip[0] + tip[1] + tip[2] > 0, 'the arrow tip lands on the pointer')
+  const body = await renderer.readback(state.backend.scanoutImage, { x: 92, y: 109, width: 1, height: 1 })
+  assert.ok(body[0] + body[1] + body[2] > 0, 'the body is drawn down-left of the tip')
+})
+
 await test('the I-beam glyph is a beam with serifs, not a block', () => {
   const state = headless()
   set_cursor(state, 'text')

@@ -16,6 +16,8 @@ const EVENT_BIT = 0x80000000
 const EVENT_WORKSPACE = 0
 const EVENT_WINDOW = 3
 
+const the_null = () => null
+
 const concat = (parts) => {
   const total = parts.reduce((sum, part) => sum + part.length, 0)
   const out = new Uint8Array(total)
