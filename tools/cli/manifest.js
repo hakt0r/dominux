@@ -23,7 +23,7 @@ export const verify_file = async (path, expected) => {
 }
 
 export const fetch_json = async (url) => {
-  const response = await fetch(url, { headers: { accept: 'application/json' } })
+  const response = await fetch(url, { headers: { accept: 'application/json' }, timeoutMs: 30000 })
   if (!response.ok) throw new Error(`${url}: HTTP ${response.status}`)
   return response.json()
 }

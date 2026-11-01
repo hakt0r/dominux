@@ -1,7 +1,8 @@
 // update — fetch latest.json, verify the tarball, swap `current` atomically.
 
 import { mkdir, chmod, readFile, writeFile, remove, rename, env, stat, readDir } from 'rt:io'
-import { VERSION, CACHE_DIR, STATE_DIR } from './paths.js'
+import { VERSION, CACHE_DIR, STATE_DIR, is_tty, terminal_size } from './paths.js'
+import { create_progress } from '../tui/progress.js'
 import { sha256, sha256_file, read_latest } from './manifest.js'
 import { run as spawn, run_trimmed, has } from './exec.js'
 import {
@@ -69,10 +70,74 @@ const report_check = (result, json) => {
   return 0
 }
 
-const download = async (url) => {
-  const response = await fetch(url)
-  if (!response.ok) throw new Error(`${url}: HTTP ${response.status}`)
-  return new Uint8Array(await response.arrayBuffer())
+const STALL_MS = 20000
+const FETCH_TIMEOUT_MS = 900000
+const the_noop = () => {}
+
+const concat = (chunks, total) => {
+  const out = new Uint8Array(total)
+  let offset = 0
+  for (const chunk of chunks) {
+    out.set(chunk, offset)
+    offset += chunk.length
+  }
+  return out
+}
+
+const read_with_stall = (reader) => {
+  let timer
+  const stalled = new Promise((resolve) => {
+    timer = setTimeout(() => resolve(null), STALL_MS)
+  })
+  return Promise.race([reader.read(), stalled]).then(
+    (result) => {
+      clearTimeout(timer)
+      return result
+    },
+    (error) => {
+      clearTimeout(timer)
+      throw error
+    },
+  )
+}
+
+const stream_body = async (response, expected, progress) => {
+  const declared = Number(response.headers.get('content-length')) || 0
+  const total = expected > 0 ? expected : declared
+  if (total > 0) progress?.set_total(total)
+  if (response.body === null || response.body === undefined) {
+    const bytes = new Uint8Array(await response.arrayBuffer())
+    progress?.update(bytes.length)
+    return bytes
+  }
+  const reader = response.body.getReader()
+  const chunks = []
+  let received = 0
+  for (;;) {
+    const result = await read_with_stall(reader)
+    if (result === null) {
+      if (total > 0 && received >= total) break
+      await reader.cancel().catch(the_noop)
+      throw new Error(`download stalled at ${received} bytes`)
+    }
+    if (result.done) break
+    chunks.push(result.value)
+    received += result.value.length
+    progress?.update(received)
+  }
+  return concat(chunks, received)
+}
+
+const download = async (url, { expected = 0, progress } = {}) => {
+  const attempt = async () => {
+    const response = await fetch(url, { timeoutMs: FETCH_TIMEOUT_MS })
+    if (!response.ok) throw new Error(`${url}: HTTP ${response.status}`)
+    return stream_body(response, expected, progress)
+  }
+  const first = await attempt().catch(the_error)
+  if (!(first instanceof Error)) return first
+  progress?.retry(first.message)
+  return attempt()
 }
 
 const signature_key = (latest) => {
@@ -233,7 +298,20 @@ const perform = async (argv, flags) => {
   }
 
   if (expected == null) console.warn('dominux: latest.json carries no sha256; relying on the artifact signature')
-  const bytes = await download(url)
+  const tty = await is_tty()
+  const size = await terminal_size()
+  const progress = create_progress({
+    label: `dominux ${VERSION} -> ${version}`,
+    total: Number(latest.size) || 0,
+    tty,
+    width: size?.columns ?? 80,
+  })
+  const bytes = await download(url, { expected: Number(latest.size) || 0, progress }).catch((error) => {
+    progress.abort()
+    return error
+  })
+  if (bytes instanceof Error) throw bytes
+  progress.done(bytes.length)
   const actual = await sha256(bytes)
   if (expected !== null && expected.toLowerCase() !== actual) {
     throw new Error(`sha256 mismatch: expected ${expected}, got ${actual}`)
