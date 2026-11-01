@@ -202,6 +202,17 @@ await test('component_env only names what the session owns', () => {
 await test('the plan builds launcher, terminal and wm commands from binaries', () => {
   const resolved = resolve_all(['wm', 'launcher', 'terminal'], context({ binaries: new Set(['i3', 'rofi', 'alacritty']) }))
   assert.equal(launcher_command(resolved, '/t'), 'rofi -config "/t/rofi.rasi" -show drun')
+  assert.equal(
+    launcher_command(resolved, '/t', ['/home/u/.local/bin/dominux']),
+    '/home/u/.local/bin/dominux launcher',
+    'a bundled launcher wins over rofi',
+  )
+  assert.equal(
+    launcher_command(resolved, '/t', ['jsrex', 'run', '/share/dominux/tools/dominux.js']),
+    'jsrex run /share/dominux/tools/dominux.js launcher',
+    'a source checkout runs through the runtime',
+  )
+  assert.equal(launcher_command(resolved, '/t', ['/a b/dominux']), `'/a b/dominux' launcher`, 'paths are quoted')
   assert.ok(terminal_command(resolved, '/t').startsWith('alacritty --config-file "/t/alacritty.toml"'))
   assert.equal(wm_command({ wm: 'i3' }, '/s/i3/config'), 'i3 -c "/s/i3/config"')
   assert.equal(wm_command({ wm: 'none' }, '/s/i3/config'), null)

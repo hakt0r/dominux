@@ -153,6 +153,8 @@ export const create_command = ({ objects = EMPTY, actions = EMPTY, usage = null,
     switch (event.type) {
       case 'query':
         return act(() => set_query(event.text))
+      case 'append':
+        return act(() => set_query(state.queries[state.stage] + String(event.text ?? '')))
       case 'step':
         return act(() => step(Number(event.delta) || 0))
       case 'select':

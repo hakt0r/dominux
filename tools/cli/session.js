@@ -343,7 +343,7 @@ const launch = async (config, flags) => {
   const resolved = resolve_all(profile.components, context)
   const themeDir = theme_dir(CONFIG_DIR)
   const terminal = terminal_command(resolved, themeDir)
-  const launcher = launcher_command(resolved, themeDir)
+  const launcher = launcher_command(resolved, themeDir, await bar_invocation())
   const wm = wm_command(profile, i3_config_path(STATE_DIR, profile.name))
   const extra = session_env(resolved, runtime, profile)
   const keepRuntime = flag_set(flags, 'inherit')

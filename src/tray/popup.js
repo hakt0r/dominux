@@ -58,6 +58,14 @@ const shim_native = {
     const { shim } = await shim_once()
     return shim.popup_move(x, y, width, height)
   },
+  async eval(script) {
+    const { shim } = await shim_once()
+    return shim.popup_eval(script)
+  },
+  async grab(enable) {
+    const { shim } = await shim_once()
+    return shim.popup_grab(enable)
+  },
   async close() {
     const { shim } = await shim_once()
     return shim.popup_close()
@@ -90,10 +98,25 @@ export const create_popup = ({ native = shim_native } = {}) => {
         const code = await settle(() => native.move(x, y, width, height))
         return code !== null && Number(code) >= 0
       },
+      async eval(script) {
+        if (closed) return false
+        const code = await settle(() => native.eval(script))
+        return code !== null && Number(code) >= 0
+      },
+      async grab(enable = true) {
+        if (closed) return false
+        const code = await settle(() => native.grab(enable))
+        return code !== null && Number(code) >= 0
+      },
       async poll() {
         if (closed) return null
         const text = await settle(() => native.poll())
         return typeof text === 'string' ? parse_message(text) : null
+      },
+      async alive() {
+        if (closed) return false
+        const value = await settle(() => native.alive())
+        return value !== null && Number(value) !== 0
       },
       async close() {
         if (closed) return true

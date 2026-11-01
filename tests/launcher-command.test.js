@@ -99,6 +99,18 @@ test('a complete verb at the action pane runs at once', () => {
   assert.equal(result.effect.action.id, 'open')
 })
 
+test('append grows only the current pane query', () => {
+  const command = harness()
+  command.key({ type: 'append', text: 'te' })
+  command.key({ type: 'append', text: 'rm' })
+  assert.equal(command.view().panes[0].query, 'term')
+  assert.deepEqual(labels(command.view().panes[0]), ['Terminal'])
+  command.key({ type: 'next' })
+  command.key({ type: 'append', text: 'wi' })
+  assert.equal(command.view().panes[1].query, 'wi')
+  assert.equal(command.view().panes[0].query, 'term')
+})
+
 test('backspace at an empty pane walks the sentence back', () => {
   const command = harness()
   command.key({ type: 'query', text: 'term' })

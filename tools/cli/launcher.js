@@ -6,6 +6,7 @@ import { run as run_launcher } from '../../src/launcher/main.js'
 const SWITCHES = Object.freeze([
   { key: 'json', flag: '--json' },
   { key: 'html', flag: '--html' },
+  { key: 'webkit', flag: '--webkit' },
   { key: 'dumpConfig', flag: '--dump-config' },
   { key: 'noDesktop', flag: '--no-desktop' },
   { key: 'noPath', flag: '--no-path' },
@@ -18,6 +19,8 @@ export const run = async (argv = [], flags = {}) => {
   const forwarded = [
     ...valued('config', flags.config),
     ...valued('print', flags.print),
+    ...valued('display', flags.display),
+    ...valued('socket', flags.socket),
     ...SWITCHES.filter((entry) => flags[entry.key] === true).map((entry) => entry.flag),
     ...argv,
   ]

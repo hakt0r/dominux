@@ -300,11 +300,12 @@ they return. Off a terminal the launcher prints a compact summary instead.
 `dominux launcher` is the window launcher: applications from the XDG data
 dirs, executables on `$PATH` and the hosts in `~/.ssh/config`, searched with
 Quicksilver's three-pane sentence (object, action, argument) and a ranking that
-learns from what you pick. `--print QUERY` prints the ranked rows, `--json`
-dumps the view model and `--html` prints the page document, so the whole model
-can be inspected without a window. See [`LAUNCHER.md`](./LAUNCHER.md).
-
-The interactive window is not wired yet; sessions still bind `$mod+d` to rofi.
+learns from what you pick. The window is drawn by the launcher itself on
+X11, so a keystroke is a rectangle fill, not a page render; `--webkit` draws
+the same view model in the WebKit popup instead. `--print QUERY` prints the
+ranked rows, `--json` dumps the view model and `--html` prints the page
+document, so the whole model can be inspected without a window. See
+[`LAUNCHER.md`](./LAUNCHER.md).
 
 ## Troubleshooting
 

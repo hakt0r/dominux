@@ -12,7 +12,13 @@ const basename = (path) => String(path ?? '').split('/').pop()
 const has_binary = (binaries, name) =>
   typeof binaries?.has === 'function' ? binaries.has(name) : (binaries ?? []).includes(name)
 
-export const launcher_command = (resolved, theme_dir) => {
+const SHELL_SAFE = /^[\w@%+=:,./-]+$/
+const quote = (part) => (SHELL_SAFE.test(part) ? part : `'${String(part).replace(/'/g, `'\\''`)}'`)
+
+export const shell_join = (parts) => parts.map(quote).join(' ')
+
+export const launcher_command = (resolved, theme_dir, invocation = null) => {
+  if (Array.isArray(invocation) && invocation.length > 0) return `${shell_join(invocation)} launcher`
   const entry = index_resolved(resolved).launcher
   if (!present(entry)) return null
   switch (entry.binary) {

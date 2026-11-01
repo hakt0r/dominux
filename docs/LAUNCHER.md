@@ -81,26 +81,40 @@ instead of throwing.
 `desktopEnv` is the session name list used for `OnlyShowIn`; `null` means
 "do not filter", because an entry that says `OnlyShowIn=GNOME` still runs here.
 
+## Rendering
+
+The window is the launcher's own X11 surface (`surface.js`, `paint.js`): one
+override-redirect window, `GrabKeyboard`, `GetKeyboardMapping` for the keysyms,
+and a `PutImage` of a BGRA frame the view model is rasterised into with the
+bundled Nerd Font. A frame costs **~3 ms** for a full 760×560 window and the
+ranking **~0.6–1.5 ms** over 5,000 objects, so a keystroke lands well under
+10 ms.
+
+The WebKit page (`document.js`, `--webkit`) is the same view model rendered by
+WebKitGTK. It is prettier and much slower: `webkit_web_view_get_snapshot` costs
+**50–325 ms** per frame on this stack, which is why it is no longer the default.
+See `docs/TRAY-POPUP.md` for that host.
+
 ## Status
 
 ```sh
-dominux launcher --print term      # the ranking the window will show
-dominux launcher --json --no-hosts # the whole view model
-dominux launcher --dump-config
+dominux launcher                  # the window
+… --print term                    # the ranking the window shows
+… --json --no-hosts               # the whole view model
+… --html --print term             # the WebKit page instead of the native one
+… --webkit                        # draw with WebKit
+… --dump-config
+dominux session                   # $mod+d now runs `dominux launcher`
 ```
 
-The interactive window is **not wired yet**. The WebKit popup can load a
-document and snapshot it, but it has no key path into the page and no
-host→page update; both are needed before a keyboard UI can live there (see the
-open items in `docs/TRAY-POPUP.md`). The transport is expected to be the
-popup's JSON ring for keys and one `eval` call for the view model; the page
-then only renders `panes[].rows` and the host keeps all the state.
-
-Until then the session keeps using rofi for `$mod+d`.
+The launcher is the session's default `$mod+d` command when the tree is run
+from source or from an install; rofi remains the fallback when the component
+resolve picks it instead.
 
 ## Tests
 
 `jsrex test 'projects/dominux/tests/launcher-*.test.js'` — model, matching,
-usage, the reducer, the `.desktop` parser, both catalogs, the verbs and the
-wiring. Every scanner takes its `read`/`list`/`inspect` from the caller, so no
-test touches a real `$HOME`, `$PATH` or `~/.ssh`.
+usage, the reducer, the `.desktop` parser, both catalogs, the verbs, the
+keymap, the renderer, the WebKit page and both run loops. Every scanner takes
+its `read`/`list`/`inspect` from the caller, so no test touches a real `$HOME`,
+`$PATH` or `~/.ssh`.

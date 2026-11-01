@@ -558,7 +558,7 @@ int dx_popup_alive(void) { return dx_popup_absent(); }
 #define DX_POPUP_SLOTS 16
 #define DX_POPUP_SLOT_BYTES 8192
 
-enum dx_job_kind { DX_JOB_OPEN, DX_JOB_UPDATE, DX_JOB_MOVE, DX_JOB_CLOSE };
+enum dx_job_kind { DX_JOB_OPEN, DX_JOB_UPDATE, DX_JOB_MOVE, DX_JOB_CLOSE, DX_JOB_EVAL, DX_JOB_GRAB };
 
 struct dx_job {
     enum dx_job_kind kind;
@@ -585,6 +585,19 @@ static GtkWidget *dx_offscreen;
 static WebKitWebView *dx_view;
 static cairo_surface_t *dx_surface;
 static guint dx_snapshot_seq;
+static int dx_snapshot_busy;
+static int dx_snapshot_dirty;
+static int dx_window_width;
+static int dx_window_height;
+static int dx_trace_flag = -1;
+static gint64 dx_snapshot_started;
+
+static int dx_trace(void)
+{
+    if (dx_trace_flag < 0)
+        dx_trace_flag = getenv("DOMINUX_POPUP_TRACE") != NULL;
+    return dx_trace_flag;
+}
 static int dx_motion_x = -1;
 static int dx_motion_y = -1;
 
@@ -611,6 +624,12 @@ static cairo_surface_t *dx_composite_frame(void);
 static gboolean dx_on_button(GtkWidget *widget, GdkEventButton *event, gpointer data);
 static gboolean dx_on_motion(GtkWidget *widget, GdkEventMotion *event, gpointer data);
 static void dx_hit(double x, double y, const char *kind);
+static void dx_eval(const char *script);
+static void dx_on_eval_done(GObject *source, GAsyncResult *result, gpointer data);
+static void dx_grab_seat(void);
+static void dx_ungrab_seat(void);
+static void dx_json_escape(char *out, size_t capacity, const char *text);
+static void dx_center_window(int *x, int *y, int width, int height);
 static int dx_push_job(enum dx_job_kind kind, const char *html, int x, int y,
                        int width, int height);
 
@@ -671,6 +690,20 @@ int dx_popup_move(int x, int y, int width, int height)
         return -1;
     }
     return dx_push_job(DX_JOB_MOVE, NULL, x, y, width, height);
+}
+
+int dx_popup_eval(const char *script)
+{
+    if (script == NULL) {
+        errno = EINVAL;
+        return -1;
+    }
+    return dx_push_job(DX_JOB_EVAL, script, 0, 0, 0, 0);
+}
+
+int dx_popup_grab(int enable)
+{
+    return dx_push_job(DX_JOB_GRAB, NULL, enable != 0, 0, 0, 0);
 }
 
 int dx_popup_close(void)
@@ -836,6 +869,15 @@ static void dx_apply_job(const struct dx_job *job)
     case DX_JOB_MOVE:
         dx_place_window(job->x, job->y, job->width, job->height);
         break;
+    case DX_JOB_EVAL:
+        dx_eval(job->html);
+        break;
+    case DX_JOB_GRAB:
+        if (job->x != 0)
+            dx_grab_seat();
+        else
+            dx_ungrab_seat();
+        break;
     case DX_JOB_CLOSE:
         dx_destroy_window();
         break;
@@ -930,16 +972,23 @@ static void dx_place_window(int x, int y, int width, int height)
         width = 1;
     if (height <= 0)
         height = 1;
+    if (x < 0 || y < 0)
+        dx_center_window(&x, &y, width, height);
     gtk_window_resize(GTK_WINDOW(dx_window), width, height);
     gtk_widget_set_size_request(dx_area, width, height);
     gtk_window_resize(GTK_WINDOW(dx_offscreen), width, height);
     gtk_widget_set_size_request(GTK_WIDGET(dx_view), width, height);
     gtk_window_move(GTK_WINDOW(dx_window), x, y);
-    dx_request_snapshot();
+    if (width != dx_window_width || height != dx_window_height) {
+        dx_window_width = width;
+        dx_window_height = height;
+        dx_request_snapshot();
+    }
 }
 
 static void dx_destroy_window(void)
 {
+    dx_ungrab_seat();
     if (dx_window != NULL)
         gtk_widget_destroy(dx_window);
     if (dx_offscreen != NULL)
@@ -951,6 +1000,10 @@ static void dx_destroy_window(void)
     dx_offscreen = NULL;
     dx_view = NULL;
     dx_surface = NULL;
+    dx_snapshot_busy = 0;
+    dx_snapshot_dirty = 0;
+    dx_window_width = 0;
+    dx_window_height = 0;
     dx_snapshot_seq += 1;
     pthread_mutex_lock(&dx_lock);
     dx_open_flag = 0;
@@ -968,13 +1021,123 @@ static gboolean dx_on_focus_out(GtkWidget *window, GdkEvent *event, gpointer dat
 
 static gboolean dx_on_key_press(GtkWidget *window, GdkEventKey *event, gpointer data)
 {
+    char text[32];
+    char escaped[160];
+    char message[256];
+    gunichar character;
+    gchar *encoded;
+
     (void)window;
     (void)data;
-    if (event->keyval != GDK_KEY_Escape)
-        return FALSE;
-    dx_push_message("{\"type\":\"dismiss\"}");
-    dx_push_job(DX_JOB_CLOSE, NULL, 0, 0, 0, 0);
+    if (event->keyval == GDK_KEY_Escape) {
+        dx_push_message("{\"type\":\"dismiss\"}");
+        dx_push_job(DX_JOB_CLOSE, NULL, 0, 0, 0, 0);
+        return TRUE;
+    }
+    text[0] = '\0';
+    character = gdk_keyval_to_unicode(event->keyval);
+    if (character >= 0x20 && character != 0x7f) {
+        encoded = g_ucs4_to_utf8(&character, 1, NULL, NULL, NULL);
+        if (encoded != NULL) {
+            g_strlcpy(text, encoded, sizeof(text));
+            g_free(encoded);
+        }
+    }
+    dx_json_escape(escaped, sizeof(escaped), text);
+    snprintf(message, sizeof(message),
+             "{\"type\":\"key\",\"keyval\":%u,\"state\":%u,\"text\":\"%s\"}",
+             (unsigned)event->keyval, (unsigned)event->state, escaped);
+    dx_push_message(message);
     return TRUE;
+}
+
+static void dx_json_escape(char *out, size_t capacity, const char *text)
+{
+    size_t at = 0;
+    const unsigned char *cursor;
+
+    for (cursor = (const unsigned char *)text; *cursor != '\0' && at + 8 < capacity; cursor++) {
+        if (*cursor == '"' || *cursor == '\\') {
+            out[at++] = '\\';
+            out[at++] = (char)*cursor;
+        } else if (*cursor < 0x20) {
+            at += (size_t)snprintf(out + at, capacity - at, "\\u%04x", *cursor);
+        } else {
+            out[at++] = (char)*cursor;
+        }
+    }
+    out[at] = '\0';
+}
+
+static void dx_center_window(int *x, int *y, int width, int height)
+{
+    GdkDisplay *display = gdk_display_get_default();
+    GdkMonitor *monitor;
+    GdkRectangle geometry;
+
+    *x = 0;
+    *y = 0;
+    if (display == NULL)
+        return;
+    monitor = gdk_display_get_monitor(display, 0);
+    if (monitor == NULL)
+        return;
+    gdk_monitor_get_geometry(monitor, &geometry);
+    *x = geometry.x + (geometry.width - width) / 2;
+    *y = geometry.y + (geometry.height - height) / 3;
+}
+
+static void dx_eval(const char *script)
+{
+    if (dx_view == NULL || script == NULL)
+        return;
+    webkit_web_view_evaluate_javascript(dx_view, script, -1, NULL, NULL, NULL,
+                                        dx_on_eval_done, NULL);
+}
+
+static void dx_on_eval_done(GObject *source, GAsyncResult *result, gpointer data)
+{
+    GError *error = NULL;
+    JSCValue *value;
+
+    (void)data;
+    value = webkit_web_view_evaluate_javascript_finish(WEBKIT_WEB_VIEW(source), result, &error);
+    if (error != NULL)
+        g_error_free(error);
+    if (value != NULL)
+        g_object_unref(value);
+    if (dx_view != NULL && source == G_OBJECT(dx_view))
+        dx_request_snapshot();
+}
+
+static void dx_grab_seat(void)
+{
+    GdkDisplay *display;
+    GdkSeat *seat;
+    GdkWindow *gdk_window;
+
+    if (dx_window == NULL)
+        return;
+    display = gtk_widget_get_display(dx_window);
+    if (display == NULL)
+        return;
+    seat = gdk_display_get_default_seat(display);
+    gdk_window = gtk_widget_get_window(dx_window);
+    if (seat == NULL || gdk_window == NULL)
+        return;
+    gdk_seat_grab(seat, gdk_window, GDK_SEAT_CAPABILITY_KEYBOARD, FALSE, NULL, NULL, NULL, NULL);
+}
+
+static void dx_ungrab_seat(void)
+{
+    GdkDisplay *display = gdk_display_get_default();
+    GdkSeat *seat;
+
+    if (display == NULL)
+        return;
+    seat = gdk_display_get_default_seat(display);
+    if (seat != NULL)
+        gdk_seat_ungrab(seat);
 }
 
 static void dx_on_load_changed(WebKitWebView *view, WebKitLoadEvent event, gpointer data)
@@ -991,6 +1154,13 @@ static void dx_request_snapshot(void)
 
     if (dx_view == NULL)
         return;
+    if (dx_snapshot_busy) {
+        dx_snapshot_dirty = 1;
+        return;
+    }
+    dx_snapshot_busy = 1;
+    dx_snapshot_dirty = 0;
+    dx_snapshot_started = g_get_monotonic_time();
     seq = dx_snapshot_seq + 1;
     if (seq == 0)
         seq = 1;
@@ -1004,21 +1174,29 @@ static void dx_on_snapshot(GObject *source, GAsyncResult *result, gpointer data)
 {
     cairo_surface_t *surface;
     GError *error = NULL;
+    int again;
 
+    dx_snapshot_busy = 0;
+    again = dx_snapshot_dirty;
+    dx_snapshot_dirty = 0;
+    if (dx_trace())
+        g_printerr("dxpopup: snapshot %.1f ms%s\n",
+                   (g_get_monotonic_time() - dx_snapshot_started) / 1000.0,
+                   again ? " (dirty)" : "");
     surface = webkit_web_view_get_snapshot_finish(WEBKIT_WEB_VIEW(source), result, &error);
     if (error != NULL)
         g_error_free(error);
-    if (surface == NULL)
-        return;
-    if (GPOINTER_TO_UINT(data) != dx_snapshot_seq || source != G_OBJECT(dx_view)) {
+    if (surface != NULL && GPOINTER_TO_UINT(data) == dx_snapshot_seq && source == G_OBJECT(dx_view)) {
+        if (dx_surface != NULL)
+            cairo_surface_destroy(dx_surface);
+        dx_surface = surface;
+        if (dx_area != NULL)
+            gtk_widget_queue_draw(dx_area);
+    } else if (surface != NULL) {
         cairo_surface_destroy(surface);
-        return;
     }
-    if (dx_surface != NULL)
-        cairo_surface_destroy(dx_surface);
-    dx_surface = surface;
-    if (dx_area != NULL)
-        gtk_widget_queue_draw(dx_area);
+    if (again && dx_view != NULL)
+        dx_request_snapshot();
 }
 
 static cairo_surface_t *dx_composite_frame(void)

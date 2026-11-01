@@ -1,10 +1,12 @@
 // launcher main — config normalisation, argv parsing and the source wiring.
 
 import { test, assert } from 'test:runner'
+import { create_command } from '../src/launcher/command.js'
 import { config_path, normalize_config, sample_config, usage_path } from '../src/launcher/config.js'
+import { KEYVAL } from '../src/launcher/keys.js'
 import { load_catalog } from '../src/launcher/load.js'
-import { parse } from '../src/launcher/main.js'
-import { valid_objects } from '../src/launcher/model.js'
+import { parse, run_surface, run_ui, view_height } from '../src/launcher/main.js'
+import { valid_actions, valid_objects } from '../src/launcher/model.js'
 
 const env_of = (table) => (key) => table[key]
 
@@ -56,7 +58,10 @@ test('the argument parser reads the diagnostic flags', () => {
     dumpConfig: false,
     json: true,
     html: false,
+    webkit: false,
     config: null,
+    display: null,
+    socket: null,
     print: '',
   })
   assert.deepEqual(parse(['--no-path', '--no-hosts']).sources, { path: false, hosts: false })
@@ -98,4 +103,220 @@ test('a failing source is skipped, never fatal', async () => {
     hosts: async () => objects(['host:h']),
   })
   assert.deepEqual(catalog.objects.map((object) => object.id), ['cmd:a', 'host:h'])
+})
+
+const pane = (overrides) => ({ role: 'object', open: true, active: false, rows: [], ...overrides })
+
+test('the window grows with the open panes and is clamped', () => {
+  assert.equal(view_height({ panes: [] }), 180)
+  assert.equal(view_height({ panes: [pane({ active: true, rows: Array.from({ length: 4 }, () => ({})) })] }), 46 + 30 + 34 + 120)
+  const huge = pane({ active: true, rows: Array.from({ length: 100 }, () => ({})) })
+  assert.equal(view_height({ panes: [huge] }), 560)
+  assert.equal(view_height({ panes: [pane({}), pane({ open: false, active: true, rows: [{}] })] }), 180)
+})
+
+const app = valid_objects([
+  { id: 'app:term', type: 'application', label: 'Terminal', payload: { exec: 'terminal' } },
+  { id: 'app:files', type: 'application', label: 'Files', payload: { exec: 'files' } },
+])
+const verbs = valid_actions([{ id: 'open', label: 'Open', types: ['application'] }])
+
+const fake_popup = (messages) => {
+  const queue = [...messages]
+  const seen = { documents: [], scripts: [], moves: [], grabs: [], closed: 0, opened: null, eval_ok: true }
+  const handle = {
+    async eval(script) {
+      seen.scripts.push(script)
+      return seen.eval_ok
+    },
+    async update(document) {
+      seen.documents.push(document)
+      return true
+    },
+    async move(rect) {
+      seen.moves.push(rect)
+      return true
+    },
+    async poll() {
+      return queue.shift() ?? null
+    },
+    async alive() {
+      return true
+    },
+    async grab(enable) {
+      seen.grabs.push(enable)
+      return true
+    },
+    async close() {
+      seen.closed += 1
+      return true
+    },
+  }
+  const popup = {
+    async open(options) {
+      seen.opened = options
+      seen.documents.push(options.document)
+      return handle
+    },
+  }
+  return { popup, seen, queue }
+}
+
+const ui = (messages, overrides = {}) => {
+  const { objects = app, ...rest } = overrides
+  const command = create_command({ objects, actions: verbs })
+  const fake = fake_popup(messages)
+  const performed = []
+  let saved = 0
+  const run = run_ui({
+    command,
+    config: { terminal: ['xterm'] },
+    popup: fake.popup,
+    perform: async (effect) => performed.push(effect),
+    save: async () => {
+      saved += 1
+    },
+    sleep: async () => {},
+    ...rest,
+  })
+  return { run, fake, performed, save_count: () => saved, command }
+}
+
+const key = (keyval, state = 0, text = '') => ({ type: 'key', keyval, state, text })
+
+test('typing then enter runs the default verb and closes the window', async () => {
+  const session = ui([key(0, 0, 'term'), key(KEYVAL.RETURN)])
+  assert.equal(await session.run, true)
+  assert.equal(session.performed.length, 1)
+  assert.equal(session.performed[0].object.id, 'app:term')
+  assert.equal(session.performed[0].action.id, 'open')
+  assert.equal(session.save_count(), 1)
+  assert.ok(session.fake.seen.grabs.includes(true))
+  assert.equal(session.fake.seen.closed, 1)
+  assert.ok(session.fake.seen.opened.document.includes('dominux launcher'))
+  assert.equal(session.fake.seen.opened.x, -1)
+  assert.ok(session.fake.seen.scripts[0].startsWith('window.dominux_apply('))
+})
+
+test('the window size is decided once, so typing never resizes it', async () => {
+  const many = valid_objects(
+    Array.from({ length: 12 }, (_, index) => ({
+      id: `app:${index}`,
+      type: 'application',
+      label: `App ${index}`,
+      payload: { exec: 'app' },
+    })),
+  )
+  const session = ui([key(0, 0, 'app'), key(KEYVAL.TAB), key(KEYVAL.ESCAPE)], { objects: many })
+  assert.equal(await session.run, true)
+  assert.equal(session.fake.seen.moves.length, 0)
+  assert.equal(session.fake.seen.opened.width, 760)
+})
+
+test('escape closes without running anything', async () => {
+  const session = ui([key(KEYVAL.ESCAPE)])
+  assert.equal(await session.run, true)
+  assert.equal(session.performed.length, 0)
+  assert.equal(session.save_count(), 0)
+  assert.equal(session.fake.seen.closed, 1)
+})
+
+test('a dismiss message from the page closes too', async () => {
+  const session = ui([{ type: 'dismiss' }])
+  assert.equal(await session.run, true)
+  assert.equal(session.performed.length, 0)
+  assert.equal(session.fake.seen.closed, 1)
+})
+
+test('a click selects a row and a double click runs it', async () => {
+  const session = ui([key(0, 0, 'term'), { type: 'select', index: 0 }, { type: 'run' }])
+  assert.equal(await session.run, true)
+  assert.equal(session.performed[0].object.id, 'app:term')
+})
+
+test('without eval the view is pushed by reloading the document', async () => {
+  const session = ui([key(0, 0, 'term'), key(KEYVAL.ESCAPE)])
+  session.fake.seen.eval_ok = false
+  assert.equal(await session.run, true)
+  assert.ok(session.fake.seen.documents.length >= 2)
+})
+
+test('a popup that cannot open is reported, not thrown', async () => {
+  const popup = { open: async () => null }
+  const command = create_command({ objects: app, actions: verbs })
+  assert.equal(await run_ui({ command, config: {}, popup, sleep: async () => {} }), false)
+})
+
+test('a stop signal closes the window', async () => {
+  const session = ui([], { should_stop: () => true })
+  assert.equal(await session.run, true)
+  assert.equal(session.fake.seen.closed, 1)
+})
+
+const fake_surface = (messages) => {
+  const queue = [...messages]
+  const frames = []
+  return {
+    frames,
+    surface: {
+      async present(frame) {
+        frames.push(frame)
+        return true
+      },
+      async pump() {
+        return queue.splice(0, queue.length)
+      },
+      async close() {
+        return true
+      },
+    },
+  }
+}
+
+const paint_frames = () => {
+  const views = []
+  return { views, painter: { paint: (view) => (views.push(view), 'frame') } }
+}
+
+test('the native surface runs a command straight from key events', async () => {
+  const command = create_command({ objects: app, actions: verbs })
+  const fake = fake_surface([key(0, 0, 'term'), key(KEYVAL.RETURN)])
+  const paint = paint_frames()
+  const performed = []
+  const result = await run_surface({
+    command,
+    surface: fake.surface,
+    painter: paint.painter,
+    perform: async (effect) => performed.push(effect),
+    save: async () => {},
+    sleep: async () => {},
+  })
+  assert.equal(result, true)
+  assert.equal(performed[0].object.id, 'app:term')
+  assert.ok(fake.frames.length >= 2)
+  assert.ok(paint.views.length >= 2)
+})
+
+test('the native surface repaints on expose and closes on escape', async () => {
+  const command = create_command({ objects: app, actions: verbs })
+  const fake = fake_surface([{ type: 12 }, key(KEYVAL.ESCAPE)])
+  const paint = paint_frames()
+  const performed = []
+  await run_surface({
+    command,
+    surface: fake.surface,
+    painter: paint.painter,
+    perform: async (effect) => performed.push(effect),
+    sleep: async () => {},
+  })
+  assert.equal(performed.length, 0)
+  assert.equal(paint.views.length, 2)
+})
+
+test('the native surface ignores keys it does not map', async () => {
+  const command = create_command({ objects: app, actions: verbs })
+  const fake = fake_surface([key(0x63, 4, 'c'), key(KEYVAL.ESCAPE)])
+  const paint = paint_frames()
+  await run_surface({ command, surface: fake.surface, painter: paint.painter, sleep: async () => {} })
+  assert.equal(paint.views.length, 1)
 })

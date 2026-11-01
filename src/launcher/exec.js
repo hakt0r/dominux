@@ -8,6 +8,13 @@ import { expand_fields, split_exec } from './catalogs/desktop-entry.js'
 const DEFAULT_TERMINAL = Object.freeze(['xterm'])
 const SHELL_TERMINAL_FLAG = '-e'
 const OPEN_COMMAND = 'xdg-open'
+// A background job reparents to init, so the runtime's child handle settles at
+// once instead of pinning this process for the lifetime of the application.
+const DETACH = 'exec "$@" >/dev/null 2>&1 &'
+
+const the_null = () => null
+const the_true = () => true
+const the_false = () => false
 
 const data = (object) => object?.payload ?? {}
 const path_of = (object) => String(data(object).path ?? '')
@@ -72,18 +79,26 @@ export const argv_for = (command, options = {}) => {
 
 const spawn_argv = (argv) => {
   const [program, ...args] = argv
-  return new Command(program, { args, stdin: 'null', stdout: 'null', stderr: 'null' }).spawn()
+  return new Command('sh', {
+    args: ['-c', DETACH, 'sh', program, ...args],
+    stdin: 'null',
+    stdout: 'null',
+    stderr: 'null',
+  }).spawn()
 }
 
 export const launch = async (argv, { spawn = spawn_argv } = {}) => {
   if (!Array.isArray(argv) || argv.length === 0) return false
   if (typeof argv[0] !== 'string' || argv[0] === '') return false
-  return Promise.resolve()
+  const spawned = await Promise.resolve()
     .then(() => spawn(argv))
-    .then(
-      () => true,
-      () => false,
-    )
+    .then((child) => ({ child: child ?? null }), the_null)
+  if (spawned === null) return false
+  const status = spawned.child?.status
+  if (status !== undefined && status !== null && typeof status.then === 'function') {
+    await status.then(the_true, the_false)
+  }
+  return true
 }
 
 export const perform = (command, options = {}) => launch(argv_for(command, options), options)

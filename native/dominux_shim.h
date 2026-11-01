@@ -75,6 +75,8 @@ const char *dx_strerror(int err);
 int dx_popup_open(const char *html, int x, int y, int width, int height);
 int dx_popup_update(const char *html);
 int dx_popup_move(int x, int y, int width, int height);
+int dx_popup_eval(const char *script);
+int dx_popup_grab(int enable);
 int dx_popup_close(void);
 int dx_popup_poll(char *buffer, int capacity);
 int dx_popup_alive(void);

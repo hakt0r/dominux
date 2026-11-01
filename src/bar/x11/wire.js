@@ -12,12 +12,16 @@ const OP = Object.freeze({
   get_selection_owner: 23,
   send_event: 25,
   get_input_focus: 43,
+  grab_keyboard: 31,
+  get_keyboard_mapping: 101,
   create_gc: 55,
   put_image: 72,
   no_operation: 127,
 })
 
 export const EVENT_MASK = Object.freeze({
+  KEY_PRESS: 1 << 0,
+  KEY_RELEASE: 1 << 1,
   BUTTON_PRESS: 1 << 2,
   BUTTON_RELEASE: 1 << 3,
   EXPOSURE: 1 << 15,
@@ -35,6 +39,8 @@ const CW = Object.freeze({
   stack_mode: 64,
 })
 const CW_EVENT_MASK = 0x0800
+export const CW_OVERRIDE_REDIRECT = 0x0200
+const GRAB_MODE_ASYNC = 1
 const HEADER_BYTES = 32
 const CLIENT_MESSAGE = 33
 const GENERIC_EVENT = 35
@@ -142,6 +148,24 @@ export const change_window_attributes = (window, value_mask, values) =>
 
 export const select_input = (window, mask) => change_window_attributes(window, CW_EVENT_MASK, [mask])
 
+export const grab_keyboard = ({ window, owner_events = false, time = 0 }) =>
+  request(OP.grab_keyboard, owner_events ? 1 : 0, concat([
+    u32(window), u32(time),
+    Uint8Array.from([GRAB_MODE_ASYNC, GRAB_MODE_ASYNC, 0, 0]),
+  ]))
+
+export const get_keyboard_mapping = (first, count) =>
+  request(OP.get_keyboard_mapping, 0, Uint8Array.from([first, count, 0, 0]))
+
+export const keyboard_mapping = (reply) => {
+  const per = reply[1]
+  const keysyms = []
+  for (let index = 0; index * 4 + 4 <= reply.length - HEADER_BYTES; index += 1) {
+    keysyms.push(u32_at(reply, HEADER_BYTES + index * 4))
+  }
+  return { per, keysyms }
+}
+
 export const configure_window = (window, values = {}) => {
   const fields = []
   let mask = 0
@@ -245,6 +269,14 @@ export const parse_event = (packet) => {
     return {
       type, detail: packet[1], time: u32_at(packet, 4), root: u32_at(packet, 8), window: u32_at(packet, 12),
       child: u32_at(packet, 16), root_x: i16_at(packet, 20), root_y: i16_at(packet, 22),
+      x: i16_at(packet, 24), y: i16_at(packet, 26), state: u16_at(packet, 28),
+    }
+  }
+  if (type === 2 || type === 3) {
+    return {
+      type, keycode: packet[1], time: u32_at(packet, 4), root: u32_at(packet, 8),
+      window: u32_at(packet, 12), child: u32_at(packet, 16),
+      root_x: i16_at(packet, 20), root_y: i16_at(packet, 22),
       x: i16_at(packet, 24), y: i16_at(packet, 26), state: u16_at(packet, 28),
     }
   }
