@@ -88,13 +88,16 @@ const mask_runs = (source, origin, box) => {
   return runs
 }
 
+// A mask we cannot read synchronously is not the same as an empty mask: hiding
+// a client's whole surface because our shadow is missing is never the right
+// answer, so an unknown mask means "no clip" (draw it, do not drop it).
 const mask_clip = (state, picture, box) => {
   const id = picture.values.clipMask ?? 0
   if (id === 0) return undefined
   const record = mask_record(state, id)
   if (record === null) return undefined
   const source = mask_source(record)
-  if (source === null) return null
+  if (source === null) return undefined
   const runs = mask_runs(source, clip_origin(picture), box)
   return runs.length === 0 ? null : runs
 }
