@@ -120,10 +120,12 @@ export const create_bar = async ({
         history.push(model.series ?? [])
         last_sample = time
       }
-      if (surface === null) return engine.render(sampled(), history)
-      const pixels = await surface.render(sampled())
-      const layout = { tray, dock_width, text }
-      return paint_overlay(pixels, engine.width, engine.height, model, engine.palette, engine.scale, layout)
+      const layout = layout_of()
+      const next = { ...sampled(), gauge_right: layout.gauge_right }
+      if (surface === null) return engine.render(next, history)
+      const pixels = await surface.render(next)
+      const stamp = { tray, dock_width, text }
+      return paint_overlay(pixels, engine.width, engine.height, next, engine.palette, engine.scale, stamp)
     },
   }
 }

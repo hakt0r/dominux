@@ -21,7 +21,8 @@ import { gauge_pitch, gauge_zone } from '../src/bar/geometry.js'
 import { bar_layout, draw_text, paint_frame, paint_overlay, text_width } from '../src/bar/paint.js'
 import { create_engine } from '../src/bar/engine.js'
 import { create_bar } from '../src/bar/index.js'
-import { DEFAULT_THEME, palette_of, rgb } from '../src/bar/theme.js'
+import { DEFAULT_THEME, mix, palette_of, rgb } from '../src/bar/theme.js'
+import { write_params } from '../src/bar/gpu.js'
 import { i3_frame, workspace_of, focused_title } from '../src/bar/i3.js'
 import { DEFAULT_CONFIG, normalize_config, parse_config, sample_config } from '../src/bar/config.js'
 import {
@@ -225,18 +226,19 @@ await test('the overlay leaves the gauge zone to the shader', () => {
   const width = 480
   const height = 24
   const blank = new Uint8Array(width * height * 4)
-  paint_overlay(blank, width, height, model, palette, 2)
+  const layout = bar_layout({ width, height, model, scale: 2, tray: true })
+  paint_overlay(blank, width, height, model, palette, 2, { tray: true })
   const zone = gauge_zone(model.gauges.length, height)
-  let touched_right = false
+  let touched_gauge = false
   let touched_left = false
   for (let offset = 0; offset < blank.length; offset += 4) {
     const painted = blank[offset] + blank[offset + 1] + blank[offset + 2] > 0
     if (!painted) continue
     const x = (offset / 4) % width
-    if (x >= width - zone) touched_right = true
-    else touched_left = true
+    if (x >= layout.gauge_right - zone && x < layout.gauge_right) touched_gauge = true
+    else if (x < layout.gauge_right - zone) touched_left = true
   }
-  assert.equal(touched_right, false, 'the overlay never paints inside the gauge arcs')
+  assert.equal(touched_gauge, false, 'the bitmap fallback never paints the gauge cells')
   assert.equal(touched_left, true, 'the identity and clock are painted')
 })
 
@@ -544,17 +546,72 @@ const tray_bar = (options = {}) =>
     ...options,
   })
 
-await test('the right side puts the provider tabs at the edge, then clock and dock', async () => {
+await test('the right side puts providers at the edge, then gauges, clock and dock', async () => {
   const bar = await tray_bar()
   await bar.update()
   const layout = bar.layout()
   assert.deepEqual(layout.slots.map((slot) => slot.id), ['net', 'bt'])
   const last = layout.slots[layout.slots.length - 1]
-  assert.equal(last.x + last.width, layout.right_limit, 'providers end at the gauge edge')
-  assert.ok(layout.clock_x + layout.clock_width <= layout.slots[0].x, 'the clock sits left of the providers')
+  assert.equal(last.x + last.width, layout.right_limit, 'providers own the right edge')
+  assert.ok(layout.gauge_right <= layout.slots[0].x, 'the gauge zone sits left of the providers')
+  assert.ok(layout.clock_x + layout.clock_width <= layout.gauge_right, 'the clock sits left of the gauges')
   assert.equal(layout.dock.width, 96)
   assert.ok(layout.dock.x + layout.dock.width <= layout.clock_x, 'the dock sits left of the clock')
   assert.ok(layout.title_right <= layout.dock.x, 'the title never reaches the dock')
+})
+
+const fake_painter = () => ({
+  line_height: 16,
+  width: (text) => String(text).length * 10,
+  draw: (frame, width, height, text, x, y, color) => {
+    const glyph_width = String(text).length * 10
+    for (let column = 0; column < glyph_width; column++) {
+      const pixel = x + column
+      if (pixel < 0 || pixel >= width) continue
+      const at = (y * width + pixel) * 4
+      frame[at] = color[2]
+      frame[at + 1] = color[1]
+      frame[at + 2] = color[0]
+      frame[at + 3] = 0xff
+    }
+    return glyph_width
+  },
+})
+
+await test('the overlay paints the gauge glyph watermarks inside the gauge cells', () => {
+  const palette = palette_of(DEFAULT_THEME)
+  const model = bar_model({
+    now: new Date(2026, 0, 2, 3, 4, 5),
+    sensors: { user: 'user1', host: 'host1', cpu: 0.3, memory: 0.4, net: 0.1, battery: { level: 0.5 }, temperature: 40 },
+  })
+  const width = 480
+  const height = 24
+  const painter = fake_painter()
+  const frame = new Uint8Array(width * height * 4)
+  const layout = bar_layout({ width, height, model, scale: 2, tray: true, text: painter })
+  paint_overlay(frame, width, height, model, palette, 2, { tray: true, text: painter })
+  const color = mix(palette.panel, palette.text, 0.18)
+  const pitch = gauge_pitch(height)
+  const glyphs = ['C', 'M', 'N', 'B', 'T']
+  const y = Math.floor((height - painter.line_height) / 2)
+  glyphs.forEach((glyph, index) => {
+    const center = layout.gauge_right - pitch * Math.floor(index / 2) - pitch / 2
+    const x = Math.round(center - 5)
+    const at = (y * width + x) * 4
+    assert.deepEqual([frame[at + 2], frame[at + 1], frame[at]], color, `${glyph} watermark colour`)
+    assert.ok(Math.abs(x + 5 - center) <= 1, `${glyph} sits in its gauge cell`)
+  })
+})
+
+await test('the shader params carry the gauge edge and the bitmap fallback keeps the width', () => {
+  const model = bar_model({ sensors: { cpu: 0.3, memory: 0.4, net: 0.1 } })
+  const layout = bar_layout({ width: 480, height: 24, model, scale: 2, tray: true })
+  const params = new Float32Array(44)
+  write_params(params, 480, 24, { ...model, gauge_right: layout.gauge_right })
+  assert.equal(params[2], layout.gauge_right, 'size.z is the arc right edge')
+  assert.ok(layout.gauge_right < 480)
+  write_params(params, 480, 24, model)
+  assert.equal(params[2], 480, 'a model without gauge_right falls back to width')
 })
 
 await test('an open provider leaves a tab marker under its strip', async () => {

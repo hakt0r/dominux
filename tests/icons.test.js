@@ -37,7 +37,7 @@ test('draw_icon clips at the frame edge', () => {
   assert.equal(draw_icon(frame, 3, 3, { width: 0, height: 0, rgba: new Uint8Array(0) }, 0, 0, 4), false)
 })
 
-test('the layout puts providers at the edge and the SNI strip by the icon dock', () => {
+test('the layout puts providers at the edge, gauges left of them, the SNI strip by the dock', () => {
   const model = {
     left: [],
     workspaces: [],
@@ -55,10 +55,12 @@ test('the layout puts providers at the edge and the SNI strip by the icon dock',
   assert.equal(layout.sni.slots.length, 2)
   assert.ok(layout.sni.width > 0)
   assert.ok(layout.sni.x + layout.sni.width <= layout.dock.x + 1, 'icons sit left of the dock')
-  const last = layout.sni.slots[1]
-  assert.ok(last.x + last.size <= layout.dock.x + 1, 'the last icon clears the dock')
+  const icon = layout.sni.slots[1]
+  assert.ok(icon.x + icon.size <= layout.dock.x + 1, 'the last icon clears the dock')
+  const last = layout.slots[layout.slots.length - 1]
+  assert.equal(last.x + last.width, layout.right_limit, 'providers own the right edge')
+  assert.ok(layout.gauge_right <= layout.slots[0].x, 'the gauge zone sits left of the providers')
   assert.ok(layout.slots.every((slot) => slot.x >= layout.sni.x + layout.sni.width), 'providers sit right of the icons')
-  assert.ok(layout.slots.every((slot) => slot.x + slot.width <= layout.right_limit), 'and never reach the gauge zone')
   assert.equal(layout.sni.size, 16, 'a 24 px bar leaves a 16 px icon')
   assert.equal(layout.sni.y, 4, 'and centres it')
 })

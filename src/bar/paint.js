@@ -11,6 +11,8 @@ const HISTORY_DIM = 0.8
 const GAUGE_SPACE = 4
 const TAU = 6.28318530718
 const WHITE = [255, 255, 255]
+const GLYPH_FADE = 0.18
+const GAUGE_GLYPHS = { C: '󰍛', M: '󰑭', N: '󰖩', B: '󰁹', T: '󰔑' }
 
 const length_of = (text) => Array.from(String(text)).length
 
@@ -91,13 +93,13 @@ const draw_history = (frame, width, height, history, palette) => {
   }
 }
 
-const gauge_pixel = (gauges, index, x, y, width, height, pitch) => {
+const gauge_pixel = (gauges, index, x, y, right, height, pitch) => {
   const gauge = gauges[index]
   if (gauge === undefined) return null
   const even = (index & 1) === 0
   const radius = height * (even ? 0.29 : 0.17)
   const half = height * (even ? 0.105 : 0.021)
-  const center = [width - pitch * Math.floor(index / 2) - pitch / 2, height / 2 - 0.5]
+  const center = [right - pitch * Math.floor(index / 2) - pitch / 2, height / 2 - 0.5]
   const distance = Math.hypot(x - center[0], center[1] - y)
   const blend = 1.2
   const edge0 = radius + half
@@ -111,18 +113,18 @@ const gauge_pixel = (gauges, index, x, y, width, height, pitch) => {
   return alpha <= 0 ? null : { alpha, color: gauge.color }
 }
 
-const draw_arcs = (frame, width, height, gauges) => {
+const draw_arcs = (frame, width, height, gauges, right = width) => {
   if (gauges.length === 0) return
   const pitch = gauge_pitch(height)
   const groups = Math.ceil(gauges.length / 2)
-  const start = Math.max(0, width - pitch * groups)
-  for (let x = start; x < width; x++) {
-    const offset = (width - x) % pitch
+  const start = Math.max(0, right - pitch * groups)
+  for (let x = start; x < right; x++) {
+    const offset = (right - x) % pitch
     if (offset < GAUGE_SPACE || offset > pitch - GAUGE_SPACE) continue
-    const index = Math.floor((width - x) / pitch) * 2
+    const index = Math.floor((right - x) / pitch) * 2
     for (let y = 0; y < height; y++) {
       for (const slot of [index, index + 1]) {
-        const pixel = gauge_pixel(gauges, slot, x, y, width, height, pitch)
+        const pixel = gauge_pixel(gauges, slot, x, y, right, height, pitch)
         if (pixel === null) continue
         const at = (y * width + x) * 4
         const current = [frame[at + 2], frame[at + 1], frame[at]]
@@ -198,16 +200,16 @@ const draw_elements = (frame, width, height, slots, y, text, palette, active) =>
   }
 }
 
-// The right side reads, right to left: gauges, the provider tab strip, the
-// clock, the dock rectangle, then the docked SNI icons. Providers own the edge
-// because they are the elements a click opens a menu from.
+// The right side reads, right to left: the provider tab strip, the gauge arcs,
+// the clock, the dock rectangle, then the docked SNI icons. Providers own the
+// edge because they are the elements a click opens a menu from.
 export const bar_layout = ({ width, height, model = {}, scale = 1, tray = true, dock_width = 0, text = null }) => {
   const painter = text ?? bitmap_text(scale)
   const pad = Math.max(3, Math.round(height * 0.16))
   const line_height = painter.line_height
   const y = Math.max(0, Math.floor((height - line_height) / 2))
   const field = BAR_MAX + HISTORY_WIDTH + pad * 2
-  const right_limit = width - pad - gauge_zone((model.gauges ?? []).length, height)
+  const right_limit = width - pad
   const left_start = width >= 640 ? Math.min(field, Math.max(pad, right_limit - 160)) : pad
   const elements = tray ? (model.elements ?? []) : []
   const gap = Math.max(4, Math.round(line_height * 0.35))
@@ -222,11 +224,14 @@ export const bar_layout = ({ width, height, model = {}, scale = 1, tray = true, 
     cursor = x - gap
   }
   const providers_left = cursor
+  const gauges = tray ? (model.gauges ?? []) : []
+  const gauge_right = Math.max(left_start, providers_left - (elements.length === 0 ? 0 : pad))
+  const gauge_left = Math.max(left_start, gauge_right - gauge_zone(gauges.length, height))
   const wide = `${model.day ?? ''} ${model.clock ?? ''}`
-  const stamp_fits = painter.width(wide) <= providers_left - (left_start + pad)
+  const stamp_fits = painter.width(wide) <= gauge_left - (left_start + pad)
   const clock = width >= 640 && stamp_fits ? wide : String(model.clock ?? '')
   const clock_width = painter.width(clock)
-  const clock_x = Math.max(left_start, Math.max(0, providers_left - pad - clock_width))
+  const clock_x = Math.max(left_start, Math.max(0, gauge_left - pad - clock_width))
   cursor = Math.max(left_start, clock_x - pad)
   const dock = tray && dock_width > 0
     ? { x: Math.max(0, cursor - Math.round(dock_width)), width: Math.max(0, Math.min(Math.round(dock_width), cursor)) }
@@ -251,7 +256,7 @@ export const bar_layout = ({ width, height, model = {}, scale = 1, tray = true, 
   if (sni.width > 0) cursor = sni.x - pad
   return {
     pad, y, line_height, left_start, right_limit, clock, clock_x, clock_width,
-    dock, sni, slots, providers_left, title_right: Math.max(left_start, cursor - pad),
+    dock, sni, slots, providers_left, gauge_right, title_right: Math.max(left_start, cursor - pad),
   }
 }
 
@@ -272,24 +277,42 @@ const draw_icons = (frame, width, height, sni, icons, text, palette) => {
   }
 }
 
-const draw_labels = (frame, width, height, model, scale, palette, options) => {
+const draw_gauge_glyphs = (frame, width, height, gauges, layout, painter, palette) => {
+  const pitch = gauge_pitch(height)
+  const y = Math.max(0, Math.floor((height - painter.line_height) / 2))
+  const color = mix(palette.panel, palette.text, GLYPH_FADE)
+  for (let index = 0; index < gauges.length; index++) {
+    const glyph = GAUGE_GLYPHS[gauges[index].label]
+    if (glyph === undefined) continue
+    const center = layout.gauge_right - pitch * Math.floor(index / 2) - pitch / 2
+    const x = Math.round(center - painter.width(glyph) / 2)
+    painter.draw(frame, width, height, glyph, x, y, color, layout.gauge_right)
+  }
+}
+
+const draw_labels = (frame, width, height, model, scale, palette, options, placed = null) => {
   const painter = options.text ?? bitmap_text(scale)
-  const layout = bar_layout({ width, height, model, scale, ...options, text: painter })
+  const layout = placed ?? bar_layout({ width, height, model, scale, ...options, text: painter })
   const left_end = draw_left(frame, width, height, model, layout.left_start, layout.y, painter, palette, layout.title_right)
   draw_elements(frame, width, height, layout.slots, layout.y, painter, palette, model.active_menu ?? '')
   draw_icons(frame, width, height, layout.sni, model.icons ?? [], painter, palette)
   painter.draw(frame, width, height, layout.clock, layout.clock_x, layout.y, palette.text)
   const title_left = left_end + layout.pad * 2
   draw_title(frame, width, height, model.title ?? '', title_left, layout.title_right, layout.y, painter, palette)
+  if (options.text !== null && options.text !== undefined) {
+    draw_gauge_glyphs(frame, width, height, model.gauges ?? [], layout, painter, palette)
+  }
 }
 
 export const paint_frame = (
   frame, width, height, model, palette, scale = 1, history = null, options = {},
 ) => {
+  const painter = options.text ?? bitmap_text(scale)
+  const layout = bar_layout({ width, height, model, scale, ...options, text: painter })
   draw_background(frame, width, height, palette)
   draw_history(frame, width, height, history, palette)
-  draw_arcs(frame, width, height, model.gauges ?? [])
-  draw_labels(frame, width, height, model, scale, palette, options)
+  draw_arcs(frame, width, height, model.gauges ?? [], layout.gauge_right)
+  draw_labels(frame, width, height, model, scale, palette, options, layout)
   return frame
 }
 
