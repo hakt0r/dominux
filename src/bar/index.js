@@ -27,9 +27,19 @@ export const create_bar = async ({
   text = null,
 } = {}) => {
   const engine = create_engine({ width, height, theme, scale, tray, dock_width, text })
-  const surface = shader
+  let surface = shader
     ? await create_shader_surface({ width: engine.width, height: engine.height, palette: engine.palette })
     : null
+  // A lost/failed readback comes back as a zeroed frame; without this the bar
+  // paints black. The panel pixel at (0,0) is never black, so it is a cheap
+  // health check for the whole surface.
+  const shader_frame_ok = (pixels) => pixels[0] + pixels[1] + pixels[2] > 0
+  const drop_shader = () => {
+    if (surface === null) return
+    console.error('dominux bar: wgpu readback is black; using the software field')
+    if (typeof surface.destroy === 'function') surface.destroy()
+    surface = null
+  }
   const history = create_history()
   let icons = []
   const elements_of = () => (tray && registry !== null ? registry.elements() : [])
@@ -126,6 +136,10 @@ export const create_bar = async ({
       // The arcs are painted by the overlay (they live at the tab edge now), so
       // the shader must run with an empty gauge set.
       const pixels = await surface.render({ ...next, gauges: [] })
+      if (!shader_frame_ok(pixels)) {
+        drop_shader()
+        return engine.render(next, history)
+      }
       const stamp = { tray, dock_width, text }
       return paint_overlay(pixels, engine.width, engine.height, next, engine.palette, engine.scale, stamp)
     },
