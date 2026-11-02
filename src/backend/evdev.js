@@ -21,14 +21,16 @@ import {
   SYN_REPORT,
   capabilities,
   create_device,
+  gesture_events,
   has_bit,
-  is_direct,
   leds_from_evdev,
   leds_to_evdev,
   motion_event,
   translate,
+  without_companion_mice,
   x_keycode,
 } from './evdev_events.js'
+import { gesture_reset } from './touchpad.js'
 
 const IOC_READ = 2
 const IOC_WRITE = 1
@@ -39,6 +41,7 @@ const EVIOCGABS = (abs) => EVIOC(IOC_READ, 0x40 + abs, S.INPUT_ABSINFO.size)
 const EVIOCGKEY = (len) => EVIOC(IOC_READ, 0x18, len)
 const EVIOCGLED = (len) => EVIOC(IOC_READ, 0x19, len)
 const EVIOCGPROP = (len) => EVIOC(IOC_READ, 0x22, len)
+const EVIOCGPHYS = (len) => EVIOC(IOC_READ, 0x07, len)
 const EVIOCSLED = (len) => EVIOC(IOC_WRITE, 0x19, len)
 const EVIOCGREP = EVIOC(IOC_READ, 0x03, 8)
 
@@ -84,6 +87,18 @@ const bounded_cstring = async (ptr, size) => {
   return new TextDecoder().decode(end < 0 ? bytes : bytes.subarray(0, end))
 }
 
+const read_string = async (shim, fd, request) => {
+  const ptr = await shim.alloc(NAME_BYTES)
+  const rc = await shim.ioctl(fd, request, ptr)
+  if (rc < 0) {
+    await shim.free(ptr)
+    return ''
+  }
+  const value = await bounded_cstring(ptr, NAME_BYTES)
+  await shim.free(ptr)
+  return value
+}
+
 const pick_axis = async (shim, fd, bits, primary, fallback) => {
   if (has_bit(bits, primary)) {
     const info = await read_absinfo(shim, fd, primary)
@@ -99,7 +114,7 @@ const abs_ranges = async (shim, fd) => {
   if (bytes === null) return EMPTY_ABS
   const x = await pick_axis(shim, fd, bytes, ABS_X, ABS_MT_POSITION_X)
   const y = await pick_axis(shim, fd, bytes, ABS_Y, ABS_MT_POSITION_Y)
-  const mt = x.code === ABS_MT_POSITION_X || y.code === ABS_MT_POSITION_Y
+  const mt = has_bit(bytes, ABS_MT_POSITION_X) || has_bit(bytes, ABS_MT_POSITION_Y)
   const tracking = has_bit(bytes, ABS_MT_TRACKING_ID)
   return { x: x.info, y: y.info, xCode: x.code, yCode: y.code, mt, tracking }
 }
@@ -145,10 +160,8 @@ const write_leds = async (shim, fd, mask) => {
 const open_device = async (shim, path, width, height) => {
   const fd = await shim.open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC, 0)
   if (fd < 0) return null
-  const name_ptr = await shim.alloc(NAME_BYTES)
-  const named = await shim.ioctl(fd, EVIOCGNAME(NAME_BYTES), name_ptr)
-  const name = named < 0 ? path : await bounded_cstring(name_ptr, NAME_BYTES)
-  await shim.free(name_ptr)
+  const name = await read_string(shim, fd, EVIOCGNAME(NAME_BYTES))
+  const phys = await read_string(shim, fd, EVIOCGPHYS(NAME_BYTES))
   const abs = await abs_ranges(shim, fd)
   const caps = await read_capabilities(shim, fd)
   const keys = await read_key_state(shim, fd)
@@ -156,8 +169,7 @@ const open_device = async (shim, path, width, height) => {
   const rep_bits = await ioc_bytes(shim, fd, EVIOCGBIT(EV_REP, 1), 1)
   const rep = rep_bits !== null && (rep_bits[0] & 0x03) !== 0 ? await read_repeat(shim, fd) : null
   const leds = await read_leds(shim, fd)
-  const direct = is_direct(props, abs, caps)
-  return create_device({ fd, path, name, abs, caps, keys, rep, leds, direct, width, height })
+  return create_device({ fd, path, name: name || path, phys, props, abs, caps, keys, rep, leds, width, height })
 }
 
 const name_of = (entry) => (typeof entry === 'string' ? entry : entry.name)
@@ -228,8 +240,10 @@ const resync = async (shim, device, time) => {
   const keys = await read_key_state(shim, device.fd)
   Object.assign(device, {
     keys, dx: 0, dy: 0, moved: false, dropped: false, slot: 0, mtSlot: null, lastX: null, lastY: null,
-    active: new Set(), tap: null,
+    active: new Set(), slots: [], tap: null, touching: false, clickButton: null, penMode: null,
+    penButtons: new Set(),
   })
+  gesture_reset(device)
   if (device.abs.x !== null) {
     const info = await read_absinfo(shim, device.fd, device.abs.xCode)
     if (info !== null) device.absX = info.value
@@ -275,8 +289,10 @@ const handle_event = async (shim, state, device, event, emit) => {
       for (const recovered of await resync(shim, device, event_time(event))) emit(recovered)
       return
     }
-    const moved = motion_event(device, state.input.pointer, event_time(event))
+    const time = event_time(event)
+    const moved = motion_event(device, state.input.pointer, time)
     if (moved !== null) emit(moved)
+    for (const gesture of gesture_events(device, time)) emit(gesture)
     return
   }
   if (device.dropped) return
@@ -285,16 +301,13 @@ const handle_event = async (shim, state, device, event, emit) => {
 
 export const open_input = async ({ screenWidth = 1280, screenHeight = 800, filter = null } = {}) => {
   const shim = await load_shim()
-  const devices = []
+  const opened = []
   for (const path of await event_files()) {
     const device = await open_device(shim, path, screenWidth, screenHeight)
-    if (device === null) continue
-    if (!wanted_device(filter, device)) {
-      await shim.close(device.fd)
-      continue
-    }
-    devices.push(device)
+    if (device !== null) opened.push(device)
   }
+  const devices = without_companion_mice(opened).filter((device) => wanted_device(filter, device))
+  for (const device of opened) if (!devices.includes(device)) await shim.close(device.fd)
   const drain = async (state) => {
     state.input.evdev = devices
     const emit = (event) => feed(state, [event])

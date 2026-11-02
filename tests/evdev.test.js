@@ -5,14 +5,18 @@
 import { test, assert } from 'test:runner'
 import {
   create_device,
+  gesture_events,
+  is_companion_mouse,
   leds_from_evdev,
   leds_to_evdev,
   motion_event,
   scale,
   scale_float,
   translate,
+  without_companion_mice,
   TOUCHPAD_SENSITIVITY,
 } from '../src/backend/evdev_events.js'
+import { clickpad_button } from '../src/backend/touchpad.js'
 
 const EV_KEY = 1
 const EV_REL = 2
@@ -28,8 +32,12 @@ const ABS_MT_POSITION_X = 0x35
 const ABS_MT_POSITION_Y = 0x36
 const ABS_MT_TRACKING_ID = 0x39
 const BTN_LEFT = 0x110
+const BTN_TOOL_PEN = 0x140
+const BTN_TOOL_RUBBER = 0x141
 const BTN_TOOL_FINGER = 0x145
 const BTN_TOUCH = 0x14a
+const BTN_STYLUS = 0x14b
+const BTN_STYLUS2 = 0x14c
 
 const info = (minimum, maximum, value = minimum) => ({ minimum, maximum, value })
 const axes = (x, y, extra = {}) => ({ x, y, xCode: ABS_X, yCode: ABS_Y, mt: false, ...extra })
@@ -365,4 +373,214 @@ await test('a direct touchscreen never synthesises a tap', () => {
   const screen = multitouch({ direct: true })
   contact(screen, 0, 1, 1000, 1000, 0)
   assert.deepEqual(liftoff(screen, 0, 120), [], 'touchscreens click through BTN_TOUCH instead')
+})
+
+const buttonpad = (overrides = {}) => multitouch({
+  caps: { pointer: true, left: true },
+  buttonpad: true,
+  ...overrides,
+})
+const pen = (overrides = {}) => create_device({
+  width: 1280,
+  height: 800,
+  abs: axes(info(0, 3000, 1500), info(0, 2000, 1000)),
+  caps: { pointer: true, touch: true, pen: true },
+  direct: true,
+  ...overrides,
+})
+const move = (device, points, ms) => feed(device, points.flatMap(([slot, x, y]) => [
+  at(EV_ABS, ABS_MT_SLOT, slot, ms),
+  at(EV_ABS, ABS_MT_POSITION_X, x, ms),
+  at(EV_ABS, ABS_MT_POSITION_Y, y, ms),
+]))
+const pressed_buttons = (events) => events.filter((item) => item.type === 'button' && item.pressed).map((item) => item.button)
+
+await test('a clickpad maps 1/2/3-finger physical clicks to buttons 1/3/2', () => {
+  assert.deepEqual([0, 1, 2, 3].map(clickpad_button), [1, 1, 3, 2], 'the finger-count table is explicit')
+  const pad = buttonpad()
+  contact(pad, 0, 1, 1000, 1000, 0)
+  assert.deepEqual(pressed_buttons(report(pad, EV_KEY, BTN_LEFT, 1)), [1])
+  assert.deepEqual(pressed_buttons(report(pad, EV_KEY, BTN_LEFT, 0)), [])
+  contact(pad, 1, 2, 2000, 1000, 10)
+  assert.deepEqual(pressed_buttons(report(pad, EV_KEY, BTN_LEFT, 1)), [3])
+  contact(pad, 2, 3, 3000, 1000, 20)
+  assert.deepEqual(pressed_buttons(report(pad, EV_KEY, BTN_LEFT, 0)), [])
+  assert.deepEqual(pressed_buttons(report(pad, EV_KEY, BTN_LEFT, 1)), [2])
+})
+
+await test('a clickpad releases the button it pressed even after the finger count changes', () => {
+  const pad = buttonpad()
+  contact(pad, 0, 1, 1000, 1000, 0)
+  contact(pad, 1, 2, 2000, 1000, 10)
+  report(pad, EV_KEY, BTN_LEFT, 1)
+  liftoff(pad, 1, 20)
+  assert.deepEqual(report(pad, EV_KEY, BTN_LEFT, 0), [{ type: 'button', button: 3, pressed: false, time: 0 }])
+})
+
+await test('a clickpad press before any tracked finger falls back to button 1', () => {
+  const pad = buttonpad()
+  assert.deepEqual(pressed_buttons(report(pad, EV_KEY, BTN_LEFT, 1)), [1], 'no fingers are down yet')
+  contact(pad, 0, 1, 1000, 1000, 10)
+  contact(pad, 1, 2, 2000, 1000, 20)
+  assert.deepEqual(report(pad, EV_KEY, BTN_LEFT, 0), [{ type: 'button', button: 1, pressed: false, time: 0 }])
+})
+
+await test('a non-buttonpad keeps a physical click on button 1', () => {
+  const pad = multitouch({ caps: { pointer: true, left: true } })
+  contact(pad, 0, 1, 1000, 1000, 0)
+  contact(pad, 1, 2, 2000, 1000, 10)
+  assert.deepEqual(pressed_buttons(report(pad, EV_KEY, BTN_LEFT, 1)), [1])
+})
+
+await test('a three-finger tap clicks the middle button', () => {
+  const pad = buttonpad()
+  contact(pad, 0, 1, 1000, 1000, 0)
+  contact(pad, 1, 2, 1500, 1500, 10)
+  contact(pad, 2, 3, 2000, 2000, 20)
+  liftoff(pad, 0, 100)
+  liftoff(pad, 1, 110)
+  assert.deepEqual(pressed_buttons(liftoff(pad, 2, 120)), [2])
+})
+
+await test('a physical click cancels a multi-finger tap', () => {
+  const pad = buttonpad()
+  contact(pad, 0, 1, 1000, 1000, 0)
+  contact(pad, 1, 2, 2000, 1000, 10)
+  report(pad, EV_KEY, BTN_LEFT, 1)
+  report(pad, EV_KEY, BTN_LEFT, 0)
+  liftoff(pad, 0, 110)
+  assert.deepEqual(liftoff(pad, 1, 120), [], 'the click already reported the button')
+})
+
+await test('two fingers scrolling emit wheel detents and suppress pointer motion', () => {
+  const pad = buttonpad()
+  const pointer = { x: 640, y: 400 }
+  contact(pad, 0, 1, 1000, 1000, 0)
+  contact(pad, 1, 2, 2000, 1000, 10)
+  assert.deepEqual(gesture_events(pad, 10), [], 'the first report only seeds the centroid')
+  move(pad, [[0, 1000, 1600], [1, 2000, 1600]], 20)
+  assert.equal(motion_event(pad, pointer, 20), null, 'two fingers do not move the pointer')
+  const events = gesture_events(pad, 20)
+  assert.ok(events.length > 0, 'the scroll produces detents')
+  assert.deepEqual([...new Set(pressed_buttons(events))], [5], 'fingers moving down scroll down')
+})
+
+await test('two fingers scrolling sideways emit horizontal wheel detents', () => {
+  const pad = buttonpad()
+  contact(pad, 0, 1, 1000, 1000, 0)
+  contact(pad, 1, 2, 1000, 2000, 10)
+  gesture_events(pad, 10)
+  move(pad, [[0, 1600, 1000], [1, 1600, 2000]], 20)
+  assert.deepEqual([...new Set(pressed_buttons(gesture_events(pad, 20)))], [7], 'fingers moving right scroll right')
+})
+
+await test('one-finger motion works again after a scroll gesture', () => {
+  const pad = buttonpad()
+  const pointer = { x: 640, y: 400 }
+  contact(pad, 0, 1, 1000, 1000, 0)
+  contact(pad, 1, 2, 2000, 1000, 10)
+  gesture_events(pad, 10)
+  move(pad, [[0, 1000, 1600], [1, 2000, 1600]], 20)
+  gesture_events(pad, 20)
+  liftoff(pad, 1, 30)
+  move(pad, [[0, 1000, 2000]], 40)
+  assert.equal(motion_event(pad, pointer, 40), null, 'the new single-finger anchor seeds first')
+  move(pad, [[0, 1000, 2200]], 50)
+  const moved = motion_event(pad, pointer, 50)
+  assert.ok(moved !== null && moved.y > pointer.y, 'the remaining finger drives the pointer again')
+})
+
+await test('a pinch emits Ctrl plus a wheel detent and releases Ctrl', () => {
+  const pad = buttonpad()
+  contact(pad, 0, 1, 1000, 1000, 0)
+  contact(pad, 1, 2, 3000, 1000, 10)
+  gesture_events(pad, 10)
+  move(pad, [[0, 500, 1000], [1, 3500, 1000]], 20)
+  const events = gesture_events(pad, 20)
+  const keys = events.filter((item) => item.type === 'key')
+  assert.deepEqual(keys.map((item) => [item.keycode, item.pressed]), [[37, true], [37, false]], 'Ctrl brackets the detents')
+  assert.deepEqual([...new Set(pressed_buttons(events))], [4], 'spreading fingers zooms in')
+  assert.ok(pressed_buttons(events).length > 0)
+})
+
+await test('a three-finger swipe uses the larger horizontal threshold', () => {
+  const pad = buttonpad()
+  contact(pad, 0, 1, 1000, 1000, 0)
+  contact(pad, 1, 2, 1500, 1000, 10)
+  contact(pad, 2, 3, 2000, 1000, 20)
+  gesture_events(pad, 20)
+  move(pad, [[0, 2500, 1000], [1, 3000, 1000], [2, 3500, 1000]], 30)
+  assert.deepEqual([...new Set(pressed_buttons(gesture_events(pad, 30)))], [7])
+})
+
+await test('a three-finger swipe downward emits wheel-down detents', () => {
+  const pad = buttonpad()
+  contact(pad, 0, 1, 1000, 500, 0)
+  contact(pad, 1, 2, 1000, 1000, 10)
+  contact(pad, 2, 3, 1000, 1500, 20)
+  gesture_events(pad, 20)
+  move(pad, [[0, 1000, 2000], [1, 1000, 2500], [2, 1000, 3000]], 30)
+  assert.deepEqual([...new Set(pressed_buttons(gesture_events(pad, 30)))], [5])
+})
+
+await test('a two-finger touchscreen keeps its first contact and never gestures', () => {
+  const screen = multitouch({ direct: true })
+  contact(screen, 1, 7, 1000, 1000, 0)
+  contact(screen, 0, 8, 3000, 3000, 10)
+  move(screen, [[1, 1200, 1200], [0, 3200, 3200]], 20)
+  const moved = motion_event(screen, { x: 100, y: 100 }, 20)
+  assert.equal(moved.x, scale(1200, 0, 4095, 1280), 'the first slot stays the pointer contact')
+  assert.deepEqual(gesture_events(screen, 20), [], 'direct devices have no scroll or pinch mapping')
+  move(screen, [[0, 2000, 2000]], 30)
+  assert.equal(motion_event(screen, moved, 30), null, 'a later slot never steals the pointer')
+})
+
+await test('a pen tip is button 1 and stylus buttons are 3 and 2', () => {
+  const tablet = pen()
+  assert.deepEqual(report(tablet, EV_KEY, BTN_TOOL_PEN, 1), [], 'proximity is not a click')
+  assert.deepEqual(pressed_buttons(report(tablet, EV_KEY, BTN_TOUCH, 1)), [1])
+  assert.deepEqual(pressed_buttons(report(tablet, EV_KEY, BTN_TOUCH, 0)), [])
+  assert.deepEqual(pressed_buttons(report(tablet, EV_KEY, BTN_STYLUS, 1)), [3])
+  assert.deepEqual(pressed_buttons(report(tablet, EV_KEY, BTN_STYLUS, 0)), [])
+  assert.deepEqual(pressed_buttons(report(tablet, EV_KEY, BTN_STYLUS2, 1)), [2])
+  assert.deepEqual(pressed_buttons(report(tablet, EV_KEY, BTN_STYLUS2, 0)), [])
+})
+
+await test('pen proximity alone is a no-op and leaving releases held buttons', () => {
+  const tablet = pen()
+  assert.deepEqual(report(tablet, EV_KEY, BTN_TOOL_PEN, 1), [])
+  assert.deepEqual(report(tablet, EV_KEY, BTN_TOOL_PEN, 0), [])
+  report(tablet, EV_KEY, BTN_TOOL_PEN, 1)
+  report(tablet, EV_KEY, BTN_STYLUS, 1)
+  assert.deepEqual(report(tablet, EV_KEY, BTN_TOOL_PEN, 0), [{ type: 'button', button: 3, pressed: false, time: 0 }])
+})
+
+await test('a pen hovers with the pointer while the tip is up', () => {
+  const tablet = pen()
+  report(tablet, EV_KEY, BTN_TOOL_PEN, 1)
+  abs_report(tablet, ABS_X, 1800)
+  abs_report(tablet, ABS_Y, 1200)
+  assert.deepEqual(motion_event(tablet, { x: 0, y: 0 }, 5), {
+    type: 'motion', x: scale(1800, 0, 3000, 1280), y: scale(1200, 0, 2000, 800), time: 5,
+  })
+})
+
+await test('a rubber tip is not a normal left click', () => {
+  const tablet = pen()
+  report(tablet, EV_KEY, BTN_TOOL_RUBBER, 1)
+  assert.deepEqual(pressed_buttons(report(tablet, EV_KEY, BTN_TOUCH, 1)), [3])
+  assert.deepEqual(pressed_buttons(report(tablet, EV_KEY, BTN_TOUCH, 0)), [])
+})
+
+await test('a relative mouse sharing a clickpad phys is dropped, a separate mouse is kept', () => {
+  const phys = 'i2c-FTCS0038:00'
+  const pad = multitouch({ phys, buttonpad: true, caps: { pointer: true, left: true, touch: true } })
+  const companion = create_device({ phys, caps: { pointer: true, buttons: 1, left: true, relative: true } })
+  const mouse = create_device({ phys: 'usb-0000:00:14.0-1/input0', caps: { pointer: true, buttons: 1, left: true, relative: true } })
+  assert.equal(is_companion_mouse(companion, [pad, companion, mouse]), true, 'the firmware mouse is a companion')
+  assert.equal(is_companion_mouse(mouse, [pad, companion, mouse]), false, 'a genuine mouse has its own phys')
+  const kept = without_companion_mice([pad, companion, mouse])
+  assert.equal(kept.length, 2)
+  assert.equal(kept[0], pad)
+  assert.equal(kept[1], mouse)
 })

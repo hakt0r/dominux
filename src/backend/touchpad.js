@@ -1,0 +1,156 @@
+// touchpad — tap/click arbitration, clickpad software buttons, two-finger
+// scroll and multi-finger gestures. Pure functions over the device record;
+// evdev_events.js owns the event shapes.
+
+import { evdev_to_xkeycode } from '../server/keymap.js'
+
+export const TOUCHPAD_SENSITIVITY = 1.25
+
+export const TAP_MS = 180
+export const TAP_FINGERS = 3
+const TAP_SLOP_DIVISOR = 100
+const TAP_SLOP_MIN = 4
+
+export const SCROLL_FINGERS = 2
+export const SWIPE_FINGERS = 3
+export const SCROLL_PIXELS_PER_DETENT = 80
+export const SWIPE_PIXELS_PER_DETENT = 180
+export const PINCH_PIXELS_PER_DETENT = 60
+const PINCH_DOMINANCE = 1.4
+const GESTURE_TAP_SLOP = 4
+
+export const CONTROL_KEYCODE = evdev_to_xkeycode(29)
+
+export const create_gesture = () => ({ anchor: null, scrollX: 0, scrollY: 0, pinch: 0 })
+
+export const gesture_reset = (device) => {
+  device.gesture = create_gesture()
+}
+
+export const tap_slop = (device) => {
+  const axis = device.abs.x
+  if (axis === null) return TAP_SLOP_MIN
+  return Math.max(TAP_SLOP_MIN, Math.round((axis.maximum - axis.minimum) / TAP_SLOP_DIVISOR))
+}
+
+export const tap_begin = (device, time) => {
+  if (device.tap !== null) return
+  device.tap = { time, x: null, y: null, moved: false, fingers: 0 }
+}
+
+export const tap_move = (device, axis, value) => {
+  const tap = device.tap
+  if (tap === null) return
+  if (tap[axis] === null) {
+    tap[axis] = value
+    return
+  }
+  if (Math.abs(value - tap[axis]) > tap_slop(device)) tap.moved = true
+}
+
+export const tap_cancel = (device) => {
+  if (device.tap !== null) device.tap.moved = true
+}
+
+export const tap_fingers = (device) => {
+  if (device.tap !== null) device.tap.fingers = Math.max(device.tap.fingers, device.active.size)
+}
+
+export const tap_release = (device, time) => {
+  const tap = device.tap
+  device.tap = null
+  if (tap === null || tap.moved || tap.fingers > TAP_FINGERS) return []
+  if (time - tap.time > TAP_MS) return []
+  const button = clickpad_button(tap.fingers)
+  return [
+    { type: 'button', button, pressed: true, time },
+    { type: 'button', button, pressed: false, time },
+  ]
+}
+
+export const clickpad_button = (fingers) => {
+  if (fingers >= 3) return 2
+  if (fingers === 2) return 3
+  return 1
+}
+
+const live_slots = (device) =>
+  device.slots.filter((slot) => slot !== null && slot !== undefined && slot.px !== null && slot.py !== null)
+
+const centroid = (slots) => ({
+  x: slots.reduce((sum, slot) => sum + slot.px, 0) / slots.length,
+  y: slots.reduce((sum, slot) => sum + slot.py, 0) / slots.length,
+})
+
+const spread_of = (slots, center) =>
+  slots.reduce((sum, slot) => sum + Math.hypot(slot.px - center.x, slot.py - center.y), 0) / slots.length
+
+const clear_gesture = (device) => {
+  const state = device.gesture
+  if (state.anchor !== null || state.scrollX !== 0 || state.scrollY !== 0 || state.pinch !== 0) gesture_reset(device)
+  return []
+}
+
+const wheel_update = (device, horizontal, vertical, step) => {
+  if (horizontal === 0 && vertical === 0) return []
+  const state = device.gesture
+  state.scrollX -= horizontal * step
+  state.scrollY -= vertical * step
+  tap_cancel(device)
+  return [{ type: 'wheel', horizontal, vertical }]
+}
+
+const scroll = (device, dx, dy) => {
+  const state = device.gesture
+  state.scrollX += dx * TOUCHPAD_SENSITIVITY
+  state.scrollY += dy * TOUCHPAD_SENSITIVITY
+  const horizontal = Math.trunc(state.scrollX / SCROLL_PIXELS_PER_DETENT)
+  const vertical = Math.trunc(state.scrollY / SCROLL_PIXELS_PER_DETENT)
+  return wheel_update(device, horizontal, vertical, SCROLL_PIXELS_PER_DETENT)
+}
+
+const swipe = (device, dx, dy) => {
+  const horizontal = Math.abs(dx) >= Math.abs(dy)
+  const state = device.gesture
+  state.scrollX += horizontal ? dx * TOUCHPAD_SENSITIVITY : 0
+  state.scrollY += horizontal ? 0 : dy * TOUCHPAD_SENSITIVITY
+  const side = horizontal ? Math.trunc(state.scrollX / SWIPE_PIXELS_PER_DETENT) : 0
+  const forward = horizontal ? 0 : Math.trunc(state.scrollY / SWIPE_PIXELS_PER_DETENT)
+  return wheel_update(device, side, forward, SWIPE_PIXELS_PER_DETENT)
+}
+
+const pinch = (device, delta) => {
+  const state = device.gesture
+  state.pinch += delta * TOUCHPAD_SENSITIVITY
+  const detents = Math.trunc(state.pinch / PINCH_PIXELS_PER_DETENT)
+  if (detents === 0) return []
+  state.pinch -= detents * PINCH_PIXELS_PER_DETENT
+  tap_cancel(device)
+  return [{ type: 'pinch', detents }]
+}
+
+const move_tap = (device, dx, dy) => {
+  if (Math.hypot(dx, dy) > GESTURE_TAP_SLOP) tap_cancel(device)
+}
+
+export const track_gesture = (device) => {
+  if (device.direct === true) return []
+  if (device.active.size < SCROLL_FINGERS) return clear_gesture(device)
+  const slots = live_slots(device)
+  if (slots.length < SCROLL_FINGERS) return clear_gesture(device)
+  const center = centroid(slots)
+  const spread = spread_of(slots, center)
+  const state = device.gesture
+  if (state.anchor === null) {
+    state.anchor = { x: center.x, y: center.y, spread }
+    return []
+  }
+  const dx = center.x - state.anchor.x
+  const dy = center.y - state.anchor.y
+  const changed = spread - state.anchor.spread
+  state.anchor = { x: center.x, y: center.y, spread }
+  move_tap(device, dx, dy)
+  if (Math.abs(changed) > PINCH_DOMINANCE * Math.hypot(dx, dy)) return pinch(device, changed)
+  if (device.active.size >= SWIPE_FINGERS) return swipe(device, dx, dy)
+  return scroll(device, dx, dy)
+}
