@@ -24,7 +24,8 @@ const TYPE_CHECKS = {
   segment: (record) => record.type === 'segment',
 }
 
-export const client_owns = (client, id) => id !== 0 && (id & ~client.mask) === client.base
+export const client_owns = (client, id) =>
+  id !== 0 && ((id & ~client.mask) >>> 0) === (client.base >>> 0)
 
 export const get_resource = (state, id) => state.resources.get(id) ?? null
 

@@ -25,9 +25,28 @@ const concat = (parts) => {
   return out
 }
 
-export const create_client = (state, fd, peer = '', transport = 'unix') => {
+const CLIENT_ID_MAX = 0x80000000 / 0x200000
+
+export const take_client_id = (state) => {
   const id = state.nextClientId === 0 ? 1 : state.nextClientId
-  state.nextClientId = id + 1
+  if (id < CLIENT_ID_MAX) {
+    state.nextClientId = id + 1
+    return id
+  }
+  const free = state.freeClientIds ?? (state.freeClientIds = [])
+  return free.length > 0 ? free.pop() : 0
+}
+
+export const release_client_id = (state, id) => {
+  if (id <= 0) return null
+  const free = state.freeClientIds ?? (state.freeClientIds = [])
+  free.push(id)
+  return null
+}
+
+export const create_client = (state, fd, peer = '', transport = 'unix') => {
+  const id = take_client_id(state)
+  if (id === 0) return null
   const client = {
     id,
     fd,
@@ -195,6 +214,7 @@ export const keep_remainder = (client, bytes, written) => {
 export const close_client = (state, client, destroy_window) => {
   if (client.closed === true) return
   client.closed = true
+  release_client_id(state, client.id)
   free_client_resources(state, client, destroy_window)
   state.clients = state.clients.filter((other) => other !== client)
 }

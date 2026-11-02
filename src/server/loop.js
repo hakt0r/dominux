@@ -3,7 +3,7 @@
 import { mkdir, chmod, readFile, writeFile, remove } from 'rt:io'
 import { onSignal, SIG, expectBlock } from 'rt:os'
 import { create_log } from '../log.js'
-import { create_client, receive, take_output, keep_remainder, close_client } from './connection.js'
+import { create_client, receive, take_output, keep_remainder, close_client, release_client_id } from './connection.js'
 import { free_resource } from './resources.js'
 import { absolute_position, destroy_subtree } from './windows.js'
 import { drawable_destroy } from './drawables.js'
@@ -183,6 +183,10 @@ const accept_all = async (state, shim, listener, log) => {
     const address = listener.transport === 'tcp' ? await peer_address(shim, fd) : ''
     if (listener.transport === 'tcp') await shim.set_nodelay(fd)
     const client = create_client(state, fd, address, listener.transport)
+    if (client === null) {
+      await shim.close(fd)
+      continue
+    }
     log.debug('client', 'accepted', { id: client.id, fd, transport: listener.transport, address })
   }
 }
@@ -236,15 +240,21 @@ const pump_repeat = (state, now) => {
   }
 }
 
-const CLIENT_OUTPUT_LIMIT = 4 * 1024 * 1024
+const CLIENT_OUTPUT_LIMIT = 32 * 1024 * 1024
 const CLIENT_STALL_MS = 10000
 
 // A client that stops reading must not pin the server's memory or its grabs: keep
 // the unsent bytes, and close the connection once it is clearly not coming back.
 const stall_check = async (client, output, sent, shim, log) => {
-  const complete = sent === output.bytes.length
-  client.stalledSince = complete ? 0 : (client.stalledSince || Date.now())
-  if (complete) return
+  if (sent === output.bytes.length) {
+    client.stalledSince = 0
+    return
+  }
+  if (sent > 0) {
+    client.stalledSince = Date.now()
+    return
+  }
+  if (!(client.stalledSince > 0)) client.stalledSince = Date.now()
   const waited = Date.now() - client.stalledSince
   if (client.pending.length <= CLIENT_OUTPUT_LIMIT && waited < CLIENT_STALL_MS) return
   await close_fds(shim, client.outFds)
@@ -298,6 +308,7 @@ const free_client = (state, client) => {
 const reap = async (state, shim, log) => {
   const closed = state.clients.filter((client) => client.closed)
   for (const client of closed) {
+    release_client_id(state, client.id)
     release_client_grabs(state, client)
     free_client(state, client)
     await shim.close(client.fd).catch(noop)
