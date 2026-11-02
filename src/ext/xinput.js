@@ -152,15 +152,9 @@ const write_valuator_class = (w, state, device, number) => {
   fp3232(w, value)
   w.u32(1).u8(1).u8(0).u16(0)
 }
-const write_scroll_class = (w, number, scrollType) => {
-  w.u16(XINPUT_CLASS.Scroll).u16(6).u16(0).u16(number)
-  w.u16(scrollType).u16(0)
-  w.u32(0)
-  fp3232(w, 1)
-}
 const write_device = (w, state, device) => {
   const name = device.name ?? ''
-  const classes = device.type === 'keyboard' ? 1 : 5
+  const classes = device.type === 'keyboard' ? 1 : 3
   w.u16(device.id).u16(use_of(device)).u16(attachment_of(state, device))
   w.u16(classes).u16(name.length).u8(device.enabled === false ? 0 : 1).u8(0)
   w.string8(name)
@@ -169,8 +163,6 @@ const write_device = (w, state, device) => {
   write_button_class(w, device)
   write_valuator_class(w, state, device, 0)
   write_valuator_class(w, state, device, 1)
-  write_scroll_class(w, 0, 1)
-  write_scroll_class(w, 1, 2)
 }
 const ALL_MASTER = 1
 const masters = (device) => device.use === 'master'
