@@ -1,10 +1,10 @@
 // core/draw — pixmaps, graphics contexts, area copies and images.
 
 import { CORE, ERROR, EVENT_MASK } from '../../protocol/opcodes.js'
-import { expose_event } from '../../protocol/events.js'
+import { expose_event, graphics_expose_event, no_expose_event } from '../../protocol/events.js'
 import { add_resource, client_owns, free_resource } from '../resources.js'
 import { mark_damage } from '../damage.js'
-import { deliver_masked } from '../events.js'
+import { deliver_masked, deliver_to_client } from '../events.js'
 import { is_viewable } from '../windows.js'
 import { DEFAULT_GC_VALUES, copy_gc_values, read_gc_values } from './gc.js'
 import { copy, fill, queue_readback, renderer_of } from '../render_ops.js'
@@ -139,9 +139,11 @@ const copy_area = (ctx) => {
   if (dst === null) return ctx.error(ERROR.Drawable, dstId)
   const gc = ctx.res(gcId, 'gc')
   if (gc === null) return ctx.error(ERROR.GContext, gcId)
+  const from = { x: srcX, y: srcY, width, height }
+  const to = { x: dstX, y: dstY, width, height }
   mark_damage(state, dstId, dstX, dstY, width, height)
-  copy(state, dst, src, { x: srcX, y: srcY, width, height }, { x: dstX, y: dstY, width, height })
-  return null
+  copy(state, dst, src, from, to)
+  return copy_exposures(ctx, gc, { src, dst, from, to, major: CORE.CopyArea })
 }
 const copy_plane = (ctx) => {
   const { state } = ctx
@@ -162,12 +164,64 @@ const copy_plane = (ctx) => {
   if (dst === null) return ctx.error(ERROR.Drawable, dstId)
   const gc = ctx.res(gcId, 'gc')
   if (gc === null) return ctx.error(ERROR.GContext, gcId)
+  const from = { x: srcX, y: srcY, width, height }
+  const to = { x: dstX, y: dstY, width, height }
   mark_damage(state, dstId, dstX, dstY, width, height)
   if (bitPlane === 1) {
-    copy(state, dst, src, { x: srcX, y: srcY, width, height }, { x: dstX, y: dstY, width, height })
+    copy(state, dst, src, from, to)
   } else {
-    fill(state, dst, { x: dstX, y: dstY, width, height }, gc.values.foreground, 'src')
+    fill(state, dst, to, gc.values.foreground, 'src')
   }
+  return copy_exposures(ctx, gc, { src, dst, from, to, major: CORE.CopyPlane })
+}
+const clamp_axis = (start, length, limit) => {
+  const low = Math.max(0, start)
+  const high = Math.min(limit, start + length)
+  return high > low ? { low, high } : null
+}
+const outside_bands = (source, box) => {
+  const across = clamp_axis(box.x, box.width, source.width)
+  const down = clamp_axis(box.y, box.height, source.height)
+  if (across === null || down === null) return [box]
+  const bands = []
+  const bottom = box.y + box.height
+  const right = box.x + box.width
+  if (down.low > box.y) bands.push({ x: box.x, y: box.y, width: box.width, height: down.low - box.y })
+  if (down.high < bottom) bands.push({ x: box.x, y: down.high, width: box.width, height: bottom - down.high })
+  if (across.low > box.x) bands.push({ x: box.x, y: down.low, width: across.low - box.x, height: down.high - down.low })
+  if (across.high < right) bands.push({ x: across.high, y: down.low, width: right - across.high, height: down.high - down.low })
+  return bands
+}
+const shifted = (band, from, to) => ({
+  x: band.x - from.x + to.x,
+  y: band.y - from.y + to.y,
+  width: band.width,
+  height: band.height,
+})
+const clipped = (box, drawable) => {
+  const across = clamp_axis(box.x, box.width, drawable.width)
+  const down = clamp_axis(box.y, box.height, drawable.height)
+  if (across === null || down === null) return null
+  return { x: across.low, y: down.low, width: across.high - across.low, height: down.high - down.low }
+}
+const no_expose = (ctx, dst, major) =>
+  deliver_to_client(ctx.client,
+    no_expose_event(ctx.client.sequence & 0xffff, { drawable: dst.id, minor: 0, major }, ctx.client.little))
+const graphics_expose = (ctx, dst, box, count, major) =>
+  deliver_to_client(ctx.client, graphics_expose_event(ctx.client.sequence & 0xffff, {
+    drawable: dst.id, x: box.x, y: box.y, width: box.width, height: box.height, minor: 0, count, major,
+  }, ctx.client.little))
+
+// A copy with graphics-exposures on leaves the requester waiting for the area
+// the source could not cover: xterm's CopyWait blocks on exactly these events,
+// so a missing NoExpose wedges the terminal on its first scroll.
+const copy_exposures = (ctx, gc, { src, dst, from, to, major }) => {
+  if (gc.values.graphicsExposures !== true || from.width === 0 || from.height === 0) return null
+  const exposed = outside_bands(src, from)
+    .map((band) => clipped(shifted(band, from, to), dst))
+    .filter((box) => box !== null)
+  if (exposed.length === 0) return no_expose(ctx, dst, major)
+  exposed.forEach((box, index) => graphics_expose(ctx, dst, box, exposed.length - index - 1, major))
   return null
 }
 const to_bgra = (data, spec, little) => {

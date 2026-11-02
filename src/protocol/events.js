@@ -34,7 +34,6 @@ export const enter_leave_event = (type, sequence, fields, little = true) => {
   w.u32(time).u32(root).u32(target).u32(child)
   w.i16(rootX).i16(rootY).i16(eventX).i16(eventY)
   w.u16(state).u8(mode).u8((sameScreen ? 1 : 0) | (focus ? 2 : 0))
-  w.pad(2)
   return finish(w)
 }
 
@@ -44,8 +43,11 @@ export const focus_event = (type, sequence, { detail, event: target, mode }, lit
   return finish(w)
 }
 
-export const keymap_event = (sequence, keys, little = true) => {
-  const w = event(EVENT.KeymapNotify, 0, sequence, little)
+// KeymapNotify carries the 31-key vector straight after the code byte: it has
+// no sequence number, unlike every other core event.
+export const keymap_event = (keys, little = true) => {
+  const w = writer({ little, size: 32 })
+  w.u8(EVENT.KeymapNotify)
   for (let i = 0; i < 31; i++) w.u8(keys[i] ?? 0)
   return finish(w)
 }
@@ -181,8 +183,8 @@ export const colormap_notify_event = (sequence, { window, colormap, isNew, state
 }
 
 export const client_message_event = (sequence, { window, type, format, data }, little = true) => {
-  const w = event(EVENT.ClientMessage, 0, sequence, little)
-  w.u32(window).u32(type).u8(format).pad(1)
+  const w = event(EVENT.ClientMessage, format, sequence, little)
+  w.u32(window).u32(type)
   if (format === 32) for (let i = 0; i < 5; i++) w.u32(data[i] ?? 0)
   else if (format === 16) for (let i = 0; i < 10; i++) w.u16(data[i] ?? 0)
   else for (let i = 0; i < 20; i++) w.u8(data[i] ?? 0)
