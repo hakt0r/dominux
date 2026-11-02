@@ -561,7 +561,6 @@ html.js .release.is-empty {
   justify-content: center;
   gap: 0.35rem;
   aspect-ratio: 1;
-  padding: 0.95rem;
   overflow: hidden;
   text-align: center;
   border: 1px solid color-mix(in srgb, var(--accent, var(--cyan)) 30%, var(--line));
@@ -611,8 +610,8 @@ html.js .release.is-empty {
   z-index: 1;
   display: grid;
   place-items: center;
-  width: 2.7rem;
-  height: 2.7rem;
+  width: 4.7rem;
+  height: 4.7rem;
   border: 1px solid color-mix(in srgb, var(--accent, var(--cyan)) 45%, transparent);
   border-radius: 10px;
   color: var(--accent, var(--cyan));
@@ -621,7 +620,7 @@ html.js .release.is-empty {
 }
 
 .emblem-icon {
-  width: 1.45rem;
+  width: 3.45rem;
   height: auto;
 }
 
