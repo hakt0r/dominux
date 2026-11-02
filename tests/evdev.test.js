@@ -738,3 +738,57 @@ await test('a contact without a reported position cannot suppress the pointer or
   step(liftoff_frame(0, 32), 32)
   assert.equal(pad.active.size, 0)
 })
+
+const BTN_TOOL_DOUBLETAP = 0x14d
+const BTN_TOOL_TRIPLETAP = 0x14e
+
+await test('the kernel tool count prunes a phantom contact left by a missed lift', () => {
+  const pad = real_pad()
+  const { step } = session(pad)
+  pad.active.add(1)
+  pad.slots[1] = { id: 99, x: 700, y: 400, px: 1300, py: 800, last: 0 }
+  step([
+    ...down(0, 11, 600, 400, 0),
+    at(EV_KEY, BTN_TOUCH, 1, 0),
+    at(EV_KEY, BTN_TOOL_FINGER, 1, 0),
+    syn(0),
+  ], 0)
+  assert.equal(pad.active.size, 1, 'the phantom slot is dropped')
+  step([...finger(0, 650, 400, 8), syn(8)], 8)
+  const moved = step([...finger(0, 700, 400, 16), syn(16)], 16)
+  assert.ok(moved.moved !== null, 'the real finger drives the pointer')
+  assert.deepEqual(wheel_buttons(moved.gestures), [], 'one finger never scrolls')
+})
+
+await test('a BTN_TOUCH release clears contacts whose lifts were missed', () => {
+  const pad = real_pad()
+  contact(pad, 0, 11, 600, 400, 0)
+  pad.active.add(1)
+  pad.slots[1] = { id: 99, x: 700, y: 400, px: 1300, py: 800, last: 0 }
+  feed(pad, [at(EV_KEY, BTN_TOUCH, 0, 10), syn(10)])
+  assert.equal(pad.active.size, 0, 'the last contact release clears every slot')
+  assert.equal(pad.toolFingers, 0)
+})
+
+await test('DOUBLETAP prunes to two fingers and two-finger scroll still works', () => {
+  const pad = real_pad()
+  const { step } = session(pad)
+  pad.active.add(2)
+  pad.slots[2] = { id: 99, x: 900, y: 400, px: 1500, py: 800, last: 0 }
+  step([
+    ...down(0, 41, 600, 400, 0),
+    ...down(1, 42, 800, 400, 0),
+    at(EV_KEY, BTN_TOUCH, 1, 0),
+    at(EV_KEY, BTN_TOOL_FINGER, 0, 0),
+    at(EV_KEY, BTN_TOOL_DOUBLETAP, 1, 0),
+    syn(0),
+  ], 0)
+  assert.equal(pad.active.size, 2, 'the third contact is a phantom')
+  const scrolled = step([
+    ...finger(0, 600, 700, 16),
+    ...finger(1, 800, 700, 16),
+    syn(16),
+  ], 16)
+  assert.equal(scrolled.moved, null, 'two fingers do not move the pointer')
+  assert.deepEqual(wheel_buttons(scrolled.gestures), [4], 'two fingers scroll')
+})

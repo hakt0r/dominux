@@ -54,6 +54,12 @@ export const ABS_MT_TRACKING_ID = 0x39
 const KEYCODE_LIMIT = KEYCODE_MAX - 8
 
 const BTN_TOOL_FINGER = 0x145
+const BTN_TOOL_DOUBLETAP = 0x14d
+const BTN_TOOL_TRIPLETAP = 0x14e
+const BTN_TOOL_QUADTAP = 0x14f
+const TOOL_FINGERS = new Map([
+  [BTN_TOOL_FINGER, 1], [BTN_TOOL_DOUBLETAP, 2], [BTN_TOOL_TRIPLETAP, 3], [BTN_TOOL_QUADTAP, 4],
+])
 const BTN_STYLUS = 0x14b
 const BTN_STYLUS2 = 0x14c
 
@@ -101,7 +107,7 @@ export const create_device = (fields = {}) => {
     dx: 0, dy: 0, absX: abs.x?.value ?? 0, absY: abs.y?.value ?? 0,
     moved: false, lastX: null, lastY: null, slot: 0, mtSlot: null,
     dropped: false, applied: false, leds, lastLeds: leds,
-    active: new Set(), slots: [], tap: null, touching: false,
+    active: new Set(), slots: [], tap: null, touching: false, tools: new Set(), toolFingers: 0,
     gesture: create_gesture(), clickButton: null, penMode: null, penButtons: new Set(),
   }
 }
@@ -161,6 +167,7 @@ const touch_button = (device, pressed, time) => {
   forget_anchor(device)
   device.moved = false
   device.touching = pressed
+  if (!pressed) clear_contacts(device)
   if (!device.direct) return []
   const button = pen_tip_button(device)
   remember_pen_button(device, button, pressed)
@@ -210,15 +217,16 @@ const pointer_button = (device, event, time) => {
 const ensure_slot = (device, slot) => {
   while (device.slots.length <= slot) device.slots.push(null)
   if (device.slots[slot] === null || device.slots[slot] === undefined) {
-    device.slots[slot] = { id: null, x: null, y: null, px: null, py: null }
+    device.slots[slot] = { id: null, x: null, y: null, px: null, py: null, last: 0 }
   }
   return device.slots[slot]
 }
 
-const record_axis = (device, slot, xAxis, value) => {
+const record_axis = (device, slot, xAxis, value, time) => {
   const axis = xAxis ? device.abs.x : device.abs.y
   if (axis === null) return
   const entry = ensure_slot(device, slot)
+  entry.last = time
   const extent = xAxis ? device.width : device.height
   if (xAxis) {
     entry.x = value
@@ -240,6 +248,40 @@ const drop_slot = (device, slot) => {
   if (entry !== null && entry !== undefined) entry.id = null
 }
 
+const tool_count = (device) => {
+  let count = 0
+  for (const code of device.tools) count = Math.max(count, TOOL_FINGERS.get(code) ?? 0)
+  return count
+}
+
+const clear_contacts = (device) => {
+  for (const slot of [...device.active]) drop_slot(device, slot)
+  device.mtSlot = null
+  device.moved = false
+  forget_anchor(device)
+  gesture_reset(device)
+}
+
+// The kernel's BTN_TOOL bits name the real number of fingers. A missed
+// tracking-id lift leaves a phantom slot behind, so prune the oldest contacts
+// until the slot count matches what the kernel says is down.
+const prune_contacts = (device) => {
+  if (device.toolFingers <= 0 || device.active.size <= device.toolFingers) return
+  const slots = [...device.active].sort((left, right) =>
+    (device.slots[left]?.last ?? 0) - (device.slots[right]?.last ?? 0))
+  for (const slot of slots.slice(0, device.active.size - device.toolFingers)) drop_slot(device, slot)
+  if (device.mtSlot !== null && !device.active.has(device.mtSlot)) device.mtSlot = lowest_active(device)
+  gesture_reset(device)
+}
+
+const update_tools = (device, code, pressed) => {
+  if (pressed) device.tools.add(code)
+  else device.tools.delete(code)
+  device.toolFingers = tool_count(device)
+  prune_contacts(device)
+  gesture_reset(device)
+}
+
 const slot_of_id = (device, id) => {
   for (let slot = 0; slot < device.slots.length; slot++) {
     const entry = device.slots[slot]
@@ -252,7 +294,9 @@ const touch_down = (device, id, time) => {
   const slot = device.slot
   const stale = slot_of_id(device, id)
   if (stale !== null && stale !== slot) drop_slot(device, stale)
-  ensure_slot(device, slot).id = id
+  const entry = ensure_slot(device, slot)
+  entry.id = id
+  entry.last = time
   device.active.add(slot)
   forget_anchor(device)
   device.moved = false
@@ -307,7 +351,7 @@ const translate_abs = (device, event, time) => {
   if (xAxis && (device.abs.x === null || !in_range(device.abs.x, event.value))) return []
   if (yAxis && (device.abs.y === null || !in_range(device.abs.y, event.value))) return []
   const slot = mtX || mtY ? device.slot : device.mtSlot
-  if (slot !== null) record_axis(device, slot, xAxis, event.value)
+  if (slot !== null) record_axis(device, slot, xAxis, event.value, time)
   const primary = mtX || mtY ? device.slot === device.mtSlot : true
   if (!primary) return []
   if (xAxis) device.absX = event.value
@@ -319,8 +363,9 @@ const translate_abs = (device, event, time) => {
 
 const translate_key = (device, event, time) => {
   if (event.code === BTN_TOUCH) return touch_button(device, event.value !== 0, time)
-  if (event.code === BTN_TOOL_FINGER) {
-    device.touching = event.value !== 0
+  if (TOOL_FINGERS.has(event.code)) {
+    update_tools(device, event.code, event.value !== 0)
+    device.touching = device.toolFingers > 0
     device.moved = false
     forget_anchor(device)
     return []
