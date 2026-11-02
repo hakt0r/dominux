@@ -1,26 +1,8 @@
-// icons — the SNI pixmap compositor and the bar strip that reserves room for it.
+// icons — the slot geometry the shader blits an SNI pixmap into.
 
 import { test, assert } from 'test:runner'
 import { bar_layout } from '../src/bar/paint.js'
-import { draw_icon, icon_box } from '../src/bar/icons.js'
-
-const canvas = (width, height) => {
-  const frame = new Uint8Array(width * height * 4)
-  for (let at = 0; at < frame.length; at += 4) frame[at + 3] = 0xff
-  return frame
-}
-const pixel = (frame, width, x, y) => Array.from(frame.subarray((y * width + x) * 4, (y * width + x) * 4 + 4))
-
-test('draw_icon blends straight RGBA over the BGRA frame', () => {
-  const frame = canvas(4, 4)
-  const icon = { width: 2, height: 2, rgba: new Uint8Array([255, 0, 0, 255, 0, 255, 0, 128, 0, 0, 255, 0, 0, 0, 0, 255]) }
-  assert.equal(draw_icon(frame, 4, 4, icon, 1, 1, 2), true)
-  assert.deepEqual(pixel(frame, 4, 1, 1), [0, 0, 255, 255], 'opaque red')
-  assert.deepEqual(pixel(frame, 4, 2, 1), [0, 128, 0, 255], 'half green over black')
-  assert.deepEqual(pixel(frame, 4, 1, 2), [0, 0, 0, 255], 'transparent leaves the frame alone')
-  assert.deepEqual(pixel(frame, 4, 2, 2), [0, 0, 0, 255], 'opaque black')
-  assert.deepEqual(pixel(frame, 4, 0, 0), [0, 0, 0, 255], 'outside the slot')
-})
+import { icon_box } from '../src/bar/icons.js'
 
 test('icon_box centres a scaled icon in its square slot', () => {
   assert.deepEqual(icon_box({ width: 4, height: 2, rgba: new Uint8Array(32) }, 10, 5, 4), { x: 10, y: 6, width: 4, height: 2 })
@@ -28,13 +10,8 @@ test('icon_box centres a scaled icon in its square slot', () => {
   assert.equal(icon_box(null, 0, 0, 16), null)
 })
 
-test('draw_icon clips at the frame edge', () => {
-  const frame = canvas(3, 3)
-  const icon = { width: 4, height: 4, rgba: new Uint8Array(64).fill(0xff) }
-  assert.equal(draw_icon(frame, 3, 3, icon, -1, -1, 4), true)
-  assert.deepEqual(pixel(frame, 3, 0, 0), [255, 255, 255, 255], 'the visible corner is painted')
-  assert.equal(draw_icon(frame, 3, 3, icon, 10, 10, 4), true)
-  assert.equal(draw_icon(frame, 3, 3, { width: 0, height: 0, rgba: new Uint8Array(0) }, 0, 0, 4), false)
+test('icon_box rejects an empty pixmap', () => {
+  assert.equal(icon_box({ width: 0, height: 0, rgba: new Uint8Array(0) }, 0, 0, 4), null)
 })
 
 test('the layout puts providers at the edge, gauges left of them, the SNI strip by the dock', () => {

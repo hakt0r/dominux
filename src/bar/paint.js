@@ -1,169 +1,27 @@
-import { GLYPH_HEIGHT, GLYPH_WIDTH, glyph_rows } from '../backend/font8x8.js'
-import { draw_icon } from './icons.js'
+import { GLYPH_HEIGHT } from '../backend/font8x8.js'
+import { bitmap_source, text_width } from './bitmap.js'
+import { icon_box } from './icons.js'
 import { gauge_pitch, gauge_zone } from './geometry.js'
-import { clamp01, mix } from './theme.js'
+import { mix } from './theme.js'
 
-const GLYPH_STEP = GLYPH_WIDTH + 1
 const TITLE_COLOR = 'dim'
 const BAR_MAX = 5
 const HISTORY_WIDTH = 256
-const GAUGE_SPACE = 4
-const TAU = 6.28318530718
 const GLYPH_FADE = 0.18
 const GAUGE_GLYPHS = { C: '󰍛', M: '󰑭', N: '󰖩', B: '󰁹', T: '󰔑' }
+const GLYPH_LIMIT = 1024
+const RECT_LIMIT = 256
+const ICON_LIMIT = 32
 
-const length_of = (text) => Array.from(String(text)).length
+export const pack = (color) => ((color[0] & 0xff) << 16) | ((color[1] & 0xff) << 8) | (color[2] & 0xff)
 
-export const text_width = (text, scale) => length_of(text) * GLYPH_STEP * scale
-
-const write_pixel = (frame, width, height, x, y, color) => {
-  if (x < 0 || y < 0 || x >= width || y >= height) return
-  const at = (y * width + x) * 4
-  frame[at] = color[2]
-  frame[at + 1] = color[1]
-  frame[at + 2] = color[0]
-  frame[at + 3] = 0xff
-}
-
-const fill_rect = (frame, width, height, x, y, w, h, color) => {
-  for (let row = y; row < y + h; row++) {
-    for (let column = x; column < x + w; column++) write_pixel(frame, width, height, column, row, color)
-  }
-}
-
-const draw_glyph = (frame, width, height, code, x, y, scale, color) => {
-  const rows = glyph_rows(code)
-  for (let row = 0; row < GLYPH_HEIGHT; row++) {
-    const bits = rows[row]
-    if (bits === 0) continue
-    for (let column = 0; column < GLYPH_WIDTH; column++) {
-      if ((bits & (1 << column)) === 0) continue
-      fill_rect(frame, width, height, x + column * scale, y + row * scale, scale, scale, color)
-    }
-  }
-}
-
-const draw_text_limited = (frame, width, height, text, x, y, scale, color, limit) => {
-  let cursor = x
-  for (const character of String(text)) {
-    if (cursor + GLYPH_WIDTH * scale > limit) break
-    draw_glyph(frame, width, height, character.codePointAt(0), cursor, y, scale, color)
-    cursor += GLYPH_STEP * scale
-  }
-  return cursor - x
-}
-
-export const draw_text = (frame, width, height, text, x, y, scale, color, limit = Infinity) =>
-  draw_text_limited(frame, width, height, text, x, y, scale, color, limit)
-
-const gauge_pixel = (gauges, index, x, y, right, height, pitch) => {
-  const gauge = gauges[index]
-  if (gauge === undefined) return null
-  const even = (index & 1) === 0
-  const radius = height * (even ? 0.29 : 0.17)
-  const half = height * (even ? 0.105 : 0.021)
-  const center = [right - pitch * Math.floor(index / 2) - pitch / 2, height / 2 - 0.5]
-  const distance = Math.hypot(x - center[0], center[1] - y)
-  const blend = 1.2
-  const edge0 = radius + half
-  const edge1 = radius - half
-  const outside = clamp01((distance - (edge1 - blend)) / (2 * blend))
-  const inside = clamp01((distance - (edge0 - blend)) / (2 * blend))
-  let angle = Math.atan2(center[1] - y, -(x - center[0])) + TAU / 4
-  if (angle < 0) angle += TAU
-  const within = angle <= gauge.value * TAU ? 1 : 0
-  const alpha = outside * (1 - inside) * within
-  return alpha <= 0 ? null : { alpha, color: gauge.color }
-}
-
-const draw_arcs = (frame, width, height, gauges, right = width) => {
-  if (gauges.length === 0) return
-  const pitch = gauge_pitch(height)
-  const groups = Math.ceil(gauges.length / 2)
-  const start = Math.max(0, right - pitch * groups)
-  for (let x = start; x < right; x++) {
-    const offset = (right - x) % pitch
-    if (offset < GAUGE_SPACE || offset > pitch - GAUGE_SPACE) continue
-    const index = Math.floor((right - x) / pitch) * 2
-    for (let y = 0; y < height; y++) {
-      for (const slot of [index, index + 1]) {
-        const pixel = gauge_pixel(gauges, slot, x, y, right, height, pitch)
-        if (pixel === null) continue
-        const at = (y * width + x) * 4
-        const current = [frame[at + 2], frame[at + 1], frame[at]]
-        write_pixel(frame, width, height, x, y, mix(current, pixel.color, pixel.alpha))
-      }
-    }
-  }
-}
-
-const bitmap_text = (scale) => ({
-  line_height: GLYPH_HEIGHT * scale,
-  width: (text) => text_width(text, scale),
-  draw: (frame, width, height, text, x, y, color, limit = Infinity) =>
-    draw_text(frame, width, height, text, x, y, scale, color, limit),
-})
-
-const draw_segments = (frame, width, height, segments, x, y, text, limit = Infinity) => {
-  let cursor = x
-  for (const segment of segments) {
-    if (cursor >= limit) break
-    cursor += text.draw(frame, width, height, segment.text, cursor, y, segment.color, limit)
-  }
-  return cursor
-}
-
-const section_gap = (text) => Math.max(2, Math.round(text.line_height * 0.18))
-
-const draw_workspaces = (frame, width, height, workspaces, x, y, text, palette, limit) => {
-  let cursor = x
-  const underline = Math.max(1, Math.round(text.line_height * 0.06))
-  for (const workspace of workspaces) {
-    if (cursor >= limit) break
-    const color = workspace.urgent ? palette.bad : workspace.focused ? palette.accent : palette.dim
-    const drawn = text.draw(frame, width, height, workspace.label, cursor, y, color, limit)
-    if (workspace.focused && drawn > 0) {
-      fill_rect(frame, width, height, cursor, y + text.line_height - underline, Math.max(1, drawn - 1), underline, palette.accent)
-    }
-    cursor += drawn + section_gap(text)
-  }
-  return cursor
-}
-
-const draw_left = (frame, width, height, model, start, y, text, palette, limit) => {
-  const workspaces = model.workspaces ?? []
-  if (workspaces.length === 0) return draw_segments(frame, width, height, model.left ?? [], start, y, text, limit)
-  const workspace_limit = Math.min(limit, start + (limit - start) * 0.5)
-  const end = draw_workspaces(frame, width, height, workspaces, start, y, text, palette, workspace_limit)
-  const separator = end + section_gap(text)
-  const separator_width = text.draw(frame, width, height, '|', separator, y, palette.border, limit)
-  return draw_segments(frame, width, height, model.left ?? [], separator + separator_width + section_gap(text), y, text, limit)
-}
-
-const draw_title = (frame, width, height, title, left, right, y, text, palette) => {
-  if (title === '' || right <= left) return
-  const title_width = text.width(title)
-  const centered = Math.round(left + (right - left - title_width) / 2)
-  const x = title_width <= right - left ? centered : left
-  text.draw(frame, width, height, title, x, y, palette[TITLE_COLOR], right)
-}
-
-const draw_elements = (frame, width, height, slots, y, text, palette, active) => {
-  const marker = Math.max(1, Math.round(text.line_height * 0.09))
-  for (const slot of slots) {
-    const color = palette[slot.tone] ?? palette.text
-    text.draw(frame, width, height, slot.text, slot.x, y, color, slot.x + slot.width)
-    if (slot.id === active && slot.id !== '') {
-      fill_rect(frame, width, height, slot.x, height - marker, slot.width, marker, palette.accent)
-    }
-  }
-}
+const metrics_of = (text, scale) => text ?? { line_height: GLYPH_HEIGHT * scale, width: (value) => text_width(value, scale) }
 
 // The right side reads, right to left: the provider tab strip, the gauge arcs,
 // the clock, the dock rectangle, then the docked SNI icons. Providers own the
 // edge because they are the elements a click opens a menu from.
 export const bar_layout = ({ width, height, model = {}, scale = 1, tray = true, dock_width = 0, text = null }) => {
-  const painter = text ?? bitmap_text(scale)
+  const painter = metrics_of(text, scale)
   const pad = Math.max(3, Math.round(height * 0.16))
   const line_height = painter.line_height
   const y = Math.max(0, Math.floor((height - line_height) / 2))
@@ -219,7 +77,107 @@ export const bar_layout = ({ width, height, model = {}, scale = 1, tray = true, 
   }
 }
 
-const draw_icons = (frame, width, height, sni, icons, text, palette) => {
+const push_glyph = (draws, atlas, character, x, baseline, color) => {
+  const glyph = atlas.glyph(character)
+  if (glyph.width === 0 || glyph.height === 0) return glyph.advance
+  if (draws.glyphs.length >= GLYPH_LIMIT) return glyph.advance
+  draws.glyphs.push({
+    x: x + glyph.left,
+    y: baseline - glyph.top,
+    width: glyph.width,
+    height: glyph.height,
+    cell: glyph.cell,
+    color,
+  })
+  return glyph.advance
+}
+
+const push_text = (draws, atlas, value, x, baseline, color, limit = Infinity) => {
+  let cursor = x
+  for (const character of String(value ?? '')) {
+    const advance = atlas.glyph(character).advance
+    if (cursor + advance > limit) break
+    push_glyph(draws, atlas, character, cursor, baseline, color)
+    cursor += advance
+  }
+  return cursor - x
+}
+
+const push_rect = (draws, x, y, width, height, color) => {
+  if (draws.rects.length >= RECT_LIMIT) return
+  draws.rects.push({ x, y, width, height, color })
+}
+
+const push_icon = (draws, slot, icon, size) => {
+  if (draws.icons.length >= ICON_LIMIT) return
+  const box = icon_box(icon, slot.x, slot.y, size)
+  if (box === null) return
+  draws.icons.push({
+    x: box.x,
+    y: box.y,
+    width: box.width,
+    height: box.height,
+    source_width: icon.width,
+    source_height: icon.height,
+    rgba: icon.rgba,
+  })
+}
+
+const emit_workspaces = (draws, atlas, workspaces, layout, palette, baseline) => {
+  let cursor = layout.left_start
+  const underline = Math.max(1, Math.round(layout.line_height * 0.06))
+  for (const workspace of workspaces) {
+    if (cursor >= layout.title_right) break
+    const color = pack(workspace.urgent ? palette.bad : workspace.focused ? palette.accent : palette.dim)
+    const drawn = push_text(draws, atlas, workspace.label, cursor, baseline, color, layout.title_right)
+    if (workspace.focused && drawn > 0) {
+      push_rect(draws, cursor, layout.y + layout.line_height - underline, Math.max(1, drawn - 1), underline, pack(palette.accent))
+    }
+    cursor += drawn + Math.max(2, Math.round(layout.line_height * 0.18))
+  }
+  return cursor
+}
+
+const emit_segments = (draws, atlas, segments, layout, baseline, limit) => {
+  let cursor = layout.left_start
+  for (const segment of segments) {
+    if (cursor >= limit) break
+    cursor += push_text(draws, atlas, segment.text, cursor, baseline, pack(segment.color), limit)
+  }
+  return cursor
+}
+
+const emit_left = (draws, atlas, model, layout, palette, baseline) => {
+  const workspaces = model.workspaces ?? []
+  if (workspaces.length === 0) return emit_segments(draws, atlas, model.left ?? [], layout, baseline, layout.title_right)
+  const workspace_limit = Math.min(layout.title_right, layout.left_start + (layout.title_right - layout.left_start) * 0.5)
+  const end = emit_workspaces(draws, atlas, workspaces, { ...layout, title_right: workspace_limit }, palette, baseline)
+  const gap = Math.max(2, Math.round(layout.line_height * 0.18))
+  const separator = end + gap
+  const separator_width = push_text(draws, atlas, '|', separator, baseline, pack(palette.border), layout.title_right)
+  return emit_segments(draws, atlas, model.left ?? [], { ...layout, left_start: separator + separator_width + gap }, baseline, layout.title_right)
+}
+
+const emit_title = (draws, atlas, title, left, right, layout, palette, baseline) => {
+  if (title === '' || right <= left) return
+  const title_width = atlas.width_of(title)
+  const centered = Math.round(left + (right - left - title_width) / 2)
+  const x = title_width <= right - left ? centered : left
+  push_text(draws, atlas, title, x, baseline, pack(palette[TITLE_COLOR]), right)
+}
+
+const emit_elements = (draws, atlas, layout, model, palette, baseline, height) => {
+  const marker = Math.max(1, Math.round(layout.line_height * 0.09))
+  for (const slot of layout.slots) {
+    const color = palette[slot.tone] ?? palette.text
+    push_text(draws, atlas, slot.text, slot.x, baseline, pack(color), slot.x + slot.width)
+    if (slot.id === (model.active_menu ?? '') && slot.id !== '') {
+      push_rect(draws, slot.x, height - marker, slot.width, marker, pack(palette.accent))
+    }
+  }
+}
+
+const emit_icons = (draws, atlas, sni, icons, palette, baseline) => {
   for (let index = 0; index < sni.slots.length; index++) {
     const slot = sni.slots[index]
     const entry = icons[index]
@@ -227,48 +185,39 @@ const draw_icons = (frame, width, height, sni, icons, text, palette) => {
     if (entry.icon === null || entry.icon === undefined) {
       const glyph = String(entry.glyph ?? '')
       const color = palette[entry.tone] ?? palette.text
-      const glyph_width = text.width(glyph)
-      const y = Math.max(0, Math.floor((height - text.line_height) / 2))
-      text.draw(frame, width, height, glyph, slot.x + Math.max(0, Math.round((slot.size - glyph_width) / 2)), y, color, slot.x + slot.size)
+      const glyph_width = atlas.width_of(glyph)
+      push_text(draws, atlas, glyph, slot.x + Math.max(0, Math.round((slot.size - glyph_width) / 2)), baseline, pack(color), slot.x + slot.size)
       continue
     }
-    draw_icon(frame, width, height, entry.icon, slot.x, sni.y, slot.size)
+    push_icon(draws, { x: slot.x, y: sni.y }, entry.icon, slot.size)
   }
 }
 
-const draw_gauge_glyphs = (frame, width, height, gauges, layout, painter, palette) => {
+const emit_gauge_glyphs = (draws, atlas, gauges, layout, palette, baseline, height) => {
   const pitch = gauge_pitch(height)
-  const y = Math.max(0, Math.floor((height - painter.line_height) / 2))
-  const color = mix(palette.panel, palette.text, GLYPH_FADE)
+  const color = pack(mix(palette.panel, palette.text, GLYPH_FADE))
   for (let index = 0; index < gauges.length; index++) {
     const glyph = GAUGE_GLYPHS[gauges[index].label]
     if (glyph === undefined) continue
     const center = layout.gauge_right - pitch * Math.floor(index / 2) - pitch / 2
-    const x = Math.round(center - painter.width(glyph) / 2)
-    painter.draw(frame, width, height, glyph, x, y, color, layout.gauge_right)
+    const x = Math.round(center - atlas.width_of(glyph) / 2)
+    push_text(draws, atlas, glyph, x, baseline, color, layout.gauge_right)
   }
 }
 
-const draw_labels = (frame, width, height, model, scale, palette, options, placed = null) => {
-  const painter = options.text ?? bitmap_text(scale)
-  const layout = placed ?? bar_layout({ width, height, model, scale, ...options, text: painter })
-  const left_end = draw_left(frame, width, height, model, layout.left_start, layout.y, painter, palette, layout.title_right)
-  draw_elements(frame, width, height, layout.slots, layout.y, painter, palette, model.active_menu ?? '')
-  draw_icons(frame, width, height, layout.sni, model.icons ?? [], painter, palette)
-  painter.draw(frame, width, height, layout.clock, layout.clock_x, layout.y, palette.text)
-  const title_left = left_end + layout.pad * 2
-  draw_title(frame, width, height, model.title ?? '', title_left, layout.title_right, layout.y, painter, palette)
-  if (options.text !== null && options.text !== undefined) {
-    draw_gauge_glyphs(frame, width, height, model.gauges ?? [], layout, painter, palette)
-  }
-}
+export const create_draws = () => ({ glyphs: [], rects: [], icons: [] })
 
-// The GPU shader owns the panel, the history and the arcs; the overlay only
-// stamps the identity, workspaces, title, providers, clock into free pixels.
-export const paint_overlay = (frame, width, height, model, palette, scale = 1, options = {}) => {
-  const painter = options.text ?? bitmap_text(scale)
-  const layout = bar_layout({ width, height, model, scale, ...options, text: painter })
-  draw_arcs(frame, width, height, model.gauges ?? [], layout.gauge_right)
-  draw_labels(frame, width, height, model, scale, palette, options, layout)
-  return frame
+export const bar_draws = ({
+  width, height, model = {}, palette, scale = 1, text = null, atlas, tray = true, dock_width = 0, layout = null,
+}) => {
+  const placed = layout ?? bar_layout({ width, height, model, scale, tray, dock_width, text })
+  const draws = create_draws()
+  const baseline = placed.y + atlas.ascent
+  const left_end = emit_left(draws, atlas, model, placed, palette, baseline)
+  emit_elements(draws, atlas, placed, model, palette, baseline, height)
+  emit_icons(draws, atlas, placed.sni, model.icons ?? [], palette, baseline)
+  push_text(draws, atlas, placed.clock, placed.clock_x, baseline, pack(palette.text))
+  emit_title(draws, atlas, model.title ?? '', left_end + placed.pad * 2, placed.title_right, placed, palette, baseline)
+  emit_gauge_glyphs(draws, atlas, model.gauges ?? [], placed, palette, baseline, height)
+  return draws
 }

@@ -18,7 +18,9 @@ import {
 import { bar_model } from '../src/bar/model.js'
 import { create_history } from '../src/bar/history.js'
 import { gauge_pitch, gauge_zone } from '../src/bar/geometry.js'
-import { bar_layout, draw_text, paint_overlay, text_width } from '../src/bar/paint.js'
+import { bar_draws, bar_layout, pack } from '../src/bar/paint.js'
+import { bitmap_source, text_width } from '../src/bar/bitmap.js'
+import { create_atlas } from '../src/bar/atlas.js'
 import { create_engine } from '../src/bar/engine.js'
 import { create_bar } from '../src/bar/index.js'
 import { DEFAULT_THEME, mix, palette_of, rgb } from '../src/bar/theme.js'
@@ -177,41 +179,30 @@ await test('the history ring wraps and keeps one row per series', () => {
   assert.ok(Math.abs(history.value(0, 1) - 0.9) < 1e-6, 'a Float32 ring keeps the sample')
 })
 
-await test('the overlay draws the panel, load graph, arcs and text', () => {
+await test('the draw list carries every glyph, rect and icon the shader needs', () => {
   const palette = palette_of(DEFAULT_THEME)
   const model = bar_model({
     sensors: { user: 'a', host: 'b', cpu: 0.5, cores: [0.5], memory: 0.5, net: 0.5, temperature: 40, battery: { level: 0.4 } },
     title: 'hello',
   })
-  const width = 200
-  const height = 24
-  const frame = new Uint8Array(width * height * 4)
-  for (let index = 0; index < frame.length; index += 4) {
-    frame[index] = palette.panel[2]
-    frame[index + 1] = palette.panel[1]
-    frame[index + 2] = palette.panel[0]
-    frame[index + 3] = 0xff
-  }
-  paint_overlay(frame, width, height, model, palette, 2)
-  for (let index = 3; index < frame.length; index += 4) assert.equal(frame[index], 0xff)
-  const colours = new Set()
-  for (let index = 0; index < frame.length; index += 4) {
-    colours.add(frame[index] | (frame[index + 1] << 8) | (frame[index + 2] << 16))
-  }
-  assert.ok(colours.size > 3, 'panel, gauge arc, text')
+  const atlas = create_atlas(bitmap_source(2))
+  const draws = bar_draws({ width: 480, height: 24, model, palette, scale: 2, atlas })
+  assert.ok(draws.glyphs.length > 0, 'text is a list of glyph instances')
+  assert.ok(draws.glyphs.every((glyph) => glyph.width <= 16 && glyph.height <= 16))
+  assert.ok(draws.glyphs.some((glyph) => glyph.color === pack(palette.accent)), 'the identity keeps its tone')
+  assert.equal(draws.icons.length, 0)
   assert.equal(text_width('abc', 2), 54)
   assert.equal(gauge_zone(5, 24), 84)
   assert.equal(gauge_pitch(24), 28)
 })
 
 await test('bitmap glyphs are not mirrored', () => {
-  const frame = new Uint8Array(16 * 16 * 4)
-  draw_text(frame, 16, 16, 'l', 0, 0, 1, [255, 255, 255])
+  const ink = bitmap_source(1).ink('l')
   let left = 0
   let right = 0
-  for (let y = 0; y < 16; y++) {
-    for (let x = 0; x < 8; x++) {
-      if (frame[(y * 16 + x) * 4 + 3] === 0) continue
+  for (let y = 0; y < ink.height; y++) {
+    for (let x = 0; x < ink.width; x++) {
+      if (ink.coverage[y * ink.width + x] === 0) continue
       if (x < 4) left += 1
       else right += 1
     }
@@ -219,7 +210,7 @@ await test('bitmap glyphs are not mirrored', () => {
   assert.ok(left > right, 'the stem of l sits on the left, so the bit order is LSB-first')
 })
 
-await test('the overlay paints the gauge arcs and the left content', () => {
+await test('the draw list covers the left content and the gauge cells', () => {
   const palette = palette_of(DEFAULT_THEME)
   const model = bar_model({
     now: new Date(2026, 0, 2, 3, 4, 5),
@@ -227,21 +218,12 @@ await test('the overlay paints the gauge arcs and the left content', () => {
   })
   const width = 480
   const height = 24
-  const blank = new Uint8Array(width * height * 4)
+  const atlas = create_atlas(bitmap_source(2))
   const layout = bar_layout({ width, height, model, scale: 2, tray: true })
-  paint_overlay(blank, width, height, model, palette, 2, { tray: true })
+  const draws = bar_draws({ width, height, model, palette, scale: 2, tray: true, atlas, layout })
   const zone = gauge_zone(model.gauges.length, height)
-  let touched_gauge = false
-  let touched_left = false
-  for (let offset = 0; offset < blank.length; offset += 4) {
-    const painted = blank[offset] + blank[offset + 1] + blank[offset + 2] > 0
-    if (!painted) continue
-    const x = (offset / 4) % width
-    if (x >= layout.gauge_right - zone && x < layout.gauge_right) touched_gauge = true
-    else if (x < layout.gauge_right - zone) touched_left = true
-  }
-  assert.equal(touched_gauge, true, 'the overlay owns the arcs now')
-  assert.equal(touched_left, true, 'the identity and clock are painted')
+  assert.ok(draws.glyphs.some((glyph) => glyph.x < layout.gauge_right - zone), 'the identity and clock are glyphs')
+  assert.ok(draws.glyphs.some((glyph) => glyph.x >= layout.gauge_right - zone), 'the gauge watermarks are glyphs')
 })
 
 await test('workspaces reach the model and are painted on the left', () => {
@@ -256,13 +238,11 @@ await test('workspaces reach the model and are painted on the left', () => {
   const palette = palette_of(DEFAULT_THEME)
   const width = 320
   const height = 24
-  const blank = new Uint8Array(width * height * 4)
-  paint_overlay(blank, width, height, { left: [], title: '', gauges: [], workspaces: model.workspaces, clock: '', day: '' }, palette, 2)
-  let painted = 0
-  for (let offset = 0; offset < width * height * 4; offset += 4) {
-    if (blank[offset] + blank[offset + 1] + blank[offset + 2] > 0) painted += 1
-  }
-  assert.ok(painted > 0, 'workspace labels are painted')
+  const atlas = create_atlas(bitmap_source(2))
+  const model_left = { left: [], title: '', gauges: [], workspaces: model.workspaces, clock: '', day: '' }
+  const draws = bar_draws({ width, height, model: model_left, palette, scale: 2, atlas })
+  assert.ok(draws.glyphs.length >= 3, 'every workspace label is a glyph run')
+  assert.ok(draws.rects.length >= 1, 'the focused workspace gets its underline')
 })
 
 await test('the bar config clamps values and layers the CLI over the file', () => {
@@ -564,25 +544,15 @@ await test('the right side puts providers at the edge, then gauges, clock and do
   assert.ok(layout.title_right <= layout.dock.x, 'the title never reaches the dock')
 })
 
-const fake_painter = () => ({
+const fake_source = () => ({
   line_height: 16,
-  width: (text) => String(text).length * 10,
-  draw: (frame, width, height, text, x, y, color) => {
-    const glyph_width = String(text).length * 10
-    for (let column = 0; column < glyph_width; column++) {
-      const pixel = x + column
-      if (pixel < 0 || pixel >= width) continue
-      const at = (y * width + pixel) * 4
-      frame[at] = color[2]
-      frame[at + 1] = color[1]
-      frame[at + 2] = color[0]
-      frame[at + 3] = 0xff
-    }
-    return glyph_width
-  },
+  ascent: 16,
+  fallback_advance: 10,
+  width: (text) => Array.from(String(text)).length * 10,
+  ink: () => ({ width: 10, height: 10, left: 0, top: 10, advance: 10, coverage: new Uint8Array(100).fill(0xff) }),
 })
 
-await test('the overlay paints the gauge glyph watermarks inside the gauge cells', () => {
+await test('the draw list puts the gauge glyph watermarks inside the gauge cells', () => {
   const palette = palette_of(DEFAULT_THEME)
   const model = bar_model({
     now: new Date(2026, 0, 2, 3, 4, 5),
@@ -590,20 +560,17 @@ await test('the overlay paints the gauge glyph watermarks inside the gauge cells
   })
   const width = 480
   const height = 24
-  const painter = fake_painter()
-  const frame = new Uint8Array(width * height * 4)
-  const layout = bar_layout({ width, height, model, scale: 2, tray: true, text: painter })
-  paint_overlay(frame, width, height, model, palette, 2, { tray: true, text: painter })
-  const color = mix(palette.panel, palette.text, 0.18)
+  const source = fake_source()
+  const atlas = create_atlas(source)
+  const layout = bar_layout({ width, height, model, scale: 2, tray: true, text: source })
+  const draws = bar_draws({ width, height, model, palette, scale: 2, tray: true, atlas, text: source, layout })
+  const color = pack(mix(palette.panel, palette.text, 0.18))
   const pitch = gauge_pitch(height)
-  const glyphs = ['C', 'M', 'N', 'B', 'T']
-  const y = Math.floor((height - painter.line_height) / 2)
-  glyphs.forEach((glyph, index) => {
+  const labels = ['C', 'M', 'N', 'B', 'T']
+  labels.forEach((label, index) => {
     const center = layout.gauge_right - pitch * Math.floor(index / 2) - pitch / 2
-    const x = Math.round(center - 5)
-    const at = (y * width + x) * 4
-    assert.deepEqual([frame[at + 2], frame[at + 1], frame[at]], color, `${glyph} watermark colour`)
-    assert.ok(Math.abs(x + 5 - center) <= 1, `${glyph} sits in its gauge cell`)
+    const found = draws.glyphs.find((glyph) => glyph.color === color && Math.abs(glyph.x + glyph.width / 2 - center) <= 1)
+    assert.ok(found !== undefined, `${label} watermark sits in its gauge cell`)
   })
 })
 
@@ -614,11 +581,12 @@ await test('an open provider leaves a tab marker under its strip', async () => {
   await bar.update()
   const layout = bar.layout()
   const palette = palette_of(DEFAULT_THEME)
-  const frame = new Uint8Array(960 * 24 * 4)
-  paint_overlay(frame, 960, 24, bar.model, palette, 1, { tray: true, dock_width: 96 })
+  const atlas = create_atlas(bitmap_source(2))
+  const draws = bar_draws({ width: 960, height: 24, model: bar.model, palette, scale: 2, atlas, layout, tray: true, dock_width: 96 })
   const slot = layout.slots.find((entry) => entry.id === 'bt')
-  const at = ((23 * 960) + slot.x + Math.floor(slot.width / 2)) * 4
-  assert.deepEqual([frame[at + 2], frame[at + 1], frame[at]], palette.accent)
+  const marker = draws.rects.find((rect) => rect.x === slot.x && rect.width === slot.width && rect.y >= 20)
+  assert.ok(marker !== undefined, 'the active tab owns a bottom marker')
+  assert.equal(marker.color, pack(palette.accent))
 })
 
 await test('hit-testing maps columns to provider, dock and clock clicks', async () => {
@@ -643,19 +611,11 @@ await test('a long title is clipped before the provider strip and the clock', ()
   }
   const width = 400
   const height = 24
-  const frame = new Uint8Array(width * height * 4)
-  paint_overlay(frame, width, height, model, palette, 1, { tray: true, dock_width: 48 })
-  const layout = bar_layout({ width, height, model, scale: 1, tray: true, dock_width: 48 })
-  const dim = palette.dim
-  let title_pixels = 0
-  let leaked = 0
-  for (let offset = 0; offset < frame.length; offset += 4) {
-    if (frame[offset] === dim[2] && frame[offset + 1] === dim[1] && frame[offset + 2] === dim[0]) {
-      const x = (offset / 4) % width
-      title_pixels += 1
-      if (x > layout.title_right) leaked += 1
-    }
-  }
-  assert.ok(title_pixels > 0, 'the title is painted where it fits')
-  assert.equal(leaked, 0, 'no title glyph crosses into the provider or clock zone')
+  const source = fake_source()
+  const atlas = create_atlas(source)
+  const layout = bar_layout({ width, height, model, scale: 1, tray: true, dock_width: 48, text: source })
+  const draws = bar_draws({ width, height, model, palette, scale: 1, atlas, text: source, tray: true, dock_width: 48 })
+  const title = draws.glyphs.filter((glyph) => glyph.color === pack(palette.dim))
+  assert.ok(title.length > 0, 'the title is drawn where it fits')
+  assert.ok(title.every((glyph) => glyph.x < layout.title_right), 'no title glyph starts past the provider zone')
 })

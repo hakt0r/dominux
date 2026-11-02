@@ -1,7 +1,9 @@
+import { bitmap_source } from './bitmap.js'
+import { create_atlas } from './atlas.js'
 import { create_engine } from './engine.js'
 import { create_history } from './history.js'
 import { bar_model } from './model.js'
-import { bar_layout, paint_overlay } from './paint.js'
+import { bar_draws, bar_layout } from './paint.js'
 import { create_sensors } from './sensors.js'
 import { DEFAULT_THEME } from './theme.js'
 
@@ -27,6 +29,7 @@ export const create_bar = async ({
 } = {}) => {
   if (surface === null || surface === undefined) throw new Error('the bar needs a shader surface')
   const engine = create_engine({ width, height, theme, scale })
+  const atlas = create_atlas(text ?? bitmap_source(engine.scale))
   const history = create_history()
   let icons = []
   const elements_of = () => (tray && registry !== null ? registry.elements() : [])
@@ -118,12 +121,19 @@ export const create_bar = async ({
         last_sample = time
       }
       const layout = layout_of()
-      const next = { ...sampled(), gauge_right: layout.gauge_right }
-      // The arcs are painted by the overlay (they live at the tab edge now), so
-      // the shader must run with an empty gauge set.
-      const pixels = await surface.render({ ...next, gauges: [] })
-      const stamp = { tray, dock_width, text }
-      return paint_overlay(pixels, engine.width, engine.height, next, engine.palette, engine.scale, stamp)
+      const draws = bar_draws({
+        width: engine.width,
+        height: engine.height,
+        model,
+        palette: engine.palette,
+        scale: engine.scale,
+        text,
+        atlas,
+        tray,
+        dock_width,
+        layout,
+      })
+      return surface.render({ history, gauges: model.gauges ?? [], draws, atlas, gauge_right: layout.gauge_right })
     },
   }
 }

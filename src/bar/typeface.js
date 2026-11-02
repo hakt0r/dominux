@@ -38,10 +38,14 @@ const size_of = (height, scale) => {
 const renderer = (font, size) => {
   const metrics = font.metrics(size)
   const line_height = Math.max(1, metrics.ascent + metrics.descent)
+  const space = font.glyph(32, size)
   return {
     size,
+    ascent: metrics.ascent,
     line_height,
+    fallback_advance: space === null ? Math.max(1, Math.round(size / 2)) : space.advance,
     width: (text) => font.measure(String(text ?? ''), size).width,
+    ink: (character) => font.glyph(String(character).codePointAt(0), size),
     draw: (frame, width, height, text, x, y, color, limit = Infinity) => {
       const room = Math.round(limit - x)
       if (room <= 0 || text === undefined || text === null || text === '') return 0

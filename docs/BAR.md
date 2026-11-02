@@ -8,9 +8,11 @@ layer-shell protocol, no config language.
 ```
 run
  └─ src/bar/main.js          argv + config, redraw loop, sensor tick, i3 poll
-     ├─ src/bar/index.js     create_bar(): model → frame, hit testing
+     ├─ src/bar/index.js     create_bar(): model → draw list, hit testing
      │   ├─ src/bar/gpu.js   WGSL compute pass → BGRA (wgpu / Vulkan)
-     │   ├─ src/bar/paint.js text/workspace/arc overlay
+     │   ├─ src/bar/paint.js layout → glyph/rect/icon display list
+     │   ├─ src/bar/atlas.js glyph coverage grid uploaded to the shader
+     │   ├─ src/bar/bitmap.js    8x8 fallback face and glyph inks
      │   ├─ src/bar/font/*   TrueType outlines → anti-aliased bar text
      │   ├─ src/bar/typeface.js  loads the bundled Nerd Font, or null
      │   └─ src/bar/engine.js size, palette, scale
@@ -49,10 +51,17 @@ provider contract and [`TRAY-POPUP.md`](./TRAY-POPUP.md) for the menu host.
 ## The shader
 
 `src/bar/gpu.js` compiles one WGSL compute shader and dispatches one invocation
-per pixel. The shader draws the animated gradient (moving accent beam, ripple,
-scanlines, bottom accent edge) and the gauge arcs, writing BGRA into a storage
-buffer. wgpu (Vulkan backend) copies it to a mapped staging buffer; only that
-readback is touched by JS.
+per pixel. It draws **everything**: the panel, the load history, the gauge arcs
+and their faded Nerd-Font watermarks, the underline rects, every glyph and every
+SNI icon. The result goes into a storage buffer; wgpu (Vulkan backend) copies it
+to a mapped staging buffer and only that readback is touched by JS.
+
+Text is not rasterised per frame. `src/bar/typeface.js` (or `bitmap.js` when the
+Nerd Font is missing) hands `src/bar/atlas.js` each glyph's coverage bitmap once;
+the atlas is one storage buffer the shader samples per pixel. `src/bar/paint.js`
+turns the model into a display list — glyph quads, rects and icon quads — which
+`gpu.js` packs into three more storage buffers each frame. The CPU shapes text
+and decides where things go; the GPU owns every pixel.
 
 There is no CPU renderer behind it. A runtime without `navigator.gpu` or without
 a Vulkan adapter fails loudly (`dominux bar: wgpu unavailable …`) and the bar
@@ -61,12 +70,6 @@ the same buffer is a second renderer to keep in sync, not a fallback.
 
 `create_bar` takes the surface as an argument (`{ render, backend }`), which is
 what the tests inject; the process-level wiring lives in `src/bar/main.js`.
-
-The CPU pass over the mapped frame stamps the workspace strip, the identity, the
-title, the date, the tray elements and the clock. Text is SauceCodePro Nerd
-Font Mono, rasterised from the bundled TTF by `src/bar/font/` and cached per
-glyph; when the face is missing the bar falls back to the 8x8 bitmap font. The
-CPU pass never paints inside the gauge zone, the provider strip or the dock.
 
 This split is deliberate. shaderbar does the same: its GLSL pass draws the load
 history and gauge circles while the toolkit draws the labels. Here the toolkit is
@@ -195,7 +198,7 @@ image, does not touch the model, the sensors or the overlay.
 
 ## Verified
 
-- `tests/bar.test.js`: sensors, config clamping, model, the overlay, the
+- `tests/bar.test.js`: sensors, config clamping, model, the display list, the
   overlay/gauge split, the i3 IPC frame and tree walk, the X11 request bytes.
 - Against a headless dominux server on `:19`, a 1280x24 bar, X `GetImage` of the
   window: 384 distinct colours, gauge arcs in `#4ade80`, text in `#22d3ee`,

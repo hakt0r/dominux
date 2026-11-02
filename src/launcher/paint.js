@@ -2,7 +2,7 @@
 // No layout engine, no HTML: the geometry is fixed and the numbers are known.
 
 import { clamp_milli } from '../display.js'
-import { draw_text as bitmap_text, text_width as bitmap_width } from '../bar/paint.js'
+import { draw_text as bitmap_text, text_width as bitmap_width } from '../bar/bitmap.js'
 import { mix, palette_of } from '../bar/theme.js'
 
 const BASE = Object.freeze({
