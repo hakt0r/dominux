@@ -172,6 +172,27 @@ if (shim !== null) {
     await shim.shm_free(shmid)
   })
 
+  await test('ShmPutImage marks a background-None window painted', async () => {
+    const { state, client } = open()
+    const shmid = await shim.shm_new(4096)
+    const shmseg = client.base | 0x134
+    const windowId = client.base | 0x135
+    const record = {
+      type: 'window', id: windowId, owner: client.id, width: 2, height: 2, depth: 24, visual: 0x21,
+      parent: state.screen.root, mapped: true, class: 1, x: 0, y: 0, borderWidth: 0, children: [],
+      attributes: { backgroundPixmap: 0, backgroundPixel: 0, backgroundNone: true, borderPixel: 0 },
+    }
+    state.resources.set(windowId, record)
+    await write_segment(shim, shmid, 0, new Uint8Array([0, 0, 0xff, 0xff, 0, 0, 0xff, 0xff]))
+    await deliver(state, client, packet(state, MIT_SHM.Attach, attach_body(shmseg, shmid)))
+    assert.equal(record.painted, undefined, 'the window starts unpainted')
+    assert.equal(await deliver(state, client,
+      packet(state, MIT_SHM.PutImage, put_body(windowId, 2, 2, shmseg, 0))), null)
+    assert.equal(record.painted, true, 'the upload gives the window pixels of its own')
+    await deliver(state, client, packet(state, MIT_SHM.Detach, detach_body(shmseg)))
+    await shim.shm_free(shmid)
+  })
+
   await test('ShmPutImage with sendEvent emits one MIT-SHM Completion event', async () => {
     const { state, client } = open()
     const shmid = await shim.shm_new(4096)
@@ -301,6 +322,42 @@ if (shim !== null) {
     assert.ok(record.shm.mapping.pointer !== null, 'the drawable reference outlives Detach')
     free_resource(state, pixmap)
     assert.equal(record.shm.mapping.pointer, null, 'freeing the pixmap drops the last reference')
+    await shim.shm_free(shmid)
+  })
+
+  await test('ShmCreatePixmap accepts a depth-1 mask and unpacks its bits', async () => {
+    const { state, client } = open()
+    const shmid = await shim.shm_new(4096)
+    const shmseg = client.base | 0x163
+    const drawable = client.base | 0x164
+    const pixmap = client.base | 0x165
+    await write_segment(shim, shmid, 0, new Uint8Array([0x80, 0, 0, 0]))
+    await deliver(state, client, packet(state, MIT_SHM.Attach, attach_body(shmseg, shmid)))
+    add_drawable(state, client, drawable, 2, 1, 1)
+    assert.equal(await deliver(state, client, packet(state, MIT_SHM.CreatePixmap, create_pixmap_body(pixmap, drawable, 2, 1, 1, shmseg, 0))), null)
+    const record = state.resources.get(pixmap)
+    assert.equal(record.depth, 1, 'the mask keeps its depth')
+    assert.deepEqual([...record.bitmap.subarray(0, 2)], [1, 0], 'the segment bits become the clip-mask shadow')
+    free_resource(state, pixmap)
+    await shim.shm_free(shmid)
+  })
+
+  await test('ShmPutImage into a depth-1 pixmap unpacks the bitmap', async () => {
+    const { state, client } = open()
+    const shmid = await shim.shm_new(4096)
+    const shmseg = client.base | 0x166
+    const drawable = client.base | 0x167
+    await write_segment(shim, shmid, 0, new Uint8Array([0x40, 0, 0, 0]))
+    await deliver(state, client, packet(state, MIT_SHM.Attach, attach_body(shmseg, shmid)))
+    add_drawable(state, client, drawable, 2, 1, 1)
+    assert.equal(await deliver(state, client, packet(state, MIT_SHM.PutImage, put_body(drawable, 2, 1, shmseg, 0, 1))), null)
+    const record = state.resources.get(drawable)
+    assert.deepEqual([...record.bitmap.subarray(0, 2)], [0, 1], 'bit 1 is set and bit 0 clear')
+    const image = drawable_image(state, record)
+    const pixels = await renderer_of(state).readback(image, { x: 0, y: 0, width: 2, height: 1 })
+    assert.deepEqual([...pixels.subarray(0, 4)], [0, 0, 0, 0], 'the clear bit is transparent')
+    assert.deepEqual([...pixels.subarray(4, 8)], [255, 255, 255, 255], 'the set bit is opaque white')
+    free_resource(state, drawable)
     await shim.shm_free(shmid)
   })
 

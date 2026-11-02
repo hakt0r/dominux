@@ -5,7 +5,8 @@ import { add_resource, client_owns, free_resource } from '../server/resources.js
 import { isPointer, pointerHandle, readMemory, writeMemory } from 'rt:ffi'
 import { load_shim } from '../backend/shim.js'
 import { renderer_of } from '../server/render_ops.js'
-import { drawable_image } from '../server/drawables.js'
+import { drawable_image, mark_painted } from '../server/drawables.js'
+import { bitmap_of } from '../server/bitmap.js'
 import { mark_damage } from '../server/damage.js'
 const SHM_READ_WRITE = 0
 const PROT_READ = 1, PROT_WRITE = 2, MAP_SHARED = 1, BPP = 4, XYBITMAP = 1, ZPIXMAP = 2
@@ -122,12 +123,40 @@ const detach = (ctx, r) => {
   free_resource(ctx.state, shmseg)
   return null
 }
+const bitmap_line = (width) => Math.ceil(width / 32) * 4
+const bit_set = (row, x) => (row[x >> 3] & (0x80 >> (x & 7))) !== 0
+
+const shade_bits = (record, source, request) => {
+  const bits = bitmap_of(record)
+  if (bits === null) return
+  for (let row = 0; row < request.height; row++) {
+    const line = source.subarray(row * request.stride)
+    for (let column = 0; column < request.width; column++) {
+      const x = request.x + column, y = request.y + row
+      if (x < 0 || x >= record.width || y < 0 || y >= record.height) continue
+      bits[y * record.width + x] = bit_set(line, (request.bitOffset ?? 0) + column) ? 1 : 0
+    }
+  }
+}
+
+const unpack_bits = (source, request) => {
+  const out = new Uint8Array(request.width * request.height * BPP)
+  for (let row = 0; row < request.height; row++) {
+    const line = source.subarray(row * request.stride)
+    for (let column = 0; column < request.width; column++) {
+      if (!bit_set(line, (request.bitOffset ?? 0) + column)) continue
+      out.fill(0xff, (row * request.width + column) * BPP, (row * request.width + column + 1) * BPP)
+    }
+  }
+  return out
+}
+
 // Both in-tree renderers accept only Uint8Array uploads, so this path copies the
 // source rect once. A renderer advertising `external_uploads` receives the mapped
 // pointer, offset and stride, letting the Vulkan path stage straight from the segment.
 const queue_upload = async (state, renderer, image, request, pointer) => {
   const base = { kind: 'upload', image, x: request.x, y: request.y, width: request.width, height: request.height, stride: request.stride }
-  if (renderer.external_uploads === true) {
+  if (renderer.external_uploads === true && request.bitmap !== true) {
     renderer.queue({ ...base, ptr: pointer, offset: request.byteOffset, length: request.length })
     return
   }
@@ -135,7 +164,12 @@ const queue_upload = async (state, renderer, image, request, pointer) => {
   if (at === null) return
   const bytes = await readMemory(at, request.length).catch(the_error)
   if (bytes instanceof Error) return
-  renderer.queue({ ...base, bytes })
+  if (request.bitmap !== true) {
+    renderer.queue({ ...base, bytes })
+    return
+  }
+  shade_bits(request.target, bytes, request)
+  renderer.queue({ ...base, stride: request.width * BPP, bytes: unpack_bits(bytes, request) })
 }
 const put_image = (ctx, r) => {
   const drawable = r.u32()
@@ -153,12 +187,15 @@ const put_image = (ctx, r) => {
   if (format !== ZPIXMAP || depth !== target.depth) return ctx.error(ERROR.Match, 0)
   if (srcWidth === 0 || srcHeight === 0 || srcX + srcWidth > totalWidth || srcY + srcHeight > totalHeight)
     return ctx.error(ERROR.Value, 0)
-  const stride = totalWidth * BPP
-  const byteOffset = offset + srcY * stride + srcX * BPP
-  const length = (srcHeight - 1) * stride + srcWidth * BPP
+  const bitmap = target.depth === 1
+  const bitOffset = bitmap ? srcX & 7 : 0
+  const stride = bitmap ? bitmap_line(totalWidth) : totalWidth * BPP
+  const byteOffset = bitmap ? offset + srcY * stride + (srcX >> 3) : offset + srcY * stride + srcX * BPP
+  const rowBytes = bitmap ? Math.ceil((bitOffset + srcWidth) / 8) : srcWidth * BPP
+  const length = (srcHeight - 1) * stride + rowBytes
   if (record.mapping.size > 0 && byteOffset + length > record.mapping.size) return ctx.error(ERROR.Value, offset)
   schedule_put(ctx, record, {
-    drawable, target, byteOffset, length, stride, x: dstX, y: dstY, width: srcWidth, height: srcHeight, sendEvent,
+    drawable, target, byteOffset, length, stride, x: dstX, y: dstY, width: srcWidth, height: srcHeight, sendEvent, bitmap, bitOffset,
   })
   return null
 }
@@ -176,6 +213,7 @@ const schedule_put = (ctx, record, request) => {
     if (request.byteOffset + request.length > mapping.size) return push_error(ctx, ERROR.Value, request.byteOffset)
     const image = drawable_image(ctx.state, request.target), renderer = renderer_of(ctx.state)
     if (image === null || renderer === null) return null
+    mark_painted(request.target)
     bind_segment(ctx.state, request.target, mapping)
     mark_damage(ctx.state, request.drawable, request.x, request.y, request.width, request.height)
     await queue_upload(ctx.state, renderer, image, request, pointer)
@@ -278,15 +316,19 @@ const create_pixmap = (ctx, r) => {
   if (ctx.res(drawable, 'drawable') === null) return ctx.error(ERROR.Drawable, drawable)
   if (!client_owns(ctx.client, pixmap) || ctx.state.resources.has(pixmap)) return ctx.error(ERROR.IDChoice, pixmap)
   if (!(width > 0) || !(height > 0)) return ctx.error(ERROR.Value, pixmap)
-  if (depth !== 24 && depth !== 32) return ctx.error(ERROR.Match, 0)
-  const length = width * height * BPP
+  if (depth !== 1 && depth !== 24 && depth !== 32) return ctx.error(ERROR.Match, 0)
+  const bitmap = depth === 1
+  const stride = bitmap ? bitmap_line(width) : width * BPP
+  const length = stride * height
   if (record.mapping.size > 0 && offset + length > record.mapping.size) return ctx.error(ERROR.Value, offset)
   add_resource(ctx.state, ctx.client, pixmap, { type: 'pixmap', depth, width, height, drawable: true, backend: null })
   const target = ctx.state.resources.get(pixmap)
   // The renderer owns the pixels, so the segment is a shadow; ShmGetImage flushes it back.
   target.shm = { mapping: record.mapping, offset }
   bind_segment(ctx.state, target, record.mapping)
-  schedule_put(ctx, record, { drawable: pixmap, target, byteOffset: offset, length, stride: width * BPP, x: 0, y: 0, width, height })
+  schedule_put(ctx, record, {
+    drawable: pixmap, target, byteOffset: offset, length, stride, x: 0, y: 0, width, height, bitmap,
+  })
   return null
 }
 const fd_mapping = (state, fd) => {

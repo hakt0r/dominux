@@ -8,7 +8,7 @@ import { deliver_masked } from '../events.js'
 import { is_viewable } from '../windows.js'
 import { DEFAULT_GC_VALUES, copy_gc_values, read_gc_values } from './gc.js'
 import { copy, fill, queue_readback, renderer_of } from '../render_ops.js'
-import { drawable_destroy, drawable_image } from '../drawables.js'
+import { drawable_destroy, drawable_image, mark_painted } from '../drawables.js'
 
 const create_pixmap = (ctx) => {
   const { state, client, req } = ctx
@@ -214,6 +214,7 @@ const put_image = (ctx) => {
   if (bytes === null) return null
   const image = drawable_image(state, drawable)
   if (image === null) return null
+  mark_painted(drawable)
   renderer.queue({ kind: 'upload', image, x: dstX, y: dstY, width, height, stride: width * 4, bytes })
   return null
 }

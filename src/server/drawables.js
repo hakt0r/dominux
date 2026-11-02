@@ -99,6 +99,15 @@ export const drawable_origin = (state, record) => {
   return { x: 0, y: 0 }
 }
 
+// A PutImage upload writes client pixels into the drawable just like a render
+// op does. Without this the compositor still treats a background-None window as
+// empty and leaves its backdrop showing — a Qt/Konsole client paints exclusively
+// through SHM PutImage, so it would stay black forever.
+export const mark_painted = (record) => {
+  if (record !== null && record !== undefined && record.type === 'window') record.painted = true
+  return null
+}
+
 export const drawable_destroy = (state, record) => {
   if (record === null || record === undefined) return
   const renderer = renderer_of(state)

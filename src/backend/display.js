@@ -340,7 +340,8 @@ const flip_plane = async (target, fbId) => {
 // is that commit, and its completion is the real vblank anchor on this path.
 const commit_prime = async (target, index) => {
   const backend = target.backend
-  await backend.renderer.flush({ wait: true })
+  const flushed = await backend.renderer.flush({ wait: true }).catch(the_error)
+  if (flushed instanceof Error) return flushed
   const flipped = await flip_plane(target, backend.exportFbs[index]).catch(the_error)
   if (flipped instanceof Error) return flipped
   backend.scanoutFb = backend.exportFbs[index]
