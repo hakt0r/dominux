@@ -319,6 +319,9 @@ export const paint_frame = (
 // The GPU shader owns the panel, the history and the arcs; the overlay only
 // stamps the identity, workspaces, title, providers, clock into free pixels.
 export const paint_overlay = (frame, width, height, model, palette, scale = 1, options = {}) => {
-  draw_labels(frame, width, height, model, scale, palette, options)
+  const painter = options.text ?? bitmap_text(scale)
+  const layout = bar_layout({ width, height, model, scale, ...options, text: painter })
+  draw_arcs(frame, width, height, model.gauges ?? [], layout.gauge_right)
+  draw_labels(frame, width, height, model, scale, palette, options, layout)
   return frame
 }

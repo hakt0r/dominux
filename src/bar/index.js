@@ -123,7 +123,9 @@ export const create_bar = async ({
       const layout = layout_of()
       const next = { ...sampled(), gauge_right: layout.gauge_right }
       if (surface === null) return engine.render(next, history)
-      const pixels = await surface.render(next)
+      // The arcs are painted by the overlay (they live at the tab edge now), so
+      // the shader must run with an empty gauge set.
+      const pixels = await surface.render({ ...next, gauges: [] })
       const stamp = { tray, dock_width, text }
       return paint_overlay(pixels, engine.width, engine.height, next, engine.palette, engine.scale, stamp)
     },

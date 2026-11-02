@@ -1,6 +1,6 @@
 // The shader half of the bar, ported from shaderbar's fragment_140.glsl: a
 // five-pixel current bar per row plus a 256-column fading history on the left,
-// and circular arc gauges at the gauge edge. A WGSL compute pass writes BGRA
+// and circular arc gauges at the right edge. A WGSL compute pass writes BGRA
 // straight into a storage buffer; only the readback copy is touched by JS.
 
 import { gauge_pitch } from './geometry.js'
@@ -34,13 +34,13 @@ struct Params {
 @group(0) @binding(1) var<storage, read_write> pixels: array<u32>;
 @group(0) @binding(2) var<storage, read> history: array<f32>;
 
-fn circle(base: vec3<f32>, p: vec2<f32>, index: u32, right: f32, height: f32, pitch: f32, count: u32) -> vec3<f32> {
+fn circle(base: vec3<f32>, p: vec2<f32>, index: u32, width: f32, height: f32, pitch: f32, count: u32) -> vec3<f32> {
   if (index >= count) { return base; }
   let gauge = params.gauges[index];
   let even = (index & 1u) == 0u;
   let radius = height * select(0.17, 0.29, even);
   let half = height * select(0.021, 0.105, even);
-  let center = vec2<f32>(right - pitch * f32(index / 2u) - pitch * 0.5, height * 0.5 - 0.5);
+  let center = vec2<f32>(width - pitch * f32(index / 2u) - pitch * 0.5, height * 0.5 - 0.5);
   let pos = vec2<f32>(p.x - center.x, center.y - p.y);
   let dist = length(pos);
   let edge0 = radius + half;
@@ -58,7 +58,6 @@ fn circle(base: vec3<f32>, p: vec2<f32>, index: u32, right: f32, height: f32, pi
 fn main(@builtin(global_invocation_id) id: vec3<u32>) {
   let width = params.size.x;
   let height = params.size.y;
-  let right = params.size.z;
   let count = u32(params.size.w);
   let pitch = params.metrics.x;
   let rows = u32(params.metrics.y);
@@ -90,13 +89,13 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     }
   }
 
-  if (x >= right - pitch * f32(groups)) {
+  if (x >= width - pitch * f32(groups)) {
     let pitch_u = u32(pitch);
-    let offset = (u32(right) - u32(x)) % pitch_u;
+    let offset = (u32(width) - u32(x)) % pitch_u;
     if (offset >= GAUGE_SPACE && offset <= pitch_u - GAUGE_SPACE) {
-      let index = (u32(right) - u32(x)) / pitch_u * 2u;
-      color = circle(color, vec2<f32>(x, y), index, right, height, pitch, count);
-      color = circle(color, vec2<f32>(x, y), index + 1u, right, height, pitch, count);
+      let index = (u32(width) - u32(x)) / pitch_u * 2u;
+      color = circle(color, vec2<f32>(x, y), index, width, height, pitch, count);
+      color = circle(color, vec2<f32>(x, y), index + 1u, width, height, pitch, count);
     }
   }
 
@@ -112,11 +111,10 @@ const the_error = (error) => error
 
 const normalize = (color) => color.map((channel) => channel / 255)
 
-export const write_params = (data, width, height, model) => {
+const write_params = (data, width, height, model) => {
   const count = Math.min(model.gauges.length, GAUGE_SLOTS)
   data[0] = width
   data[1] = height
-  data[2] = model.gauge_right ?? width
   data[3] = count
   data[4] = gauge_pitch(height)
   data[5] = model.history?.rows ?? 0

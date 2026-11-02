@@ -22,7 +22,6 @@ import { bar_layout, draw_text, paint_frame, paint_overlay, text_width } from '.
 import { create_engine } from '../src/bar/engine.js'
 import { create_bar } from '../src/bar/index.js'
 import { DEFAULT_THEME, mix, palette_of, rgb } from '../src/bar/theme.js'
-import { write_params } from '../src/bar/gpu.js'
 import { i3_frame, workspace_of, focused_title } from '../src/bar/i3.js'
 import { DEFAULT_CONFIG, normalize_config, parse_config, sample_config } from '../src/bar/config.js'
 import {
@@ -217,7 +216,7 @@ await test('bitmap glyphs are not mirrored', () => {
   assert.ok(left > right, 'the stem of l sits on the left, so the bit order is LSB-first')
 })
 
-await test('the overlay leaves the gauge zone to the shader', () => {
+await test('the overlay paints the gauge arcs and the left content', () => {
   const palette = palette_of(DEFAULT_THEME)
   const model = bar_model({
     now: new Date(2026, 0, 2, 3, 4, 5),
@@ -238,7 +237,7 @@ await test('the overlay leaves the gauge zone to the shader', () => {
     if (x >= layout.gauge_right - zone && x < layout.gauge_right) touched_gauge = true
     else if (x < layout.gauge_right - zone) touched_left = true
   }
-  assert.equal(touched_gauge, false, 'the bitmap fallback never paints the gauge cells')
+  assert.equal(touched_gauge, true, 'the overlay owns the arcs now')
   assert.equal(touched_left, true, 'the identity and clock are painted')
 })
 
@@ -601,17 +600,6 @@ await test('the overlay paints the gauge glyph watermarks inside the gauge cells
     assert.deepEqual([frame[at + 2], frame[at + 1], frame[at]], color, `${glyph} watermark colour`)
     assert.ok(Math.abs(x + 5 - center) <= 1, `${glyph} sits in its gauge cell`)
   })
-})
-
-await test('the shader params carry the gauge edge and the bitmap fallback keeps the width', () => {
-  const model = bar_model({ sensors: { cpu: 0.3, memory: 0.4, net: 0.1 } })
-  const layout = bar_layout({ width: 480, height: 24, model, scale: 2, tray: true })
-  const params = new Float32Array(44)
-  write_params(params, 480, 24, { ...model, gauge_right: layout.gauge_right })
-  assert.equal(params[2], layout.gauge_right, 'size.z is the arc right edge')
-  assert.ok(layout.gauge_right < 480)
-  write_params(params, 480, 24, model)
-  assert.equal(params[2], 480, 'a model without gauge_right falls back to width')
 })
 
 await test('an open provider leaves a tab marker under its strip', async () => {
