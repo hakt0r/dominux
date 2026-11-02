@@ -566,6 +566,16 @@ int dx_popup_alive(void) { return dx_popup_absent(); }
 #define DX_POPUP_SLOTS 16
 #define DX_POPUP_SLOT_BYTES 8192
 
+/* The accessibility bridge registers with an AT-SPI bus this session does not
+   run; libatk-bridge then segfaults in spi_register_object_to_path() the first
+   time a toplevel is shown. Nothing here is accessible anyway. */
+__attribute__((constructor))
+static void dx_disable_a11y_bridge(void)
+{
+    setenv("NO_AT_BRIDGE", "1", 0);
+    setenv("GTK_A11Y", "none", 0);
+}
+
 enum dx_job_kind {
     DX_JOB_OPEN,
     DX_JOB_UPDATE,
