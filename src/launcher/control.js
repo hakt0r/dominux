@@ -1,65 +1,65 @@
-// control — one line over a unix socket, so `dominux launcher` can ask a
-// resident launcher to show or hide itself. The client is fire-and-forget: a
-// refused connect simply means no resident launcher, and the caller cold-starts.
+// control — one line to a resident launcher, through files instead of a socket.
+// The client must never link the shim: dlopening libdominux pulls in GTK and
+// WebKit and costs more than the whole show. Writing a file costs a syscall.
+//
+// Liveness is a heartbeat the daemon refreshes while it is idle. A stale beat
+// means no daemon, so the caller cold-starts instead of waiting for nothing.
 
-import { mkdir, remove } from 'rt:io'
-import { readMemory, writeMemory } from 'rt:ffi'
-import { load_shim } from '../backend/shim.js'
+import { mkdir, readFile, remove, rename, writeFile } from 'rt:io'
 
-const LINE_BYTES = 64
-const SOCKET_MODE = 0o600
+const BEAT_MS = 2000
+const STALE_MS = 8000
 const the_null = () => null
+const the_true = () => true
+const the_false = () => false
 const the_noop = () => {}
 
-const decode = (bytes) => new TextDecoder().decode(bytes).split('\n')[0].trim()
-
+const beat_path = (path) => `${path}.beat`
+const temp_path = (path) => `${path}.tmp`
 const dirname = (path) => path.slice(0, Math.max(0, path.lastIndexOf('/')))
+const verb_of = (text) => String(text ?? '').trim().split(' ').pop()
 
-const deps_of = ({ shim_of = load_shim, read = readMemory, write = writeMemory } = {}) => ({ shim_of, read, write })
+const read_text = (read, path) => read(path, { encoding: 'utf8' }).catch(the_null)
 
-export const send_command = async (path, command, options = {}) => {
-  const { shim_of, write } = deps_of(options)
-  const shim = await shim_of().catch(the_null)
-  if (shim === null) return false
-  const fd = await shim.connect_unix(path).catch(() => -1)
-  if (fd < 0) return false
-  const bytes = new TextEncoder().encode(`${command}\n`)
-  const buffer = await shim.alloc(bytes.length).catch(the_null)
-  if (buffer === null) {
-    await shim.close(fd).catch(the_noop)
-    return false
-  }
-  await write(buffer, bytes).catch(the_noop)
-  const sent = await shim.send(fd, buffer, bytes.length).catch(() => -1)
-  await shim.free(buffer).catch(the_noop)
-  await shim.close(fd).catch(the_noop)
-  return sent === bytes.length
+export const send_command = async (
+  path,
+  command,
+  { now = Date.now, read = readFile, write = writeFile, move = rename } = {},
+) => {
+  const beat = Number(String((await read_text(read, beat_path(path))) ?? '').trim())
+  if (!Number.isFinite(beat) || beat <= 0 || now() - beat > STALE_MS) return false
+  const text = `${now()} ${command}\n`
+  const temp = temp_path(path)
+  if ((await write(temp, text).then(the_true, the_false)) === false) return false
+  return move(temp, path).then(the_true, the_false)
 }
 
-export const open_control = async (path, options = {}) => {
-  const { shim_of, read } = deps_of(options)
-  await mkdir(dirname(path)).catch(the_noop)
-  const shim = await shim_of()
-  const fd = await shim.socket_unix()
-  if (fd < 0) return null
-  if ((await shim.bind_unix(fd, path, SOCKET_MODE)) < 0 || (await shim.listen(fd, 8)) < 0) {
-    await shim.close(fd).catch(the_noop)
-    return null
+export const open_control = async (
+  path,
+  { now = Date.now, read = readFile, write = writeFile, remove: unlink = remove, make = mkdir } = {},
+) => {
+  await make(dirname(path)).catch(the_noop)
+  let last = await read_text(read, path)
+  let beat_at = 0
+
+  const beat = async () => {
+    if (now() - beat_at < BEAT_MS) return
+    beat_at = now()
+    await write(beat_path(path), `${beat_at}\n`).catch(the_noop)
   }
-  const buffer = await shim.alloc(LINE_BYTES)
 
   const take = async () => {
-    const client = await shim.accept(fd)
-    if (client < 0) return null
-    const got = await shim.recv(client, buffer, LINE_BYTES).catch(() => 0)
-    await shim.close(client).catch(the_noop)
-    return got > 0 ? decode(await read(buffer, got)) : null
+    await beat()
+    const text = await read_text(read, path)
+    if (text === null || text === '' || text === last) return null
+    last = text
+    return verb_of(text)
   }
 
   const close = async () => {
-    await shim.close(fd).catch(the_noop)
-    await shim.free(buffer).catch(the_noop)
-    await remove(path).catch(the_noop)
+    await unlink(path).catch(the_noop)
+    await unlink(beat_path(path)).catch(the_noop)
+    await unlink(temp_path(path)).catch(the_noop)
   }
 
   return { read: take, close }

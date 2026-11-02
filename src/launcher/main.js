@@ -342,6 +342,12 @@ export const run = async (argv = []) => {
   if (flags.json && flags.print === null) flags.print = ''
   if (flags.html && flags.print === null) flags.print = ''
   const trace = create_trace()
+  const socket = surface_socket(flags)
+  const interactive = flags.print === null && flags.webkit !== true && flags.daemon !== true
+  if (interactive && (await send_command(control_path(tag_of(socket)), 'toggle'))) {
+    trace('toggled')
+    return 0
+  }
   const config = normalize_config(await read_config(config_path(flags.config)), { sources })
   const catalog = await load_catalog_cached(config, { cachePath: catalog_path() })
   trace('catalog')
@@ -365,9 +371,5 @@ export const run = async (argv = []) => {
     return 0
   }
 
-  if (!flags.daemon && (await send_command(control_path(tag_of(surface_socket(flags))), 'toggle'))) {
-    trace('toggled')
-    return 0
-  }
   return run_resident({ command, usage, config, flags, save, trace })
 }

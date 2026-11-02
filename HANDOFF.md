@@ -12,10 +12,13 @@ host1 runs the working tree built as `0.6.2`:
 
 - **The launcher is resident.** `dominux launcher --daemon` keeps the X connection, window, keymap, fonts
   and catalog alive; `$mod+d` toggles a **pre-painted** window, so showing costs one `PutImage` + `MapWindow`
-  batch plus the keymap grab (measured 1.1 ms of X traffic on a local X server; the 100 ms floor is the
-  compiled binary's own start-up, not the window). Escape now hides instead of exiting; a cold start still
-  works and becomes resident itself when it can bind the control socket. Catalog scans are cached in
-  `$XDG_CACHE_HOME/dominux/catalog.json` (cold `catalog` 166 ms → 6 ms). `DOMINUX_LAUNCHER_TRACE=1`
+  batch plus the keymap grab (1.1 ms of X traffic measured against a local X server). The toggle itself is a
+  stamped file plus a rename, not a socket: the client must never `dlopen` the shim, because loading
+  libdominux pulls in GTK/WebKit and cost **112 ms per activation** on host1 (measured with `strace -r`).
+  Activation on host1 went **320 ms → 136–178 ms**; what is left is the compiled binary's own start-up
+  (`dominux version` is 126 ms, `jsrex eval 1` is 20 ms) — a runtime concern, not a window one. Escape now
+  hides instead of exiting; a cold start still works and becomes resident itself. Catalog scans are cached
+  in `$XDG_CACHE_HOME/dominux/catalog.json` (cold `catalog` 166 ms → 6 ms). `DOMINUX_LAUNCHER_TRACE=1`
   prints per-phase deltas. Two wire bugs fixed on the way: `UngrabKeyboard` needs its 4-byte `time`
   (an empty body made the server answer BadRequest and desync the connection), and the client was missing
   `UnmapWindow`/`UngrabKeyboard`.

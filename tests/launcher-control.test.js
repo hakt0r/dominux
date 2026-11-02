@@ -1,78 +1,105 @@
-// launcher control — the one-line socket: the client's bytes, the server's
-// accept/read/close, and both failure paths as values instead of throws.
+// launcher control — the one-line file channel: the client writes a stamped
+// request, the daemon answers only a fresh change, and a stale heartbeat means
+// no daemon instead of a wait.
 
 import { test, assert } from 'test:runner'
 import { open_control, send_command } from '../src/launcher/control.js'
 
-const text_of = (bytes) => new TextDecoder().decode(bytes)
+const PATH = '/run/user/1/dominux/launcher-X1'
+const BEAT = `${PATH}.beat`
+const TEMP = `${PATH}.tmp`
 
-const fake_shim = (overrides = {}) => {
-  const calls = { closed: [], sent: [] }
-  const shim = {
-    connect_unix: async () => 7,
-    socket_unix: async () => 8,
-    bind_unix: async () => 0,
-    listen: async () => 0,
-    accept: async () => 9,
-    recv: async () => 5,
-    send: async (fd, buffer, count) => count,
-    alloc: async (size) => ({ size }),
-    free: async () => 0,
-    close: async (fd) => {
-      calls.closed.push(fd)
-      return 0
+const fake_io = (files = {}) => {
+  const store = new Map(Object.entries(files))
+  const calls = { written: [], removed: [] }
+  return {
+    store,
+    calls,
+    io: {
+      read: async (path) => {
+        if (!store.has(path)) throw new Error('enoent')
+        return store.get(path)
+      },
+      write: async (path, text) => {
+        store.set(path, text)
+        calls.written.push(path)
+        return true
+      },
+      remove: async (path) => {
+        store.delete(path)
+        calls.removed.push(path)
+        return true
+      },
+      move: async (from, to) => {
+        store.set(to, store.get(from))
+        store.delete(from)
+        return true
+      },
+      make: async () => true,
     },
-    ...overrides,
   }
-  return { shim, calls }
 }
 
-test('the client writes one line and closes its socket', async () => {
-  const { shim, calls } = fake_shim()
-  const sent = []
-  const ok = await send_command('/tmp/l.sock', 'toggle', {
-    shim_of: async () => shim,
-    write: async (buffer, bytes) => sent.push(text_of(bytes)),
-  })
+const NOW = 1_000_000
+
+test('a client with a fresh heartbeat writes a stamped request and renames it into place', async () => {
+  const fake = fake_io({ [BEAT]: `${NOW - 100}\n` })
+  const ok = await send_command(PATH, 'toggle', { ...fake.io, now: () => NOW })
   assert.equal(ok, true)
-  assert.deepEqual(sent, ['toggle\n'])
-  assert.deepEqual(calls.closed, [7])
+  assert.deepEqual(fake.calls.written, [TEMP])
+  assert.equal(fake.store.get(PATH), `${NOW} toggle\n`)
+  assert.equal(fake.store.has(TEMP), false)
 })
 
-test('a refused connect means no resident launcher, not an error', async () => {
-  const { shim } = fake_shim({ connect_unix: async () => -1 })
-  assert.equal(await send_command('/tmp/l.sock', 'toggle', { shim_of: async () => shim }), false)
+test('a missing or stale heartbeat means no daemon, and nothing is written', async () => {
+  const missing = fake_io({})
+  assert.equal(await send_command(PATH, 'toggle', { ...missing.io, now: () => NOW }), false)
+  const stale = fake_io({ [BEAT]: `${NOW - 60_000}\n` })
+  assert.equal(await send_command(PATH, 'toggle', { ...stale.io, now: () => NOW }), false)
+  assert.deepEqual(stale.calls.written, [])
 })
 
-test('the client survives a missing shim', async () => {
-  const ok = await send_command('/tmp/l.sock', 'toggle', {
-    shim_of: async () => {
-      throw new Error('no shim')
-    },
-  })
-  assert.equal(ok, false)
+test('a failed write or rename reports false instead of throwing', async () => {
+  const fake = fake_io({ [BEAT]: `${NOW}\n` })
+  const denied = { ...fake.io, write: async () => { throw new Error('denied') }, now: () => NOW }
+  assert.equal(await send_command(PATH, 'toggle', denied), false)
+  const stuck = { ...fake.io, move: async () => { throw new Error('exdev') }, now: () => NOW }
+  assert.equal(await send_command(PATH, 'toggle', stuck), false)
 })
 
-test('a listener that cannot bind returns null and closes its fd', async () => {
-  const { shim, calls } = fake_shim({ bind_unix: async () => -1 })
-  assert.equal(await open_control('/tmp/l.sock', { shim_of: async () => shim }), null)
-  assert.deepEqual(calls.closed, [8])
-})
-
-test('the listener reads one command per connection and closes it', async () => {
-  const { shim, calls } = fake_shim()
-  const control = await open_control('/tmp/l.sock', {
-    shim_of: async () => shim,
-    read: async () => new TextEncoder().encode('show\n'),
-  })
-  assert.equal(await control.read(), 'show')
-  assert.equal(calls.closed[0], 9)
-  await control.close()
-  assert.equal(calls.closed[1], 8)
-})
-
-test('an empty accept queue reads as null', async () => {
-  const { shim } = fake_shim({ accept: async () => -1 })
-  const control = await open_control('/tmp/l.sock', { shim_of: async () => shim })
+test('the daemon seeds with whatever request already exists, so a stale one is ignored', async () => {
+  const fake = fake_io({ [PATH]: '1 toggle\n' })
+  const control = await open_control(PATH, fake.io)
   assert.equal(await control.read(), null)
+})
+
+test('the daemon answers a changed request once and returns only the verb', async () => {
+  const fake = fake_io({})
+  const control = await open_control(PATH, fake.io)
+  assert.equal(await control.read(), null)
+  fake.store.set(PATH, '2 toggle\n')
+  assert.equal(await control.read(), 'toggle')
+  assert.equal(await control.read(), null)
+  fake.store.set(PATH, '3 hide\n')
+  assert.equal(await control.read(), 'hide')
+})
+
+test('the daemon beats on its own clock, not on every poll', async () => {
+  let clock = NOW
+  const fake = fake_io({})
+  const control = await open_control(PATH, { ...fake.io, now: () => clock })
+  await control.read()
+  assert.equal(fake.store.get(BEAT), `${NOW}\n`)
+  await control.read()
+  assert.equal(fake.calls.written.filter((path) => path === BEAT).length, 1)
+  clock += 5000
+  await control.read()
+  assert.equal(fake.store.get(BEAT), `${NOW + 5000}\n`)
+})
+
+test('closing removes the request, the heartbeat and any half-written file', async () => {
+  const fake = fake_io({})
+  const control = await open_control(PATH, fake.io)
+  await control.close()
+  assert.deepEqual(fake.calls.removed.sort(), [BEAT, PATH, TEMP].sort())
 })

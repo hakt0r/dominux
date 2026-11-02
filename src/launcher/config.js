@@ -25,7 +25,7 @@ export const catalog_path = (read_env = env) => `${cache_dir(read_env)}/catalog.
 export const runtime_dir = (read_env = env) => read_env('XDG_RUNTIME_DIR') || '/tmp'
 
 export const control_path = (tag = '0', read_env = env) =>
-  `${runtime_dir(read_env)}/dominux/launcher-${tag}.sock`
+  `${runtime_dir(read_env)}/dominux/launcher-${tag}`
 
 export const config_path = (file = null, read_env = env) => file ?? `${config_dir(read_env)}/launcher.json`
 
