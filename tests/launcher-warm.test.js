@@ -173,3 +173,45 @@ test('a failed rescan keeps the old command', async () => {
   await session.promise
   assert.equal(session.views.length, 0)
 })
+
+test('a changed display scale rebuilds the surface before the window is mapped', async () => {
+  const command = create_command({ objects: app, actions: verbs })
+  const first = fake_surface()
+  const second = fake_surface()
+  const control = fake_control()
+  const painter = { paint: (view) => view }
+  let ticks = 0
+  let rebuilt = false
+  const promise = run_warm({
+    command,
+    surface: first.surface,
+    painter,
+    control,
+    perform: async () => true,
+    save: async () => true,
+    rebuild: async () => {
+      if (rebuilt) return null
+      rebuilt = true
+      return { surface: second.surface, painter }
+    },
+    sleep: async () => {
+      ticks += 1
+    },
+    should_stop: () => ticks > 2,
+    now: () => ticks * 1000,
+  })
+  control.verbs.push('toggle', 'quit')
+  await promise
+  assert.equal(first.calls.closed, 1)
+  assert.equal(first.calls.presents.length, 0)
+  assert.equal(second.calls.presents.length, 1)
+  assert.equal(second.calls.grabbed, 1)
+})
+
+test('an unchanged scale keeps the surface it already has', async () => {
+  const session = drive({ rebuild: async () => null })
+  session.control.verbs.push('toggle', 'quit')
+  await session.promise
+  assert.equal(session.fake.calls.closed, 1)
+  assert.equal(session.fake.calls.presents.length, 1)
+})

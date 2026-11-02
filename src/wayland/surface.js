@@ -3,6 +3,7 @@
 import { dlopen } from 'rt:ffi'
 import { env } from 'rt:io'
 import { load_shim } from '../backend/shim.js'
+import { sixths_from_milli } from '../display.js'
 import { has_redirect } from '../server/core/helpers.js'
 import { mark_damage } from '../server/damage.js'
 import { drawable_destroy, drawable_image, notify_mapped, window_background } from '../server/drawables.js'
@@ -334,10 +335,19 @@ const screen_dpi = (state) => {
   return width > 0 && mmWidth > 0 ? (width * MM_PER_INCH) / mmWidth : BASE_DPI
 }
 
-const session_scale = (state) => {
+const clamp_scale = (value) => Math.max(MIN_SCALE, Math.min(MAX_SCALE, value))
+
+const live_milli = (state) => {
+  const milli = Number(state.scale?.milli)
+  return Number.isFinite(milli) && milli > 0 ? milli : null
+}
+
+export const session_scale = (state) => {
+  const milli = live_milli(state)
+  if (milli !== null) return clamp_scale(sixths_from_milli(milli))
   const configured = Number(state.config?.dpi)
   const dpi = Number.isFinite(configured) && configured > 0 ? configured : screen_dpi(state)
-  return Math.max(MIN_SCALE, Math.min(MAX_SCALE, Math.round((dpi / BASE_DPI) * MIN_SCALE)))
+  return clamp_scale(Math.round((dpi / BASE_DPI) * MIN_SCALE))
 }
 
 const decorate = async (state, commands, entry) => {

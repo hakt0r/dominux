@@ -1,4 +1,5 @@
 import { readFile, env } from 'rt:io'
+import { clamp_milli } from '../display.js'
 
 const THEME_KEYS = Object.freeze(['bg', 'panel', 'border', 'accent', 'text', 'dim', 'violet', 'good', 'warn', 'bad'])
 const POSITIONS = Object.freeze(['top', 'bottom'])
@@ -59,6 +60,14 @@ export const normalize_config = (raw = {}, overrides = {}) => {
     sni: merged.sni !== false,
     theme: theme_of(raw),
   }
+}
+
+export const scaled_geometry = (config, milli = 1000) => {
+  const ratio = clamp_milli(milli) / 1000
+  return Object.freeze({
+    height: clamp(config.height * ratio, ...LIMITS.height, DEFAULT_CONFIG.height),
+    dock_width: clamp(config.dock_width * ratio, ...LIMITS.dock_width, DEFAULT_CONFIG.dock_width),
+  })
 }
 
 const PARSE_FAILED = 'bar config is not valid JSON'

@@ -9,6 +9,7 @@ under the paths below.
 dominux                  launcher TUI on a terminal, a summary otherwise
 dominux session          start the server, the WM, the components and the apps
 dominux bar              run the shader-style status bar as a dock window
+dominux display ...      show or set the live UI scale
 dominux launcher ...     search applications, $PATH commands and ssh hosts
 dominux dm ...           install/switch the systemd display manager
 dominux bundle ...       list/install the host packages for a profile
@@ -31,7 +32,8 @@ usage. Flags accept both `--flag value` and `--flag=value`.
 | `~/.local/share/dominux/versions/<version>` | installed trees |
 | `~/.local/share/dominux/current` | symlink to the active version |
 | `~/.local/bin/dominux` | symlink to `current/bin/dominux` |
-| `~/.config/dominux/session.json` | session configuration |
+| `~/.config/dominux/session.json` | session configuration, including the remembered `dpi` |
+| `$XDG_RUNTIME_DIR/dominux/display.json` | live UI scale the server watches |
 | `~/.config/dominux/sessions/<name>.json` | editable session profiles |
 | `~/.config/dominux/bar.json` | the status bar's height, position, fps, tray and theme |
 | `~/.config/dominux/theme/` | editable copies of the bundled theme assets |
@@ -141,6 +143,27 @@ the host runtime directory is kept and only `I3SOCK` is redirected.
 
 To stop a session, exit the WM or send it `SIGTERM`; its children are
 terminated with it.
+
+## Display scale
+
+```sh
+dominux display                 # 1.50x  (1500 milli, 144 dpi)  /run/user/1000/dominux/display.json
+dominux display --json          # {"milli":1500,"dpi":144,"path":"..."}
+dominux display 1.5             # shorthand for `display scale 1.5`
+dominux display scale 150%
+dominux display scale 144dpi
+```
+
+The scale is written atomically to `$XDG_RUNTIME_DIR/dominux/display.json`, the
+one record the server, the bar and the launcher all read. 1000 milli is 1x;
+the value is clamped to 750..3000. `dpi` and `milli` are the same number in
+different units (`dpi = milli * 96 / 1000`).
+
+A set also stores `dpi` in `~/.config/dominux/session.json` so the next session
+starts at the same size. The session runner writes the display file itself
+before spawning the bar and the launcher, and keeps merging `Xft.dpi` into the
+X resources as before. An unparsable value or unknown subcommand prints one
+line to stderr and exits 2.
 
 ## Display manager
 

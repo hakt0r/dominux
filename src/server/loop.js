@@ -22,6 +22,9 @@ const READ_CHUNK = 65536
 const READ_BUDGET = 8
 const MAX_FDS = 16
 const IDLE_WAIT_MS = 60000
+// The display file is polled, not watched, so an idle server has to wake often
+// enough to notice a live scale change. Four wake-ups a second are free.
+const SCALE_WAIT_MS = 250
 const YIELD_MS = 250
 
 const noop = () => {}
@@ -374,7 +377,8 @@ export const serve = async (state, display, config) => {
       for (const entry of display.poll_fds ?? []) entries.push({ fd: entry.fd, events: POLLIN, key: entry, label: entry.kind ?? 'display' })
       if (wayland !== null) entries.push({ fd: wayland.fd, events: POLLIN, key: 'wayland', label: 'wayland' })
       const now = Date.now()
-      const timeout = Math.min(poll_timeout_of(display, state, now), repeat_timeout(state, now))
+      const scale_wait = state.scaleTick === undefined ? IDLE_WAIT_MS : SCALE_WAIT_MS
+      const timeout = Math.min(poll_timeout_of(display, state, now), repeat_timeout(state, now), scale_wait)
       const ready = await timed_phase(timings, 'poll.wait', () => poll_once(entries, timeout))
       const busy = ready.size > 0
       const woken = woken_of(entries, ready)
@@ -400,6 +404,7 @@ export const serve = async (state, display, config) => {
       if (wayland !== null) await guard_tick(report_tick_error, () => timed_phase(timings, 'wayland.dispatch', () => wayland.dispatch(state)))
       await guard_tick(report_tick_error, () => timed_phase(timings, 'display.drain', () => display.drain(state)))
       await guard_tick(report_tick_error, () => pump_repeat(state, Date.now()))
+      await guard_tick(report_tick_error, () => timed_phase(timings, 'scale.check', () => state.scaleTick?.()))
       await guard_tick(report_tick_error, () => timed_phase(timings, 'display.present', () => display.present(state)))
       if (wayland !== null) await guard_tick(report_tick_error, () => timed_phase(timings, 'wayland.present', () => wayland.present?.()))
       await guard_tick(report_tick_error, () => timed_phase(timings, 'damage.flush', () => state.damageFlush?.(state)))

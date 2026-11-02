@@ -6,6 +6,8 @@ import { merge_config, config_path, defaults } from './config.js'
 import { create_log } from './log.js'
 import { create_state } from './server/state.js'
 import { install_extensions } from './server/extensions.js'
+import { create_scale_control } from './server/scale.js'
+import { create_xsettings } from './server/xsettings.js'
 import { parse_xauth } from './protocol/xauth.js'
 import { open_display } from './backend/display.js'
 import { flush_readbacks } from './server/render_ops.js'
@@ -72,6 +74,10 @@ export async function main(argv) {
   state.xauthEntries = await load_auth(config, log)
   state.flushReadbacks = (target) => flush_readbacks(target)
   install_extensions(state)
+  state.xsettings = create_xsettings({ state })
+  const scale_control = create_scale_control({ state })
+  await scale_control.start()
+  state.scaleTick = () => scale_control.tick()
 
   const display = await open_display(config, state)
   state.screen.width = display.width

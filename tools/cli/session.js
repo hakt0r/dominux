@@ -32,6 +32,7 @@ import { install_fonts } from '../session/fonts.js'
 import { probe_context } from '../session/probe.js'
 import { session_runtime, session_socket } from '../session/runtime.js'
 import { DEFAULT_CONFIG as DEFAULT_BAR_CONFIG } from '../../src/bar/config.js'
+import { display_path_in, milli_from_dpi, scale_of, write_display } from '../../src/display.js'
 
 const SERVER_ENTRY = `${SOURCE_SHARE}/src/main.js`
 
@@ -334,6 +335,7 @@ const launch = async (config, flags) => {
     return 1
   }
   const runtime = session_runtime(RUNTIME_ROOT, profile.name, display)
+  const display_file = display_path_in(runtime)
   const libraries = await lib_dir()
   const waylandRequested = flag_set(flags, 'wayland') || config.wayland === true
   const waylandAvailable = waylandRequested && await find_native(WAYLAND_LIB) !== null
@@ -354,7 +356,7 @@ const launch = async (config, flags) => {
   const launcher = launcher_command(resolved, themeDir, await bar_invocation())
   const resident = typeof launcher === 'string' && launcher.endsWith(' launcher') ? `${launcher} --daemon` : null
   const wm = wm_command(profile, i3_config_path(STATE_DIR, profile.name))
-  const extra = session_env(resolved, runtime, profile)
+  const extra = { ...session_env(resolved, runtime, profile), DOMINUX_DISPLAY: display_file }
   const keepRuntime = flag_set(flags, 'inherit')
   const env_options = { display, runtime, socket: session_socket(runtime), session: profile.name, extra, nested: config.nested === true, keepRuntime }
   const child_env = build_env({ ...env_options, wayland: wayland.active ? wayland.name : false })
@@ -377,6 +379,7 @@ const launch = async (config, flags) => {
   await ensure_wallpaper(CACHE_DIR, SOURCE_SHARE)
   await rotate_log()
   const server_env = libraries === null ? {} : { LD_LIBRARY_PATH: libraries, DOMINUX_SHIM: `${libraries}/${SHIM_NAME}` }
+  server_env.DOMINUX_DISPLAY = display_file
   const shim_path = libraries === null ? await find_native(SHIM_NAME) : `${libraries}/${SHIM_NAME}`
   const bar_env = shim_path === null
     ? child_env
@@ -405,6 +408,7 @@ const launch = async (config, flags) => {
   const dpi = Number.isInteger(Number(config.dpi)) && Number(config.dpi) > 0
     ? Number(config.dpi)
     : await screen_dpi(display)
+  await write_display(display_file, scale_of(milli_from_dpi(dpi)))
   await ensure_wm_config(profile, terminal, launcher, profile.name, dpi)
   await write_dpi_resources(dpi)
   theme.push({ id: 'dpi', argv: ['xrdb', '-merge', DPI_RESOURCES] })

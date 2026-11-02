@@ -54,6 +54,14 @@ flags:
   --config PATH    config file (default ~/.config/dominux/bar.json)
   --dump-config    print the default config and exit
   --probe          print whether navigator.gpu and a Vulkan adapter exist`,
+  display: `dominux display [scale] [flags]
+
+show or set the live UI scale. scale accepts a factor (1.5), a percentage
+(150%) or a dpi (144dpi). The value is written to
+$XDG_RUNTIME_DIR/dominux/display.json, which the server watches, and remembered
+in session.json for the next session.
+
+flags: --json    machine-readable output`,
   launcher: `dominux launcher [flags]
 
 search applications, $PATH commands and ~/.ssh/config hosts. Type a fragment,

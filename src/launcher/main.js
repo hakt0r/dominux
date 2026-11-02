@@ -4,6 +4,7 @@
 
 import { env, readFile } from 'rt:io'
 import { create_typeface } from '../bar/typeface.js'
+import { display_path, read_display } from '../display.js'
 import { create_command } from './command.js'
 import {
   catalog_path,
@@ -18,21 +19,14 @@ import { apply_script, launcher_document } from './document.js'
 import { perform as perform_exec } from './exec.js'
 import { key_event } from './keys.js'
 import { load_catalog, load_catalog_cached } from './load.js'
-import {
-  create_painter,
-  FIELD_HEIGHT,
-  FOOTER_HEIGHT,
-  HEADER_HEIGHT,
-  ROW_HEIGHT,
-} from './paint.js'
+import { create_painter, metrics_of } from './paint.js'
 import { open_surface } from './surface.js'
 import { create_trace } from './trace.js'
 import { create_usage, read_usage, save_usage } from './usage.js'
 import { run_warm } from './warm.js'
 
-const WIDTH = 760
-const MAX_HEIGHT = 560
-const MIN_HEIGHT = 180
+const WIDTH = metrics_of(1000).width
+const GUTTER = 24
 const POLL_MS = 1
 const POPUP_POLL_MS = 4
 const the_null = () => null
@@ -124,15 +118,16 @@ export const read_config = async (path) => {
   return parse_json(text) ?? {}
 }
 
-export const view_height = (view = {}) => {
+export const view_height = (view = {}, milli = 1000) => {
+  const metrics = metrics_of(milli)
   const panes = Array.isArray(view.panes) ? view.panes : []
-  let height = HEADER_HEIGHT + FOOTER_HEIGHT
+  let height = metrics.header + metrics.footer
   for (const pane of panes) {
     if (pane.open !== true) continue
-    height += FIELD_HEIGHT
-    if (pane.active === true) height += (pane.rows ?? []).length * ROW_HEIGHT
+    height += metrics.field
+    if (pane.active === true) height += (pane.rows ?? []).length * metrics.row
   }
-  return Math.max(MIN_HEIGHT, Math.min(MAX_HEIGHT, height))
+  return Math.max(metrics.min_height, Math.min(metrics.max_height, height))
 }
 
 const print_rows = (view, json) => {
@@ -282,32 +277,61 @@ const surface_socket = (flags) => flags.socket ?? socket_of(flags.display) ?? so
 
 const tag_of = (socket) => String(socket).slice(String(socket).lastIndexOf('/') + 1).replace(/[^0-9A-Za-z]/g, '_')
 
+const open_fitted = async ({ socket, width, height, visible }) => {
+  const surface = await open_surface({ socket, width, height, visible })
+  const limit = Math.max(1, surface.screen.width - GUTTER)
+  if (surface.width <= limit) return surface
+  await surface.close()
+  return open_surface({ socket, width: limit, height, visible })
+}
+
 export const run_resident = async ({ command, usage, config, flags, save, trace = () => {} }) => {
   const socket = surface_socket(flags)
-  const height = view_height(command.view())
-  const surface = await open_surface({ socket, width: WIDTH, height, visible: false }).catch(the_null)
+  const { milli } = await read_display(display_path())
+  const metrics = metrics_of(milli)
+  const height = view_height(command.view(), milli)
+  const surface = await open_fitted({ socket, width: metrics.width, height, visible: false }).catch(the_null)
   if (surface === null) {
     console.error('dominux launcher: cannot open an X11 window (is $DISPLAY running?)')
     return 1
   }
   trace('surface')
   const control = await open_control(control_path(tag_of(socket))).catch(the_null)
-  if (control === null) return run_once({ command, surface, config, save, trace })
+  if (control === null) return run_once({ command, surface, config, save, trace, milli })
   const refresh = async () => {
     const next = await load_catalog(config).catch(the_null)
     return next === null ? null : create_command({ objects: next.objects, actions: next.actions, usage })
   }
-  const typeface = await create_typeface({ height: 24 })
-  const small = await create_typeface({ height: 20 })
+  const typeface = await create_typeface({ height: Math.round(24 * milli / 1000) })
+  const small = await create_typeface({ height: Math.round(20 * milli / 1000) })
   trace(typeface === null ? 'font bitmap' : 'font truetype')
-  const painter = create_painter({ width: WIDTH, height, typeface, small })
+  const painter = create_painter({ width: surface.width, height: surface.height, typeface, small, milli })
   trace('painter')
+  let scaled_to = milli
+  const rebuild = async () => {
+    const scale = await read_display(display_path())
+    if (scale.milli === scaled_to) return null
+    const next = await open_fitted({
+      socket,
+      width: metrics_of(scale.milli).width,
+      height: view_height(command.view(), scale.milli),
+      visible: false,
+    }).catch(the_null)
+    if (next === null) return null
+    scaled_to = scale.milli
+    const face = await create_typeface({ height: Math.round(24 * scale.milli / 1000) })
+    const tiny = await create_typeface({ height: Math.round(20 * scale.milli / 1000) })
+    trace(`rescaled ${scale.milli}`)
+    const sized = { width: next.width, height: next.height, typeface: face, small: tiny, milli: scale.milli }
+    return { surface: next, painter: create_painter(sized) }
+  }
   const failure = await run_warm({
     command,
     surface,
     painter,
     control,
     refresh,
+    rebuild,
     visible: flags.daemon !== true,
     perform: (effect) => perform_effect(effect, config),
     save,
@@ -318,10 +342,10 @@ export const run_resident = async ({ command, usage, config, flags, save, trace 
   return 0
 }
 
-const run_once = async ({ command, surface, config, save, trace }) => {
-  const typeface = await create_typeface({ height: 24 })
-  const small = await create_typeface({ height: 20 })
-  const painter = create_painter({ width: WIDTH, height: surface.height, typeface, small })
+const run_once = async ({ command, surface, config, save, trace, milli = 1000 }) => {
+  const typeface = await create_typeface({ height: Math.round(24 * milli / 1000) })
+  const small = await create_typeface({ height: Math.round(20 * milli / 1000) })
+  const painter = create_painter({ width: surface.width, height: surface.height, typeface, small, milli })
   trace('painter')
   await surface.grab()
   await run_surface({ command, surface, painter, config, save })

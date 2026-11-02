@@ -4,7 +4,8 @@
 
 import { onSignal, SIG } from 'rt:os'
 import { env } from 'rt:io'
-import { config_path, load_config, normalize_config, sample_config } from './config.js'
+import { config_path, load_config, normalize_config, sample_config, scaled_geometry } from './config.js'
+import { display_path, read_display } from '../display.js'
 import { create_bar } from './index.js'
 import { probe_shader } from './gpu.js'
 import { create_typeface } from './typeface.js'
@@ -148,7 +149,10 @@ export const run = async (argv = []) => {
     return 0
   }
   const file = await load_config(config_path(flags.config))
-  const config = normalize_config(file, options)
+  const base = normalize_config(file, options)
+  // The display scale multiplies whatever height and dock width the file or CLI already chose.
+  const { milli } = await read_display(display_path())
+  const config = { ...base, ...scaled_geometry(base, milli) }
   const socket = resolve_socket(options)
   const text = await create_typeface({ height: config.height, scale: config.scale })
   const surface = await connect_surface({

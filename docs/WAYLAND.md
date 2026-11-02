@@ -133,6 +133,14 @@ await host.call('dxwl_subscribe', sink, null)
 negative error; a command for an object the client already destroyed is `-1`
 and must be ignored.
 
+## Live scale
+
+`state.scale` (milli, where 1500 is 1.5x) is the one source of truth for the
+UI size. When it changes, `apply_wayland_scale(state)` tells every live surface
+through `dxwl_surface_scale` in 120ths; a surface decorated afterwards reads the
+new value directly, and a client that binds `wp_fractional_scale_v1` late gets
+it in the `get_fractional_scale` reply.
+
 ## Frame pacing and `wp_presentation`
 
 The host advertises `wp_presentation` v2 alongside `wl_compositor`. Binding it

@@ -5,13 +5,30 @@ import { create_data_bridge } from './data.js'
 import { open_display } from './display.js'
 import { build_keymap } from './keymap.js'
 import { create_seat } from './seat.js'
-import { create_surface_mapper, open_commands } from './surface.js'
+import { create_surface_mapper, open_commands, session_scale } from './surface.js'
 
 const noop = () => {}
 const the_null = () => null
 const the_error = (error) => error
 
+const off = (state) => !(state.waylandSurfaces instanceof Map) || !state.waylandCommands
+const applied = (result) => !(result instanceof Error) && !(typeof result === 'number' && result < 0)
+
+const apply_one = (commands, entry, scale) =>
+  commands.surface_scale(entry.id, scale).catch(the_error).then(applied)
+
+const apply_all = async (surfaces, commands, scale) => {
+  let count = 0
+  for (const entry of surfaces.values()) if (await apply_one(commands, entry, scale)) count += 1
+  return count
+}
+
 export const wayland_socket_name = (display) => `dominux-${display}-wayland`
+
+export const apply_wayland_scale = async (state) => {
+  if (off(state)) return 0
+  return apply_all(state.waylandSurfaces, state.waylandCommands, session_scale(state))
+}
 
 const enabled = (config) => {
   if (config?.wayland === false) return false
@@ -43,6 +60,7 @@ export const open_wayland = async (state, config = {}) => {
   if (display === null) return null
   data = create_data_bridge(state, { call: display.call })
   state.waylandSurfaces = mapper.surfaces
+  state.waylandCommands = commands
   state.waylandData = data
   const seat = create_seat({ call: display.call })
   state.waylandSeat = seat

@@ -1,0 +1,42 @@
+// scale — the live UI scale the server publishes. One file on disk says how big
+// everything should be; the server re-reads it between ticks and tells both
+// worlds: XSETTINGS for X toolkits, preferred_scale for Wayland clients.
+
+import { display_path, read_display, scale_of } from '../display.js'
+import { apply_wayland_scale } from '../wayland/index.js'
+
+const CHECK_MS = 200
+const the_zero = () => 0
+
+export const create_scale_control = ({
+  state,
+  path = display_path(),
+  now = Date.now,
+  read = read_display,
+  wayland = apply_wayland_scale,
+  check_ms = CHECK_MS,
+} = {}) => {
+  let checked = 0
+  let milli = 0
+
+  const publish = async (scale) => {
+    milli = scale.milli
+    state.scale = scale
+    const applied = state.xsettings?.apply?.(scale) ?? false
+    const surfaces = await Promise.resolve().then(() => wayland(state)).catch(the_zero)
+    return { scale, applied, surfaces }
+  }
+
+  const start = async () => publish(await read(path))
+
+  const tick = async () => {
+    if (now() - checked < check_ms) return null
+    checked = now()
+    const scale = await read(path)
+    return scale.milli === milli ? null : publish(scale)
+  }
+
+  return { start, tick, publish, get milli() { return milli } }
+}
+
+export const current_scale = (state) => state.scale ?? scale_of(1000)

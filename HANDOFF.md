@@ -10,6 +10,18 @@ host1 runs the working tree built as `0.6.2`:
 
 ## Fixed, verified on hardware
 
+- **Live UI scale, end to end.** One record (`src/display.js`, `$XDG_RUNTIME_DIR/dominux/display.json`, milli-units) is the only
+  source of truth; `dominux display scale 1.5` writes it and `dominux display` reads it. The server re-reads it every 250 ms and
+  publishes it to both worlds: **XSETTINGS** (`src/server/xsettings.js` owns `_XSETTINGS_S0` on a server window and publishes
+  `Gdk/WindowScalingFactor`, `Gdk/UnscaledDPI`, `Xft/DPI`, `Xft/HintStyle`, `Gtk/CursorThemeSize`, plus root `RESOURCE_MANAGER`)
+  and **Wayland** (`wp_fractional_scale_v1` preferred scale re-sent to every surface in 120ths). The bar and the resident
+  launcher read the same file: the launcher daemon rebuilds its surface and painter in place within 500 ms, so `$mod+d` at 1x
+  and at 2x come from one process with no restart. Verified live on host1: property serial 2→3 and `Gdk/WindowScalingFactor`
+  1→2 on change, `xrdb -query` following, and the same launcher daemon showing 760 px then 1520 px.
+
+  `DOMINUX_DISPLAY` carries the path into every session child, because the server runs with the ambient `XDG_RUNTIME_DIR`
+  (`/run/user/1000`) while the session's children get the private one.
+
 - **The launcher is resident.** `dominux launcher --daemon` keeps the X connection, window, keymap, fonts
   and catalog alive; `$mod+d` toggles a **pre-painted** window, so showing costs one `PutImage` + `MapWindow`
   batch plus the keymap grab (1.1 ms of X traffic measured against a local X server). The toggle itself is a

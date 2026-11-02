@@ -1,0 +1,87 @@
+// wayland-scale — a live UI scale reaches every Wayland surface.
+
+import { test, assert } from 'test:runner'
+import { create_state } from '../src/server/state.js'
+import { EVENT_TYPES } from '../src/wayland/events.js'
+import { apply_wayland_scale } from '../src/wayland/index.js'
+import { create_surface_mapper, session_scale } from '../src/wayland/surface.js'
+
+const surfaces_of = (...ids) => new Map(ids.map((id) => [id, { id }]))
+
+const recorder = ({ fail = [] } = {}) => {
+  const calls = []
+  const surface_scale = (id, scale) => {
+    calls.push([id, scale])
+    return fail.includes(id) ? Promise.reject(new Error(`surface ${id}`)) : Promise.resolve(0)
+  }
+  const decoration = () => Promise.resolve(0)
+  const configure = () => Promise.resolve(0)
+  return { calls, commands: { surface_scale, decoration, configure } }
+}
+
+await test('apply_wayland_scale sends 1.0 as 120 to every surface once', async () => {
+  const { calls, commands } = recorder()
+  const state = { scale: { milli: 1000 }, waylandSurfaces: surfaces_of(4, 9), waylandCommands: commands }
+  const count = await apply_wayland_scale(state)
+  assert.equal(count, 2)
+  assert.deepEqual(calls, [[4, 120], [9, 120]])
+})
+
+await test('fractional scales map milli to 120ths', async () => {
+  const cases = [[1000, 120], [1500, 180], [2000, 240], [1250, 150]]
+  for (const [milli, sixths] of cases) {
+    const { calls, commands } = recorder()
+    const state = { scale: { milli }, waylandSurfaces: surfaces_of(7), waylandCommands: commands }
+    assert.equal(await apply_wayland_scale(state), 1)
+    assert.deepEqual(calls, [[7, sixths]])
+  }
+})
+
+await test('one failing surface does not stop the others', async () => {
+  const { calls, commands } = recorder({ fail: [5] })
+  const state = { scale: { milli: 1500 }, waylandSurfaces: surfaces_of(5, 6, 7), waylandCommands: commands }
+  const count = await apply_wayland_scale(state)
+  assert.equal(count, 2, 'only the two healthy surfaces count')
+  assert.deepEqual(calls, [[5, 180], [6, 180], [7, 180]], 'the failure did not short-circuit the rest')
+})
+
+await test('Wayland off updates nothing and does not throw', async () => {
+  assert.equal(await apply_wayland_scale({}), 0)
+  assert.equal(await apply_wayland_scale({ scale: { milli: 1500 } }), 0)
+  const { commands } = recorder()
+  assert.equal(await apply_wayland_scale({ waylandSurfaces: null, waylandCommands: commands }), 0)
+  assert.equal(await apply_wayland_scale({ waylandSurfaces: surfaces_of(1) }), 0)
+})
+
+await test('session_scale prefers the live scale over config.dpi', () => {
+  const state = { scale: { milli: 1500 }, config: { dpi: 192 }, screen: { width: 1920, mmWidth: 254 } }
+  assert.equal(session_scale(state), 180)
+})
+
+await test('session_scale falls back to config.dpi', () => {
+  assert.equal(session_scale({ config: { dpi: 144 } }), 180)
+  assert.equal(session_scale({ config: { dpi: 192 } }), 240)
+})
+
+await test('session_scale derives the scale from the screen when nothing is configured', () => {
+  assert.equal(session_scale({ screen: { width: 1920, mmWidth: 254 } }), 240)
+  assert.equal(session_scale({}), 120, '96 dpi is the default')
+})
+
+await test('session_scale clamps to 120..360', () => {
+  assert.equal(session_scale({ scale: { milli: 500 } }), 120)
+  assert.equal(session_scale({ scale: { milli: 5000 } }), 360)
+  assert.equal(session_scale({ config: { dpi: 48 } }), 120)
+  assert.equal(session_scale({ config: { dpi: 400 } }), 360)
+})
+
+await test('a surface decorated after a scale change gets the live scale', async () => {
+  const state = create_state({ width: 800, height: 600 })
+  const { calls, commands } = recorder()
+  const mapper = create_surface_mapper(state, commands)
+  await mapper.handle({ type: EVENT_TYPES.SURFACE_NEW, a: 3 })
+  await mapper.handle({ type: EVENT_TYPES.TOPLEVEL, a: 3, text: '' })
+  state.scale = { milli: 2000 }
+  await mapper.sync(state)
+  assert.deepEqual(calls, [[3, 240]], 'decorate reads state.scale when the surface appears')
+})
