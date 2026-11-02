@@ -15,8 +15,9 @@ import {
   translate,
   without_companion_mice,
   TOUCHPAD_SENSITIVITY,
+  device_flags,
 } from '../src/backend/evdev_events.js'
-import { clickpad_button } from '../src/backend/touchpad.js'
+import { clickpad_button, contact_count } from '../src/backend/touchpad.js'
 
 const EV_KEY = 1
 const EV_REL = 2
@@ -462,7 +463,7 @@ await test('two fingers scrolling emit wheel detents and suppress pointer motion
   assert.equal(motion_event(pad, pointer, 20), null, 'two fingers do not move the pointer')
   const events = gesture_events(pad, 20)
   assert.ok(events.length > 0, 'the scroll produces detents')
-  assert.deepEqual([...new Set(pressed_buttons(events))], [5], 'fingers moving down scroll down')
+  assert.deepEqual([...new Set(pressed_buttons(events))], [4], 'natural scrolling moves the view up for fingers moving down')
 })
 
 await test('two fingers scrolling sideways emit horizontal wheel detents', () => {
@@ -471,7 +472,7 @@ await test('two fingers scrolling sideways emit horizontal wheel detents', () =>
   contact(pad, 1, 2, 1000, 2000, 10)
   gesture_events(pad, 10)
   move(pad, [[0, 1600, 1000], [1, 1600, 2000]], 20)
-  assert.deepEqual([...new Set(pressed_buttons(gesture_events(pad, 20)))], [7], 'fingers moving right scroll right')
+  assert.deepEqual([...new Set(pressed_buttons(gesture_events(pad, 20)))], [6], 'natural scrolling moves the view left for fingers moving right')
 })
 
 await test('one-finger motion works again after a scroll gesture', () => {
@@ -510,17 +511,17 @@ await test('a three-finger swipe uses the larger horizontal threshold', () => {
   contact(pad, 2, 3, 2000, 1000, 20)
   gesture_events(pad, 20)
   move(pad, [[0, 2500, 1000], [1, 3000, 1000], [2, 3500, 1000]], 30)
-  assert.deepEqual([...new Set(pressed_buttons(gesture_events(pad, 30)))], [7])
+  assert.deepEqual([...new Set(pressed_buttons(gesture_events(pad, 30)))], [6])
 })
 
-await test('a three-finger swipe downward emits wheel-down detents', () => {
+await test('a three-finger swipe downward emits natural wheel-up detents', () => {
   const pad = buttonpad()
   contact(pad, 0, 1, 1000, 500, 0)
   contact(pad, 1, 2, 1000, 1000, 10)
   contact(pad, 2, 3, 1000, 1500, 20)
   gesture_events(pad, 20)
   move(pad, [[0, 1000, 2000], [1, 1000, 2500], [2, 1000, 3000]], 30)
-  assert.deepEqual([...new Set(pressed_buttons(gesture_events(pad, 30)))], [5])
+  assert.deepEqual([...new Set(pressed_buttons(gesture_events(pad, 30)))], [4])
 })
 
 await test('a two-finger touchscreen keeps its first contact and never gestures', () => {
@@ -583,4 +584,157 @@ await test('a relative mouse sharing a clickpad phys is dropped, a separate mous
   assert.equal(kept.length, 2)
   assert.equal(kept[0], pad)
   assert.equal(kept[1], mouse)
+})
+
+const EV_SYN = 0
+const syn = (ms) => at(EV_SYN, 0, 0, ms)
+const down = (slot, id, x, y, ms) => [
+  at(EV_ABS, ABS_MT_SLOT, slot, ms),
+  at(EV_ABS, ABS_MT_TRACKING_ID, id, ms),
+  at(EV_ABS, ABS_MT_POSITION_X, x, ms),
+  at(EV_ABS, ABS_MT_POSITION_Y, y, ms),
+  syn(ms),
+]
+const finger = (slot, x, y, ms) => [
+  at(EV_ABS, ABS_MT_SLOT, slot, ms),
+  at(EV_ABS, ABS_MT_POSITION_X, x, ms),
+  at(EV_ABS, ABS_MT_POSITION_Y, y, ms),
+]
+const liftoff_frame = (slot, ms) => [
+  at(EV_ABS, ABS_MT_SLOT, slot, ms),
+  at(EV_ABS, ABS_MT_TRACKING_ID, -1, ms),
+  syn(ms),
+]
+const wheel_buttons = (events) => [...new Set(pressed_buttons(events))]
+const real_pad = () => create_device({
+  width: 2880,
+  height: 1800,
+  phys: 'i2c-FTCS0038:00',
+  props: new Uint8Array([5]),
+  abs: axes(info(0, 1481, 694), info(0, 911, 467), {
+    xCode: ABS_MT_POSITION_X, yCode: ABS_MT_POSITION_Y, mt: true, tracking: true,
+  }),
+  caps: { pointer: true, touch: true, left: true, relative: false },
+})
+const session = (device) => {
+  const pointer = { x: 0, y: 0 }
+  const step = (events, ms) => {
+    for (const item of events) translate(device, item)
+    const moved = motion_event(device, pointer, ms)
+    if (moved !== null) {
+      pointer.x = moved.x
+      pointer.y = moved.y
+    }
+    return { moved, gestures: gesture_events(device, ms) }
+  }
+  return { pointer, step }
+}
+
+await test('the pad property bitmap marks the clickpad as a buttonpad, not a touchscreen', () => {
+  const abs = axes(info(0, 1481), info(0, 911))
+  assert.deepEqual(device_flags(new Uint8Array([5]), abs, { touch: true, left: true }),
+    { direct: false, buttonpad: true }, 'PROP=POINTER|BUTTONPAD is a clickpad')
+  const pad = real_pad()
+  assert.equal(pad.direct, false)
+  assert.equal(pad.buttonpad, true)
+})
+
+await test('a SYN-framed one-finger contact moves the pointer and never scrolls', () => {
+  const pad = real_pad()
+  const { step } = session(pad)
+  assert.equal(step(down(0, 11, 600, 400, 0), 0).moved, null, 'the first frame seeds the anchor')
+  const moved = step([...finger(0, 700, 400, 8), syn(8)], 8)
+  assert.ok(moved.moved !== null, 'the finger drives the pointer')
+  assert.ok(moved.moved.x > 0, 'moving right moves the pointer right')
+  assert.deepEqual(wheel_buttons(moved.gestures), [], 'one finger never emits wheel')
+  step(liftoff_frame(0, 16), 16)
+  assert.equal(pad.active.size, 0)
+  assert.equal(contact_count(pad), 0)
+})
+
+await test('a SYN-framed two-finger gesture scrolls naturally and freezes the pointer', () => {
+  const pad = real_pad()
+  const { step } = session(pad)
+  step(down(0, 1, 600, 400, 0), 0)
+  step(down(1, 2, 800, 400, 0), 0)
+  assert.equal(pad.active.size, 2)
+  assert.equal(contact_count(pad), 2)
+  const scrolled = step([
+    ...finger(0, 600, 700, 16),
+    ...finger(1, 800, 700, 16),
+    syn(16),
+  ], 16)
+  assert.equal(scrolled.moved, null, 'two fingers do not move the pointer')
+  assert.deepEqual(wheel_buttons(scrolled.gestures), [4], 'fingers moving down scroll the view up naturally')
+  step(liftoff_frame(0, 24), 24)
+  step(liftoff_frame(1, 28), 28)
+  assert.equal(pad.active.size, 0)
+  const again = step([...down(0, 5, 500, 500, 32)], 32)
+  assert.equal(again.moved, null, 'the new contact re-seeds the pointer anchor')
+  const moved = step([...finger(0, 600, 500, 40), syn(40)], 40)
+  assert.ok(moved.moved !== null, 'one finger drives the pointer after a gesture')
+  assert.deepEqual(wheel_buttons(moved.gestures), [])
+})
+
+await test('a SYN-framed three-finger swipe uses the larger threshold and natural direction', () => {
+  const pad = real_pad()
+  const { step } = session(pad)
+  step(down(0, 1, 400, 400, 0), 0)
+  step(down(1, 2, 600, 400, 0), 0)
+  step(down(2, 3, 800, 400, 0), 0)
+  assert.equal(pad.active.size, 3)
+  const short = step([
+    ...finger(0, 440, 400, 8),
+    ...finger(1, 640, 400, 8),
+    ...finger(2, 840, 400, 8),
+    syn(8),
+  ], 8)
+  assert.deepEqual(wheel_buttons(short.gestures), [], 'a short swipe stays below the swipe detent')
+  const swiped = step([
+    ...finger(0, 590, 400, 16),
+    ...finger(1, 790, 400, 16),
+    ...finger(2, 990, 400, 16),
+    syn(16),
+  ], 16)
+  assert.equal(swiped.moved, null, 'three fingers do not move the pointer')
+  assert.deepEqual(wheel_buttons(swiped.gestures), [6], 'fingers moving right swipe the view left naturally')
+  step(liftoff_frame(0, 24), 24)
+  step(liftoff_frame(1, 28), 28)
+  step(liftoff_frame(2, 32), 32)
+  assert.equal(pad.active.size, 0)
+  assert.equal(contact_count(pad), 0)
+})
+
+await test('a tracking id that reappears in another slot releases the stale slot', () => {
+  const pad = real_pad()
+  const { step } = session(pad)
+  step(down(0, 21, 600, 400, 0), 0)
+  step([...down(1, 21, 620, 400, 8)], 8)
+  assert.equal(pad.active.size, 1, 'the same contact cannot occupy two slots')
+  assert.equal(contact_count(pad), 1)
+  const moved = step([...finger(1, 700, 400, 16), syn(16)], 16)
+  assert.ok(moved.moved !== null, 'one finger still moves the pointer')
+  assert.deepEqual(wheel_buttons(moved.gestures), [], 'a stale slot cannot turn motion into scroll')
+  step(liftoff_frame(1, 24), 24)
+  assert.equal(pad.active.size, 0)
+})
+
+await test('a contact without a reported position cannot suppress the pointer or scroll', () => {
+  const pad = real_pad()
+  const { step } = session(pad)
+  step(down(0, 31, 600, 400, 0), 0)
+  step([
+    at(EV_ABS, ABS_MT_SLOT, 1, 8),
+    at(EV_ABS, ABS_MT_TRACKING_ID, 32, 8),
+    syn(8),
+  ], 8)
+  assert.equal(pad.active.size, 2, 'both slots are tracked')
+  assert.equal(contact_count(pad), 1, 'only the slot with a position is a live finger')
+  assert.equal(step([...finger(0, 650, 400, 16), syn(16)], 16).moved, null, 'the new contact re-seeds the anchor')
+  const moved = step([...finger(0, 700, 400, 24), syn(24)], 24)
+  assert.ok(moved.moved !== null, 'the live finger still drives the pointer')
+  assert.deepEqual(wheel_buttons(moved.gestures), [], 'a positionless slot is not a second finger')
+  step(liftoff_frame(1, 28), 28)
+  step(liftoff_frame(0, 32), 32)
+  assert.equal(pad.active.size, 0)
 })

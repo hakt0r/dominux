@@ -17,6 +17,7 @@ import {
   SCROLL_FINGERS,
   TOUCHPAD_SENSITIVITY,
   clickpad_button,
+  contact_count,
   create_gesture,
   gesture_reset,
   tap_begin,
@@ -135,8 +136,8 @@ const pinch_events = (detents, time) => {
 const update_events = (update, time) => {
   if (update.type === 'pinch') return pinch_events(update.detents, time)
   return [
-    ...detent_events(REL_HWHEEL, update.horizontal, time),
-    ...detent_events(REL_WHEEL, -update.vertical, time),
+    ...detent_events(REL_HWHEEL, -update.horizontal, time),
+    ...detent_events(REL_WHEEL, update.vertical, time),
   ]
 }
 
@@ -206,11 +207,6 @@ const pointer_button = (device, event, time) => {
   return button === undefined || button === null ? [] : [{ type: 'button', button, pressed, time }]
 }
 
-const slot_entry = (device, slot) => {
-  if (slot === null || slot === undefined || !device.active.has(slot)) return null
-  return device.slots[slot] ?? null
-}
-
 const ensure_slot = (device, slot) => {
   while (device.slots.length <= slot) device.slots.push(null)
   if (device.slots[slot] === null || device.slots[slot] === undefined) {
@@ -220,9 +216,9 @@ const ensure_slot = (device, slot) => {
 }
 
 const record_axis = (device, slot, xAxis, value) => {
-  const entry = slot_entry(device, slot)
   const axis = xAxis ? device.abs.x : device.abs.y
-  if (entry === null || axis === null) return
+  if (axis === null) return
+  const entry = ensure_slot(device, slot)
   const extent = xAxis ? device.width : device.height
   if (xAxis) {
     entry.x = value
@@ -238,8 +234,24 @@ const lowest_active = (device) => {
   return null
 }
 
+const drop_slot = (device, slot) => {
+  device.active.delete(slot)
+  const entry = device.slots[slot]
+  if (entry !== null && entry !== undefined) entry.id = null
+}
+
+const slot_of_id = (device, id) => {
+  for (let slot = 0; slot < device.slots.length; slot++) {
+    const entry = device.slots[slot]
+    if (entry !== null && entry !== undefined && entry.id === id) return slot
+  }
+  return null
+}
+
 const touch_down = (device, id, time) => {
   const slot = device.slot
+  const stale = slot_of_id(device, id)
+  if (stale !== null && stale !== slot) drop_slot(device, stale)
   ensure_slot(device, slot).id = id
   device.active.add(slot)
   forget_anchor(device)
@@ -249,7 +261,7 @@ const touch_down = (device, id, time) => {
     tap_begin(device, time)
     tap_fingers(device)
   }
-  if (device.mtSlot === null) device.mtSlot = slot
+  if (device.mtSlot === null || device.mtSlot === stale) device.mtSlot = slot
   if (slot !== device.mtSlot) return []
   return device.direct && device.caps.touch !== true ? [{ type: 'button', button: 1, pressed: true, time }] : []
 }
@@ -257,8 +269,7 @@ const touch_down = (device, id, time) => {
 const touch_up = (device, time) => {
   const slot = device.slot
   const primary = slot === device.mtSlot
-  device.active.delete(slot)
-  device.slots[slot] = null
+  drop_slot(device, slot)
   forget_anchor(device)
   device.moved = false
   gesture_reset(device)
@@ -365,7 +376,7 @@ const absolute_motion = (device, pointer, time) => {
 }
 
 export const motion_event = (device, pointer, time) => {
-  if (device.direct !== true && device.active.size >= SCROLL_FINGERS) {
+  if (device.direct !== true && contact_count(device) >= SCROLL_FINGERS) {
     device.moved = false
     return null
   }

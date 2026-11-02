@@ -75,7 +75,10 @@ export const clickpad_button = (fingers) => {
 }
 
 const live_slots = (device) =>
-  device.slots.filter((slot) => slot !== null && slot !== undefined && slot.px !== null && slot.py !== null)
+  device.slots.filter((slot, index) => slot !== null && slot !== undefined && slot.id !== null &&
+    device.active.has(index) && slot.px !== null && slot.py !== null)
+
+export const contact_count = (device) => live_slots(device).length
 
 const centroid = (slots) => ({
   x: slots.reduce((sum, slot) => sum + slot.px, 0) / slots.length,
@@ -135,7 +138,6 @@ const move_tap = (device, dx, dy) => {
 
 export const track_gesture = (device) => {
   if (device.direct === true) return []
-  if (device.active.size < SCROLL_FINGERS) return clear_gesture(device)
   const slots = live_slots(device)
   if (slots.length < SCROLL_FINGERS) return clear_gesture(device)
   const center = centroid(slots)
@@ -151,6 +153,6 @@ export const track_gesture = (device) => {
   state.anchor = { x: center.x, y: center.y, spread }
   move_tap(device, dx, dy)
   if (Math.abs(changed) > PINCH_DOMINANCE * Math.hypot(dx, dy)) return pinch(device, changed)
-  if (device.active.size >= SWIPE_FINGERS) return swipe(device, dx, dy)
+  if (slots.length >= SWIPE_FINGERS) return swipe(device, dx, dy)
   return scroll(device, dx, dy)
 }

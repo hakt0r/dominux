@@ -40,7 +40,7 @@ const EVIOCGBIT = (ev, len) => EVIOC(IOC_READ, 0x20 + ev, len)
 const EVIOCGABS = (abs) => EVIOC(IOC_READ, 0x40 + abs, S.INPUT_ABSINFO.size)
 const EVIOCGKEY = (len) => EVIOC(IOC_READ, 0x18, len)
 const EVIOCGLED = (len) => EVIOC(IOC_READ, 0x19, len)
-const EVIOCGPROP = (len) => EVIOC(IOC_READ, 0x22, len)
+const EVIOCGPROP = (len) => EVIOC(IOC_READ, 0x09, len)
 const EVIOCGPHYS = (len) => EVIOC(IOC_READ, 0x07, len)
 const EVIOCSLED = (len) => EVIOC(IOC_WRITE, 0x19, len)
 const EVIOCGREP = EVIOC(IOC_READ, 0x03, 8)
@@ -239,7 +239,7 @@ const resync = async (shim, device, time) => {
   const previous = device.keys
   const keys = await read_key_state(shim, device.fd)
   Object.assign(device, {
-    keys, dx: 0, dy: 0, moved: false, dropped: false, slot: 0, mtSlot: null, lastX: null, lastY: null,
+    keys, dx: 0, dy: 0, moved: false, dropped: false, mtSlot: null, lastX: null, lastY: null,
     active: new Set(), slots: [], tap: null, touching: false, clickButton: null, penMode: null,
     penButtons: new Set(),
   })
