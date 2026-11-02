@@ -53,7 +53,7 @@ export const tap_cancel = (device) => {
 }
 
 export const tap_fingers = (device) => {
-  if (device.tap !== null) device.tap.fingers = Math.max(device.tap.fingers, device.active.size)
+  if (device.tap !== null) device.tap.fingers = Math.max(device.tap.fingers, finger_count(device))
 }
 
 export const tap_release = (device, time) => {
@@ -79,6 +79,12 @@ const live_slots = (device) =>
     device.active.has(index) && slot.px !== null && slot.py !== null)
 
 export const contact_count = (device) => live_slots(device).length
+
+export const finger_count = (device) =>
+  device.toolFingers > 0 ? device.toolFingers : device.active.size
+
+export const live_count = (device) =>
+  device.toolFingers > 0 ? device.toolFingers : live_slots(device).length
 
 const centroid = (slots) => ({
   x: slots.reduce((sum, slot) => sum + slot.px, 0) / slots.length,
@@ -138,10 +144,12 @@ const move_tap = (device, dx, dy) => {
 
 export const track_gesture = (device) => {
   if (device.direct === true) return []
+  const wanted = live_count(device)
   const slots = live_slots(device)
-  if (slots.length < SCROLL_FINGERS) return clear_gesture(device)
-  const center = centroid(slots)
-  const spread = spread_of(slots, center)
+  if (wanted < SCROLL_FINGERS || slots.length < SCROLL_FINGERS) return clear_gesture(device)
+  const usable = slots.slice(0, wanted)
+  const center = centroid(usable)
+  const spread = spread_of(usable, center)
   const state = device.gesture
   if (state.anchor === null) {
     state.anchor = { x: center.x, y: center.y, spread }
@@ -153,6 +161,6 @@ export const track_gesture = (device) => {
   state.anchor = { x: center.x, y: center.y, spread }
   move_tap(device, dx, dy)
   if (Math.abs(changed) > PINCH_DOMINANCE * Math.hypot(dx, dy)) return pinch(device, changed)
-  if (slots.length >= SWIPE_FINGERS) return swipe(device, dx, dy)
+  if (usable.length >= SWIPE_FINGERS) return swipe(device, dx, dy)
   return scroll(device, dx, dy)
 }

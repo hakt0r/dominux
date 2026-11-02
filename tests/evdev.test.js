@@ -17,7 +17,7 @@ import {
   TOUCHPAD_SENSITIVITY,
   device_flags,
 } from '../src/backend/evdev_events.js'
-import { clickpad_button, contact_count } from '../src/backend/touchpad.js'
+import { clickpad_button, contact_count, finger_count } from '../src/backend/touchpad.js'
 
 const EV_KEY = 1
 const EV_REL = 2
@@ -768,6 +768,24 @@ await test('a BTN_TOUCH release clears contacts whose lifts were missed', () => 
   feed(pad, [at(EV_KEY, BTN_TOUCH, 0, 10), syn(10)])
   assert.equal(pad.active.size, 0, 'the last contact release clears every slot')
   assert.equal(pad.toolFingers, 0)
+})
+
+await test('a spurious second contact without a tool bit does not scroll', () => {
+  const pad = real_pad()
+  const { step } = session(pad)
+  step([
+    ...down(0, 51, 600, 400, 0),
+    at(EV_KEY, BTN_TOUCH, 1, 0),
+    at(EV_KEY, BTN_TOOL_FINGER, 1, 0),
+    syn(0),
+  ], 0)
+  step(down(1, 52, 900, 400, 8), 8)
+  assert.equal(pad.active.size, 2, 'the spurious slot exists')
+  assert.equal(finger_count(pad), 1, 'but the kernel still reports one finger')
+  step([...finger(0, 650, 450, 16), syn(16)], 16)
+  const moved = step([...finger(0, 700, 500, 24), syn(24)], 24)
+  assert.ok(moved.moved !== null, 'the real finger still moves the pointer')
+  assert.deepEqual(wheel_buttons(moved.gestures), [], 'one finger never scrolls')
 })
 
 await test('DOUBLETAP prunes to two fingers and two-finger scroll still works', () => {

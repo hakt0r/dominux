@@ -241,7 +241,7 @@ const resync = async (shim, device, time) => {
   Object.assign(device, {
     keys, dx: 0, dy: 0, moved: false, dropped: false, mtSlot: null, lastX: null, lastY: null,
     active: new Set(), slots: [], tap: null, touching: false, clickButton: null, penMode: null,
-    penButtons: new Set(),
+    penButtons: new Set(), tools: new Set(), toolFingers: 0,
   })
   gesture_reset(device)
   if (device.abs.x !== null) {

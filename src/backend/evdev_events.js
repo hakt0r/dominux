@@ -18,6 +18,8 @@ import {
   TOUCHPAD_SENSITIVITY,
   clickpad_button,
   contact_count,
+  finger_count,
+  live_count,
   create_gesture,
   gesture_reset,
   tap_begin,
@@ -28,7 +30,7 @@ import {
   track_gesture,
 } from './touchpad.js'
 
-export { TOUCHPAD_SENSITIVITY } from './touchpad.js'
+export { TOUCHPAD_SENSITIVITY, contact_count, finger_count, live_count } from './touchpad.js'
 export {
   capabilities, device_flags, has_bit, is_companion_mouse, is_direct, without_companion_mice,
 } from './evdev_caps.js'
@@ -198,11 +200,12 @@ const pen_button = (device, event, time) => {
 
 const buttonpad_button = (device, code, pressed) => {
   if (code !== BTN_LEFT) return BUTTONS.get(code)
+  const fingers = finger_count(device)
   if (pressed) {
-    device.clickButton = clickpad_button(device.active.size)
+    device.clickButton = clickpad_button(fingers)
     return device.clickButton
   }
-  const button = device.clickButton ?? clickpad_button(device.active.size)
+  const button = device.clickButton ?? clickpad_button(fingers)
   device.clickButton = null
   return button
 }
@@ -421,7 +424,7 @@ const absolute_motion = (device, pointer, time) => {
 }
 
 export const motion_event = (device, pointer, time) => {
-  if (device.direct !== true && contact_count(device) >= SCROLL_FINGERS) {
+  if (device.direct !== true && live_count(device) >= SCROLL_FINGERS) {
     device.moved = false
     return null
   }
