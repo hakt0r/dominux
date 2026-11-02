@@ -48,7 +48,7 @@ export const extension = {
   },
 }
 
-const outputs_of = (state) => state.backend?.outputs ?? [{
+const behind_outputs = (state) => state.backend?.outputs ?? [{
   name: 'default',
   id: 1,
   crtc: 0,
@@ -62,6 +62,16 @@ const outputs_of = (state) => state.backend?.outputs ?? [{
   primary: true,
   mode: `${state.screen.width}x${state.screen.height}`,
 }]
+
+const logical_output = (state, output) => {
+  const view = state.view
+  if (view?.active !== true) return output
+  const origin = view.toLogical(output.x ?? 0, output.y ?? 0)
+  const size = view.toLogical(output.width ?? 0, output.height ?? 0)
+  return { ...output, x: origin.x, y: origin.y, width: size.x, height: size.y }
+}
+
+const outputs_of = (state) => behind_outputs(state).map((output) => logical_output(state, output))
 
 const crtcs_of = (state) => {
   const outputs = outputs_of(state)
@@ -95,6 +105,28 @@ const timing_of = (raw, width, height, refresh) => {
   }
 }
 
+const logical_timing = (state, timing) => {
+  const view = state.view
+  if (view?.active !== true) return timing
+  const horizontal = view.toLogical(timing.hdisplay, timing.hsyncStart)
+  const horizontal_end = view.toLogical(timing.hsyncEnd, timing.htotal)
+  const vertical = view.toLogical(timing.vdisplay, timing.vsyncStart)
+  const vertical_end = view.toLogical(timing.vsyncEnd, timing.vtotal)
+  return {
+    ...timing,
+    hdisplay: horizontal.x, hsyncStart: horizontal.y, hsyncEnd: horizontal_end.x, htotal: horizontal_end.y,
+    vdisplay: vertical.x, vsyncStart: vertical.y, vsyncEnd: vertical_end.x, vtotal: vertical_end.y,
+  }
+}
+
+const mode_size = (state, output, raw) => {
+  if (state.view?.active === true) return { width: output.width, height: output.height }
+  return {
+    width: raw?.hdisplay > 0 ? raw.hdisplay : output.width,
+    height: raw?.vdisplay > 0 ? raw.vdisplay : output.height,
+  }
+}
+
 const modes_of = (state) => {
   const modes = []
   const seen = new Set()
@@ -104,10 +136,10 @@ const modes_of = (state) => {
     if (seen.has(name)) continue
     seen.add(name)
     const raw = descriptor_of(output)
-    const width = raw?.hdisplay > 0 ? raw.hdisplay : output.width
-    const height = raw?.vdisplay > 0 ? raw.vdisplay : output.height
+    const { width, height } = mode_size(state, output, raw)
     const refresh = raw?.vrefresh > 0 ? raw.vrefresh : FALLBACK_REFRESH
-    modes.push({ id: MODE_ID_BASE + modes.length, name, width, height, ...timing_of(raw, width, height, refresh) })
+    const timing = logical_timing(state, timing_of(raw, width, height, refresh))
+    modes.push({ id: MODE_ID_BASE + modes.length, name, width, height, ...timing })
   }
   return modes
 }

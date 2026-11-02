@@ -38,10 +38,11 @@ const SYMBOLS = Object.freeze([
   ['popup_done', 'dxwl_popup_done', 'i32(i32)'],
   ['decoration', 'dxwl_decoration', 'i32(i32,i32)'],
   ['surface_scale', 'dxwl_surface_scale', 'i32(i32,i32)'],
+  ['output', 'dxwl_output', 'i32(i32,i32,i32,str,str,str)'],
   ['presentation_done', 'dxwl_presentation_done', 'i32(i32,i32,i32,i32,i32,i32,i32,i32)'],
 ])
 
-const OPTIONAL = new Set(['buffer_fd', 'popup_done', 'decoration', 'surface_scale', 'presentation_done'])
+const OPTIONAL = new Set(['buffer_fd', 'popup_done', 'decoration', 'surface_scale', 'output', 'presentation_done'])
 const encoder = new TextEncoder()
 const noop = () => {}
 const the_null = () => null
@@ -348,6 +349,19 @@ export const session_scale = (state) => {
   const configured = Number(state.config?.dpi)
   const dpi = Number.isFinite(configured) && configured > 0 ? configured : screen_dpi(state)
   return clamp_scale(Math.round((dpi / BASE_DPI) * MIN_SCALE))
+}
+
+export const output_scale = (state) => {
+  const milli = live_milli(state)
+  const ratio = milli !== null ? milli / 1000 : session_scale(state) / MIN_SCALE
+  return Math.max(1, Math.round(ratio))
+}
+
+export const output_update = (state, commands) => {
+  if (typeof commands?.output !== 'function') return Promise.resolve(0)
+  const width = positive(state.screen?.width) ?? NULL_SIZE.width
+  const height = positive(state.screen?.height) ?? NULL_SIZE.height
+  return commands.output(width, height, output_scale(state), 'dominux', 'dominux', 'dominux display')
 }
 
 const decorate = async (state, commands, entry) => {

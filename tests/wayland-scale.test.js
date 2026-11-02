@@ -8,15 +8,22 @@ import { create_surface_mapper, session_scale } from '../src/wayland/surface.js'
 
 const surfaces_of = (...ids) => new Map(ids.map((id) => [id, { id }]))
 
-const recorder = ({ fail = [] } = {}) => {
+const recorder = ({ fail = [], output = true, outputFails = false } = {}) => {
   const calls = []
+  const outputs = []
   const surface_scale = (id, scale) => {
     calls.push([id, scale])
     return fail.includes(id) ? Promise.reject(new Error(`surface ${id}`)) : Promise.resolve(0)
   }
+  const send_output = (width, height, scale, name, make, model) => {
+    outputs.push([width, height, scale, name, make, model])
+    return outputFails ? Promise.reject(new Error('output')) : Promise.resolve(0)
+  }
   const decoration = () => Promise.resolve(0)
   const configure = () => Promise.resolve(0)
-  return { calls, commands: { surface_scale, decoration, configure } }
+  const commands = { surface_scale, decoration, configure }
+  if (output) commands.output = send_output
+  return { calls, outputs, commands }
 }
 
 await test('apply_wayland_scale sends 1.0 as 120 to every surface once', async () => {
@@ -84,4 +91,48 @@ await test('a surface decorated after a scale change gets the live scale', async
   state.scale = { milli: 2000 }
   await mapper.sync(state)
   assert.deepEqual(calls, [[3, 240]], 'decorate reads state.scale when the surface appears')
+})
+
+await test('one wl_output update carries the integer scale and physical size', async () => {
+  const cases = [[1000, 1], [1500, 2], [2000, 2], [3000, 3]]
+  for (const [milli, integer] of cases) {
+    const { outputs, commands } = recorder()
+    const screen = { width: 1920, height: 1080 }
+    const state = { scale: { milli }, screen, waylandSurfaces: surfaces_of(2), waylandCommands: commands }
+    await apply_wayland_scale(state)
+    assert.equal(outputs.length, 1, 'exactly one output update per change')
+    assert.deepEqual(outputs[0], [1920, 1080, integer, 'dominux', 'dominux', 'dominux display'])
+  }
+})
+
+await test('the output update is sent even when no surface is live', async () => {
+  const { outputs, commands } = recorder()
+  const screen = { width: 800, height: 600 }
+  const state = { scale: { milli: 1500 }, screen, waylandSurfaces: surfaces_of(), waylandCommands: commands }
+  assert.equal(await apply_wayland_scale(state), 0)
+  assert.deepEqual(outputs, [[800, 600, 2, 'dominux', 'dominux', 'dominux display']])
+})
+
+await test('a host without dxwl_output is a silent no-op', async () => {
+  const { outputs, commands } = recorder({ output: false })
+  const screen = { width: 1920, height: 1080 }
+  const state = { scale: { milli: 2000 }, screen, waylandSurfaces: surfaces_of(8), waylandCommands: commands }
+  assert.equal(await apply_wayland_scale(state), 1, 'surface scaling still works')
+  assert.equal(outputs.length, 0)
+})
+
+await test('Wayland off sends no output update', async () => {
+  const { outputs, commands } = recorder()
+  await apply_wayland_scale({})
+  const screen = { width: 1920, height: 1080 }
+  await apply_wayland_scale({ scale: { milli: 2000 }, screen, waylandCommands: commands })
+  assert.equal(outputs.length, 0)
+})
+
+await test('a throwing output host is swallowed', async () => {
+  const { outputs, commands } = recorder({ outputFails: true })
+  const screen = { width: 1024, height: 768 }
+  const state = { scale: { milli: 1500 }, screen, waylandSurfaces: surfaces_of(1), waylandCommands: commands }
+  assert.equal(await apply_wayland_scale(state), 1)
+  assert.equal(outputs.length, 1, 'it was attempted once')
 })

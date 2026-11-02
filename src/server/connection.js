@@ -85,6 +85,14 @@ export const accepts_setup = (state, client, setup) => {
   return setup.authName === 'MIT-MAGIC-COOKIE-1' && cookie_matches(expected, setup.authData)
 }
 
+const setup_screen = (state) => {
+  const screen = screen_setup(state)
+  const view = state.view
+  if (view?.active !== true) return screen
+  const mm = view.toLogical(screen.mmWidth, screen.mmHeight)
+  return { ...screen, width: view.width, height: view.height, mmWidth: mm.x, mmHeight: mm.y }
+}
+
 const consume_setup = (state, client) => {
   const setup = parse_setup(client.input)
   if (setup === null) return false
@@ -103,7 +111,7 @@ const consume_setup = (state, client) => {
     idMask: client.mask,
     maxRequestLength: MAX_REQUEST_WORDS,
     pixmapFormats: PIXMAP_FORMATS,
-    screens: [screen_setup(state)],
+    screens: [setup_screen(state)],
   }))
   return true
 }

@@ -29,13 +29,14 @@ low-priority idle after GTK's own frame.
 ## Native ABI (`libdominux.so`)
 
 All calls are non-blocking and return `-1` on error. The first
-`dx_popup_open` starts one detached pthread that calls `gtk_init_check` and
+`dx_popup_open` or `dx_popup_prefetch` starts one detached pthread that calls `gtk_init_check` and
 runs a `GMainLoop`; every other thread talks to GTK through a mutex-protected
 job queue drained by `g_idle_add`.
 
 ```c
 int dx_popup_open(const char *html, int x, int y, int width, int height);
 int dx_popup_update(const char *html);
+int dx_popup_prefetch(const char *html, int width, int height);
 int dx_popup_move(int x, int y, int width, int height);
 int dx_popup_close(void);
 int dx_popup_poll(char *buffer, int capacity);
@@ -54,8 +55,29 @@ re-snapshots.
 
 `dx_popup_poll` copies one message into `buffer` and returns its length, `0`
 when none is pending, `-1` on error. Messages are bounded at 16 × 8 KiB; the
-oldest is dropped on overflow. `dx_popup_close` destroys both windows but keeps
-the thread and GTK alive, and is safe to call twice.
+oldest is dropped on overflow. `dx_popup_close` only hides the window, releasing
+the seat grab, and is safe to call twice.
+
+## Resident popup
+
+The window, the offscreen `WebKitWebView` and the last snapshot are built once
+and survive `dx_popup_close`. Close is `gtk_widget_hide`, not destroy; only
+`dx_destroy_all` (process exit, or a deliberate rebuild) frees them.
+
+The host remembers the HTML string it rendered and the `(width, height)` it was
+rendered at. `dx_popup_open` with the same document at the same size is a pure
+map — `gtk_widget_show_all` plus placement — and skips
+`webkit_web_view_load_html` and the snapshot request. A different document
+reloads; a different size resizes the view and re-snapshots. Both windows are sized from the `width`/`height`
+arguments before `gtk_widget_show_all`, so the first painted frame is already
+the final size.
+
+`dx_popup_prefetch(html, width, height)` queues a render on the GTK thread with
+the window hidden: it creates the window if needed, loads the document, requests
+a snapshot and stays hidden. A later open of that exact document and size is a
+map. Prefetching while a popup is visible is ignored so it cannot swap the
+open menu's content. The bar can prefetch the moment a tray model changes, so
+the right-click is a map rather than a GTK + WebKit construction.
 
 Input: `button-press-event` and `motion-notify-event` on the drawing area
 evaluate `window.__dominux_hit(x, y, "click" | "move")` in the offscreen view.
@@ -65,7 +87,7 @@ the popup window; `focus-out-event` also closes.
 
 `make -C projects/dominux/native` links with `pkg-config gtk+-3.0
 webkit2gtk-4.1`. When that fails the shim builds with `-DDX_NO_WEBKIT` and the
-six symbols are stubs returning `-1`, so the workspace still builds on hosts
+seven symbols are stubs returning `-1`, so the workspace still builds on hosts
 without GTK.
 
 ## `src/tray/popup.js`
@@ -73,10 +95,13 @@ without GTK.
 ```js
 parse_message(text)                       // object or null, never throws
 create_popup({ native = shim_native })     // one popup at a time
+  .open({ document, x, y, width, height }) // handle or null
+  .prefetch(document, width, height)       // Promise<boolean>
 ```
 
-`open({ document, x, y, width, height })` resolves to a handle (or `null` when
-the native call fails):
+`prefetch` is handle-independent: it asks the native side to render a document
+while hidden and resolves `true` on success, `false` when the call fails or
+throws. `open` resolves to a handle (or `null` when the native call fails):
 
 | Member | Meaning |
 | --- | --- |

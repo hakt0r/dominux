@@ -5,7 +5,7 @@ import { create_data_bridge } from './data.js'
 import { open_display } from './display.js'
 import { build_keymap } from './keymap.js'
 import { create_seat } from './seat.js'
-import { create_surface_mapper, open_commands, session_scale } from './surface.js'
+import { create_surface_mapper, open_commands, output_update, session_scale } from './surface.js'
 
 const noop = () => {}
 const the_null = () => null
@@ -23,11 +23,19 @@ const apply_all = async (surfaces, commands, scale) => {
   return count
 }
 
+const apply_output = (state) =>
+  Promise.resolve()
+    .then(() => output_update(state, state.waylandCommands))
+    .then(applied)
+    .catch(() => false)
+
 export const wayland_socket_name = (display) => `dominux-${display}-wayland`
 
 export const apply_wayland_scale = async (state) => {
   if (off(state)) return 0
-  return apply_all(state.waylandSurfaces, state.waylandCommands, session_scale(state))
+  const count = await apply_all(state.waylandSurfaces, state.waylandCommands, session_scale(state))
+  await apply_output(state)
+  return count
 }
 
 const enabled = (config) => {

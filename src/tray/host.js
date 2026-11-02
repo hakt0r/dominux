@@ -2,12 +2,9 @@
 // provider's menu model, forwards page actions back to the owning provider and
 // keeps the popup in step with the new state. Owns no X11 and no native calls.
 
-import { HEADER_HEIGHT, menu_document } from './kit.js'
+import { menu_document, menu_metrics } from './kit.js'
 import { create_popup } from './popup.js'
 
-const ROW_HEIGHT = 34
-const SECTION_PAD = 8
-const FOOTER_HEIGHT = 26
 const DISMISS = '__dismiss'
 
 const the_error = (error) => error
@@ -16,14 +13,25 @@ const noop = () => {}
 const row_count = (model) =>
   model.sections.reduce((count, section) => count + section.items.length + (section.title === '' ? 0 : 1), 0)
 
-export const menu_height = (model) =>
-  HEADER_HEIGHT +
-  row_count(model) * ROW_HEIGHT +
-  model.sections.length * SECTION_PAD +
-  (model.footer === '' ? 0 : FOOTER_HEIGHT)
+export const menu_height = (model, milli = 1000) => {
+  const metrics = menu_metrics(milli)
+  return (
+    metrics.header +
+    row_count(model) * metrics.row +
+    model.sections.length * metrics.section_pad +
+    (model.footer === '' ? 0 : metrics.footer)
+  )
+}
 
-export const create_host = ({ registry, theme = {}, popup = create_popup(), anchor = { height: 24 } }) => {
+export const create_host = ({ registry, theme = {}, popup = create_popup(), anchor = { height: 24 }, milli = 1000 }) => {
   const state = { id: null, x: 0, y: 0, width: 0, height: 0, handle: null }
+  const metrics = menu_metrics(milli)
+  const width_of = (model) => Math.round(model.width * metrics.ratio)
+
+  const prefetch = async (document, width, height) => {
+    if (typeof popup.prefetch !== 'function') return
+    await Promise.resolve().then(() => popup.prefetch(document, width, height)).catch(noop)
+  }
 
   const clamp_x = (x, width) => {
     const left = Math.max(0, Math.round(Number(x) || 0))
@@ -51,9 +59,9 @@ export const create_host = ({ registry, theme = {}, popup = create_popup(), anch
       await close()
       return null
     }
-    const document = menu_document(model, theme)
-    const width = model.width
-    const height = menu_height(model)
+    const document = menu_document(model, theme, milli)
+    const width = width_of(model)
+    const height = menu_height(model, milli)
     const left = clamp_x(x, width)
     const top = top_of(y)
     if (state.handle !== null && state.id === id) {
@@ -80,6 +88,7 @@ export const create_host = ({ registry, theme = {}, popup = create_popup(), anch
     state.y = top
     state.width = width
     state.height = height
+    await prefetch(document, width, height)
     return state.id
   }
 
@@ -94,7 +103,9 @@ export const create_host = ({ registry, theme = {}, popup = create_popup(), anch
       await close()
       return null
     }
-    const written = await state.handle.update(menu_document(model, theme))
+    const document = menu_document(model, theme, milli)
+    const written = await state.handle.update(document)
+    if (written) await prefetch(document, state.width, state.height)
     return written ? id : null
   }
 

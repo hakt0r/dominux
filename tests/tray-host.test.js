@@ -1,0 +1,175 @@
+// tray-host — the scaled menu geometry and the host's prefetch contract. A fake
+// registry and a fake popup stand in for the daemon and WebKit.
+
+import { test, assert } from 'test:runner'
+import { menu_document, menu_metrics } from '../src/tray/kit.js'
+import { create_host, menu_height } from '../src/tray/host.js'
+import { item, menu, section } from '../src/tray/provider.js'
+
+const net_model = () =>
+  menu({ title: 'Network', sections: [section('Wi-Fi', [item({ action: 'toggle', label: 'Wi-Fi' })])] })
+
+const bt_model = () =>
+  menu({ title: 'Bluetooth', width: 280, sections: [section('', [item({ action: 'scan', label: 'Scan' })])] })
+
+const fixture_model = () =>
+  menu({ title: 'Network', footer: 'nmcli', sections: [section('Wi-Fi', [item({ label: 'a' }), item({ label: 'b' })])] })
+
+const fake_popup = () => {
+  const calls = []
+  const inbox = []
+  const handle = () => ({
+    async update(document) {
+      calls.push(['update', document])
+      return true
+    },
+    async move(box) {
+      calls.push(['move', box])
+      return true
+    },
+    async poll() {
+      return inbox.shift() ?? null
+    },
+    async close() {
+      calls.push(['close'])
+      return true
+    },
+  })
+  return {
+    calls,
+    inbox,
+    async open(box) {
+      calls.push(['open', box])
+      return handle()
+    },
+    async prefetch(document, width, height) {
+      calls.push(['prefetch', document, width, height])
+      return true
+    },
+  }
+}
+
+const fake_registry = () => ({
+  menu: (id) => (id === 'net' ? net_model() : id === 'bt' ? bt_model() : null),
+  act: async () => true,
+})
+
+const kind_calls = (popup, kind) => popup.calls.filter(([name]) => name === kind)
+
+const host_of = (popup, milli) => create_host({ registry: fake_registry(), popup, milli })
+
+test('menu_metrics at 1x are today’s numbers', () => {
+  assert.deepEqual(menu_metrics(1000), {
+    ratio: 1,
+    pad: 8,
+    header: 44,
+    row: 34,
+    section_pad: 8,
+    footer: 26,
+    width: 320,
+    font: 13,
+  })
+})
+
+test('menu metrics grow monotonically and stay integers', () => {
+  const steps = [1000, 1500, 2000].map(menu_metrics)
+  const keys = ['pad', 'header', 'row', 'section_pad', 'footer', 'width', 'font']
+  for (const key of keys) {
+    for (let at = 1; at < steps.length; at += 1) {
+      assert.ok(Number.isInteger(steps[at][key]), `${key} is an integer`)
+      assert.ok(steps[at][key] >= steps[at - 1][key], `${key} does not shrink`)
+    }
+  }
+  assert.equal(steps[0].ratio, 1)
+  assert.equal(steps[1].ratio, 1.5)
+  assert.equal(steps[2].ratio, 2)
+  assert.ok(steps[2].width > steps[0].width)
+})
+
+test('menu_height with one argument is unchanged and doubles at 2x', () => {
+  assert.equal(menu_height(fixture_model()), 180)
+  assert.equal(menu_height(fixture_model(), 2000), 360)
+})
+
+test('menu_document defaults to the 1x document', () => {
+  assert.equal(menu_document(net_model(), {}), menu_document(net_model(), {}, 1000))
+})
+
+test('a 1x host opens at the base size', async () => {
+  const popup = fake_popup()
+  const host = host_of(popup)
+  await host.open('net', 40, 24)
+  const opened = kind_calls(popup, 'open')[0][1]
+  assert.equal(opened.width, 320)
+  assert.equal(opened.height, menu_height(net_model()))
+  assert.ok(opened.document.includes('font-size:13px'))
+})
+
+test('a 2x host opens at the scaled size and renders scaled fonts', async () => {
+  const popup = fake_popup()
+  const host = host_of(popup, 2000)
+  await host.open('net', 40, 24)
+  const opened = kind_calls(popup, 'open')[0][1]
+  assert.equal(opened.width, 640)
+  assert.equal(opened.height, menu_height(net_model(), 2000))
+  assert.ok(opened.document.includes('font-size:25px'))
+  assert.ok(opened.document.includes('--w:640px'))
+})
+
+test('the opened document is prefetched at the opened size', async () => {
+  const popup = fake_popup()
+  const host = host_of(popup, 2000)
+  await host.open('net', 40, 24)
+  const opened = kind_calls(popup, 'open')[0][1]
+  const prefetched = kind_calls(popup, 'prefetch')
+  assert.equal(prefetched.length, 1)
+  assert.deepEqual(prefetched[0], ['prefetch', opened.document, opened.width, opened.height])
+})
+
+test('an action re-render prefetches at the same opened size', async () => {
+  const popup = fake_popup()
+  const host = host_of(popup)
+  await host.open('net', 40, 24)
+  const opened = kind_calls(popup, 'open')[0][1]
+  popup.inbox.push({ type: 'action', action: 'toggle' })
+  await host.poll()
+  const updated = kind_calls(popup, 'update')[0][1]
+  const prefetched = kind_calls(popup, 'prefetch')
+  assert.equal(prefetched.length, 2)
+  assert.deepEqual(prefetched[1], ['prefetch', updated, opened.width, opened.height])
+})
+
+test('opening a different id prefetches that menu at its own size', async () => {
+  const popup = fake_popup()
+  const host = host_of(popup, 2000)
+  await host.open('net', 40, 24)
+  await host.open('bt', 40, 24)
+  const opened = kind_calls(popup, 'open')[1][1]
+  const prefetched = kind_calls(popup, 'prefetch')
+  assert.equal(prefetched.length, 2)
+  assert.equal(opened.width, 560)
+  assert.deepEqual(prefetched[1], ['prefetch', opened.document, opened.width, opened.height])
+})
+
+test('a popup without prefetch still opens', async () => {
+  const popup = {
+    async open() {
+      return {
+        async update() {
+          return true
+        },
+        async move() {
+          return true
+        },
+        async poll() {
+          return null
+        },
+        async close() {
+          return true
+        },
+      }
+    },
+  }
+  const host = host_of(popup)
+  assert.equal(await host.open('net', 40, 24), 'net')
+})

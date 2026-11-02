@@ -54,6 +54,10 @@ const shim_native = {
     const { shim } = await shim_once()
     return shim.popup_update(document)
   },
+  async prefetch(document, width, height) {
+    const { shim } = await shim_once()
+    return shim.popup_prefetch(document, width, height)
+  },
   async move(x, y, width, height) {
     const { shim } = await shim_once()
     return shim.popup_move(x, y, width, height)
@@ -137,5 +141,10 @@ export const create_popup = ({ native = shim_native } = {}) => {
     return current
   }
 
-  return { open }
+  const prefetch = async (document, width, height) => {
+    const code = await settle(() => native.prefetch(document, width, height))
+    return code !== null && Number(code) >= 0
+  }
+
+  return { open, prefetch }
 }

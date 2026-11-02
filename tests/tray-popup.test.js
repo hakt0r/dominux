@@ -23,6 +23,10 @@ const fake_native = () => {
       calls.push(['update', document])
       return 0
     },
+    async prefetch(document, width, height) {
+      calls.push(['prefetch', document, width, height])
+      return 0
+    },
     async move(x, y, width, height) {
       calls.push(['move', x, y, width, height])
       return 0
@@ -79,6 +83,27 @@ const bt_provider = (seen) =>
     menu: () => menu({ title: 'Bluetooth', width: 280, sections: [section('', [item({ action: 'scan', label: 'Scan' })])] }),
     act: async (action) => seen.push(`bt:${action}`),
   })
+
+test('prefetch forwards the document and size without opening a popup', async () => {
+  const native = fake_native()
+  const popup = create_popup({ native })
+  assert.equal(await popup.prefetch('<html>p</html>', 300, 180), true)
+  assert.deepEqual(kinds(native), ['prefetch'])
+  assert.deepEqual(last_call(native), ['prefetch', '<html>p</html>', 300, 180])
+})
+
+test('prefetch reports native failures as false', async () => {
+  const refusing = { ...fake_native(), prefetch: async () => -1 }
+  assert.equal(await create_popup({ native: refusing }).prefetch('x', 10, 20), false)
+
+  const throwing = {
+    ...fake_native(),
+    prefetch: async () => {
+      throw new Error('renderer gone')
+    },
+  }
+  assert.equal(await create_popup({ native: throwing }).prefetch('x', 10, 20), false)
+})
 
 test('parse_message accepts a JSON object and rejects everything else', () => {
   assert.deepEqual(parse_message('{"type":"action","action":"up"}'), { type: 'action', action: 'up' })
@@ -186,8 +211,8 @@ test('reopening the same provider updates in place without a second window', asy
   await host.open('net', 40, 24)
   const height = native.calls[0][5]
   await host.open('net', 60, 24)
-  assert.deepEqual(kinds(native), ['open', 'update', 'move'])
-  assert.deepEqual(last_call(native), ['move', 60, 24, 300, height])
+  assert.deepEqual(kinds(native).filter((kind) => kind !== 'prefetch'), ['open', 'update', 'move'])
+  assert.deepEqual(native.calls.find((call) => call[0] === 'move'), ['move', 60, 24, 300, height])
 })
 
 test('an action reaches the open provider and re-renders even when it returns false', async () => {
@@ -201,9 +226,9 @@ test('an action reaches the open provider and re-renders even when it returns fa
   native.inbox.push('{"type":"action","action":"toggle"}')
   await host.poll()
   assert.deepEqual(seen, ['bt:scan', 'net:toggle'])
-  assert.equal(last_call(native)[0], 'update')
-  assert.ok(last_call(native)[1].includes('data-on="true"'))
-  assert.ok(last_call(native)[1].includes('Wi-Fi on'))
+  const rendered = native.calls.filter((call) => call[0] === 'update').pop()
+  assert.ok(rendered[1].includes('data-on="true"'))
+  assert.ok(rendered[1].includes('Wi-Fi on'))
   assert.equal(host.open_id, 'net')
 })
 
@@ -239,7 +264,7 @@ test('an unknown provider closes whatever is open', async () => {
   await host.open('net', 40, 24)
   assert.equal(await host.open('ghost', 40, 24), null)
   assert.equal(host.open_id, null)
-  assert.deepEqual(kinds(native), ['open', 'close'])
+  assert.deepEqual(kinds(native).filter((kind) => kind !== 'prefetch'), ['open', 'close'])
 })
 
 test('host.poll never throws when the page or the native queue fails', async () => {
@@ -258,4 +283,43 @@ test('host.poll never throws when the page or the native queue fails', async () 
   native.inbox.push('garbage')
   native.poll = async () => native.inbox.shift() ?? null
   assert.equal(await host.poll(), null)
+})
+
+test('parse_message survives truncated and whitespace-only payloads', () => {
+  assert.equal(parse_message('{"type":"size"'), null)
+  assert.equal(parse_message('   '), null)
+  assert.equal(parse_message(null), null)
+  assert.deepEqual(parse_message('{"type":"key","text":"a"}'), { type: 'key', text: 'a' })
+})
+
+test('a reopen after close reuses the same native instance', async () => {
+  const native = fake_native()
+  const popup = create_popup({ native })
+  const first = await popup.open({ document: 'resident', x: 0, y: 24, width: 300, height: 100 })
+  assert.equal(await first.close(), true)
+  const second = await popup.open({ document: 'resident', x: 0, y: 24, width: 300, height: 100 })
+  assert.ok(second !== null)
+  assert.deepEqual(kinds(native), ['open', 'close', 'open'])
+})
+
+test('the message queue still parses across a hidden close and reopen', async () => {
+  const native = fake_native()
+  const popup = create_popup({ native })
+  const first = await popup.open({ document: 'a', x: 0, y: 24, width: 300, height: 100 })
+  native.inbox.push('{"type":"dismiss"}')
+  assert.deepEqual(await first.poll(), { type: 'dismiss' })
+  await first.close()
+  const second = await popup.open({ document: 'b', x: 0, y: 24, width: 300, height: 100 })
+  native.inbox.push('{"type":"action","action":"up"}')
+  assert.deepEqual(await second.poll(), { type: 'action', action: 'up' })
+})
+
+test('a hidden close only forwards close once and quiets the handle', async () => {
+  const native = fake_native()
+  const handle = await open_popup(native)
+  assert.equal(await handle.close(), true)
+  assert.equal(await handle.close(), true)
+  assert.equal(kinds(native).filter((kind) => kind === 'close').length, 1)
+  assert.equal(await handle.alive(), false)
+  assert.equal(await handle.update('later'), false)
 })

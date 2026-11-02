@@ -141,6 +141,13 @@ through `dxwl_surface_scale` in 120ths; a surface decorated afterwards reads the
 new value directly, and a client that binds `wp_fractional_scale_v1` late gets
 it in the `get_fractional_scale` reply.
 
+The same call also sends one `dxwl_output` update, because a client that reads
+only `wl_output` never sees `wp_fractional_scale_v1`. The output carries the
+physical screen size from `state.screen`, the integer scale `wl_output` can
+express (`round(milli / 1000)`, at least 1), and the fixed names `dominux`,
+`dominux` and `dominux display`. It lands exactly once per scale change, and a
+host without the symbol (or Wayland turned off) makes it a silent no-op.
+
 ## Frame pacing and `wp_presentation`
 
 The host advertises `wp_presentation` v2 alongside `wl_compositor`. Binding it

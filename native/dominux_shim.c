@@ -532,6 +532,14 @@ int dx_popup_update(const char *html)
     return dx_popup_absent();
 }
 
+int dx_popup_prefetch(const char *html, int width, int height)
+{
+    (void)html;
+    (void)width;
+    (void)height;
+    return dx_popup_absent();
+}
+
 int dx_popup_move(int x, int y, int width, int height)
 {
     (void)x;
@@ -558,7 +566,15 @@ int dx_popup_alive(void) { return dx_popup_absent(); }
 #define DX_POPUP_SLOTS 16
 #define DX_POPUP_SLOT_BYTES 8192
 
-enum dx_job_kind { DX_JOB_OPEN, DX_JOB_UPDATE, DX_JOB_MOVE, DX_JOB_CLOSE, DX_JOB_EVAL, DX_JOB_GRAB };
+enum dx_job_kind {
+    DX_JOB_OPEN,
+    DX_JOB_UPDATE,
+    DX_JOB_MOVE,
+    DX_JOB_CLOSE,
+    DX_JOB_EVAL,
+    DX_JOB_GRAB,
+    DX_JOB_PREFETCH
+};
 
 struct dx_job {
     enum dx_job_kind kind;
@@ -589,6 +605,9 @@ static int dx_snapshot_busy;
 static int dx_snapshot_dirty;
 static int dx_window_width;
 static int dx_window_height;
+static char *dx_document_html;
+static int dx_document_width;
+static int dx_document_height;
 static int dx_trace_flag = -1;
 static gint64 dx_snapshot_started;
 
@@ -601,8 +620,14 @@ static int dx_trace(void)
 static int dx_motion_x = -1;
 static int dx_motion_y = -1;
 
-static void dx_destroy_window(void);
+static void dx_destroy_all(void);
+static void dx_hide_window(void);
 static void dx_load_html(const char *html);
+static void dx_set_document(const char *html, int width, int height);
+static int dx_document_is(const char *html, int width, int height);
+static int dx_ensure_thread(void);
+static int dx_build_window(int width, int height);
+static void dx_prefetch_window(const struct dx_job *job);
 static void dx_place_window(int x, int y, int width, int height);
 static void dx_show_window(const struct dx_job *job);
 static void dx_apply_job(const struct dx_job *job);
@@ -633,37 +658,49 @@ static void dx_center_window(int *x, int *y, int width, int height);
 static int dx_push_job(enum dx_job_kind kind, const char *html, int x, int y,
                        int width, int height);
 
-int dx_popup_open(const char *html, int x, int y, int width, int height)
+static int dx_ensure_thread(void)
 {
     pthread_t thread;
     int start = 0;
     int rc;
 
-    if (html == NULL || width <= 0 || height <= 0) {
-        errno = EINVAL;
-        return -1;
-    }
     pthread_mutex_lock(&dx_lock);
     if (!dx_started) {
         dx_started = 1;
         start = 1;
     }
+    pthread_mutex_unlock(&dx_lock);
+    if (!start)
+        return 0;
+    rc = pthread_create(&thread, NULL, dx_popup_main, NULL);
+    if (rc != 0) {
+        pthread_mutex_lock(&dx_lock);
+        dx_started = 0;
+        pthread_mutex_unlock(&dx_lock);
+        errno = rc;
+        return -1;
+    }
+    pthread_detach(thread);
+    return 0;
+}
+
+int dx_popup_open(const char *html, int x, int y, int width, int height)
+{
+    if (html == NULL || width <= 0 || height <= 0) {
+        errno = EINVAL;
+        return -1;
+    }
+    pthread_mutex_lock(&dx_lock);
     dx_open_flag = 1;
     dx_slot_head = 0;
     dx_slot_count = 0;
     pthread_mutex_unlock(&dx_lock);
 
-    if (start) {
-        rc = pthread_create(&thread, NULL, dx_popup_main, NULL);
-        if (rc != 0) {
-            pthread_mutex_lock(&dx_lock);
-            dx_started = 0;
-            dx_open_flag = 0;
-            pthread_mutex_unlock(&dx_lock);
-            errno = rc;
-            return -1;
-        }
-        pthread_detach(thread);
+    if (dx_ensure_thread() < 0) {
+        pthread_mutex_lock(&dx_lock);
+        dx_open_flag = 0;
+        pthread_mutex_unlock(&dx_lock);
+        return -1;
     }
     if (dx_push_job(DX_JOB_OPEN, html, x, y, width, height) < 0) {
         pthread_mutex_lock(&dx_lock);
@@ -672,6 +709,17 @@ int dx_popup_open(const char *html, int x, int y, int width, int height)
         return -1;
     }
     return 0;
+}
+
+int dx_popup_prefetch(const char *html, int width, int height)
+{
+    if (html == NULL || width <= 0 || height <= 0) {
+        errno = EINVAL;
+        return -1;
+    }
+    if (dx_ensure_thread() < 0)
+        return -1;
+    return dx_push_job(DX_JOB_PREFETCH, html, 0, 0, width, height);
 }
 
 int dx_popup_update(const char *html)
@@ -777,6 +825,7 @@ static void *dx_popup_main(void *data)
         return NULL;
     g_main_loop_run(loop);
     g_main_loop_unref(loop);
+    dx_destroy_all();
     return NULL;
 }
 
@@ -796,7 +845,7 @@ static int dx_push_job(enum dx_job_kind kind, const char *html, int x, int y,
     struct dx_job *job;
     int post;
 
-    if (kind != DX_JOB_CLOSE && !dx_is_open()) {
+    if (kind != DX_JOB_CLOSE && kind != DX_JOB_PREFETCH && !dx_is_open()) {
         errno = EINVAL;
         return -1;
     }
@@ -864,7 +913,7 @@ static void dx_apply_job(const struct dx_job *job)
         dx_show_window(job);
         break;
     case DX_JOB_UPDATE:
-        dx_load_html(job->html);
+        dx_set_document(job->html, dx_window_width, dx_window_height);
         break;
     case DX_JOB_MOVE:
         dx_place_window(job->x, job->y, job->width, job->height);
@@ -879,12 +928,15 @@ static void dx_apply_job(const struct dx_job *job)
             dx_ungrab_seat();
         break;
     case DX_JOB_CLOSE:
-        dx_destroy_window();
+        dx_hide_window();
+        break;
+    case DX_JOB_PREFETCH:
+        dx_prefetch_window(job);
         break;
     }
 }
 
-static void dx_show_window(const struct dx_job *job)
+static int dx_build_window(int width, int height)
 {
     GtkWidget *window;
     GtkWidget *area;
@@ -894,12 +946,6 @@ static void dx_show_window(const struct dx_job *job)
     GtkCssProvider *css;
     GdkRGBA background = { 0.070588, 0.070588, 0.113725, 1.0 };
 
-    if (dx_window != NULL) {
-        dx_load_html(job->html);
-        dx_place_window(job->x, job->y, job->width, job->height);
-        return;
-    }
-
     manager = webkit_user_content_manager_new();
     g_signal_connect(manager, "script-message-received::" DX_POPUP_HANDLER,
                      G_CALLBACK(dx_on_message), NULL);
@@ -907,18 +953,18 @@ static void dx_show_window(const struct dx_job *job)
     view = WEBKIT_WEB_VIEW(webkit_web_view_new_with_user_content_manager(manager));
     g_object_unref(manager);
     if (view == NULL)
-        return;
+        return -1;
     webkit_web_view_set_background_color(view, &background);
 
     offscreen = gtk_offscreen_window_new();
-    gtk_window_set_default_size(GTK_WINDOW(offscreen), job->width, job->height);
-    gtk_widget_set_size_request(GTK_WIDGET(view), job->width, job->height);
+    gtk_window_set_default_size(GTK_WINDOW(offscreen), width, height);
+    gtk_widget_set_size_request(GTK_WIDGET(view), width, height);
     gtk_container_add(GTK_CONTAINER(offscreen), GTK_WIDGET(view));
     g_signal_connect(view, "load-changed", G_CALLBACK(dx_on_load_changed), NULL);
     gtk_widget_show_all(offscreen);
 
     area = gtk_drawing_area_new();
-    gtk_widget_set_size_request(area, job->width, job->height);
+    gtk_widget_set_size_request(area, width, height);
     gtk_widget_set_can_focus(area, TRUE);
     gtk_widget_add_events(area, GDK_BUTTON_PRESS_MASK | GDK_POINTER_MOTION_MASK);
     g_signal_connect(area, "draw", G_CALLBACK(dx_on_draw), NULL);
@@ -932,7 +978,7 @@ static void dx_show_window(const struct dx_job *job)
     gtk_window_set_skip_pager_hint(GTK_WINDOW(window), TRUE);
     gtk_window_set_keep_above(GTK_WINDOW(window), TRUE);
     gtk_window_set_type_hint(GTK_WINDOW(window), GDK_WINDOW_TYPE_HINT_POPUP_MENU);
-    gtk_window_set_default_size(GTK_WINDOW(window), job->width, job->height);
+    gtk_window_set_default_size(GTK_WINDOW(window), width, height);
     gtk_container_add(GTK_CONTAINER(window), area);
     g_signal_connect(window, "focus-out-event", G_CALLBACK(dx_on_focus_out), NULL);
     g_signal_connect(window, "key-press-event", G_CALLBACK(dx_on_key_press), NULL);
@@ -949,11 +995,56 @@ static void dx_show_window(const struct dx_job *job)
     dx_view = view;
     dx_area = area;
     dx_window = window;
+    dx_window_width = width;
+    dx_window_height = height;
     dx_motion_x = -1;
     dx_motion_y = -1;
-    dx_load_html(job->html);
-    gtk_widget_show_all(window);
+    return 0;
+}
+
+static void dx_show_window(const struct dx_job *job)
+{
+    if (dx_window == NULL && dx_build_window(job->width, job->height) < 0)
+        return;
     dx_place_window(job->x, job->y, job->width, job->height);
+    if (!dx_document_is(job->html, job->width, job->height))
+        dx_set_document(job->html, job->width, job->height);
+    gtk_widget_show_all(dx_window);
+}
+
+static void dx_prefetch_window(const struct dx_job *job)
+{
+    if (dx_is_open())
+        return;
+    if (dx_window == NULL && dx_build_window(job->width, job->height) < 0)
+        return;
+    dx_place_window(0, 0, job->width, job->height);
+    if (!dx_document_is(job->html, job->width, job->height))
+        dx_set_document(job->html, job->width, job->height);
+    gtk_widget_hide(dx_window);
+}
+
+static int dx_document_is(const char *html, int width, int height)
+{
+    return html != NULL && dx_document_html != NULL &&
+           width == dx_document_width && height == dx_document_height &&
+           strcmp(dx_document_html, html) == 0;
+}
+
+static void dx_set_document(const char *html, int width, int height)
+{
+    char *copy;
+
+    if (html == NULL)
+        return;
+    copy = strdup(html);
+    if (copy != NULL) {
+        free(dx_document_html);
+        dx_document_html = copy;
+        dx_document_width = width;
+        dx_document_height = height;
+    }
+    dx_load_html(html);
 }
 
 static void dx_load_html(const char *html)
@@ -982,11 +1073,25 @@ static void dx_place_window(int x, int y, int width, int height)
     if (width != dx_window_width || height != dx_window_height) {
         dx_window_width = width;
         dx_window_height = height;
+        if (dx_document_html != NULL) {
+            dx_document_width = width;
+            dx_document_height = height;
+        }
         dx_request_snapshot();
     }
 }
 
-static void dx_destroy_window(void)
+static void dx_hide_window(void)
+{
+    dx_ungrab_seat();
+    if (dx_window != NULL)
+        gtk_widget_hide(dx_window);
+    pthread_mutex_lock(&dx_lock);
+    dx_open_flag = 0;
+    pthread_mutex_unlock(&dx_lock);
+}
+
+static void dx_destroy_all(void)
 {
     dx_ungrab_seat();
     if (dx_window != NULL)
@@ -995,6 +1100,10 @@ static void dx_destroy_window(void)
         gtk_widget_destroy(dx_offscreen);
     if (dx_surface != NULL)
         cairo_surface_destroy(dx_surface);
+    free(dx_document_html);
+    dx_document_html = NULL;
+    dx_document_width = 0;
+    dx_document_height = 0;
     dx_window = NULL;
     dx_area = NULL;
     dx_offscreen = NULL;

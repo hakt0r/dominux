@@ -10,6 +10,8 @@ import { fill, image as paint_image, renderer_of, to_color } from '../server/ren
 const INPUT_ONLY = 2
 const the_error = (error) => error
 
+const to_physical = (state, rect) => state.view?.active === true ? state.view.rect(rect) : rect
+
 const box_of = (state, window) => {
   const origin = absolute_position(state, window)
   return { x: origin.x, y: origin.y, width: window.width, height: window.height }
@@ -41,10 +43,11 @@ const draw_border_tiles = (state, pixmap, image, edge, clip) => {
   const rows = Math.ceil(edge.height / tileHeight)
   if (columns * rows > BORDER_TILE_LIMIT) return
   const src = { x: 0, y: 0, width: tileWidth, height: tileHeight }
+  const physicalClip = to_physical(state, clip)
   for (let row = 0; row < rows; row++) {
     for (let column = 0; column < columns; column++) {
       const dst = { x: edge.x + column * tileWidth, y: edge.y + row * tileHeight, width: tileWidth, height: tileHeight }
-      paint_image(state, state.backend.scanoutImage, image, src, dst, 'src', { clip })
+      paint_image(state, state.backend.scanoutImage, image, src, to_physical(state, dst), 'src', { clip: physicalClip })
     }
   }
 }
@@ -61,8 +64,9 @@ const draw_border = (state, window, box, clip) => {
     { x: box.x - width, y: box.y, width, height: box.height },
     { x: box.x + box.width, y: box.y, width, height: box.height },
   ]
+  const physicalClip = to_physical(state, clip)
   for (const edge of edges) {
-    if (image === null) fill(state, state.backend.scanoutImage, edge, pixel, 'src', clip)
+    if (image === null) fill(state, state.backend.scanoutImage, to_physical(state, edge), pixel, 'src', physicalClip)
     else draw_border_tiles(state, pixmap, image, edge, clip)
   }
 }
@@ -77,15 +81,17 @@ const draw_window = (state, window, parentClip) => {
   const content = intersect_rect(box, clip)
   if (content === null) return
   draw_border(state, window, box, clip)
+  const physicalBox = to_physical(state, box)
+  const physicalContent = to_physical(state, content)
   if (window.painted === true) {
     const image = drawable_image(state, window)
     if (image === null) {
       if (window.attributes.backgroundNone !== true) {
-        fill(state, state.backend.scanoutImage, box, window.attributes.backgroundPixel, 'src', content)
+        fill(state, state.backend.scanoutImage, physicalBox, window.attributes.backgroundPixel, 'src', physicalContent)
       }
     } else {
       paint_image(state, state.backend.scanoutImage, image, { x: 0, y: 0, width: window.width, height: window.height },
-        { x: box.x, y: box.y, width: box.width, height: box.height }, 'over', { clip: content })
+        physicalBox, 'over', { clip: physicalContent })
     }
   }
   for (const child of window.children) draw_window(state, state.resources.get(child), content)
@@ -104,9 +110,10 @@ const draw_cursor = (state, clip) => {
   if (!(width > 0) || !(height > 0)) return
   const x = Math.round(pointer.x) - (state.cursor?.hotspotX ?? 0)
   const y = Math.round(pointer.y) - (state.cursor?.hotspotY ?? 0)
+  const physicalClip = to_physical(state, clip)
   const opts = state.cursorMask === null || state.cursorMask === undefined
-    ? { clip }
-    : { clip, mask: state.cursorMask, maskSrc: { x: 0, y: 0, width, height } }
+    ? { clip: physicalClip }
+    : { clip: physicalClip, mask: state.cursorMask, maskSrc: { x: 0, y: 0, width, height } }
   paint_image(state, state.backend.scanoutImage, cursor, { x: 0, y: 0, width, height }, { x, y, width, height }, 'over', opts)
 }
 
@@ -144,7 +151,8 @@ const ensure_wallpaper = (state, root, screen) => {
 }
 
 const paint_rect = (state, wallpaper, box) => {
-  paint_image(state, state.backend.scanoutImage, wallpaper, box, box, 'src', { clip: box })
+  const physical = to_physical(state, box)
+  paint_image(state, state.backend.scanoutImage, wallpaper, physical, physical, 'src', { clip: physical })
 }
 
 const compose_rects = (state, rects) => {
@@ -165,10 +173,11 @@ const compose_rects = (state, rects) => {
   return true
 }
 
-export const compose = (state) => {
-  const screen = { x: 0, y: 0, width: state.screen.width, height: state.screen.height }
-  return compose_rects(state, [screen])
-}
+const logical_screen = (state) => state.view?.active === true
+  ? { x: 0, y: 0, width: state.view.width, height: state.view.height }
+  : { x: 0, y: 0, width: state.screen.width, height: state.screen.height }
+
+export const compose = (state) => compose_rects(state, [logical_screen(state)])
 
 export const compose_damage = (state, rects) =>
   rects.length === 0 ? false : compose_rects(state, rects)

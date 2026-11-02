@@ -7,6 +7,9 @@ import { apply_wayland_scale } from '../wayland/index.js'
 
 const CHECK_MS = 200
 const the_zero = () => 0
+// In magnify mode the compositor scales every window, so a client that also
+// scaled itself would be doubled. It is told 1x and left alone.
+const CLIENT_SCALE = Object.freeze({ milli: 1000, dpi: 96, at: 0 })
 
 export const create_scale_control = ({
   state,
@@ -21,8 +24,9 @@ export const create_scale_control = ({
 
   const publish = async (scale) => {
     milli = scale.milli
-    state.scale = scale
-    const applied = state.xsettings?.apply?.(scale) ?? false
+    state.displayScale = scale
+    state.scale = state.view?.active === true ? CLIENT_SCALE : scale
+    const applied = state.xsettings?.apply?.(state.scale) ?? false
     const surfaces = await Promise.resolve().then(() => wayland(state)).catch(the_zero)
     return { scale, applied, surfaces }
   }

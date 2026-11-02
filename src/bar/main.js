@@ -209,6 +209,7 @@ export const run = async (argv = []) => {
       theme: config.theme,
       popup,
       anchor: { width: surface.width, height: surface.height },
+      milli,
     })
   }
   if (notifications !== null) await notifications.start().catch(the_error)

@@ -10,6 +10,18 @@ host1 runs the working tree built as `0.6.2`:
 
 ## Fixed, verified on hardware
 
+- **Tray menus are resident and the right size.** The native popup used to be destroyed on close, so every right-click rebuilt a
+  GTK window, a `GtkOffscreenWindow`, a `WebKitWebView` and a fresh HTML load + snapshot. Close now hides (the window, view and
+  rendered snapshot stay alive), the shim caches the rendered document + size (a reopen with the same document is a map, no WebKit),
+  and a new `dx_popup_prefetch(html, w, h)` renders a menu hidden so the click path is a pure map. `src/tray/kit.js` grew
+  `menu_metrics(milli)` and the host passes the session scale, so menus are 320x120 at 1x and 640x240 at 2x instead of always 1x.
+- **Wayland outputs are told the scale.** `apply_wayland_scale` now also sends `dxwl_output` (integer scale + physical size) so
+  clients that only read `wl_output` — not `wp_fractional_scale_v1` — see the change.
+- **Magnify mode (opt-in, `magnify: true`).** `src/server/view.js` maps a **logical** coordinate space: the setup reply and RandR
+  report `physical / scale`, the compositor paints every window box scaled up, input maps back down, and `state.scale` is held at
+  1x so clients that honour XSETTINGS do not also scale themselves. Off by default and byte-identical when off; the logical-size
+  path is not exercised by any session profile yet.
+
 - **Live UI scale, end to end.** One record (`src/display.js`, `$XDG_RUNTIME_DIR/dominux/display.json`, milli-units) is the only
   source of truth; `dominux display scale 1.5` writes it and `dominux display` reads it. The server re-reads it every 250 ms and
   publishes it to both worlds: **XSETTINGS** (`src/server/xsettings.js` owns `_XSETTINGS_S0` on a server window and publishes

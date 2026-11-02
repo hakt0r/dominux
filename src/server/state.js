@@ -5,6 +5,7 @@ import { create_atoms } from '../protocol/atoms.js'
 import { create_selections } from './selections.js'
 import { create_input } from './input.js'
 import { create_access } from './access.js'
+import { apply_view, identity_view } from './view.js'
 
 export const ROOT_WINDOW = 0x100
 export const ROOT_VISUAL = 0x21
@@ -91,6 +92,7 @@ export const create_state = ({ width = 1920, height = 1080, mmWidth = 508, mmHei
   const state = {
     config,
     screen,
+    view: identity_view(),
     resources: new Map(),
     clients: [],
     nextClientId: 1,
@@ -110,6 +112,7 @@ export const create_state = ({ width = 1920, height = 1080, mmWidth = 508, mmHei
     extensions: new Map(),
     lastError: null,
   }
+  if (config.magnify === true) apply_view(state, { width, height })
   state.resources.set(screen.root, root_record(screen))
   state.resources.set(screen.defaultColormap, {
     type: 'colormap',

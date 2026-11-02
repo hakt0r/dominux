@@ -92,8 +92,8 @@ export const device_by_id = (state, id) => state.input.devices.find((device) => 
 export const pointer_window = (state) => {
   const root = state.resources.get(state.screen.root)
   if (root === undefined || root === null) return null
-  const { x, y } = state.input.pointer
-  return deepest_at(state, root, x, y) ?? root
+  const point = to_logical(state, state.input.pointer.x, state.input.pointer.y)
+  return deepest_at(state, root, point.x, point.y) ?? root
 }
 
 const deepest_at = (state, window, x, y) => {
@@ -223,6 +223,7 @@ const deliver_propagating = (state, start, mask, build) => {
 
 const pointer_fields = (state, eventWindow, child = 0) => {
   const { x, y } = state.input.pointer
+  const point = to_logical(state, x, y)
   const root = state.resources.get(state.screen.root)
   const origin = absolute_position(state, eventWindow)
   return {
@@ -230,10 +231,10 @@ const pointer_fields = (state, eventWindow, child = 0) => {
     root: root.id,
     event: eventWindow.id,
     child,
-    rootX: x,
-    rootY: y,
-    eventX: x - origin.x,
-    eventY: y - origin.y,
+    rootX: point.x,
+    rootY: point.y,
+    eventX: point.x - origin.x,
+    eventY: point.y - origin.y,
     state: state_mask(state),
     sameScreen: true,
   }
@@ -264,14 +265,19 @@ export const sync_pointer_cursor = (state) => {
   else apply_cursor(state, state.resources.get(id) ?? null)
 }
 
+const to_logical = (state, x, y) => state.view?.active === true ? state.view.toLogical(x, y) : { x, y }
+
+const to_physical = (state, x, y) => state.view?.active === true ? state.view.toPhysical(x, y) : { x, y }
+
 export const motion = (state, x, y) => {
   state.input.pointer.x = clamp(x, 0, state.screen.width - 1)
   state.input.pointer.y = clamp(y, 0, state.screen.height - 1)
+  const point = to_logical(state, x, y)
   const window = pointer_window(state)
   deliver_propagating(state, window, EVENT_MASK.PointerMotion | EVENT_MASK.ButtonMotion, (client, target, seq, child) =>
     motion_event(seq, pointer_fields(state, target, child), client.little))
   sync_pointer_cursor(state)
-  xi_notify(state, { type: 'motion', x, y, deviceid: 2 })
+  xi_notify(state, { type: 'motion', x: point.x, y: point.y, deviceid: 2 })
   wayland_pointer(state)
 }
 
@@ -419,8 +425,9 @@ export const set_focus = (state, focus, revertTo = 0) => {
 }
 
 export const warp = (state, x, y) => {
-  state.input.pointer.x = clamp(x, 0, state.screen.width - 1)
-  state.input.pointer.y = clamp(y, 0, state.screen.height - 1)
+  const point = to_physical(state, x, y)
+  state.input.pointer.x = clamp(point.x, 0, state.screen.width - 1)
+  state.input.pointer.y = clamp(point.y, 0, state.screen.height - 1)
   sync_pointer_cursor(state)
 }
 
