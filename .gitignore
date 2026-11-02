@@ -7,6 +7,8 @@ site/dist/
 *.cpio.gz
 __pycache__/
 .cache/
+.debug/
+/.probe-*.js
 .worktrees/
 target/
 layout.bin

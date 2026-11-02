@@ -56,6 +56,11 @@ const timed_phase = async (timings, name, work) => {
   return result
 }
 
+const woken_of = (entries, ready) =>
+  entries
+    .map((entry) => [entry.label, ready.get(entry.key ?? entry.fd) ?? 0])
+    .filter(([, revents]) => revents !== 0)
+
 const outer_box = (state, window) => {
   const origin = absolute_position(state, window)
   const width = window.width + window.borderWidth * 2
@@ -328,46 +333,57 @@ export const serve = async (state, display, config) => {
     while (state.running && stop.value === 0 && interrupt.value === 0) {
       const tickStart = Date.now()
       const timings = []
-      const entries = listeners.map((listener) => ({ fd: listener.fd, events: POLLIN, key: listener }))
+      const entries = listeners.map((listener) => ({ fd: listener.fd, events: POLLIN, key: listener, label: 'listen' }))
       for (const client of state.clients) {
-        entries.push({ fd: client.fd, events: POLLIN | (client.pending.length > 0 ? POLLOUT : 0), key: client })
+        entries.push({ fd: client.fd, events: POLLIN | (client.pending.length > 0 ? POLLOUT : 0), key: client, label: 'client' })
       }
-      for (const entry of display.poll_fds ?? []) entries.push({ fd: entry.fd, events: POLLIN, key: entry })
-      if (wayland !== null) entries.push({ fd: wayland.fd, events: POLLIN, key: 'wayland' })
+      for (const entry of display.poll_fds ?? []) entries.push({ fd: entry.fd, events: POLLIN, key: entry, label: entry.kind ?? 'display' })
+      if (wayland !== null) entries.push({ fd: wayland.fd, events: POLLIN, key: 'wayland', label: 'wayland' })
       const now = Date.now()
       const timeout = Math.min(poll_timeout_of(display, state, now), repeat_timeout(state, now))
       const ready = await timed_phase(timings, 'poll.wait', () => poll_once(entries, timeout))
       const busy = ready.size > 0
+      const woken = woken_of(entries, ready)
 
-      for (const listener of listeners) {
-        if (((ready.get(listener) ?? 0) & POLLIN) !== 0) await accept_all(state, shim, listener, log)
-      }
-
-      for (const client of [...state.clients]) {
-        const revents = ready.get(client) ?? 0
-        if (revents === 0) continue
-        if ((revents & POLLIN) !== 0) {
-          const drained = await maybe_read(state, shim, client, buffer, fd_block)
-          if (drained === 0) client.closed = true
+      await timed_phase(timings, 'clients.accept', async () => {
+        for (const listener of listeners) {
+          if (((ready.get(listener) ?? 0) & POLLIN) !== 0) await accept_all(state, shim, listener, log)
         }
-        if ((revents & (POLLERR | POLLHUP)) !== 0) client.closed = true
-      }
+      })
+
+      await timed_phase(timings, 'clients.read', async () => {
+        for (const client of [...state.clients]) {
+          const revents = ready.get(client) ?? 0
+          if (revents === 0) continue
+          if ((revents & POLLIN) !== 0) {
+            const drained = await maybe_read(state, shim, client, buffer, fd_block)
+            if (drained === 0) client.closed = true
+          }
+          if ((revents & (POLLERR | POLLHUP)) !== 0) client.closed = true
+        }
+      })
 
       if (wayland !== null) await guard_tick(report_tick_error, () => timed_phase(timings, 'wayland.dispatch', () => wayland.dispatch(state)))
       await guard_tick(report_tick_error, () => timed_phase(timings, 'display.drain', () => display.drain(state)))
       await guard_tick(report_tick_error, () => pump_repeat(state, Date.now()))
       await guard_tick(report_tick_error, () => timed_phase(timings, 'display.present', () => display.present(state)))
-      if (wayland !== null) await guard_tick(report_tick_error, () => wayland.present?.())
-      await guard_tick(report_tick_error, () => state.damageFlush?.(state))
+      if (wayland !== null) await guard_tick(report_tick_error, () => timed_phase(timings, 'wayland.present', () => wayland.present?.()))
+      await guard_tick(report_tick_error, () => timed_phase(timings, 'damage.flush', () => state.damageFlush?.(state)))
       await guard_tick(report_tick_error, () => timed_phase(timings, 'flush.pump', () => state.flushReadbacks?.(state)))
 
       for (const client of state.clients) {
         if (!client.closed) await timed_phase(timings, 'flush.client', () => flush_client(state, shim, client, buffer))
       }
-      await reap(state, shim, log)
+      await timed_phase(timings, 'reap', () => reap(state, shim, log))
 
-      if (Date.now() - tickStart >= SLOW_TICK_MS) {
-        log.warn('loop', 'slow tick', { ms: Date.now() - tickStart, clients: state.clients.length, presents: state.presents?.length ?? 0, busy, timings })
+      const waited = timings.find(([name]) => name === 'poll.wait')?.[1] ?? 0
+      const ms = Date.now() - tickStart
+      const work = ms - waited
+      // Time spent parked until a client sends something is the client's, not
+      // the server's. A tick is slow when the work after the wake is, or when
+      // the wake itself ran past the timeout it declared.
+      if (work >= SLOW_TICK_MS || waited > timeout + SLOW_TICK_MS) {
+        log.warn('loop', 'slow tick', { ms, wait: waited, work, timeout, clients: state.clients.length, presents: state.presents?.length ?? 0, busy, woken, timings })
       }
 
       if (busy && Date.now() - lastYield >= YIELD_MS) {
