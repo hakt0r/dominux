@@ -1,6 +1,6 @@
 // XFIXES 6.0 — regions, selection/cursor notification and pointer barriers.
 
-import { XFIXES, XFIXES_ERROR } from '../protocol/xfixes.js'
+import { XFIXES, XFIXES_ERROR } from 'rt:x11/server/protocol/xfixes.js'
 import { extents, translate, union, intersect, subtract, invert, rect } from '../server/regions.js'
 
 const BAD_ID_CHOICE = 14

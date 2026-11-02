@@ -2,7 +2,7 @@
 // NoExpose when the source covers the whole area, GraphicsExpose for the rest.
 
 import { test, assert } from 'test:runner'
-import { CORE } from '../src/protocol/opcodes.js'
+import { CORE } from 'rt:x11/server/protocol/opcodes.js'
 import { ROOT_WINDOW } from '../src/server/state.js'
 import { open_client, request, send, i16, u16, u32 } from './wire.js'
 

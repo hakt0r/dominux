@@ -1,7 +1,7 @@
 // PRESENT 1.4 — pixmap presentation, MSC notifications and completion events.
 
-import { PRESENT, PRESENT_CAPABILITY } from '../protocol/present.js'
-import { ERROR } from '../protocol/opcodes.js'
+import { PRESENT, PRESENT_CAPABILITY } from 'rt:x11/server/protocol/present.js'
+import { ERROR } from 'rt:x11/server/protocol/opcodes.js'
 import { select_input, present, notify_msc } from '../server/present.js'
 
 const SERVER_MAJOR = 1

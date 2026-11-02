@@ -1,7 +1,7 @@
 // DRI3 1.4 — the render node handle, dma-buf pixmaps and their fences.
 
-import { DRI3 } from '../protocol/dri3.js'
-import { ERROR } from '../protocol/opcodes.js'
+import { DRI3 } from 'rt:x11/server/protocol/dri3.js'
+import { ERROR } from 'rt:x11/server/protocol/opcodes.js'
 import { import_pixmap } from '../server/pictures.js'
 import { client_owns } from '../server/resources.js'
 import { load_shim, is_null } from '../backend/shim.js'

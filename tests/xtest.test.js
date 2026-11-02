@@ -1,8 +1,8 @@
 // xtest — the 8-byte XTestGrabControl request.
 
 import { test, assert } from 'test:runner'
-import { CORE } from '../src/protocol/opcodes.js'
-import { XTEST } from '../src/protocol/xtest.js'
+import { CORE } from 'rt:x11/server/protocol/opcodes.js'
+import { XTEST } from 'rt:x11/server/protocol/xtest.js'
 import { named_body, open_client, request, send } from './wire.js'
 
 const extension_major = (state, client) => {

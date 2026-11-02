@@ -2,7 +2,7 @@
 // their bytes through a pipe per transfer. Everything is inert until a
 // SELECTION or an X owner appears.
 
-import { selection_clear_event, selection_notify_event, selection_request_event } from '../protocol/events.js'
+import { selection_clear_event, selection_notify_event, selection_request_event } from 'rt:x11/server/protocol/events.js'
 import { deliver_to_client, notify_property } from '../server/events.js'
 import { change_property, delete_property, get_property } from '../server/properties.js'
 import * as x11 from '../server/selections.js'

@@ -1,7 +1,7 @@
 // close-down — RetainPermanent keeps a client's resources after it disconnects.
 
 import { test, assert } from 'test:runner'
-import { CORE } from '../src/protocol/opcodes.js'
+import { CORE } from 'rt:x11/server/protocol/opcodes.js'
 import { add_resource, free_client_resources, free_resource } from '../src/server/resources.js'
 import { open_client, request, send } from './wire.js'
 

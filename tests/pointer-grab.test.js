@@ -4,8 +4,8 @@
 
 import { test, assert } from 'test:runner'
 import { ROOT_WINDOW } from '../src/server/state.js'
-import { CORE, EVENT_MASK, GRAB_STATUS } from '../src/protocol/opcodes.js'
-import { XTEST, XTEST_FAKE_INPUT } from '../src/protocol/xtest.js'
+import { CORE, EVENT_MASK, GRAB_STATUS } from 'rt:x11/server/protocol/opcodes.js'
+import { XTEST, XTEST_FAKE_INPUT } from 'rt:x11/server/protocol/xtest.js'
 import { create_client, take_output } from '../src/server/connection.js'
 import { active_keyboard, active_pointer, grab_key, grab_keyboard, release_client_grabs } from '../src/server/grabs.js'
 import { button, sync_pointer_cursor } from '../src/server/input.js'

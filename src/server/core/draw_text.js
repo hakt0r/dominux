@@ -1,6 +1,6 @@
 // core/draw_text — PolyText and ImageText requests against the built-in font.
 
-import { CORE, ERROR } from '../../protocol/opcodes.js'
+import { CORE, ERROR } from 'rt:x11/server/protocol/opcodes.js'
 import { mark_damage } from '../damage.js'
 import { fill, paint_text8 } from '../render_ops.js'
 

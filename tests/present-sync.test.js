@@ -12,7 +12,7 @@ import { create_state } from '../src/server/state.js'
 import { install_extensions } from '../src/server/extensions.js'
 import { create_client, receive, take_output } from '../src/server/connection.js'
 import { select_input } from '../src/server/present.js'
-import { PRESENT } from '../src/protocol/present.js'
+import { PRESENT } from 'rt:x11/server/protocol/present.js'
 import { request, setup_request, u32, i16 } from './wire.js'
 
 const POINTER = { at: 0 }

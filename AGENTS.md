@@ -4,8 +4,9 @@ Inherits [`../../AGENTS.md`](../../AGENTS.md). These are the local additions.
 
 ## Shape
 
-- `src/protocol/*` is pure functions over bytes. No server state, no I/O, no
-  FFI. It must stay runnable under `jsrex test` with a plain `Uint8Array`.
+- `rt:x11/server/protocol/*` (jsrex) is pure functions over bytes. No server
+  state, no I/O, no FFI. It must stay runnable under `jsrex test` with a plain
+  `Uint8Array`.
 - `src/server/*` owns state. Functions take `(state, …)` first and return values
   or `null`. No module-level mutable state.
 - `src/ext/*` exports one `extension` record and `handle(ctx, req)`. A handler

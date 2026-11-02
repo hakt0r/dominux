@@ -1,6 +1,6 @@
 // XKEYBOARD 1.0 — extension entry, dispatcher and read-only requests.
 
-import { XKB, XKB_STATE } from '../protocol/xkb.js'
+import { XKB, XKB_STATE } from 'rt:x11/server/protocol/xkb.js'
 import { KEY_TYPES, key_name } from '../server/keymap.js'
 import { keyboard_state, set_repeat } from '../server/input.js'
 import { change_property } from '../server/properties.js'

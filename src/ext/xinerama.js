@@ -1,6 +1,6 @@
 // Xinerama 1.1 — a single head spanning the whole screen.
 
-import { XINERAMA } from '../protocol/xinerama.js'
+import { XINERAMA } from 'rt:x11/server/protocol/xinerama.js'
 
 export const extension = {
   name: 'Xinerama',

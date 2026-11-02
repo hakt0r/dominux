@@ -1,8 +1,8 @@
 // mitshm — segment lifecycle and pixel round-trips through the real shim.
 
 import { test, assert } from 'test:runner'
-import { MIT_SHM, MIT_SHM_ERROR, completion_event } from '../src/protocol/mitshm.js'
-import { CORE, ERROR } from '../src/protocol/opcodes.js'
+import { MIT_SHM, MIT_SHM_ERROR, completion_event } from 'rt:x11/server/protocol/mitshm.js'
+import { CORE, ERROR } from 'rt:x11/server/protocol/opcodes.js'
 import { create_state } from '../src/server/state.js'
 import { install_extensions } from '../src/server/extensions.js'
 import { create_client, receive, take_output } from '../src/server/connection.js'

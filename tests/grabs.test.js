@@ -3,7 +3,7 @@
 
 import { test, assert } from 'test:runner'
 import { create_state, ROOT_WINDOW } from '../src/server/state.js'
-import { CORE, EVENT_MASK, GRAB_STATUS } from '../src/protocol/opcodes.js'
+import { CORE, EVENT_MASK, GRAB_STATUS } from 'rt:x11/server/protocol/opcodes.js'
 import {
   active_keyboard,
   active_pointer,

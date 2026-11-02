@@ -1,9 +1,9 @@
 // keymap — four-level US keymap, modifier map and structurally valid XKB GetMap.
 
 import { test, assert } from 'test:runner'
-import { reader } from '../src/protocol/reader.js'
-import { XKB, XKB_EVENT, XKB_EVENT_MASK, XKB_MAP_COMPONENT } from '../src/protocol/xkb.js'
-import { writer } from '../src/protocol/writer.js'
+import { reader } from 'rt:x11/server/protocol/reader.js'
+import { XKB, XKB_EVENT, XKB_EVENT_MASK, XKB_MAP_COMPONENT } from 'rt:x11/server/protocol/xkb.js'
+import { writer } from 'rt:x11/server/protocol/writer.js'
 import { create_state } from '../src/server/state.js'
 import { make_ctx } from '../src/server/ctx.js'
 import { key, keyboard_control, keyboard_state } from '../src/server/input.js'
@@ -13,7 +13,7 @@ import {
   symbols_for, xkb_syms, xkb_type_for, xkeycode_to_evdev,
 } from '../src/server/keymap.js'
 import { KEYBOARD_HANDLERS } from '../src/server/core/keyboard.js'
-import { CORE } from '../src/protocol/opcodes.js'
+import { CORE } from 'rt:x11/server/protocol/opcodes.js'
 import { extension } from '../src/ext/xkb.js'
 
 await test('keycodes are evdev plus eight and carry four levels', () => {

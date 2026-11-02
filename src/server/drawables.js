@@ -1,7 +1,7 @@
 // drawables — image ownership, origins and background painting for windows and pixmaps.
 
-import { EVENT_MASK } from '../protocol/opcodes.js'
-import { expose_event } from '../protocol/events.js'
+import { EVENT_MASK } from 'rt:x11/server/protocol/opcodes.js'
+import { expose_event } from 'rt:x11/server/protocol/events.js'
 import { import_dmabuf } from '../backend/vkimage.js'
 import { DRM_FORMAT_ARGB8888, DRM_FORMAT_XRGB8888 } from '../backend/drm.js'
 import { mark_damage } from './damage.js'

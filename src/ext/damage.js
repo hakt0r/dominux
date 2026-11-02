@@ -1,7 +1,7 @@
 // DAMAGE 1.1 — damage objects and the Notify event flush.
 
-import { DAMAGE } from '../protocol/damage.js'
-import { writer } from '../protocol/writer.js'
+import { DAMAGE } from 'rt:x11/server/protocol/damage.js'
+import { writer } from 'rt:x11/server/protocol/writer.js'
 import { extents } from '../server/regions.js'
 import { create_damage, destroy_damage, add_damage, subtract_damage } from '../server/damage.js'
 import { deliver_to_client } from '../server/events.js'

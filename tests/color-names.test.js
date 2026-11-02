@@ -1,7 +1,7 @@
 // color-names — the X11 colour database behind AllocNamedColor/LookupColor.
 
 import { test, assert } from 'test:runner'
-import { CORE, ERROR } from '../src/protocol/opcodes.js'
+import { CORE, ERROR } from 'rt:x11/server/protocol/opcodes.js'
 import { COLOR_NAMES } from '../src/server/color-names.js'
 import { ROOT_WINDOW } from '../src/server/state.js'
 import { named_body, open_client, request, send, u16, u32 } from './wire.js'

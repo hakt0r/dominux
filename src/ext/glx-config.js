@@ -9,7 +9,7 @@ import {
   GLX_SWAP_METHOD,
   GLX_TEXTURE_TARGET,
   GLX_VISUAL,
-} from '../protocol/glx.js'
+} from 'rt:x11/server/protocol/glx.js'
 import { ROOT_VISUAL } from '../server/state.js'
 
 const TRUE_COLOR = 4

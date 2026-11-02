@@ -1,7 +1,7 @@
 // SYNC 3.1 — counters, alarms, fences and the Await waitset on the wire.
 
-import { SYNC, SYNC_ERROR, SYNC_CHANGE_ALARM, read_i64, write_i64 } from '../protocol/sync.js'
-import { ERROR } from '../protocol/opcodes.js'
+import { SYNC, SYNC_ERROR, SYNC_CHANGE_ALARM, read_i64, write_i64 } from 'rt:x11/server/protocol/sync.js'
+import { ERROR } from 'rt:x11/server/protocol/opcodes.js'
 import {
   create_counter,
   destroy_counter,

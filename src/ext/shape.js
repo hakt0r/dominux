@@ -1,6 +1,6 @@
 // SHAPE 1.1 — bounding, clip and input shapes on windows.
 
-import { SHAPE, SHAPE_KIND, SHAPE_OP } from '../protocol/shape.js'
+import { SHAPE, SHAPE_KIND, SHAPE_OP } from 'rt:x11/server/protocol/shape.js'
 import { rect, union, intersect, subtract, invert, translate } from '../server/regions.js'
 
 const KINDS = ['bounding', 'clip', 'input']

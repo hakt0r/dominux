@@ -1,7 +1,7 @@
 // core/draw — pixmaps, graphics contexts, area copies and images.
 
-import { CORE, ERROR, EVENT_MASK } from '../../protocol/opcodes.js'
-import { expose_event, graphics_expose_event, no_expose_event } from '../../protocol/events.js'
+import { CORE, ERROR, EVENT_MASK } from 'rt:x11/server/protocol/opcodes.js'
+import { expose_event, graphics_expose_event, no_expose_event } from 'rt:x11/server/protocol/events.js'
 import { add_resource, client_owns, free_resource } from '../resources.js'
 import { mark_damage } from '../damage.js'
 import { deliver_masked, deliver_to_client } from '../events.js'

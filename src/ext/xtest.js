@@ -1,6 +1,6 @@
 // XTEST 2.2 — synthetic pointer and keyboard input.
 
-import { XTEST } from '../protocol/xtest.js'
+import { XTEST } from 'rt:x11/server/protocol/xtest.js'
 import { motion, button, key } from '../server/input.js'
 
 export const extension = {

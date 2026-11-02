@@ -1,6 +1,6 @@
 // core/misc — extension lookup, best-size, screen saver and client control.
 
-import { CORE, ERROR } from '../../protocol/opcodes.js'
+import { CORE, ERROR } from 'rt:x11/server/protocol/opcodes.js'
 import { get_resource } from '../resources.js'
 import { client_mask, deliver_to_client } from '../events.js'
 import {

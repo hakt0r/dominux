@@ -1,7 +1,7 @@
 // core/selection — selection ownership and the request/notify handshake.
 
-import { CORE, ERROR } from '../../protocol/opcodes.js'
-import { selection_clear_event, selection_notify_event, selection_request_event } from '../../protocol/events.js'
+import { CORE, ERROR } from 'rt:x11/server/protocol/opcodes.js'
+import { selection_clear_event, selection_notify_event, selection_request_event } from 'rt:x11/server/protocol/events.js'
 import * as selections from '../selections.js'
 import { deliver_to_client } from '../events.js'
 import { client_of } from './helpers.js'

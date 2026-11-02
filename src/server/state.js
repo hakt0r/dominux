@@ -1,6 +1,6 @@
 // state — the single mutable server record. Everything takes it as arg one.
 
-import { create_atoms } from '../protocol/atoms.js'
+import { create_atoms } from 'rt:x11/server/protocol/atoms.js'
 import { create_selections, own_compositor_selection } from './selections.js'
 import { create_input } from './input.js'
 import { create_access } from './access.js'

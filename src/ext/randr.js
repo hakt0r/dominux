@@ -1,6 +1,6 @@
 // RANDR 1.6 — screen resources, outputs, crtcs and monitors.
 
-import { RANDR, RANDR_CONNECTION, RANDR_ERROR, RANDR_ROTATION, RANDR_SET_CONFIG } from '../protocol/randr.js'
+import { RANDR, RANDR_CONNECTION, RANDR_ERROR, RANDR_ROTATION, RANDR_SET_CONFIG } from 'rt:x11/server/protocol/randr.js'
 
 const PROVIDER_ID = 1
 const PROVIDER_NAME = 'modesetting'

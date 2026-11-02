@@ -4,7 +4,7 @@
 
 import { test, assert } from 'test:runner'
 import { ROOT_WINDOW } from '../src/server/state.js'
-import { ALLOW, EVENT_MASK, GRAB_MODE } from '../src/protocol/opcodes.js'
+import { ALLOW, EVENT_MASK, GRAB_MODE } from 'rt:x11/server/protocol/opcodes.js'
 import { create_client } from '../src/server/connection.js'
 import { ANY_MODIFIER, grab_button } from '../src/server/grabs.js'
 import { allow_events, button } from '../src/server/input.js'

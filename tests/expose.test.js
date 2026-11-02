@@ -1,7 +1,7 @@
 // expose — a mapped window only reports expose over its visible region.
 
 import { test, assert } from 'test:runner'
-import { CORE } from '../src/protocol/opcodes.js'
+import { CORE } from 'rt:x11/server/protocol/opcodes.js'
 import { ROOT_WINDOW } from '../src/server/state.js'
 import { open_client, request, send, u16, u32 } from './wire.js'
 

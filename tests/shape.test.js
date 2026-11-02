@@ -1,8 +1,8 @@
 // shape — SHAPE rectangle lists and the GetRectangles reply layout.
 
 import { test, assert } from 'test:runner'
-import { CORE } from '../src/protocol/opcodes.js'
-import { SHAPE, SHAPE_KIND, SHAPE_OP } from '../src/protocol/shape.js'
+import { CORE } from 'rt:x11/server/protocol/opcodes.js'
+import { SHAPE, SHAPE_KIND, SHAPE_OP } from 'rt:x11/server/protocol/shape.js'
 import { named_body, open_client, request, send, u16, u32, i16 } from './wire.js'
 
 const view_of = (bytes) => new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)

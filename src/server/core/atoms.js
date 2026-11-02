@@ -1,6 +1,6 @@
 // core/atoms — interned atoms and the window property requests.
 
-import { ATOM, CORE, ERROR, PROP_MODE } from '../../protocol/opcodes.js'
+import { ATOM, CORE, ERROR, PROP_MODE } from 'rt:x11/server/protocol/opcodes.js'
 import * as properties from '../properties.js'
 import { notify_property } from '../events.js'
 import { read_string } from './helpers.js'

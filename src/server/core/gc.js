@@ -1,6 +1,6 @@
 // core/gc — graphics-context value parsing shared by CreateGC and ChangeGC.
 
-import { GC } from '../../protocol/opcodes.js'
+import { GC } from 'rt:x11/server/protocol/opcodes.js'
 
 const byte = (slot) => slot & 0xff
 const word = (slot) => slot & 0xffff

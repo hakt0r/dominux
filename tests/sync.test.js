@@ -3,8 +3,8 @@
 import { test, assert } from 'test:runner'
 import {
   SYNC, SYNC_ERROR, SYNC_EVENT, SYNC_TEST_TYPE, SYNC_VALUE_TYPE, SYNC_ALARM_STATE, SYNC_CHANGE_ALARM,
-} from '../src/protocol/sync.js'
-import { ERROR } from '../src/protocol/opcodes.js'
+} from 'rt:x11/server/protocol/sync.js'
+import { ERROR } from 'rt:x11/server/protocol/opcodes.js'
 import { sync_tick, system_counters } from '../src/server/sync.js'
 import { open_display } from '../src/backend/display.js'
 import { take_output } from '../src/server/connection.js'

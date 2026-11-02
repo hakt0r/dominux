@@ -3,9 +3,9 @@
 // Values are JavaScript numbers: exact for every counter a client and a
 // 120 Hz vblank clock produce, and the wire split keeps the INT64 shape.
 
-import { SYNC_ALARM_STATE, SYNC_EVENT, SYNC_TEST_TYPE, SYNC_VALUE_TYPE, write_i64 } from '../protocol/sync.js'
+import { SYNC_ALARM_STATE, SYNC_EVENT, SYNC_TEST_TYPE, SYNC_VALUE_TYPE, write_i64 } from 'rt:x11/server/protocol/sync.js'
 import { current_msc, vblank_ust } from '../backend/vblank.js'
-import { writer } from '../protocol/writer.js'
+import { writer } from 'rt:x11/server/protocol/writer.js'
 import { free_resource } from './resources.js'
 
 const SERVERTIME_ID = 0x1ff00

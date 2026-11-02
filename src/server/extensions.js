@@ -1,6 +1,6 @@
 // extensions — bind each handler module to the wire metadata and a major opcode.
 
-import { EXTENSIONS } from '../protocol/extensions.js'
+import { EXTENSIONS } from 'rt:x11/server/protocol/extensions.js'
 import { MODULES } from '../ext/index.js'
 
 // DRI3 hands out a render node fd and GLX direct rendering rides on it, so

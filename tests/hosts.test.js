@@ -1,7 +1,7 @@
 // hosts — ChangeHosts, ListHosts and SetAccessControl over the wire.
 
 import { test, assert } from 'test:runner'
-import { CORE, ERROR } from '../src/protocol/opcodes.js'
+import { CORE, ERROR } from 'rt:x11/server/protocol/opcodes.js'
 import { open_client, request, send, u16 } from './wire.js'
 
 const view_of = (bytes) => new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)

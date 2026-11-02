@@ -1,8 +1,8 @@
 // input — pointer/keyboard state, hit testing and core input event delivery.
 
-import { ALLOW, EVENT_MASK, FOCUS } from '../protocol/opcodes.js'
-import { XKB_STATE } from '../protocol/xkb.js'
-import { button_event, key_event, motion_event } from '../protocol/events.js'
+import { ALLOW, EVENT_MASK, FOCUS } from 'rt:x11/server/protocol/opcodes.js'
+import { XKB_STATE } from 'rt:x11/server/protocol/xkb.js'
+import { button_event, key_event, motion_event } from 'rt:x11/server/protocol/events.js'
 import { client_mask } from './events.js'
 import {
   active_keyboard,

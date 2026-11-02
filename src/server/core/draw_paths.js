@@ -1,6 +1,6 @@
 // core/draw_paths — points, lines, segments, rectangles, arcs and polygons.
 
-import { CORE, ERROR } from '../../protocol/opcodes.js'
+import { CORE, ERROR } from 'rt:x11/server/protocol/opcodes.js'
 import { mark_damage } from '../damage.js'
 import { paint_arcs, paint_lines, paint_points, paint_poly, paint_rects } from '../render_ops.js'
 

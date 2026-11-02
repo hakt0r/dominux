@@ -4,8 +4,8 @@
 
 import { test, assert } from 'test:runner'
 import { ROOT_WINDOW } from '../src/server/state.js'
-import { CORE, ERROR } from '../src/protocol/opcodes.js'
-import { GLX, GLX_FBCONFIG } from '../src/protocol/glx.js'
+import { CORE, ERROR } from 'rt:x11/server/protocol/opcodes.js'
+import { GLX, GLX_FBCONFIG } from 'rt:x11/server/protocol/glx.js'
 import {
   big_request,
   named_body,

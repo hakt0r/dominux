@@ -5,7 +5,7 @@
 
 import { test, assert } from 'test:runner'
 import { create_state } from '../src/server/state.js'
-import { EVENT_MASK } from '../src/protocol/opcodes.js'
+import { EVENT_MASK } from 'rt:x11/server/protocol/opcodes.js'
 import { button, motion } from '../src/server/input.js'
 
 const view_of = (bytes) => new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)

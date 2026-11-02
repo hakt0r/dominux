@@ -1,7 +1,7 @@
 // XKEYBOARD 1.0 — shared wire constants, map serialisation and notifications.
 
-import { XKB_EVENT, XKB_EVENT_MASK, XKB_MAP_COMPONENT, XKB_STATE } from '../protocol/xkb.js'
-import { writer } from '../protocol/writer.js'
+import { XKB_EVENT, XKB_EVENT_MASK, XKB_MAP_COMPONENT, XKB_STATE } from 'rt:x11/server/protocol/xkb.js'
+import { writer } from 'rt:x11/server/protocol/writer.js'
 import {
   KEY_TYPES, KEY_TYPE_INDEX, MODIFIER_NAMES, MODIFIER_MASKS,
   xkb_type_for, keycode_range, symbols_for, modifier_map,

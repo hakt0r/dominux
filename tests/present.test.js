@@ -1,9 +1,9 @@
 // present — the pixmap copy into the window and its complete/idle events.
 
 import { test, assert } from 'test:runner'
-import { PRESENT } from '../src/protocol/present.js'
-import { DRI3 } from '../src/protocol/dri3.js'
-import { CORE, ERROR } from '../src/protocol/opcodes.js'
+import { PRESENT } from 'rt:x11/server/protocol/present.js'
+import { DRI3 } from 'rt:x11/server/protocol/dri3.js'
+import { CORE, ERROR } from 'rt:x11/server/protocol/opcodes.js'
 import { create_state } from '../src/server/state.js'
 import { install_extensions } from '../src/server/extensions.js'
 import { create_client, receive, take_output } from '../src/server/connection.js'

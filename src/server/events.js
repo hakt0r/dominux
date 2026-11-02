@@ -1,6 +1,6 @@
 // events — mask matching, structure notifications and event delivery.
 
-import { EVENT_MASK } from '../protocol/opcodes.js'
+import { EVENT_MASK } from 'rt:x11/server/protocol/opcodes.js'
 import {
   circulate_notify_event,
   colormap_notify_event,
@@ -12,7 +12,7 @@ import {
   property_notify_event,
   reparent_notify_event,
   unmap_notify_event,
-} from '../protocol/events.js'
+} from 'rt:x11/server/protocol/events.js'
 
 export const client_mask = (window, client) => window?.attributes?.eventMasks?.get(client.id) ?? 0
 

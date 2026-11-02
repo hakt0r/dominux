@@ -6,7 +6,7 @@ import { test, assert } from 'test:runner'
 import { create_state } from '../src/server/state.js'
 import { create_client } from '../src/server/connection.js'
 import { present } from '../src/server/present.js'
-import { PRESENT_OPTION } from '../src/protocol/present.js'
+import { PRESENT_OPTION } from 'rt:x11/server/protocol/present.js'
 
 const WINDOW = 0x400001
 const PIXMAP = 0x400002

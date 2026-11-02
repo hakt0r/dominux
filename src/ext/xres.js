@@ -1,6 +1,6 @@
 // X-Resource 1.2 — per-client resource accounting.
 
-import { XRES } from '../protocol/xres.js'
+import { XRES } from 'rt:x11/server/protocol/xres.js'
 
 const BPP = 4
 

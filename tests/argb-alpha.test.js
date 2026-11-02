@@ -9,7 +9,7 @@ import { drawable_image } from '../src/server/drawables.js'
 import { renderer_of } from '../src/server/render_ops.js'
 import { get_owner } from '../src/server/selections.js'
 import { compose } from '../src/backend/compositor.js'
-import { CORE, CW } from '../src/protocol/opcodes.js'
+import { CORE, CW } from 'rt:x11/server/protocol/opcodes.js'
 import { request, setup_request, u16, u32, i16 } from './wire.js'
 
 const WIDTH = 8

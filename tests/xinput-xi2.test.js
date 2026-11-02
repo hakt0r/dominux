@@ -3,9 +3,9 @@
 // XI2 masks. The byte offsets come straight from XI2proto.h's xXIDeviceEvent.
 
 import { test, assert } from 'test:runner'
-import { CORE } from '../src/protocol/opcodes.js'
-import { XINPUT, XINPUT_EVENT } from '../src/protocol/xinput.js'
-import { XTEST } from '../src/protocol/xtest.js'
+import { CORE } from 'rt:x11/server/protocol/opcodes.js'
+import { XINPUT, XINPUT_EVENT } from 'rt:x11/server/protocol/xinput.js'
+import { XTEST } from 'rt:x11/server/protocol/xtest.js'
 import { button, key, motion } from '../src/server/input.js'
 import { grab_keyboard } from '../src/server/grabs.js'
 import { create_window, set_event_mask } from '../src/server/windows.js'

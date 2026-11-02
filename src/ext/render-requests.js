@@ -1,4 +1,4 @@
-import { RENDER_ERROR, PICT_OP } from '../protocol/render.js'
+import { RENDER_ERROR, PICT_OP } from 'rt:x11/server/protocol/render.js'
 import {
   create_picture, free_picture, picture_format, read_picture_values, read_linear_gradient,
   read_radial_gradient, read_conical_gradient, set_clip_mask, set_clip_rectangles,

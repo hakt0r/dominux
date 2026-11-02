@@ -4,7 +4,7 @@
 
 import { test, assert } from 'test:runner'
 import { ROOT_WINDOW } from '../src/server/state.js'
-import { CORE } from '../src/protocol/opcodes.js'
+import { CORE } from 'rt:x11/server/protocol/opcodes.js'
 import { create_client } from '../src/server/connection.js'
 import { named_body, open_client, request, send, u16, u32 } from './wire.js'
 

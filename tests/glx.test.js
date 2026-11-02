@@ -2,8 +2,8 @@
 // the visual it names, and nested backends never advertise GLX or DRI3.
 
 import { test, assert } from 'test:runner'
-import { GLX, GLX_FBCONFIG, GLX_STRING, GLX_TEXTURE_TARGET } from '../src/protocol/glx.js'
-import { EXTENSIONS } from '../src/protocol/extensions.js'
+import { GLX, GLX_FBCONFIG, GLX_STRING, GLX_TEXTURE_TARGET } from 'rt:x11/server/protocol/glx.js'
+import { EXTENSIONS } from 'rt:x11/server/protocol/extensions.js'
 import { open_client, request, send, u32 } from './wire.js'
 import { create_state } from '../src/server/state.js'
 import { advertised, install_extensions } from '../src/server/extensions.js'

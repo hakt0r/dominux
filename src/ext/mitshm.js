@@ -1,6 +1,6 @@
 // MIT-SHM 1.2 — shared-memory segments and their drawable operations.
-import { MIT_SHM, MIT_SHM_ERROR, completion_event } from '../protocol/mitshm.js'
-import { ERROR } from '../protocol/opcodes.js'
+import { MIT_SHM, MIT_SHM_ERROR, completion_event } from 'rt:x11/server/protocol/mitshm.js'
+import { ERROR } from 'rt:x11/server/protocol/opcodes.js'
 import { add_resource, client_owns, free_resource } from '../server/resources.js'
 import { isPointer, pointerHandle, readMemory, writeMemory } from 'rt:ffi'
 import { load_shim } from '../backend/shim.js'

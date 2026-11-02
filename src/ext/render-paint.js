@@ -1,4 +1,4 @@
-import { PICT_OP, RENDER_ERROR } from '../protocol/render.js'
+import { PICT_OP, RENDER_ERROR } from 'rt:x11/server/protocol/render.js'
 import { gradient_coverage } from '../server/pictures.js'
 import { mark_damage } from '../server/damage.js'
 import { rect, intersect, intersect_rect } from '../server/regions.js'

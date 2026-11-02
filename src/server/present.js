@@ -1,14 +1,14 @@
 // present — the copy into the window, its notification events and fences.
 
-import { writer } from '../protocol/writer.js'
-import { EVENT, ERROR } from '../protocol/opcodes.js'
+import { writer } from 'rt:x11/server/protocol/writer.js'
+import { EVENT, ERROR } from 'rt:x11/server/protocol/opcodes.js'
 import {
   PRESENT_EVENT,
   PRESENT_EVENT_MASK,
   PRESENT_COMPLETE_KIND,
   PRESENT_COMPLETE_MODE,
   PRESENT_OPTION,
-} from '../protocol/present.js'
+} from 'rt:x11/server/protocol/present.js'
 import { image as paint_image, renderer_of } from './render_ops.js'
 import { image_for_pixmap } from './drawables.js'
 import { mark_damage } from './damage.js'

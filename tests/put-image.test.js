@@ -11,7 +11,7 @@ import { create_client, receive, take_output } from '../src/server/connection.js
 import { drawable_image } from '../src/server/drawables.js'
 import { renderer_of } from '../src/server/render_ops.js'
 import { compose } from '../src/backend/compositor.js'
-import { CORE } from '../src/protocol/opcodes.js'
+import { CORE } from 'rt:x11/server/protocol/opcodes.js'
 import { request, setup_request, u16, u32, i16 } from './wire.js'
 
 const WINDOW = 0x210001

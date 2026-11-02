@@ -2,8 +2,8 @@
 // client teardown of server-owned resources.
 
 import { test, assert } from 'test:runner'
-import { XFIXES } from '../src/protocol/xfixes.js'
-import { CORE } from '../src/protocol/opcodes.js'
+import { XFIXES } from 'rt:x11/server/protocol/xfixes.js'
+import { CORE } from 'rt:x11/server/protocol/opcodes.js'
 import { ROOT_COLORMAP, ROOT_WINDOW, create_state } from '../src/server/state.js'
 import { close_client, create_client, receive, take_output } from '../src/server/connection.js'
 import { open_client, request, send, setup_request, u16, u32, i16 } from './wire.js'

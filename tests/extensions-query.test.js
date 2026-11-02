@@ -2,8 +2,8 @@
 // event/error bases and answers its own version probe.
 
 import { test, assert } from 'test:runner'
-import { CORE } from '../src/protocol/opcodes.js'
-import { EXTENSIONS } from '../src/protocol/extensions.js'
+import { CORE } from 'rt:x11/server/protocol/opcodes.js'
+import { EXTENSIONS } from 'rt:x11/server/protocol/extensions.js'
 import { named_body, open_client, request, send, u16, u32 } from './wire.js'
 
 const VERSIONS = {

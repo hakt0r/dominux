@@ -1,7 +1,7 @@
 // wayland-data — mime mapping and the clipboard ownership state machine.
 
 import { test, assert } from 'test:runner'
-import { selection_request_event } from '../src/protocol/events.js'
+import { selection_request_event } from 'rt:x11/server/protocol/events.js'
 import { create_state } from '../src/server/state.js'
 import { get_property, change_property, delete_property } from '../src/server/properties.js'
 import { decode_local_event } from '../src/server/selections.js'

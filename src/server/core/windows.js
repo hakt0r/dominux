@@ -1,8 +1,8 @@
 // core/windows — the window tree, attributes, mapping and geometry requests.
 
-import { CORE, ERROR, EVENT_MASK, STACK_MODE, VISIBILITY } from '../../protocol/opcodes.js'
+import { CORE, ERROR, EVENT_MASK, STACK_MODE, VISIBILITY } from 'rt:x11/server/protocol/opcodes.js'
 import { depth_of_visual } from '../state.js'
-import { circulate_request_event, configure_request_event, visibility_event } from '../../protocol/events.js'
+import { circulate_request_event, configure_request_event, visibility_event } from 'rt:x11/server/protocol/events.js'
 import { client_owns, free_resource } from '../resources.js'
 import * as windows from '../windows.js'
 import {

@@ -1,6 +1,6 @@
 // XC-MISC 1.1 — XID range and allocation queries.
 
-import { XCMISC } from '../protocol/xcmisc.js'
+import { XCMISC } from 'rt:x11/server/protocol/xcmisc.js'
 
 export const extension = {
   name: 'XC-MISC',

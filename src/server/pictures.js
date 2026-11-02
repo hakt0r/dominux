@@ -1,6 +1,6 @@
 // pictures — RENDER picture records, the PictFormat table and imported pixmaps.
 
-import { CP } from '../protocol/render.js'
+import { CP } from 'rt:x11/server/protocol/render.js'
 import { add_resource } from './resources.js'
 
 export const PICT_TYPE = Object.freeze({ Indexed: 0, Direct: 1 })

@@ -1,7 +1,7 @@
 // core/keyboard — keymap, keyboard control, pointer control and modifiers.
 
-import { CORE, EVENT } from '../../protocol/opcodes.js'
-import { writer } from '../../protocol/writer.js'
+import { CORE, EVENT } from 'rt:x11/server/protocol/opcodes.js'
+import { writer } from 'rt:x11/server/protocol/writer.js'
 import {
   KEYCODE_MAX, KEYCODE_MIN, MODIFIER_NAMES, keyboard_mapping, keysyms_per_keycode, modifier_map,
 } from '../keymap.js'

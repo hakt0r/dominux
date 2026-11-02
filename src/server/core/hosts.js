@@ -1,7 +1,7 @@
 // core/hosts — ChangeHosts, ListHosts and SetAccessControl, the wire face of
 // the access-control list. xhost speaks only these three requests.
 
-import { CORE, ERROR } from '../../protocol/opcodes.js'
+import { CORE, ERROR } from 'rt:x11/server/protocol/opcodes.js'
 import { HOST_FAMILY, add_host, remove_host, set_access_control as apply_access_control } from '../access.js'
 
 const INSERT = 0

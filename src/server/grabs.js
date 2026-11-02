@@ -5,8 +5,8 @@
 // Matching follows the X rule that Lock and Mod2 (Caps Lock and Num Lock) are
 // ignored, so a grab keeps working with either key latched.
 
-import { GRAB_MODE, GRAB_STATUS } from '../protocol/opcodes.js'
-import { key_event } from '../protocol/events.js'
+import { GRAB_MODE, GRAB_STATUS } from 'rt:x11/server/protocol/opcodes.js'
+import { key_event } from 'rt:x11/server/protocol/events.js'
 import { deliver_to_client } from './events.js'
 import { absolute_position, child_at, is_viewable } from './windows.js'
 

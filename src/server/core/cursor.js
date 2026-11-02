@@ -1,6 +1,6 @@
 // core/cursor — cursor resources sourced from pixmaps, pictures or font glyphs.
 
-import { CORE, ERROR } from '../../protocol/opcodes.js'
+import { CORE, ERROR } from 'rt:x11/server/protocol/opcodes.js'
 import { add_resource, client_owns, free_resource } from '../resources.js'
 import { cursor_from_pixmaps, set_cursor } from '../../backend/cursor.js'
 

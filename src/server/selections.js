@@ -1,7 +1,7 @@
 // selections — current owner of each selection atom, including the server's
 // own ownership of a Wayland selection.
 
-import { EVENT } from '../protocol/opcodes.js'
+import { EVENT } from 'rt:x11/server/protocol/opcodes.js'
 import { next_id } from './resources.js'
 import { create_window, default_attributes, root_window } from './windows.js'
 

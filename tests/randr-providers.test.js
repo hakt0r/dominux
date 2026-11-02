@@ -2,7 +2,7 @@
 // XPresent, with the provider's real CRTC and output ids on the wire.
 
 import { test, assert } from 'test:runner'
-import { RANDR, RANDR_ERROR } from '../src/protocol/randr.js'
+import { RANDR, RANDR_ERROR } from 'rt:x11/server/protocol/randr.js'
 import { open_client, request, send, u32 } from './wire.js'
 
 const view_of = (bytes) => new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)

@@ -1,6 +1,6 @@
 // windows — the window tree, attributes and stacking. No socket access.
 
-import { MAP_STATE, STACK_MODE } from '../protocol/opcodes.js'
+import { MAP_STATE, STACK_MODE } from 'rt:x11/server/protocol/opcodes.js'
 import { add_resource, get_typed, next_id } from './resources.js'
 
 export const default_attributes = (parent) => ({

@@ -1,8 +1,8 @@
 // xinput-properties — XI2 device property requests on the wire.
 
 import { test, assert } from 'test:runner'
-import { CORE } from '../src/protocol/opcodes.js'
-import { XINPUT } from '../src/protocol/xinput.js'
+import { CORE } from 'rt:x11/server/protocol/opcodes.js'
+import { XINPUT } from 'rt:x11/server/protocol/xinput.js'
 import { named_body, open_client, request, send, u16, u32 } from './wire.js'
 
 const view_of = (bytes) => new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)

@@ -1,6 +1,6 @@
 // XKEYBOARD 1.0 — write-side handlers and their wire readers.
 
-import { XKB_MAP_COMPONENT } from '../protocol/xkb.js'
+import { XKB_MAP_COMPONENT } from 'rt:x11/server/protocol/xkb.js'
 import { put_symbols, put_modifier } from '../server/keymap.js'
 import { device_by_id } from '../server/input.js'
 import {

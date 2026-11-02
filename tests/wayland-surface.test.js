@@ -1,7 +1,7 @@
 // wayland-surface — the pure decisions that map a wl_surface onto an X window.
 
 import { test, assert } from 'test:runner'
-import { EVENT_MASK } from '../src/protocol/opcodes.js'
+import { EVENT_MASK } from 'rt:x11/server/protocol/opcodes.js'
 import { get_property } from '../src/server/properties.js'
 import { renderer_of } from '../src/server/render_ops.js'
 import { create_state } from '../src/server/state.js'

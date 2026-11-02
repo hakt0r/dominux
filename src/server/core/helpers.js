@@ -1,6 +1,6 @@
 // shared parsing and delivery helpers for the core request handlers.
 
-import { CW, EVENT_MASK } from '../../protocol/opcodes.js'
+import { CW, EVENT_MASK } from 'rt:x11/server/protocol/opcodes.js'
 import { free_resource } from '../resources.js'
 import { destroy_damage } from '../damage.js'
 

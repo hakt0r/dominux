@@ -7,8 +7,8 @@ import { ROOT_WINDOW } from '../src/server/state.js'
 import { picture_format } from '../src/server/pictures.js'
 import { drawable_image } from '../src/server/drawables.js'
 import { renderer_of } from '../src/server/render_ops.js'
-import { CP } from '../src/protocol/render.js'
-import { CORE } from '../src/protocol/opcodes.js'
+import { CP } from 'rt:x11/server/protocol/render.js'
+import { CORE } from 'rt:x11/server/protocol/opcodes.js'
 import { named_body, open_client, request, send, u16, u32 } from './wire.js'
 
 const WINDOW = 0x200020

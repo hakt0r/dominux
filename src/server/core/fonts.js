@@ -1,6 +1,6 @@
 // core/fonts — the font resource and text-extent requests.
 
-import { CORE, ERROR } from '../../protocol/opcodes.js'
+import { CORE, ERROR } from 'rt:x11/server/protocol/opcodes.js'
 import { add_resource, client_owns, free_resource } from '../resources.js'
 import { read_string } from './helpers.js'
 

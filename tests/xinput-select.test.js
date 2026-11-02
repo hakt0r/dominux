@@ -4,8 +4,8 @@
 // the first selection is what makes a GTK4 window ignore every click.
 
 import { test, assert } from 'test:runner'
-import { CORE } from '../src/protocol/opcodes.js'
-import { XINPUT, XINPUT_EVENT } from '../src/protocol/xinput.js'
+import { CORE } from 'rt:x11/server/protocol/opcodes.js'
+import { XINPUT, XINPUT_EVENT } from 'rt:x11/server/protocol/xinput.js'
 import { button } from '../src/server/input.js'
 import { create_client, receive, take_output } from '../src/server/connection.js'
 import { named_body, open_client, request, send, u16, u32 } from './wire.js'

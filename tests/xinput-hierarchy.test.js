@@ -1,8 +1,8 @@
 // xinput-hierarchy — XIChangeHierarchy masters and slave attachment.
 
 import { test, assert } from 'test:runner'
-import { CORE } from '../src/protocol/opcodes.js'
-import { XINPUT, XINPUT_ERROR, XINPUT_HIERARCHY } from '../src/protocol/xinput.js'
+import { CORE } from 'rt:x11/server/protocol/opcodes.js'
+import { XINPUT, XINPUT_ERROR, XINPUT_HIERARCHY } from 'rt:x11/server/protocol/xinput.js'
 import { named_body, open_client, request, send, u16 } from './wire.js'
 
 const encoder = new TextEncoder()

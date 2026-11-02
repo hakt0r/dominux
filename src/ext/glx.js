@@ -1,6 +1,6 @@
 // GLX 1.4 — contexts, drawables, FBConfigs and swap-to-present.
 
-import { GLX, GLX_FBCONFIG, GLX_STRING } from '../protocol/glx.js'
+import { GLX, GLX_FBCONFIG, GLX_STRING } from 'rt:x11/server/protocol/glx.js'
 import { fbconfig_pairs, visual_configs, visual_pairs, visual_words } from './glx-config.js'
 import { queue_present } from '../server/present.js'
 

@@ -1,7 +1,7 @@
 // core/input — pointer position, focus, motion history and keymap queries.
 
-import { CORE, ERROR, EVENT, EVENT_MASK, FOCUS, NOTIFY_DETAIL, NOTIFY_MODE } from '../../protocol/opcodes.js'
-import { focus_event } from '../../protocol/events.js'
+import { CORE, ERROR, EVENT, EVENT_MASK, FOCUS, NOTIFY_DETAIL, NOTIFY_MODE } from 'rt:x11/server/protocol/opcodes.js'
+import { focus_event } from 'rt:x11/server/protocol/events.js'
 import { state_mask, warp, set_focus } from '../input.js'
 import { deliver_masked } from '../events.js'
 import { absolute_position, child_at, root_of } from '../windows.js'

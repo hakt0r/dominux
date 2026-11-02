@@ -1,6 +1,6 @@
 // core/colormap — colormap resources and the color allocation requests.
 
-import { CORE, ERROR } from '../../protocol/opcodes.js'
+import { CORE, ERROR } from 'rt:x11/server/protocol/opcodes.js'
 import { depth_of_visual } from '../state.js'
 import { add_resource, client_owns, free_resource } from '../resources.js'
 import { COLOR_NAMES } from '../color-names.js'

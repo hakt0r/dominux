@@ -1,7 +1,7 @@
 // ctx — the small view a request handler gets. No handler touches the socket.
 
-import { bad_request, x_error } from '../protocol/errors.js'
-import { reply } from '../protocol/replies.js'
+import { bad_request, x_error } from 'rt:x11/server/protocol/errors.js'
+import { reply } from 'rt:x11/server/protocol/replies.js'
 import { get_typed } from './resources.js'
 
 export const make_ctx = (state, client, req, extension = null) => {
