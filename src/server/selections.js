@@ -3,7 +3,7 @@
 
 import { EVENT } from '../protocol/opcodes.js'
 import { next_id } from './resources.js'
-import { create_window, root_window } from './windows.js'
+import { create_window, default_attributes, root_window } from './windows.js'
 
 export const create_selections = () => new Map()
 
@@ -116,6 +116,46 @@ export const clear_local_owner = (state, selection, time) => {
 }
 
 const u32 = (view, offset) => view.getUint32(offset, true)
+
+// GDK only enables RGBA visuals when _NET_WM_CM_S0 has an owner, and dominux
+// composites every window, so the server is truthfully the compositor.
+const COMPOSITOR_SELECTION = '_NET_WM_CM_S0'
+const COMPOSITOR_WINDOW = 0x102
+
+const free_server_window = (state) => {
+  let id = COMPOSITOR_WINDOW
+  while (state.resources.has(id)) id += 1
+  return id
+}
+
+const compositor_window = (state, id) => ({
+  type: 'window',
+  id,
+  owner: 0,
+  parent: state.screen.root,
+  children: [],
+  x: 0,
+  y: 0,
+  width: 1,
+  height: 1,
+  borderWidth: 0,
+  depth: 24,
+  class: 1,
+  visual: state.screen.rootVisual,
+  mapped: false,
+  attributes: default_attributes(root_window(state)),
+  properties: new Map(),
+  redirect: null,
+})
+
+export const own_compositor_selection = (state) => {
+  if (state.compositorWindow !== undefined) return state.compositorWindow
+  const id = free_server_window(state)
+  state.resources.set(id, compositor_window(state, id))
+  state.compositorWindow = id
+  set_owner(state, state.atoms.intern(COMPOSITOR_SELECTION), id, state.time)
+  return id
+}
 
 /** Decode the server's own copy of an event addressed to the local client. */
 export const decode_local_event = (bytes) => {

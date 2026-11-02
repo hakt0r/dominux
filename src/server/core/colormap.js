@@ -1,6 +1,7 @@
 // core/colormap — colormap resources and the color allocation requests.
 
 import { CORE, ERROR } from '../../protocol/opcodes.js'
+import { depth_of_visual } from '../state.js'
 import { add_resource, client_owns, free_resource } from '../resources.js'
 import { COLOR_NAMES } from '../color-names.js'
 import { read_string } from './helpers.js'
@@ -27,6 +28,7 @@ const create_colormap = (ctx) => {
   const visual = r.u32()
   if (ctx.res(windowId, 'window') === null) return ctx.error(ERROR.Window, windowId)
   if (!client_owns(client, id) || state.resources.has(id)) return ctx.error(ERROR.IDChoice, id)
+  if (depth_of_visual(state, visual) === null) return ctx.error(ERROR.Match, visual)
   add_resource(state, client, id, { type: 'colormap', screen: windowId, visual, entries: new Map() })
   return null
 }

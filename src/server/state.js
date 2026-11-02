@@ -1,7 +1,7 @@
 // state — the single mutable server record. Everything takes it as arg one.
 
 import { create_atoms } from '../protocol/atoms.js'
-import { create_selections } from './selections.js'
+import { create_selections, own_compositor_selection } from './selections.js'
 import { create_input } from './input.js'
 import { create_access } from './access.js'
 import { apply_view, identity_view } from './view.js'
@@ -119,7 +119,15 @@ export const create_state = ({ width = 1920, height = 1080, mmWidth = 508, mmHei
     screen: screen.root,
     entries: new Map(),
   })
+  own_compositor_selection(state)
   return state
+}
+
+export const depth_of_visual = (state, visual) => {
+  for (const entry of state.screen.depths) {
+    if (entry.visuals.some((candidate) => candidate.id === visual)) return entry.depth
+  }
+  return null
 }
 
 export const screen_setup = (state) => ({

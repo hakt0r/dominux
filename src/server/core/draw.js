@@ -224,7 +224,7 @@ const copy_exposures = (ctx, gc, { src, dst, from, to, major }) => {
   exposed.forEach((box, index) => graphics_expose(ctx, dst, box, exposed.length - index - 1, major))
   return null
 }
-const to_bgra = (data, spec, little) => {
+const to_bgra = (data, spec, little, depth) => {
   const { width, height, leftPad } = spec
   const rowBytes = width * 4 + (leftPad >> 3)
   if (data.length < rowBytes * height) return null
@@ -237,7 +237,7 @@ const to_bgra = (data, spec, little) => {
       out[dst] = value & 0xff
       out[dst + 1] = (value >>> 8) & 0xff
       out[dst + 2] = (value >>> 16) & 0xff
-      out[dst + 3] = 0xff
+      out[dst + 3] = depth === 32 ? (value >>> 24) & 0xff : 0xff
     }
   }
   return out
@@ -264,7 +264,7 @@ const put_image = (ctx) => {
   if (format !== 2) return null
   const renderer = renderer_of(state)
   if (renderer === null) return null
-  const bytes = to_bgra(data, { width, height, leftPad }, ctx.client.little)
+  const bytes = to_bgra(data, { width, height, leftPad }, ctx.client.little, drawable.depth)
   if (bytes === null) return null
   const image = drawable_image(state, drawable)
   if (image === null) return null

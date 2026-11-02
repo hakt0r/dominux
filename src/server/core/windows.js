@@ -1,6 +1,7 @@
 // core/windows — the window tree, attributes, mapping and geometry requests.
 
 import { CORE, ERROR, EVENT_MASK, STACK_MODE, VISIBILITY } from '../../protocol/opcodes.js'
+import { depth_of_visual } from '../state.js'
 import { circulate_request_event, configure_request_event, visibility_event } from '../../protocol/events.js'
 import { client_owns, free_resource } from '../resources.js'
 import * as windows from '../windows.js'
@@ -67,11 +68,14 @@ const create_window = (ctx) => {
   const eventMask = values.eventMask ?? 0
   delete values.eventMask
   if (values.backgroundPixmap !== undefined || values.backgroundPixel !== undefined) values.backgroundNone = !background_defined(values)
+  const windowVisual = visual === 0 ? parent.visual : visual
+  const depth = depth_of_visual(state, windowVisual)
+  if (depth === null) return ctx.error(ERROR.Match, wid)
   const window = windows.create_window(state, client, parent, wid, {
     x, y, width, height, borderWidth,
-    depth: 0,
+    depth,
     windowClass: windowClass === 0 ? parent.class : windowClass,
-    visual: visual === 0 ? parent.visual : visual,
+    visual: windowVisual,
     attributes: values,
   })
   if (eventMask !== 0) windows.set_event_mask(window, client, eventMask)
