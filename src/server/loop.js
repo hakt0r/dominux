@@ -236,9 +236,30 @@ const pump_repeat = (state, now) => {
   }
 }
 
-const flush_client = async (state, shim, client, buffer) => {
+const CLIENT_OUTPUT_LIMIT = 4 * 1024 * 1024
+const CLIENT_STALL_MS = 10000
+
+// A client that stops reading must not pin the server's memory or its grabs: keep
+// the unsent bytes, and close the connection once it is clearly not coming back.
+const stall_check = async (client, output, sent, shim, log) => {
+  const complete = sent === output.bytes.length
+  client.stalledSince = complete ? 0 : (client.stalledSince || Date.now())
+  if (complete) return
+  const waited = Date.now() - client.stalledSince
+  if (client.pending.length <= CLIENT_OUTPUT_LIMIT && waited < CLIENT_STALL_MS) return
+  await close_fds(shim, client.outFds)
+  client.outFds = []
+  client.pending = new Uint8Array(0)
+  client.closed = true
+  log.warn('client', 'output stalled, closing', { id: client.id, pending: output.bytes.length, ms: waited })
+}
+
+const flush_client = async (state, shim, client, buffer, log) => {
   const output = take_output(client)
-  if (output === null) return
+  if (output === null) {
+    client.stalledSince = 0
+    return
+  }
   let sent = 0
   while (sent < output.bytes.length) {
     const slice = output.bytes.subarray(sent, sent + READ_CHUNK)
@@ -249,8 +270,10 @@ const flush_client = async (state, shim, client, buffer) => {
     if (written <= 0) break
     sent += written
   }
-  await close_fds(shim, output.fds)
-  if (sent > 0 && sent < output.bytes.length) keep_remainder(client, output.bytes, sent)
+  if (sent > 0) await close_fds(shim, output.fds)
+  else client.outFds = output.fds
+  if (sent < output.bytes.length) keep_remainder(client, output.bytes, sent)
+  await stall_check(client, output, sent, shim, log)
 }
 
 const fd_block_cache = { block: null }
@@ -372,7 +395,7 @@ export const serve = async (state, display, config) => {
       await guard_tick(report_tick_error, () => timed_phase(timings, 'flush.pump', () => state.flushReadbacks?.(state)))
 
       for (const client of state.clients) {
-        if (!client.closed) await timed_phase(timings, 'flush.client', () => flush_client(state, shim, client, buffer))
+        if (!client.closed) await timed_phase(timings, 'flush.client', () => flush_client(state, shim, client, buffer, log))
       }
       await timed_phase(timings, 'reap', () => reap(state, shim, log))
 
