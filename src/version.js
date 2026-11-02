@@ -1,5 +1,5 @@
 // version — one string, no build metadata.
 
-export const VERSION = '0.7.11'
+export const VERSION = '0.7.12'
 
 export const presentation = () => `dominux ${VERSION} (jsrex) — X11 11.0, Vulkan/KMS`
