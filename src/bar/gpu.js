@@ -185,7 +185,7 @@ const build_surface = async ({ width, height, palette }) => {
       console.error(`dominux bar: wgpu mapAsync failed: ${mapped.message}`)
       return frame
     }
-    const view = staging.getMappedRange()
+    const view = new Uint8Array(staging.getMappedRange())
     frame.set(view)
     staging.unmap()
     return frame
