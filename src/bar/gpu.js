@@ -7,6 +7,7 @@ import { gauge_pitch } from './geometry.js'
 import { HISTORY_ROWS } from './history.js'
 import { ATLAS_CELL, ATLAS_COLUMNS, atlas_dimensions } from './atlas.js'
 import { shader_source } from './shader.js'
+import { load_shim } from '../backend/shim.js'
 
 const WORKGROUP = 64
 const GAUGE_SLOTS = 8
@@ -151,7 +152,7 @@ const build_surface = async ({ width, height, palette }) => {
   const bindLayout = pipeline.getBindGroupLayout(0)
 
   const size = { width, height }
-  let target = create_target(device, width, height)
+  const targets = [create_target(device, width, height), create_target(device, width, height)]
   const uniforms = device.createBuffer({ size: BYTES, usage: UNIFORM | COPY_DST })
   const history = device.createBuffer({ size: HISTORY_COLUMNS * HISTORY_ROWS * 4, usage: STORAGE | COPY_DST })
   const atlas = device.createBuffer({ size: atlas_dimensions.bytes, usage: STORAGE | COPY_DST })
@@ -160,11 +161,11 @@ const build_surface = async ({ width, height, palette }) => {
   const icons = device.createBuffer({ size: ICON_CAPACITY * ICON_WORDS * 4, usage: STORAGE | COPY_DST })
   const images = device.createBuffer({ size: IMAGE_CAPACITY * 4, usage: STORAGE | COPY_DST })
 
-  const bind_group = () => device.createBindGroup({
+  const bind_group = (slot) => device.createBindGroup({
     layout: bindLayout,
     entries: [
       { binding: 0, resource: { buffer: uniforms } },
-      { binding: 1, resource: target.view },
+      { binding: 1, resource: targets[slot].view },
       { binding: 2, resource: { buffer: history } },
       { binding: 3, resource: { buffer: atlas } },
       { binding: 4, resource: { buffer: glyphs } },
@@ -173,7 +174,7 @@ const build_surface = async ({ width, height, palette }) => {
       { binding: 7, resource: { buffer: images } },
     ],
   })
-  let bindGroup = bind_group()
+  const bindGroups = [bind_group(0), bind_group(1)]
 
   const params = new ArrayBuffer(BYTES)
   const floats = new Float32Array(params)
@@ -184,7 +185,10 @@ const build_surface = async ({ width, height, palette }) => {
   const image_words = new Uint32Array(IMAGE_CAPACITY)
   write_panel(floats, palette)
   let atlas_version = -1
-  let exported = null
+  const exported = [null, null]
+  const shim = await load_shim().catch(the_null)
+  const close_fd = (fd) => (shim === null ? null : shim.close(fd).catch(the_error))
+  let controller = { begin: async () => 0 }
 
   const upload = (model) => {
     write_params(floats, uints, size.width, size.height, model)
@@ -206,11 +210,12 @@ const build_surface = async ({ width, height, palette }) => {
   }
 
   const render = async (model) => {
+    const slot = await controller.begin()
     upload(model)
     const encoder = device.createCommandEncoder()
     const pass = encoder.beginComputePass()
     pass.setPipeline(pipeline)
-    pass.setBindGroup(0, bindGroup)
+    pass.setBindGroup(0, bindGroups[slot])
     pass.dispatchWorkgroups(Math.ceil((size.width * size.height) / WORKGROUP))
     pass.end()
     device.queue.submit([encoder.finish()])
@@ -222,36 +227,44 @@ const build_surface = async ({ width, height, palette }) => {
     return true
   }
 
-  const export_target = async () => {
-    if (exported !== null) return exported
+  const export_target = async (slot) => {
+    if (exported[slot] !== null) return exported[slot]
     const done = await device.queue.onSubmittedWorkDone().catch(the_error)
     if (done instanceof Error) return done
-    const result = await Promise.resolve().then(() => target.texture.exportDmabuf()).catch(the_error)
+    const result = await Promise.resolve().then(() => targets[slot].texture.exportDmabuf()).catch(the_error)
     if (result instanceof Error) return result
-    exported = {
+    exported[slot] = {
       fd: result.fd,
       width: size.width,
       height: size.height,
       stride: Number(result.stride),
       format: result.format,
+      top: 0,
     }
-    return exported
+    return exported[slot]
   }
 
   const resize = (nextWidth, nextHeight) => {
     if (nextWidth === size.width && nextHeight === size.height) return null
-    target.texture.destroy()
+    for (let slot = 0; slot < 2; slot++) {
+      targets[slot].texture.destroy()
+      if (exported[slot] !== null) close_fd(exported[slot].fd)
+      exported[slot] = null
+    }
     size.width = nextWidth
     size.height = nextHeight
-    target = create_target(device, nextWidth, nextHeight)
-    exported = null
-    bindGroup = bind_group()
+    for (let slot = 0; slot < 2; slot++) targets[slot] = create_target(device, nextWidth, nextHeight)
+    for (let slot = 0; slot < 2; slot++) bindGroups[slot] = bind_group(slot)
     return null
   }
 
   return {
     render,
     export: export_target,
+    bind_ring: (ring) => {
+      controller = ring
+      return null
+    },
     resize,
     get width() {
       return size.width
@@ -261,7 +274,11 @@ const build_surface = async ({ width, height, palette }) => {
     },
     backend: 'wgpu',
     destroy() {
-      target.texture.destroy()
+      for (let slot = 0; slot < 2; slot++) {
+        targets[slot].texture.destroy()
+        if (exported[slot] !== null) close_fd(exported[slot].fd)
+        exported[slot] = null
+      }
       uniforms.destroy()
       history.destroy()
       atlas.destroy()

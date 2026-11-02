@@ -18,13 +18,14 @@ const frame_message = (overrides = {}) => ({
   ...overrides,
 })
 
-const fake_shim = ({ width = 4, height = 3, stride = 16, seq = 9 } = {}) => {
-  const words = new DataView(new ArrayBuffer(20))
+const fake_shim = ({ width = 4, height = 3, stride = 16, seq = 9, top = 0 } = {}) => {
+  const words = new DataView(new ArrayBuffer(28))
   words.setInt32(0, width, true)
   words.setInt32(4, height, true)
   words.setInt32(8, stride, true)
   words.setInt32(12, 32, true)
   words.setUint32(16, seq, true)
+  words.setInt32(20, top, true)
   const state = { allocations: 0, frees: 0, pixels: new Uint8Array(stride * height) }
   return {
     allocations: () => state.allocations,
@@ -78,9 +79,21 @@ test('a frame message reaches the presenter with its native geometry', async () 
   assert.equal(frame.stride, 16)
   assert.equal(frame.depth, 32)
   assert.equal(frame.seq, 9)
+  assert.equal(frame.top, 0)
   assert.equal(frame.window, 0x2a)
   assert.equal(frame.bytes.length, 48)
   assert.equal(native.calls.length, 1)
+})
+
+test('a dirty band reaches the presenter with its row offset', async () => {
+  const frames = fake_frames()
+  const native = fake_native(32)
+  const pipe = create_frame_pipe({ native, shim_of: async () => fake_shim({ height: 2, top: 700 }), frames })
+  assert.equal(await pipe.deliver(frame_message({ height: 2 })), true)
+  const [frame] = frames.seen
+  assert.equal(frame.height, 2)
+  assert.equal(frame.top, 700)
+  assert.equal(frame.bytes.length, 32)
 })
 
 test('an unchanged snapshot sequence is not uploaded twice', async () => {

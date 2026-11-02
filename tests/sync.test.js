@@ -5,7 +5,7 @@ import {
   SYNC, SYNC_ERROR, SYNC_EVENT, SYNC_TEST_TYPE, SYNC_VALUE_TYPE, SYNC_ALARM_STATE, SYNC_CHANGE_ALARM,
 } from 'rt:x11/server/protocol/sync.js'
 import { ERROR } from 'rt:x11/server/protocol/opcodes.js'
-import { sync_tick, system_counters } from '../src/server/sync.js'
+import { sync_tick, system_counters } from 'rt:x11/server/ext/sync-model.js'
 import { open_display } from '../src/backend/display.js'
 import { take_output } from '../src/server/connection.js'
 import { open_client, request, send, u16, u32 } from './wire.js'

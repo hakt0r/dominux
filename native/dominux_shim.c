@@ -596,6 +596,7 @@ enum dx_job_kind {
     DX_JOB_CLOSE,
     DX_JOB_EVAL,
     DX_JOB_GRAB,
+    DX_JOB_SHOW,
     DX_JOB_PREFETCH
 };
 
@@ -632,7 +633,13 @@ static unsigned char *dx_frame_data;
 static int dx_frame_width;
 static int dx_frame_height;
 static int dx_frame_stride;
+static int dx_frame_top;
 static guint dx_frame_seq;
+static int dx_frame_changed;
+static unsigned char *dx_frame_last;
+static int dx_frame_last_width;
+static int dx_frame_last_height;
+static int dx_frame_last_stride;
 static guint dx_accept_seq;
 static int dx_snapshot_retries;
 static guint dx_document_seq;
@@ -649,6 +656,9 @@ static int dx_trace_flag = -1;
 static gint64 dx_snapshot_started;
 static int dx_argb;
 static int dx_pending_show;
+/* Set once the client has presented the current document's pixels: only then
+   may the window be mapped, or the compositor would draw it empty. */
+static int dx_presented;
 static int dx_load_done;
 static int dx_show_ready;
 static guint dx_show_timer;
@@ -715,7 +725,7 @@ static void dx_surface_store(cairo_surface_t *surface, guint seq);
 static void dx_surface_clear(void);
 static void dx_present_invalidate(void);
 static gboolean dx_on_draw(GtkWidget *widget, cairo_t *cr, gpointer data);
-static void dx_frame_capture(void);
+static void dx_frame_capture(int force_full);
 static void dx_frame_announce(void);
 static cairo_surface_t *dx_composite_frame(void);
 static gboolean dx_on_button(GtkWidget *widget, GdkEventButton *event, gpointer data);
@@ -836,6 +846,11 @@ int dx_popup_eval(const char *script)
 int dx_popup_grab(int enable)
 {
     return dx_push_job(DX_JOB_GRAB, NULL, enable != 0, 0, 0, 0);
+}
+
+int dx_popup_show(void)
+{
+    return dx_push_job(DX_JOB_SHOW, NULL, 0, 0, 0, 0) < 0 ? -1 : 0;
 }
 
 int dx_popup_close(void)
@@ -1022,6 +1037,18 @@ static void dx_apply_job(const struct dx_job *job)
             dx_grab_seat();
         else
             dx_ungrab_seat();
+        break;
+    case DX_JOB_SHOW:
+        dx_presented = 1;
+        if (dx_window != NULL && !dx_window_visible()) {
+            dx_pending_show = 0;
+            dx_show_ready = 0;
+            dx_show_timer_stop();
+            gtk_widget_show_all(dx_window);
+            dx_request_focus();
+        }
+        if (dx_trace())
+            g_printerr("dxpopup: SHOW-JOB mapped=%d\n", dx_window_visible());
         break;
     case DX_JOB_CLOSE:
         if (dx_trace())
@@ -1213,12 +1240,21 @@ static void dx_show_now(void)
     dx_pending_show = 0;
     dx_show_ready = 0;
     dx_show_timer_stop();
-    gtk_widget_show_all(dx_window);
+    /* Realised, not mapped: the client needs the XID to present into, and the
+       window must not be composited before that Present lands. */
+    if (!gtk_widget_get_realized(dx_window))
+        gtk_widget_realize(dx_window);
+    /* A remapped window has no retained pixels below or above a partial band. */
+    dx_frame_capture(1);
     dx_frame_announce();
+    if (dx_presented && !dx_window_visible()) {
+        gtk_widget_show_all(dx_window);
+        dx_request_focus();
+    }
     if (dx_trace())
-        g_printerr("dxpopup: MAP mapped=%d %dx%d seq=%u\n", dx_window_visible(),
-                   dx_window_width, dx_window_height, dx_surface_seq);
-    dx_request_focus();
+        g_printerr("dxpopup: SHOW mapped=%d presented=%d %dx%d seq=%u\n",
+                   dx_window_visible(), dx_presented, dx_window_width,
+                   dx_window_height, dx_surface_seq);
 }
 
 static gboolean dx_show_timeout(gpointer data)
@@ -1401,6 +1437,7 @@ static void dx_hide_window(void)
     dx_closing = 1;
     dx_pending_show = 0;
     dx_show_ready = 0;
+    dx_presented = 0;
     if (dx_focus_timer != 0) {
         g_source_remove(dx_focus_timer);
         dx_focus_timer = 0;
@@ -1468,8 +1505,15 @@ static void dx_destroy_all(void)
     dx_frame_width = 0;
     dx_frame_height = 0;
     dx_frame_stride = 0;
+    dx_frame_top = 0;
     dx_frame_seq = 0;
+    dx_frame_changed = 0;
     pthread_mutex_unlock(&dx_lock);
+    g_free(dx_frame_last);
+    dx_frame_last = NULL;
+    dx_frame_last_width = 0;
+    dx_frame_last_height = 0;
+    dx_frame_last_stride = 0;
     dx_document_width = 0;
     dx_document_height = 0;
     dx_surface_seq = 0;
@@ -1981,7 +2025,7 @@ static void dx_surface_store(cairo_surface_t *surface, guint seq)
     dx_surface = surface;
     dx_surface_seq = seq;
     dx_present_invalidate();
-    dx_frame_capture();
+    dx_frame_capture(0);
 }
 
 static int dx_surface_fits_window(cairo_surface_t *surface)
@@ -2121,14 +2165,23 @@ static cairo_surface_t *dx_composite_frame(void)
 /* The accepted snapshot as premultiplied BGRA, captured once per frame. The
    GTK thread owns the cairo surface and the JS thread copies the bytes out, so
    the copy happens under the queue lock rather than aliasing the surface. */
-static void dx_frame_capture(void)
+/* The rows that differ from the last transmitted frame are the only ones the
+   GPU has to upload: a partial present draws that band at its y offset and the
+   window keeps the rest. A size change or a remap forces the whole frame. */
+static void dx_frame_capture(int force_full)
 {
     cairo_surface_t *frame = dx_composite_frame();
     const unsigned char *data;
     unsigned char *copy;
-    size_t bytes;
+    size_t band_bytes;
+    int width;
+    int height;
     int stride;
+    int top = 0;
+    int bottom;
+    int row;
 
+    dx_frame_changed = 0;
     if (frame == NULL || !dx_surface_image(frame))
         return;
     cairo_surface_flush(frame);
@@ -2136,19 +2189,56 @@ static void dx_frame_capture(void)
     if (data == NULL)
         return;
     stride = cairo_image_surface_get_stride(frame);
-    bytes = (size_t)stride * (size_t)cairo_image_surface_get_height(frame);
-    copy = g_malloc(bytes);
+    width = cairo_image_surface_get_width(frame);
+    height = cairo_image_surface_get_height(frame);
+    if (width <= 0 || height <= 0 || stride <= 0)
+        return;
+    bottom = height;
+    if (!force_full && dx_frame_last != NULL &&
+        dx_frame_last_width == width && dx_frame_last_height == height &&
+        dx_frame_last_stride == stride) {
+        top = -1;
+        for (row = 0; row < height; row++) {
+            if (memcmp(data + (size_t)row * stride,
+                       dx_frame_last + (size_t)row * stride, (size_t)stride) == 0)
+                continue;
+            if (top < 0)
+                top = row;
+            bottom = row + 1;
+        }
+        if (top < 0)
+            return;
+    }
+    if (dx_frame_last == NULL || dx_frame_last_width != width ||
+        dx_frame_last_height != height || dx_frame_last_stride != stride) {
+        g_free(dx_frame_last);
+        dx_frame_last = g_malloc((size_t)stride * (size_t)height);
+        if (dx_frame_last == NULL)
+            return;
+        dx_frame_last_width = width;
+        dx_frame_last_height = height;
+        dx_frame_last_stride = stride;
+    }
+    for (row = top; row < bottom; row++)
+        memcpy(dx_frame_last + (size_t)row * stride, data + (size_t)row * stride, (size_t)stride);
+    band_bytes = (size_t)stride * (size_t)(bottom - top);
+    copy = g_malloc(band_bytes);
     if (copy == NULL)
         return;
-    memcpy(copy, data, bytes);
+    memcpy(copy, data + (size_t)top * stride, band_bytes);
     pthread_mutex_lock(&dx_lock);
     g_free(dx_frame_data);
     dx_frame_data = copy;
-    dx_frame_width = cairo_image_surface_get_width(frame);
-    dx_frame_height = cairo_image_surface_get_height(frame);
+    dx_frame_width = width;
+    dx_frame_height = bottom - top;
     dx_frame_stride = stride;
+    dx_frame_top = top;
     dx_frame_seq = dx_surface_seq;
+    dx_frame_changed = 1;
     pthread_mutex_unlock(&dx_lock);
+    if (dx_trace())
+        g_printerr("dxpopup: FRAME %dx%d band y=%d rows=%d %zu bytes\n",
+                   width, height, top, bottom - top, band_bytes);
 }
 
 /* Only a mapped popup has somewhere to put the frame; the JS presenter owns
@@ -2159,7 +2249,7 @@ static void dx_frame_announce(void)
     Window xid = dx_popup_xid();
     guint seq;
 
-    if (xid == None || !dx_window_visible())
+    if (xid == None || !dx_frame_changed || !dx_is_open())
         return;
     pthread_mutex_lock(&dx_lock);
     if (dx_frame_data == NULL || dx_frame_width <= 0 || dx_frame_height <= 0) {
@@ -2168,9 +2258,9 @@ static void dx_frame_announce(void)
     }
     seq = dx_frame_seq;
     snprintf(text, sizeof(text),
-             "{\"type\":\"frame\",\"seq\":%u,\"window\":%lu,\"width\":%d,\"height\":%d,\"stride\":%d,\"depth\":%d}",
+             "{\"type\":\"frame\",\"seq\":%u,\"window\":%lu,\"width\":%d,\"height\":%d,\"stride\":%d,\"depth\":%d,\"y\":%d}",
              seq, (unsigned long)xid, dx_frame_width, dx_frame_height,
-             dx_frame_stride, dx_argb ? 32 : 24);
+             dx_frame_stride, dx_argb ? 32 : 24, dx_frame_top);
     pthread_mutex_unlock(&dx_lock);
     dx_push_message(text);
 }
@@ -2179,7 +2269,7 @@ static void dx_frame_announce(void)
    into caller-owned buffers. Returns the byte count or -1. */
 int dx_popup_frame(char *buffer, int capacity, char *meta)
 {
-    int32_t words[5];
+    int32_t words[7];
     int bytes;
 
     if (buffer == NULL || capacity <= 0 || meta == NULL) {
@@ -2204,6 +2294,8 @@ int dx_popup_frame(char *buffer, int capacity, char *meta)
     words[2] = dx_frame_stride;
     words[3] = dx_argb != 0 ? 32 : 24;
     words[4] = (int32_t)dx_frame_seq;
+    words[5] = dx_frame_top;
+    words[6] = 0;
     pthread_mutex_unlock(&dx_lock);
     memcpy(meta, words, sizeof(words));
     return bytes;

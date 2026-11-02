@@ -5,7 +5,7 @@
 
 import { create_frames } from '../x11p/frames.js'
 
-const META_BYTES = 20
+const META_BYTES = 28
 const the_error = (error) => error
 
 const word = (view, index) => view.getInt32(index * 4, true)
@@ -18,6 +18,7 @@ const read_meta = (bytes) => {
     stride: word(view, 2),
     depth: word(view, 3),
     seq: view.getUint32(16, true),
+    top: word(view, 5),
   }
 }
 
@@ -53,14 +54,19 @@ export const create_frame_pipe = ({ native, shim_of, frames = create_frames() })
     return frame_of({ ...meta, window: Number(message.window) }, await shim.read_bytes(block, count))
   }
 
-  const deliver = async (message) => {
+  const deliver = async (message, before = null) => {
     const frame = await read(message).catch(the_error)
     if (frame instanceof Error) return frame
     if (frame.seq === state.seq) return null
-    const shown = await frames.present(frame)
+    const shown = await frames.present(frame, before)
     if (!(shown instanceof Error)) state.seq = frame.seq
     return shown
   }
 
-  return { warm: () => frames.warm(), deliver, reset: () => (state.seq = -1) }
+  return {
+    warm: () => frames.warm(),
+    deliver,
+    represent: () => frames.represent(),
+    reset: () => (state.seq = -1),
+  }
 }

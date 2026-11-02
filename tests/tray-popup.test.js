@@ -209,10 +209,11 @@ test('host drops below the anchor when y is above it', async () => {
 test('reopening the same provider updates in place without a second window', async () => {
   const { native, host } = host_fixture()
   await host.open('net', 40, 24)
-  const height = native.calls[0][5]
   await host.open('net', 60, 24)
-  assert.deepEqual(kinds(native).filter((kind) => kind !== 'prefetch'), ['open', 'update', 'move'])
-  assert.deepEqual(native.calls.find((call) => call[0] === 'move'), ['move', 60, 24, 300, height])
+  assert.deepEqual(kinds(native).filter((kind) => kind !== 'prefetch'), ['open', 'update'])
+  // The window only changes shape once the new frame is presented: a move here
+  // would show the previous document stretched into the new geometry.
+  assert.equal(native.calls.some((call) => call[0] === 'move'), false)
 })
 
 test('an action reaches the open provider and re-renders even when it returns false', async () => {

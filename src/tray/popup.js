@@ -49,6 +49,17 @@ const shim_once = () => {
 
 const shim_of = () => shim_once().then(({ shim }) => shim)
 
+const sleep_ms = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+
+// The Show job runs on the GTK thread; the final Present must not outrun it.
+const wait_mapped = async (native) => {
+  for (let attempt = 0; attempt < 24; attempt++) {
+    if (await settle(() => native.alive()) === true) return true
+    await sleep_ms(4)
+  }
+  return false
+}
+
 const shim_native = {
   async open(document, x, y, width, height) {
     const { shim } = await shim_once()
@@ -74,6 +85,10 @@ const shim_native = {
     const { shim } = await shim_once()
     return shim.popup_grab(enable)
   },
+  async show() {
+    const { shim } = await shim_once()
+    return shim.popup_show()
+  },
   async close() {
     const { shim } = await shim_once()
     return shim.popup_close()
@@ -96,10 +111,22 @@ const shim_native = {
 
 export const create_popup = ({ native = shim_native, frames = create_frame_pipe({ native, shim_of }) } = {}) => {
   let current = null
+  let geometry_of = null
 
+  // The frame, not the size message, decides when the window may change shape:
+  // resizing earlier shows the old pixmap stretched into the new window.
   const present = async (message) => {
-    const outcome = await frames.deliver(message).catch(the_error)
-    if (outcome instanceof Error) console.error(`dominux popup: frame present failed: ${outcome.message}`)
+    const outcome = await frames.deliver(message, geometry_of).catch(the_error)
+    if (outcome instanceof Error) {
+      console.error(`dominux popup: frame present failed: ${outcome.message}`)
+    } else if (outcome !== null) {
+      // The first Present lands while the window is still unmapped, where the
+      // server has nowhere to keep it; mapping then presenting again is what
+      // makes the very first composited frame already correct.
+      await settle(() => native.show())
+      await wait_mapped(native)
+      await settle(() => frames.represent())
+    }
     return outcome
   }
 
@@ -180,5 +207,5 @@ export const create_popup = ({ native = shim_native, frames = create_frame_pipe(
     return code !== null && Number(code) >= 0
   }
 
-  return { open, prefetch }
+  return { open, prefetch, set_geometry: (fn) => { geometry_of = fn } }
 }

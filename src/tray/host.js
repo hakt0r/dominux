@@ -28,7 +28,7 @@ export const menu_height = (model, milli = 1000) => {
 }
 
 export const create_host = ({ registry, theme = {}, popup = create_popup(), anchor = { height: 24 }, milli = 1000, screen = null }) => {
-  const state = { id: null, x: 0, y: 0, width: 0, height: 0, handle: null, seq: 0 }
+  const state = { id: null, x: 0, y: 0, width: 0, height: 0, handle: null, seq: 0, pending: null }
   const metrics = menu_metrics(milli)
   const width_of = (model) => Math.round(model.width * metrics.ratio)
   const screen_width = Number(screen?.width) || Number(anchor.width) || 0
@@ -59,11 +59,21 @@ export const create_host = ({ registry, theme = {}, popup = create_popup(), anch
     const handle = state.handle
     state.id = null
     state.handle = null
+    state.pending = null
     state.x = 0
     state.y = 0
     state.width = 0
     state.height = 0
     if (handle !== null) await handle.close().catch(noop)
+  }
+
+  // Applied between the GPU upload and the Present request, so the window never
+  // changes shape while it still shows the previous document.
+  const apply_pending = async () => {
+    if (state.pending === null || state.handle === null) return
+    const next = state.pending
+    state.pending = null
+    await state.handle.move(next).catch(noop)
   }
 
   const place = async (id, x, y) => {
@@ -80,7 +90,7 @@ export const create_host = ({ registry, theme = {}, popup = create_popup(), anch
     if (state.handle !== null && state.id === id) {
       const written = await state.handle.update(document)
       if (written) {
-        await state.handle.move({ x: left, y: top, width, height })
+        state.pending = { x: left, y: top, width, height }
       } else {
         // A toast may have taken the single native popup; reopen rather than
         // leave the menu dead behind a stale handle.
@@ -137,6 +147,8 @@ export const create_host = ({ registry, theme = {}, popup = create_popup(), anch
     state.width = width
     state.height = height
     state.x = clamp_x(state.x, width)
+    // The capture geometry follows the window, so the resize must happen now;
+    // it is only the *paint* that waits for the new frame.
     const moved = await state.handle.move({ x: state.x, y: state.y, width, height })
     trace('resize', message.seq, state.seq, width, height, moved, state.handle.closed)
     return state.id
@@ -162,6 +174,8 @@ export const create_host = ({ registry, theme = {}, popup = create_popup(), anch
     await Promise.resolve(dispatch(message)).catch(the_error)
     return message
   }
+
+  if (typeof popup.set_geometry === 'function') popup.set_geometry(apply_pending)
 
   return {
     get open_id() {

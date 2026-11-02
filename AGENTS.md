@@ -10,14 +10,17 @@ Inherits [`../../AGENTS.md`](../../AGENTS.md). These are the local additions.
 - `rt:x11/server/{state,resources,windows,core/*}` (jsrex) owns the generic
   server state and core handlers. It reaches consumer rendering, input and
   cursor work only through `state.hooks`, supplied by dominux at state creation.
+- `rt:x11/server/ext/*` (jsrex) owns every extension handler and its wire
+  logic, including SYNC's counter model. It reaches the compositor, renderer,
+  seat, shim and GPU only through `hooks.ext` and the render/present/cursor
+  hook groups documented in `js/rt/x11/server/ext/README.md`.
+- `src/ext/index.js` only re-exports the engine's `MODULES`; whether GLX and
+  DRI3 are advertised is dominux policy and lives in `src/server/extensions.js`.
+- `src/backend/*` is the only place that calls `rt:ffi` or the native shim.
 - `src/server/*` holds dominux policy and adapters: the state factory, hooks,
   drawables, render ops, presentation, input devices, damage framing and scale.
   Functions take `(state, …)` first and return values or `null`. No module-level
   mutable state.
-- `src/ext/*` exports one `extension` record and `handle(ctx, req)`. A handler
-  either replies, raises an X error, or records an effect. It never touches the
-  socket directly.
-- `src/backend/*` is the only place that calls `rt:ffi` or the native shim.
 
 ## Wire rules
 

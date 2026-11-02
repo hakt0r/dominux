@@ -14,7 +14,7 @@ import {
 } from 'rt:x11/server/keymap.js'
 import { KEYBOARD_HANDLERS } from 'rt:x11/server/core/keyboard.js'
 import { CORE } from 'rt:x11/server/protocol/opcodes.js'
-import { extension } from '../src/ext/xkb.js'
+import { extension } from 'rt:x11/server/ext/xkb.js'
 
 await test('keycodes are evdev plus eight and carry four levels', () => {
   assert.deepEqual(symbols_for(38), [0x61, 0x41, 0, 0], 'keycode 38 is a/A')

@@ -1,7 +1,7 @@
-// frames — the popup's GPU frame. One bgra8unorm texture per size is uploaded
-// from a WebKit snapshot with `queue.writeTexture`, exported once as a dma-buf
-// and presented with the bar's DRI3/Present path. The caller decides whether a
-// frame is new; one texture and one imported pixmap are reused until a resize.
+// frames — the popup's GPU frame. A two-slot ring of bgra8unorm textures is
+// uploaded from a WebKit snapshot and presented through the shared DRI3 path.
+// The native side reports the changed row band, so a partial update uploads and
+// presents only that band instead of the whole window.
 
 import { connect, socket_of } from 'rt:x11'
 import { env } from 'rt:io'
@@ -10,6 +10,7 @@ import { create_presenter } from './presenter.js'
 
 const FORMAT = 'bgra8unorm'
 const COPY_DST = 2
+const SLOTS = 2
 const DEFAULT_SOCKET = '/tmp/.X11-unix/X1'
 const the_error = (error) => error
 
@@ -28,27 +29,25 @@ const request_device = async () => {
   return adapter.requestDevice().catch(the_error)
 }
 
+const close_fd = (connection, fd) => {
+  if (connection === null || connection.shim === undefined) return null
+  return connection.shim.close(fd).catch(the_error)
+}
+
 export const create_frames = ({ connection_of = open_connection } = {}) => {
   const state = {
     connection: null,
     device: null,
-    texture: null,
-    exported: null,
+    textures: new Array(SLOTS).fill(null),
+    exported: new Array(SLOTS).fill(null),
+    dims: new Array(SLOTS).fill(null),
+    tops: new Array(SLOTS).fill(0),
+    ring: { begin: async () => 0 },
     presenter: null,
     width: 0,
     height: 0,
     window: 0,
     depth: 0,
-  }
-
-  const export_target = async () => {
-    if (state.exported !== null) return state.exported
-    const done = await state.device.queue.onSubmittedWorkDone().catch(the_error)
-    if (done instanceof Error) return done
-    const result = await Promise.resolve().then(() => state.texture.exportDmabuf()).catch(the_error)
-    if (result instanceof Error) return result
-    state.exported = { fd: result.fd, width: state.width, height: state.height, stride: Number(result.stride) }
-    return state.exported
   }
 
   const surface = {
@@ -58,7 +57,12 @@ export const create_frames = ({ connection_of = open_connection } = {}) => {
     get height() {
       return state.height
     },
-    export: export_target,
+    bind_ring(ring) {
+      state.ring = ring
+    },
+    export(slot) {
+      return export_target(slot)
+    },
   }
 
   const device_of = async () => {
@@ -75,23 +79,50 @@ export const create_frames = ({ connection_of = open_connection } = {}) => {
     return linked
   }
 
-  const texture_of = async (width, height) => {
-    if (state.texture !== null && state.width === width && state.height === height) return state.texture
+  const discard = (slot) => {
+    if (state.textures[slot] !== null) state.textures[slot].destroy()
+    state.textures[slot] = null
+    state.dims[slot] = null
+    state.tops[slot] = 0
+    if (state.exported[slot] !== null) close_fd(state.connection, state.exported[slot].fd)
+    state.exported[slot] = null
+  }
+
+  const texture_of = async (width, height, slot) => {
+    const dims = state.dims[slot]
+    const held = state.textures[slot] !== null && dims !== null && dims.width === width && dims.height === height
+    if (held) return state.textures[slot]
     const device = await device_of()
     if (device instanceof Error) return device
-    if (state.texture !== null) state.texture.destroy()
-    state.texture = device.createTexture({ size: { width, height }, format: FORMAT, usage: COPY_DST })
-    state.exported = null
+    discard(slot)
+    state.textures[slot] = device.createTexture({ size: { width, height }, format: FORMAT, usage: COPY_DST })
+    state.dims[slot] = { width, height }
     state.width = width
     state.height = height
-    return state.texture
+    return state.textures[slot]
+  }
+
+  const export_target = async (slot) => {
+    if (state.exported[slot] !== null) return state.exported[slot]
+    const texture = state.textures[slot]
+    if (texture === null) return new Error('the popup frame was presented before it was uploaded')
+    const done = await state.device.queue.onSubmittedWorkDone().catch(the_error)
+    if (done instanceof Error) return done
+    const result = await Promise.resolve().then(() => texture.exportDmabuf()).catch(the_error)
+    if (result instanceof Error) return result
+    const dims = state.dims[slot]
+    state.exported[slot] = { fd: result.fd, width: dims.width, height: dims.height, stride: Number(result.stride), top: state.tops[slot] }
+    return state.exported[slot]
   }
 
   const presenter_of = async (window, depth) => {
     if (state.presenter !== null && state.window === window && state.depth === depth) return state.presenter
     if (state.presenter !== null) {
       await state.presenter.close().catch(the_error)
-      state.exported = null
+      for (let slot = 0; slot < SLOTS; slot++) {
+        if (state.exported[slot] !== null) close_fd(state.connection, state.exported[slot].fd)
+        state.exported[slot] = null
+      }
     }
     const linked = await connection()
     if (linked instanceof Error) return linked
@@ -103,9 +134,11 @@ export const create_frames = ({ connection_of = open_connection } = {}) => {
     return presenter
   }
 
-  const upload = async ({ width, height, stride, bytes }) => {
-    const texture = await texture_of(width, height)
+  const upload = async ({ width, height, stride, bytes, top }) => {
+    const slot = await state.ring.begin()
+    const texture = await texture_of(width, height, slot)
     if (texture instanceof Error) return texture
+    state.tops[slot] = top
     state.device.queue.writeTexture(
       { texture },
       bytes,
@@ -116,16 +149,18 @@ export const create_frames = ({ connection_of = open_connection } = {}) => {
     return done instanceof Error ? done : null
   }
 
-  const present = async (frame) => {
-    const uploaded = await upload(frame)
-    if (uploaded instanceof Error) return uploaded
+  const present = async (frame, before = null) => {
     const presenter = await presenter_of(frame.window, frame.depth)
     if (presenter instanceof Error) return presenter
+    const uploaded = await upload(frame)
+    if (uploaded instanceof Error) return uploaded
+    if (typeof before === 'function') await before(frame)
     return presenter.present().catch(the_error)
   }
 
   return {
     warm: () => Promise.all([connection(), device_of()]).catch(the_error),
     present,
+    represent: () => (state.presenter === null ? true : state.presenter.present().catch(the_error)),
   }
 }

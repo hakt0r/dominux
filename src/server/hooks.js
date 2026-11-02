@@ -9,8 +9,35 @@ import {
   window_background,
 } from './drawables.js'
 import {
+  allow_events,
+  button,
+  create_input,
+  device_by_id,
+  key,
+  keyboard_control,
+  keyboard_mods,
+  keyboard_state,
+  motion,
+  pointer_window,
+  set_focus,
+  set_leds,
+  set_repeat,
+  state_mask,
+  sync_pointer_cursor,
+  warp,
+} from './input.js'
+import { notify_configure, notify_msc, present, queue_present, select_input } from './present.js'
+import { cursor_from_pixmaps, hide_cursor, set_cursor, show_cursor } from '../backend/cursor.js'
+import { own_compositor_selection } from './compositor-selection.js'
+import { ensure_atlas, glyph_rect, release_glyph, upload_glyph } from '../backend/glyphs.js'
+import { load_shim } from '../backend/shim.js'
+import { free_gpu_image, read_gpu } from '../backend/dri3-gpu.js'
+import { current_msc, vblank_ust } from '../backend/vblank.js'
+import {
   copy,
   fill,
+  image,
+  mask,
   paint_arcs,
   paint_lines,
   paint_points,
@@ -19,20 +46,10 @@ import {
   paint_text8,
   queue_readback,
   renderer_of,
+  triangles,
 } from './render_ops.js'
-import {
-  allow_events,
-  create_input,
-  keyboard_control,
-  set_focus,
-  set_leds,
-  state_mask,
-  sync_pointer_cursor,
-  warp,
-} from './input.js'
-import { notify_configure } from './present.js'
-import { cursor_from_pixmaps, set_cursor } from '../backend/cursor.js'
-import { own_compositor_selection } from './compositor-selection.js'
+
+const outputs_of = (state) => state.backend?.outputs ?? null
 
 export const create_hooks = (overrides = {}) => ({
   create_input,
@@ -47,6 +64,8 @@ export const create_hooks = (overrides = {}) => ({
   render: {
     copy,
     fill,
+    image,
+    mask,
     paint_arcs,
     paint_lines,
     paint_points,
@@ -55,6 +74,7 @@ export const create_hooks = (overrides = {}) => ({
     paint_text8,
     queue_readback,
     renderer_of,
+    triangles,
   },
   input: {
     allow_events,
@@ -65,7 +85,33 @@ export const create_hooks = (overrides = {}) => ({
     sync_pointer_cursor,
     warp,
   },
-  present: { notify_configure },
-  cursor: { cursor_from_pixmaps, set_cursor },
+  present: {
+    notify_configure,
+    notify_msc,
+    present,
+    queue_present,
+    select_input,
+  },
+  cursor: { cursor_from_pixmaps, hide_cursor, set_cursor, show_cursor },
+  ext: {
+    dri3: { free_gpu: free_gpu_image, load_shim, read_gpu },
+    glyphs: { ensure_atlas, glyph_rect, release_glyph, upload_glyph },
+    input: {
+      button,
+      device_by_id,
+      key,
+      keyboard_mods,
+      keyboard_state,
+      motion,
+      pointer_window,
+      set_focus,
+      set_repeat,
+      sync_pointer_cursor,
+      warp,
+    },
+    randr: { outputs: outputs_of },
+    shm: { load: load_shim },
+    vblank: { current_msc, vblank_ust },
+  },
   ...overrides,
 })
