@@ -17,6 +17,16 @@ export const config_dir = (read_env = env) =>
 export const state_dir = (read_env = env) =>
   `${read_env('XDG_STATE_HOME') ?? `${home_of(read_env)}/.local/state`}/dominux`
 
+export const cache_dir = (read_env = env) =>
+  `${read_env('XDG_CACHE_HOME') || `${home_of(read_env)}/.cache`}/dominux`
+
+export const catalog_path = (read_env = env) => `${cache_dir(read_env)}/catalog.json`
+
+export const runtime_dir = (read_env = env) => read_env('XDG_RUNTIME_DIR') || '/tmp'
+
+export const control_path = (tag = '0', read_env = env) =>
+  `${runtime_dir(read_env)}/dominux/launcher-${tag}.sock`
+
 export const config_path = (file = null, read_env = env) => file ?? `${config_dir(read_env)}/launcher.json`
 
 export const usage_path = (read_env = env) => `${state_dir(read_env)}/launcher-usage.json`

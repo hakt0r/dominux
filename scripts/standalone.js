@@ -6,7 +6,6 @@
 // manifest for both halves.
 
 import { args } from 'rt:os'
-import { boot } from '../src/main.js'
 
 import '../src/version.js'
 import '../tools/cli/args.js'
@@ -34,5 +33,5 @@ const server_mode = (argv) => named(argv[0], SERVER_BINARY) || argv[1] === SERVE
 
 const [argv0, ...rest] = args()
 
-if (server_mode([argv0, ...rest])) await boot(rest)
+if (server_mode([argv0, ...rest])) await (await import('../src/main.js')).boot(rest)
 else await import('../tools/dominux.js')

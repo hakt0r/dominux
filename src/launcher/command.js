@@ -177,6 +177,7 @@ export const create_command = ({ objects = EMPTY, actions = EMPTY, usage = null,
   return Object.freeze({
     key,
     view,
+    reset: () => patch(INITIAL),
     get stage() {
       return state.stage
     },

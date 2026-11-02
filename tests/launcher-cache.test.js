@@ -1,0 +1,69 @@
+// launcher cache — the catalog on disk: round trip, staleness, shape drift.
+
+import { test, assert } from 'test:runner'
+import { read_catalog_cache, write_catalog_cache, CACHE_TTL_MS } from '../src/launcher/cache.js'
+
+const config = { sources: { desktop: true, path: false, hosts: false }, desktopEnv: null }
+const object = (id) => ({ id, type: 'application', label: id })
+const NOW = 1000 * CACHE_TTL_MS
+
+const written = async (objects, now = NOW, source = config) => {
+  let text = ''
+  const ok = await write_catalog_cache('/tmp/d/catalog.json', objects, {
+    config: source,
+    now: () => now,
+    make: async () => true,
+    write: async (path, payload) => {
+      text = payload
+      return true
+    },
+  })
+  return { text, ok }
+}
+
+const read = (text, options = {}) => read_catalog_cache('/tmp/d/catalog.json', {
+  config,
+  now: () => NOW,
+  read: async () => text,
+  ...options,
+})
+
+test('a written catalog reads back as objects', async () => {
+  const { text, ok } = await written([object('app:a'), object('cmd:b')])
+  assert.equal(ok, true)
+  const objects = await read(text)
+  assert.deepEqual(objects.map((entry) => entry.id), ['app:a', 'cmd:b'])
+  assert.ok(Object.isFrozen(objects[0]))
+})
+
+test('a stale, missing or malformed cache is a miss, never an error', async () => {
+  const { text } = await written([object('app:a')])
+  assert.equal(await read(text, { ttl: -1 }), null)
+  assert.equal(await read(''), null)
+  assert.equal(await read('not json'), null)
+  assert.equal(await read('{"version":1}'), null)
+  assert.equal(await read('{"version":99,"at":1,"objects":[]}'), null)
+  assert.equal(await read(JSON.stringify({ version: 1, at: 1, shape: '{}', objects: [] })), null)
+})
+
+test('a cache written for other sources is ignored', async () => {
+  const other = { sources: { desktop: true, path: true, hosts: false }, desktopEnv: null }
+  const { text } = await written([object('app:a')], NOW, other)
+  assert.equal(await read(text), null)
+})
+
+test('a cache from the future is ignored', async () => {
+  const { text } = await written([object('app:a')], NOW + 10 * CACHE_TTL_MS)
+  assert.equal(await read(text), null)
+})
+
+test('a failed write is reported rather than thrown', async () => {
+  const ok = await write_catalog_cache('/tmp/d/catalog.json', [object('app:a')], {
+    config,
+    make: async () => true,
+    write: async () => {
+      throw new Error('denied')
+    },
+  })
+  assert.equal(ok, false)
+})

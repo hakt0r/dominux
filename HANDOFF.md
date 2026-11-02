@@ -10,6 +10,16 @@ host1 runs the working tree built as `0.6.2`:
 
 ## Fixed, verified on hardware
 
+- **The launcher is resident.** `dominux launcher --daemon` keeps the X connection, window, keymap, fonts
+  and catalog alive; `$mod+d` toggles a **pre-painted** window, so showing costs one `PutImage` + `MapWindow`
+  batch plus the keymap grab (measured 1.1 ms of X traffic on a local X server; the 100 ms floor is the
+  compiled binary's own start-up, not the window). Escape now hides instead of exiting; a cold start still
+  works and becomes resident itself when it can bind the control socket. Catalog scans are cached in
+  `$XDG_CACHE_HOME/dominux/catalog.json` (cold `catalog` 166 ms → 6 ms). `DOMINUX_LAUNCHER_TRACE=1`
+  prints per-phase deltas. Two wire bugs fixed on the way: `UngrabKeyboard` needs its 4-byte `time`
+  (an empty body made the server answer BadRequest and desync the connection), and the client was missing
+  `UnmapWindow`/`UngrabKeyboard`.
+
 - **Backgrounds no longer paint over client pixels.** `MapWindow` used to re-fill a window the client had
   already presented into (white default, background-None ignored, i3 containers filling the workspace).
   Per-flip capture of a Zed start: full screen white (mean 247/255) then black, before; 26.75–26.99 with no

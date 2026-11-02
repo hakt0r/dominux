@@ -219,3 +219,15 @@ test('a host runs its default ssh verb with a command argument', () => {
   assert.equal(command.view().stage, 2)
   assert.deepEqual(labels(command.view().panes[2]), ['ls'])
 })
+
+test('reset returns the whole sentence to the fresh pane, so a resident launcher starts clean', () => {
+  const command = harness()
+  command.key({ type: 'query', text: 'host1' })
+  command.key({ type: 'next' })
+  assert.equal(command.view().stage, 1)
+  assert.equal(command.reset(), true)
+  const view = command.view()
+  assert.equal(view.stage, 0)
+  assert.deepEqual(view.panes.map((pane) => pane.query), ['', '', ''])
+  assert.equal(view.panes[0].rows.length, OBJECTS.length)
+})

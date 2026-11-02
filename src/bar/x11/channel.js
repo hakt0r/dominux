@@ -142,5 +142,5 @@ export const open_channel = async (socket) => {
     ])
   }
 
-  return { shim, fd, send, receive, read_packet, pump, close }
+  return { shim, fd, send, receive, read_packet, pump, close, alive: () => !ended }
 }

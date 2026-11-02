@@ -4,6 +4,7 @@ const OP = Object.freeze({
   destroy_window: 4,
   reparent_window: 7,
   map_window: 8,
+  unmap_window: 10,
   configure_window: 12,
   intern_atom: 16,
   change_property: 18,
@@ -13,6 +14,7 @@ const OP = Object.freeze({
   send_event: 25,
   get_input_focus: 43,
   grab_keyboard: 31,
+  ungrab_keyboard: 32,
   get_keyboard_mapping: 101,
   create_gc: 55,
   put_image: 72,
@@ -138,6 +140,8 @@ export const create_window = ({ window, parent, x = 0, y = 0, width, height, bor
 
 export const map_window = (window) => request(OP.map_window, 0, u32(window))
 
+export const unmap_window = (window) => request(OP.unmap_window, 0, u32(window))
+
 export const destroy_window = (window) => request(OP.destroy_window, 0, u32(window))
 
 export const reparent_window = (window, parent, x = 0, y = 0) =>
@@ -153,6 +157,8 @@ export const grab_keyboard = ({ window, owner_events = false, time = 0 }) =>
     u32(window), u32(time),
     Uint8Array.from([GRAB_MODE_ASYNC, GRAB_MODE_ASYNC, 0, 0]),
   ]))
+
+export const ungrab_keyboard = (time = 0) => request(OP.ungrab_keyboard, 0, u32(time))
 
 export const get_keyboard_mapping = (first, count) =>
   request(OP.get_keyboard_mapping, 0, Uint8Array.from([first, count, 0, 0]))

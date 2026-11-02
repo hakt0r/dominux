@@ -2,7 +2,7 @@
 // editable profile. Host pieces are inherited in nested mode; otherwise the
 // session prefers a system binary, then a drop-in under share/dominux/contrib/bundle.
 
-import { readFile, writeFile, mkdir, remove, chmod } from 'rt:io'
+import { readFile, writeFile, mkdir, remove, chmod, rename } from 'rt:io'
 import { Command } from 'rt:process'
 import { CONFIG_DIR, STATE_DIR, CACHE_DIR, RUNTIME_DIR, VERSION } from './paths.js'
 import { SOURCE_SHARE, SERVER_BINARY, SHIM_NAME, WAYLAND_LIB, exe_path, find_native, flag_set, lib_dir, read_lock, server_bin, stat_of } from './layout.js'
@@ -159,6 +159,14 @@ const wait_for = async (path, child) => {
     await new Promise((resolve) => setTimeout(resolve, POLL_MS))
   }
   return false
+}
+
+// A crash or a stalled session ends in a service restart, and the previous
+// log is the only record of why. Keep it as dominux.log.1 instead of truncating
+// the evidence the restart was meant to preserve.
+const rotate_log = async () => {
+  await rename(LOG, `${LOG}.1`).catch(the_null)
+  await writeFile(LOG, '')
 }
 
 const tail = async (lines = 20) => {
@@ -344,6 +352,7 @@ const launch = async (config, flags) => {
   const themeDir = theme_dir(CONFIG_DIR)
   const terminal = terminal_command(resolved, themeDir)
   const launcher = launcher_command(resolved, themeDir, await bar_invocation())
+  const resident = typeof launcher === 'string' && launcher.endsWith(' launcher') ? `${launcher} --daemon` : null
   const wm = wm_command(profile, i3_config_path(STATE_DIR, profile.name))
   const extra = session_env(resolved, runtime, profile)
   const keepRuntime = flag_set(flags, 'inherit')
@@ -366,7 +375,7 @@ const launch = async (config, flags) => {
   await ensure_session_assets(profile, runtime)
   await install_fonts(SOURCE_SHARE)
   await ensure_wallpaper(CACHE_DIR, SOURCE_SHARE)
-  await writeFile(LOG, '')
+  await rotate_log()
   const server_env = libraries === null ? {} : { LD_LIBRARY_PATH: libraries, DOMINUX_SHIM: `${libraries}/${SHIM_NAME}` }
   const shim_path = libraries === null ? await find_native(SHIM_NAME) : `${libraries}/${SHIM_NAME}`
   const bar_env = shim_path === null
@@ -417,6 +426,10 @@ const launch = async (config, flags) => {
     const line = command_line(bar)
     const respawn = () => spawn_shell(line, bar_env)
     entries.push({ id: 'bar', child: respawn(), fatal: false, respawn, attempts: 0 })
+  }
+  if (resident !== null && wm !== null) {
+    const respawn = () => spawn_shell(resident, child_env)
+    entries.push({ id: 'launcher', child: respawn(), fatal: false, respawn, attempts: 0 })
   }
   for (const app of apps) entries.push({ id: app, child: spawn_shell(app, child_env), fatal: false, respawn: null, attempts: 0 })
   // The wallpaper setter must run after the window manager: i3 takes the root

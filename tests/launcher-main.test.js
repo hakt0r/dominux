@@ -59,6 +59,7 @@ test('the argument parser reads the diagnostic flags', () => {
     json: true,
     html: false,
     webkit: false,
+    daemon: false,
     config: null,
     display: null,
     socket: null,

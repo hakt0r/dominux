@@ -3,14 +3,21 @@
 // `--print`/`--json`/`--html` replay one query without a display at all.
 
 import { env, readFile } from 'rt:io'
-import { create_popup } from '../tray/popup.js'
 import { create_typeface } from '../bar/typeface.js'
 import { create_command } from './command.js'
-import { config_path, normalize_config, sample_config, usage_path } from './config.js'
+import {
+  catalog_path,
+  config_path,
+  control_path,
+  normalize_config,
+  sample_config,
+  usage_path,
+} from './config.js'
+import { open_control, send_command } from './control.js'
 import { apply_script, launcher_document } from './document.js'
 import { perform as perform_exec } from './exec.js'
 import { key_event } from './keys.js'
-import { load_catalog } from './load.js'
+import { load_catalog, load_catalog_cached } from './load.js'
 import {
   create_painter,
   FIELD_HEIGHT,
@@ -19,7 +26,9 @@ import {
   ROW_HEIGHT,
 } from './paint.js'
 import { open_surface } from './surface.js'
+import { create_trace } from './trace.js'
 import { create_usage, read_usage, save_usage } from './usage.js'
+import { run_warm } from './warm.js'
 
 const WIDTH = 760
 const MAX_HEIGHT = 560
@@ -28,6 +37,7 @@ const POLL_MS = 1
 const POPUP_POLL_MS = 4
 const the_null = () => null
 const the_true = () => true
+const the_error = (error) => error
 
 const USAGE = `dominux launcher — search applications, commands and ssh hosts
 
@@ -41,13 +51,14 @@ usage: dominux launcher [flags]
   --display N       display to connect to (default $DISPLAY, else :0)
   --socket PATH     X11 unix socket path instead of a display number
   --webkit          draw in the WebKit popup instead of the native surface
+  --daemon          stay resident with the window prewarmed and hidden
   --no-desktop      skip .desktop entries
   --no-path         skip $PATH executables
   --no-hosts        skip ~/.ssh/config hosts
   --help            this text
 
 type a fragment, Enter runs, Tab walks into the verbs and then their argument,
-Escape closes.`
+Escape closes. A plain invocation toggles an already-resident launcher.`
 
 const socket_of = (display) => {
   const match = /^:(\d+)/.exec(String(display ?? ''))
@@ -62,6 +73,7 @@ export const parse = (argv = []) => {
     json: false,
     html: false,
     webkit: false,
+    daemon: false,
     config: null,
     display: null,
     socket: null,
@@ -76,6 +88,7 @@ export const parse = (argv = []) => {
     else if (arg === '--json') flags.json = true
     else if (arg === '--html') flags.html = true
     else if (arg === '--webkit') flags.webkit = true
+    else if (arg === '--daemon') flags.daemon = true
     else if (arg === '--no-desktop') sources.desktop = false
     else if (arg === '--no-path') sources.path = false
     else if (arg === '--no-hosts') sources.hosts = false
@@ -195,14 +208,15 @@ const close_popup = async (handle) => {
 export const run_ui = async ({
   command,
   config = {},
-  popup = create_popup(),
+  popup = null,
   perform = (effect) => perform_effect(effect, config),
   save = the_true,
   should_stop = () => false,
   sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
 } = {}) => {
+  const opener = popup ?? (await import('../tray/popup.js')).create_popup()
   const first = command.view()
-  const handle = await popup.open({
+  const handle = await opener.open({
     document: launcher_document(first),
     x: -1,
     y: -1,
@@ -266,6 +280,55 @@ export const run_ui = async ({
 
 const surface_socket = (flags) => flags.socket ?? socket_of(flags.display) ?? socket_of(env('DISPLAY')) ?? '/tmp/.X11-unix/X0'
 
+const tag_of = (socket) => String(socket).slice(String(socket).lastIndexOf('/') + 1).replace(/[^0-9A-Za-z]/g, '_')
+
+export const run_resident = async ({ command, usage, config, flags, save, trace = () => {} }) => {
+  const socket = surface_socket(flags)
+  const height = view_height(command.view())
+  const surface = await open_surface({ socket, width: WIDTH, height, visible: false }).catch(the_null)
+  if (surface === null) {
+    console.error('dominux launcher: cannot open an X11 window (is $DISPLAY running?)')
+    return 1
+  }
+  trace('surface')
+  const control = await open_control(control_path(tag_of(socket))).catch(the_null)
+  if (control === null) return run_once({ command, surface, config, save, trace })
+  const refresh = async () => {
+    const next = await load_catalog(config).catch(the_null)
+    return next === null ? null : create_command({ objects: next.objects, actions: next.actions, usage })
+  }
+  const typeface = await create_typeface({ height: 24 })
+  const small = await create_typeface({ height: 20 })
+  trace(typeface === null ? 'font bitmap' : 'font truetype')
+  const painter = create_painter({ width: WIDTH, height, typeface, small })
+  trace('painter')
+  const failure = await run_warm({
+    command,
+    surface,
+    painter,
+    control,
+    refresh,
+    visible: flags.daemon !== true,
+    perform: (effect) => perform_effect(effect, config),
+    save,
+    trace,
+  }).catch(the_error)
+  if (failure instanceof Error) console.error(`dominux launcher: ${failure.message}`)
+  await control.close()
+  return 0
+}
+
+const run_once = async ({ command, surface, config, save, trace }) => {
+  const typeface = await create_typeface({ height: 24 })
+  const small = await create_typeface({ height: 20 })
+  const painter = create_painter({ width: WIDTH, height: surface.height, typeface, small })
+  trace('painter')
+  await surface.grab()
+  await run_surface({ command, surface, painter, config, save })
+  await surface.close()
+  return 0
+}
+
 export const run = async (argv = []) => {
   const { flags, sources } = parse(argv)
   if (flags.help) {
@@ -278,8 +341,10 @@ export const run = async (argv = []) => {
   }
   if (flags.json && flags.print === null) flags.print = ''
   if (flags.html && flags.print === null) flags.print = ''
+  const trace = create_trace()
   const config = normalize_config(await read_config(config_path(flags.config)), { sources })
-  const catalog = await load_catalog(config)
+  const catalog = await load_catalog_cached(config, { cachePath: catalog_path() })
+  trace('catalog')
   const usage = create_usage({ entries: await read_usage(config.usagePath ?? usage_path()) })
   const command = create_command({ objects: catalog.objects, actions: catalog.actions, usage })
   const save = () => save_usage(config.usagePath ?? usage_path(), usage.snapshot()).then(the_true, the_true)
@@ -300,16 +365,9 @@ export const run = async (argv = []) => {
     return 0
   }
 
-  const height = view_height(command.view())
-  const surface = await open_surface({ socket: surface_socket(flags), width: WIDTH, height }).catch(the_null)
-  if (surface === null) {
-    console.error('dominux launcher: cannot open an X11 window (is $DISPLAY running?)')
-    return 1
+  if (!flags.daemon && (await send_command(control_path(tag_of(surface_socket(flags))), 'toggle'))) {
+    trace('toggled')
+    return 0
   }
-  const typeface = await create_typeface({ height: 24 })
-  const small = await create_typeface({ height: 20 })
-  const painter = create_painter({ width: WIDTH, height, typeface, small })
-  await run_surface({ command, surface, painter, config, save })
-  await surface.close()
-  return 0
+  return run_resident({ command, usage, config, flags, save, trace })
 }
