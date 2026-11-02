@@ -266,7 +266,10 @@ export const run = async (argv = []) => {
     if (online) await bus.pump().catch(the_error)
     if (notifications !== null) await notifications.pump(now).catch(the_error)
     if (watcher !== null) bar.set_icons(icons_of(watcher.items()))
-    if (host !== null) await host.poll()
+    if (host !== null) {
+      const message = await host.poll()
+      if (message !== null) trace('page', { ...message, host_seq: host.seq, handle: host.has_handle })
+    }
     if (host !== null) bar.set_active(host.open_id ?? '')
     if (dock !== null) await dock.place(bar.dock_rect())
     await surface.present(await bar.frame(now / 1000))

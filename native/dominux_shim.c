@@ -615,6 +615,15 @@ static GtkWidget *dx_area;
 static GtkWidget *dx_offscreen;
 static WebKitWebView *dx_view;
 static cairo_surface_t *dx_surface;
+static guint dx_surface_seq;
+static cairo_surface_t *dx_present;
+static int dx_present_width;
+static int dx_present_height;
+static guint dx_present_seq;
+static guint dx_accept_seq;
+static int dx_snapshot_retries;
+static guint dx_document_seq;
+static int dx_document_seq_known;
 static guint dx_snapshot_seq;
 static int dx_snapshot_busy;
 static int dx_snapshot_dirty;
@@ -626,6 +635,19 @@ static int dx_document_height;
 static int dx_trace_flag = -1;
 static gint64 dx_snapshot_started;
 static int dx_argb;
+static int dx_pending_show;
+static int dx_load_done;
+static int dx_show_ready;
+static guint dx_show_timer;
+static int dx_closing;
+static guint dx_focus_idle;
+static guint dx_focus_timer;
+static GdkWindow *dx_focus_watch;
+static Display *dx_wheel_display;
+static GIOChannel *dx_wheel_channel;
+static guint dx_wheel_source;
+static Window dx_prior_focus;
+static int dx_prior_focus_valid;
 
 static int dx_trace(void)
 {
@@ -643,25 +665,44 @@ static void dx_set_document(const char *html, int width, int height);
 static int dx_document_is(const char *html, int width, int height);
 static int dx_ensure_thread(void);
 static int dx_build_window(int width, int height);
+static int dx_make_offscreen(int width, int height);
+static void dx_rebuild_offscreen(int width, int height);
 static int dx_try_argb(GtkWidget *window);
 static void dx_prefetch_window(const struct dx_job *job);
+static int dx_window_visible(void);
+static void dx_apply_geometry(int x, int y, int width, int height);
 static void dx_place_window(int x, int y, int width, int height);
 static void dx_show_window(const struct dx_job *job);
+static void dx_show_now(void);
+static void dx_show_timer_arm(void);
+static void dx_show_timer_stop(void);
+static gboolean dx_show_timeout(gpointer data);
 static void dx_apply_job(const struct dx_job *job);
 static gboolean dx_on_drain(gpointer data);
 static void *dx_popup_main(void *data);
 static int dx_is_open(void);
 static gboolean dx_on_focus_out(GtkWidget *window, GdkEvent *event, gpointer data);
+static GdkFilterReturn dx_focus_filter(GdkXEvent *xevent, GdkEvent *event, gpointer data);
+static void dx_scroll_by(int direction);
+static void dx_watch_focus(void);
+static void dx_watch_wheel(Window xid);
+static gboolean dx_on_wheel_io(GIOChannel *channel, GIOCondition cond, gpointer data);
+static void dx_schedule_focus_check(void);
+static Display *dx_xdisplay(void);
+static Window dx_popup_xid(void);
 static gboolean dx_on_key_press(GtkWidget *window, GdkEventKey *event, gpointer data);
 static void dx_on_message(WebKitUserContentManager *manager,
                           WebKitJavascriptResult *result, gpointer data);
 static void dx_push_message(const char *text);
 static void dx_on_load_changed(WebKitWebView *view, WebKitLoadEvent event, gpointer data);
 static void dx_request_snapshot(void);
+static gboolean dx_snapshot_idle(gpointer data);
 static void dx_on_snapshot(GObject *source, GAsyncResult *result, gpointer data);
+static void dx_surface_store(cairo_surface_t *surface, guint seq);
+static void dx_surface_clear(void);
+static void dx_present_invalidate(void);
 static gboolean dx_on_draw(GtkWidget *widget, cairo_t *cr, gpointer data);
 static void dx_blit_frame(void);
-static gboolean dx_blit_idle(gpointer data);
 static cairo_surface_t *dx_composite_frame(void);
 static gboolean dx_on_button(GtkWidget *widget, GdkEventButton *event, gpointer data);
 static gboolean dx_on_motion(GtkWidget *widget, GdkEventMotion *event, gpointer data);
@@ -671,6 +712,17 @@ static void dx_eval(const char *script);
 static void dx_on_eval_done(GObject *source, GAsyncResult *result, gpointer data);
 static void dx_grab_seat(void);
 static void dx_ungrab_seat(void);
+static void dx_focus_window(void);
+static void dx_request_focus(void);
+static int dx_window_is_popup(Window window);
+static Window dx_current_focus(void);
+static Window dx_pointer_child(void);
+static int dx_focus_lost(void);
+static void dx_remember_focus(void);
+static void dx_restore_focus(void);
+static gboolean dx_focus_idle_cb(gpointer data);
+static gboolean dx_focus_check_cb(gpointer data);
+static gboolean dx_on_map(GtkWidget *widget, GdkEvent *event, gpointer data);
 static void dx_json_escape(char *out, size_t capacity, const char *text);
 static void dx_center_window(int *x, int *y, int width, int height);
 static int dx_push_job(enum dx_job_kind kind, const char *html, int x, int y,
@@ -832,6 +884,11 @@ static void *dx_popup_main(void *data)
     GMainLoop *loop;
 
     (void)data;
+    /* The popup speaks core input: dominux's XI2 path never surfaces wheel
+       buttons to GDK, and the focus filter already reads core FocusIn/Out. */
+    G_GNUC_BEGIN_IGNORE_DEPRECATIONS
+    gdk_disable_multidevice();
+    G_GNUC_END_IGNORE_DEPRECATIONS
     if (!gtk_init_check(NULL, NULL)) {
         pthread_mutex_lock(&dx_lock);
         dx_open_flag = 0;
@@ -936,6 +993,8 @@ static void dx_apply_job(const struct dx_job *job)
         dx_show_window(job);
         break;
     case DX_JOB_UPDATE:
+        if (dx_trace())
+            g_printerr("dxpopup: UPDATE %dx%d\n", dx_window_width, dx_window_height);
         dx_set_document(job->html, dx_window_width, dx_window_height);
         break;
     case DX_JOB_MOVE:
@@ -951,6 +1010,8 @@ static void dx_apply_job(const struct dx_job *job)
             dx_ungrab_seat();
         break;
     case DX_JOB_CLOSE:
+        if (dx_trace())
+            g_printerr("dxpopup: CLOSE visible=%d\n", dx_window_visible());
         dx_hide_window();
         break;
     case DX_JOB_PREFETCH:
@@ -986,32 +1047,52 @@ static int dx_try_argb(GtkWidget *window)
     return 1;
 }
 
-static int dx_build_window(int width, int height)
+static int dx_make_offscreen(int width, int height)
 {
-    GtkWidget *window;
-    GtkWidget *area;
-    GtkWidget *offscreen;
-    WebKitWebView *view;
     WebKitUserContentManager *manager;
-    GtkCssProvider *css;
+    GtkWidget *offscreen;
+    GtkWidget *view;
     GdkRGBA clear = { 0.0, 0.0, 0.0, 0.0 };
 
     manager = webkit_user_content_manager_new();
     g_signal_connect(manager, "script-message-received::" DX_POPUP_HANDLER,
                      G_CALLBACK(dx_on_message), NULL);
     webkit_user_content_manager_register_script_message_handler(manager, DX_POPUP_HANDLER);
-    view = WEBKIT_WEB_VIEW(webkit_web_view_new_with_user_content_manager(manager));
+    view = GTK_WIDGET(webkit_web_view_new_with_user_content_manager(manager));
     g_object_unref(manager);
     if (view == NULL)
         return -1;
-    webkit_web_view_set_background_color(view, &clear);
-
+    webkit_web_view_set_background_color(WEBKIT_WEB_VIEW(view), &clear);
     offscreen = gtk_offscreen_window_new();
     gtk_window_set_default_size(GTK_WINDOW(offscreen), width, height);
-    gtk_widget_set_size_request(GTK_WIDGET(view), width, height);
-    gtk_container_add(GTK_CONTAINER(offscreen), GTK_WIDGET(view));
+    gtk_widget_set_size_request(view, width, height);
+    gtk_container_add(GTK_CONTAINER(offscreen), view);
     g_signal_connect(view, "load-changed", G_CALLBACK(dx_on_load_changed), NULL);
     gtk_widget_show_all(offscreen);
+    dx_offscreen = offscreen;
+    dx_view = WEBKIT_WEB_VIEW(view);
+    return 0;
+}
+
+static void dx_rebuild_offscreen(int width, int height)
+{
+    if (dx_offscreen != NULL)
+        gtk_widget_destroy(dx_offscreen);
+    dx_offscreen = NULL;
+    dx_view = NULL;
+    dx_surface_clear();
+    if (dx_make_offscreen(width, height) < 0 && dx_trace())
+        g_printerr("dxpopup: offscreen rebuild failed\n");
+}
+
+static int dx_build_window(int width, int height)
+{
+    GtkWidget *window;
+    GtkWidget *area;
+    GtkCssProvider *css;
+
+    if (dx_make_offscreen(width, height) < 0)
+        return -1;
 
     area = gtk_drawing_area_new();
     gtk_widget_set_size_request(area, width, height);
@@ -1024,15 +1105,21 @@ static int dx_build_window(int width, int height)
 
     window = gtk_window_new(GTK_WINDOW_POPUP);
     dx_argb = dx_try_argb(window);
+    gtk_widget_add_events(window, GDK_SCROLL_MASK | GDK_BUTTON_PRESS_MASK | GDK_FOCUS_CHANGE_MASK);
     gtk_window_set_decorated(GTK_WINDOW(window), FALSE);
-    gtk_window_set_resizable(GTK_WINDOW(window), FALSE);
+    gtk_window_set_resizable(GTK_WINDOW(window), TRUE);
     gtk_window_set_skip_taskbar_hint(GTK_WINDOW(window), TRUE);
     gtk_window_set_skip_pager_hint(GTK_WINDOW(window), TRUE);
     gtk_window_set_keep_above(GTK_WINDOW(window), TRUE);
     gtk_window_set_type_hint(GTK_WINDOW(window), GDK_WINDOW_TYPE_HINT_POPUP_MENU);
+    gtk_window_set_accept_focus(GTK_WINDOW(window), TRUE);
+    gtk_window_set_focus_on_map(GTK_WINDOW(window), TRUE);
     gtk_window_set_default_size(GTK_WINDOW(window), width, height);
     gtk_container_add(GTK_CONTAINER(window), area);
     g_signal_connect(window, "focus-out-event", G_CALLBACK(dx_on_focus_out), NULL);
+    g_signal_connect(window, "map-event", G_CALLBACK(dx_on_map), NULL);
+    g_signal_connect(window, "scroll-event", G_CALLBACK(dx_on_scroll), NULL);
+    g_signal_connect(window, "button-press-event", G_CALLBACK(dx_on_button), NULL);
     g_signal_connect(window, "key-press-event", G_CALLBACK(dx_on_key_press), NULL);
     gtk_window_set_focus(GTK_WINDOW(window), area);
 
@@ -1043,8 +1130,6 @@ static int dx_build_window(int width, int height)
                                              GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
     g_object_unref(css);
 
-    dx_offscreen = offscreen;
-    dx_view = view;
     dx_area = area;
     dx_window = window;
     dx_window_width = width;
@@ -1054,14 +1139,100 @@ static int dx_build_window(int width, int height)
     return 0;
 }
 
+static int dx_window_visible(void)
+{
+    return dx_window != NULL && gtk_widget_get_mapped(dx_window);
+}
+
+static void dx_show_timer_arm(void)
+{
+    if (dx_show_timer == 0)
+        dx_show_timer = g_timeout_add(250, dx_show_timeout, NULL);
+}
+
+static void dx_show_timer_stop(void)
+{
+    if (dx_show_timer != 0) {
+        g_source_remove(dx_show_timer);
+        dx_show_timer = 0;
+    }
+}
+
 static void dx_show_window(const struct dx_job *job)
 {
+    int fresh;
+    int width = job->width;
+    int height = job->height;
+
+    /* A close job for the previous menu may still be ahead of this one in the
+       queue; the flag must be set when the open is applied, not when queued. */
+    pthread_mutex_lock(&dx_lock);
+    dx_open_flag = 1;
+    pthread_mutex_unlock(&dx_lock);
     if (dx_window == NULL && dx_build_window(job->width, job->height) < 0)
         return;
-    dx_place_window(job->x, job->y, job->width, job->height);
-    if (!dx_document_is(job->html, job->width, job->height))
-        dx_set_document(job->html, job->width, job->height);
+    fresh = !dx_document_is(job->html, job->width, job->height);
+    /* A resident view settled at its reported size, which may differ from the
+       model estimate; re-show it exactly as it was drawn. */
+    if (!fresh && dx_window_width > 0 && dx_window_height > 0) {
+        width = dx_window_width;
+        height = dx_window_height;
+    }
+    dx_apply_geometry(job->x, job->y, width, height);
+    if (!fresh && dx_surface != NULL) {
+        if (dx_trace())
+            g_printerr("dxpopup: OPEN resident %dx%d seq=%u\n", dx_window_width, dx_window_height, dx_surface_seq);
+        dx_show_now();
+        return;
+    }
+    if (!dx_window_visible())
+        dx_surface_clear();
+    if (dx_trace())
+        g_printerr("dxpopup: OPEN fresh %dx%d pending=%d\n", width, height, dx_pending_show);
+    dx_set_document(job->html, job->width, job->height);
+}
+
+static void dx_show_now(void)
+{
+    if (dx_window == NULL || dx_surface == NULL)
+        return;
+    dx_pending_show = 0;
+    dx_show_ready = 0;
+    dx_show_timer_stop();
     gtk_widget_show_all(dx_window);
+    /* Map and image travel in one X batch, so the first presented frame is the
+       painted one, never a transparent window. */
+    dx_blit_frame();
+    if (dx_trace())
+        g_printerr("dxpopup: MAP mapped=%d %dx%d seq=%u\n", dx_window_visible(),
+                   dx_window_width, dx_window_height, dx_surface_seq);
+    dx_request_focus();
+}
+
+static gboolean dx_show_timeout(gpointer data)
+{
+    (void)data;
+    dx_show_timer = 0;
+    if (dx_pending_show == 0)
+        return G_SOURCE_REMOVE;
+    if (dx_trace())
+        g_printerr("dxpopup: SHOW-FALLBACK surface=%d pending=%d ready=%d\n",
+                   dx_surface != NULL, dx_pending_show, dx_show_ready);
+    dx_accept_seq = 0;
+    dx_request_snapshot();
+    if (dx_surface == NULL) {
+        dx_show_timer_arm();
+        return G_SOURCE_REMOVE;
+    }
+    dx_show_ready = 1;
+    if (dx_window_visible()) {
+        dx_pending_show = 0;
+        if (dx_area != NULL)
+            gtk_widget_queue_draw(dx_area);
+    } else {
+        dx_show_now();
+    }
+    return G_SOURCE_REMOVE;
 }
 
 static void dx_prefetch_window(const struct dx_job *job)
@@ -1070,17 +1241,55 @@ static void dx_prefetch_window(const struct dx_job *job)
         return;
     if (dx_window == NULL && dx_build_window(job->width, job->height) < 0)
         return;
-    dx_place_window(0, 0, job->width, job->height);
+    dx_apply_geometry(0, 0, job->width, job->height);
     if (!dx_document_is(job->html, job->width, job->height))
         dx_set_document(job->html, job->width, job->height);
     gtk_widget_hide(dx_window);
 }
 
+/* The document embeds its sequence number (`window.__dominux_seq=N`), which
+   changes on every render of the same menu. Identity ignores the value so a
+   resident view can be re-used; the number itself gates size messages. */
+#define DX_SEQ_KEY "window.__dominux_seq="
+
+static const char *dx_after_seq(const char *html)
+{
+    const char *at = strstr(html, DX_SEQ_KEY);
+
+    if (at == NULL)
+        return NULL;
+    at += strlen(DX_SEQ_KEY);
+    while (g_ascii_isdigit(*at))
+        at++;
+    return at;
+}
+
 static int dx_document_is(const char *html, int width, int height)
 {
-    return html != NULL && dx_document_html != NULL &&
-           width == dx_document_width && height == dx_document_height &&
-           strcmp(dx_document_html, html) == 0;
+    const char *tail;
+    const char *mine;
+
+    if (html == NULL || dx_document_html == NULL ||
+        width != dx_document_width || height != dx_document_height)
+        return 0;
+    if (strcmp(dx_document_html, html) == 0)
+        return 1;
+    mine = dx_after_seq(dx_document_html);
+    tail = dx_after_seq(html);
+    if (mine == NULL || tail == NULL)
+        return 0;
+    return (size_t)(mine - dx_document_html) == (size_t)(tail - html) &&
+           strncmp(dx_document_html, html, (size_t)(tail - html)) == 0 &&
+           strcmp(mine, tail) == 0;
+}
+
+static guint dx_document_seq_of(const char *html)
+{
+    const char *at = strstr(html, DX_SEQ_KEY);
+
+    if (at == NULL)
+        return 0;
+    return (guint)strtoul(at + strlen(DX_SEQ_KEY), NULL, 10);
 }
 
 static void dx_set_document(const char *html, int width, int height)
@@ -1095,19 +1304,35 @@ static void dx_set_document(const char *html, int width, int height)
         dx_document_html = copy;
         dx_document_width = width;
         dx_document_height = height;
+        dx_document_seq = dx_document_seq_of(html);
+        dx_document_seq_known = strstr(html, DX_SEQ_KEY) != NULL;
+    }
+    if (dx_is_open()) {
+        dx_pending_show = 1;
+        dx_show_ready = 0;
+        dx_snapshot_retries = 0;
+        dx_accept_seq = G_MAXUINT;
+        dx_show_timer_arm();
+        if (dx_trace())
+            g_printerr("dxpopup: LOAD seq=%u %dx%d pending=1\n",
+                       dx_document_seq, width, height);
+    } else {
+        dx_accept_seq = 0;
     }
     dx_load_html(html);
+    dx_request_focus();
 }
 
 static void dx_load_html(const char *html)
 {
     if (dx_view == NULL || html == NULL)
         return;
+    dx_load_done = 0;
     webkit_web_view_load_html(dx_view, html, NULL);
     dx_request_snapshot();
 }
 
-static void dx_place_window(int x, int y, int width, int height)
+static void dx_apply_geometry(int x, int y, int width, int height)
 {
     if (dx_window == NULL || dx_area == NULL || dx_offscreen == NULL)
         return;
@@ -1121,23 +1346,63 @@ static void dx_place_window(int x, int y, int width, int height)
     gtk_widget_set_size_request(dx_area, width, height);
     gtk_window_resize(GTK_WINDOW(dx_offscreen), width, height);
     gtk_widget_set_size_request(GTK_WIDGET(dx_view), width, height);
+    gtk_widget_queue_resize(GTK_WIDGET(dx_view));
     gtk_window_move(GTK_WINDOW(dx_window), x, y);
     if (width != dx_window_width || height != dx_window_height) {
         dx_window_width = width;
         dx_window_height = height;
-        if (dx_document_html != NULL) {
-            dx_document_width = width;
-            dx_document_height = height;
-        }
-        dx_request_snapshot();
+        dx_present_invalidate();
+    }
+}
+
+static void dx_place_window(int x, int y, int width, int height)
+{
+    int changed = width != dx_window_width || height != dx_window_height;
+
+    dx_apply_geometry(x, y, width, height);
+    if (changed && dx_document_html != NULL) {
+        /* The hidden WebView does not reflow to a new request; rebuild it at the
+           final size and reload the same document so the snapshot can fit. */
+        dx_rebuild_offscreen(width, height);
+        dx_document_width = width;
+        dx_document_height = height;
+        dx_load_html(dx_document_html);
+    }
+    if (dx_pending_show == 2) {
+        dx_show_ready = 1;
+        dx_snapshot_retries = 0;
+    }
+    if (changed || dx_pending_show != 0) {
+        /* Only a snapshot asked for after this resize may be painted; anything
+           already in flight belongs to the old layout. */
+        dx_accept_seq = dx_snapshot_seq + 1;
+        if (dx_trace())
+            g_printerr("dxpopup: MOVE %dx%d changed=%d ready=%d accept>=%u\n",
+                       width, height, changed, dx_show_ready, dx_accept_seq);
+        g_idle_add(dx_snapshot_idle, NULL);
+    } else if (dx_trace()) {
+        g_printerr("dxpopup: MOVE %dx%d (layout unchanged)\n", width, height);
     }
 }
 
 static void dx_hide_window(void)
 {
+    dx_closing = 1;
+    dx_pending_show = 0;
+    dx_show_ready = 0;
+    if (dx_focus_timer != 0) {
+        g_source_remove(dx_focus_timer);
+        dx_focus_timer = 0;
+    }
+    if (dx_show_timer != 0) {
+        g_source_remove(dx_show_timer);
+        dx_show_timer = 0;
+    }
     dx_ungrab_seat();
     if (dx_window != NULL)
         gtk_widget_hide(dx_window);
+    dx_restore_focus();
+    dx_closing = 0;
     pthread_mutex_lock(&dx_lock);
     dx_open_flag = 0;
     pthread_mutex_unlock(&dx_lock);
@@ -1149,30 +1414,58 @@ static void dx_destroy_all(void)
        callbacks, and they must not see a freed surface or a half-destroyed
        area. */
     cairo_surface_t *surface = dx_surface;
+    cairo_surface_t *present = dx_present;
     GtkWidget *window = dx_window;
     GtkWidget *offscreen = dx_offscreen;
 
     dx_ungrab_seat();
+    if (dx_focus_watch != NULL) {
+        gdk_window_remove_filter(dx_focus_watch, dx_focus_filter, NULL);
+        dx_focus_watch = NULL;
+    }
+    if (dx_wheel_source != 0) {
+        g_source_remove(dx_wheel_source);
+        dx_wheel_source = 0;
+    }
+    if (dx_wheel_channel != NULL) {
+        g_io_channel_unref(dx_wheel_channel);
+        dx_wheel_channel = NULL;
+    }
+    if (dx_wheel_display != NULL) {
+        XCloseDisplay(dx_wheel_display);
+        dx_wheel_display = NULL;
+    }
     dx_window = NULL;
     dx_area = NULL;
     dx_offscreen = NULL;
     dx_view = NULL;
     dx_surface = NULL;
+    dx_present = NULL;
     if (window != NULL)
         gtk_widget_destroy(window);
     if (offscreen != NULL)
         gtk_widget_destroy(offscreen);
+    if (present != NULL)
+        cairo_surface_destroy(present);
     if (surface != NULL)
         cairo_surface_destroy(surface);
     free(dx_document_html);
     dx_document_html = NULL;
     dx_document_width = 0;
     dx_document_height = 0;
+    dx_surface_seq = 0;
+    dx_present_width = 0;
+    dx_present_height = 0;
+    dx_present_seq = 0;
+    dx_accept_seq = 0;
+    dx_document_seq = 0;
+    dx_document_seq_known = 0;
     dx_snapshot_busy = 0;
     dx_snapshot_dirty = 0;
     dx_window_width = 0;
     dx_window_height = 0;
     dx_snapshot_seq += 1;
+    dx_show_timer_stop();
     pthread_mutex_lock(&dx_lock);
     dx_open_flag = 0;
     pthread_mutex_unlock(&dx_lock);
@@ -1183,7 +1476,125 @@ static gboolean dx_on_focus_out(GtkWidget *window, GdkEvent *event, gpointer dat
     (void)window;
     (void)event;
     (void)data;
-    dx_push_job(DX_JOB_CLOSE, NULL, 0, 0, 0, 0);
+    if (dx_trace())
+        g_printerr("dxpopup: focus-out-event visible=%d closing=%d\n",
+                   dx_window != NULL && gtk_widget_get_visible(dx_window), dx_closing);
+    if (dx_window == NULL || dx_closing || !gtk_widget_get_visible(dx_window))
+        return FALSE;
+    dx_schedule_focus_check();
+    return FALSE;
+}
+
+/* GDK's XI2 translator treats core FocusIn/FocusOut as synthetic only, and
+   dominux emits them as core events. The filter reads them before GDK drops
+   them, so the popup sees the focus it actually owns. */
+static GdkFilterReturn dx_focus_filter(GdkXEvent *xevent, GdkEvent *event, gpointer data)
+{
+    XEvent *x = (XEvent *)xevent;
+
+    (void)event;
+    (void)data;
+    if ((x->type == ButtonPress || x->type == ButtonRelease) &&
+        (x->xbutton.button == 4 || x->xbutton.button == 5) &&
+        dx_window_is_popup(x->xany.window)) {
+        if (x->type == ButtonPress)
+            dx_scroll_by(x->xbutton.button == 4 ? -1 : 1);
+        return GDK_FILTER_REMOVE;
+    }
+    if (x->type != FocusIn && x->type != FocusOut)
+        return GDK_FILTER_CONTINUE;
+    if (x->xfocus.window != dx_popup_xid())
+        return GDK_FILTER_CONTINUE;
+    if (dx_trace())
+        g_printerr("dxpopup: core %s detail=%d mode=%d\n",
+                   x->type == FocusIn ? "FocusIn" : "FocusOut",
+                   x->xfocus.detail, x->xfocus.mode);
+    if (x->type == FocusOut && !dx_closing && dx_window != NULL &&
+        gtk_widget_get_visible(dx_window))
+        dx_schedule_focus_check();
+    return GDK_FILTER_CONTINUE;
+}
+
+static void dx_watch_focus(void)
+{
+    GdkWindow *window;
+    Display *display;
+    Window xid;
+    XWindowAttributes attributes;
+
+    if (dx_window == NULL)
+        return;
+    window = gtk_widget_get_window(dx_window);
+    if (window == NULL || window == dx_focus_watch)
+        return;
+    display = dx_xdisplay();
+    xid = dx_popup_xid();
+    if (display != NULL && xid != None &&
+        XGetWindowAttributes(display, xid, &attributes) != 0)
+        XSelectInput(display, xid, attributes.your_event_mask | FocusChangeMask | ButtonPressMask | ButtonReleaseMask);
+    dx_focus_watch = window;
+    gdk_window_add_filter(window, dx_focus_filter, NULL);
+    dx_watch_wheel(xid);
+    if (dx_trace())
+        g_printerr("dxpopup: focus watch xid=0x%lx\n", (unsigned long)xid);
+}
+
+/* GDK keeps buttons on XI2 here and never re-emits wheel buttons, so a
+   second connection selects the core ButtonPress it does receive. */
+static void dx_watch_wheel(Window xid)
+{
+    int button;
+
+    if (dx_wheel_display != NULL || xid == None)
+        return;
+    dx_wheel_display = XOpenDisplay(NULL);
+    if (dx_wheel_display == NULL) {
+        if (dx_trace())
+            g_printerr("dxpopup: wheel watch failed (no display)\n");
+        return;
+    }
+    /* The popup owns its input directly: GTK gets buttons over XI2 but does not
+       surface them to the widget, so all five are grabbed here. */
+    for (button = 1; button <= 5; button++)
+        XGrabButton(dx_wheel_display, (unsigned)button, AnyModifier, xid, False,
+                    ButtonPressMask | ButtonReleaseMask, GrabModeAsync, GrabModeAsync, None, None);
+    XFlush(dx_wheel_display);
+    dx_wheel_channel = g_io_channel_unix_new(ConnectionNumber(dx_wheel_display));
+    dx_wheel_source = g_io_add_watch(dx_wheel_channel, G_IO_IN | G_IO_HUP, dx_on_wheel_io, NULL);
+    if (dx_trace())
+        g_printerr("dxpopup: wheel watch xid=0x%lx fd=%d\n", (unsigned long)xid,
+                   ConnectionNumber(dx_wheel_display));
+}
+
+static gboolean dx_on_wheel_io(GIOChannel *channel, GIOCondition cond, gpointer data)
+{
+    (void)channel;
+    (void)data;
+    while (dx_wheel_display != NULL && XPending(dx_wheel_display) > 0) {
+        XEvent event;
+        XNextEvent(dx_wheel_display, &event);
+        if (event.type != ButtonPress)
+            continue;
+        if (event.xbutton.button == 4 || event.xbutton.button == 5) {
+            if (dx_trace())
+                g_printerr("dxpopup: wheel %u\n", (unsigned)event.xbutton.button);
+            dx_scroll_by(event.xbutton.button == 4 ? -1 : 1);
+        } else if (event.xbutton.button == 1) {
+            if (dx_trace())
+                g_printerr("dxpopup: click %d,%d\n", (int)event.xbutton.x, (int)event.xbutton.y);
+            dx_hit(event.xbutton.x, event.xbutton.y, "click");
+        }
+    }
+    return (cond & (G_IO_HUP | G_IO_ERR)) == 0 ? TRUE : FALSE;
+}
+
+static gboolean dx_on_map(GtkWidget *window, GdkEvent *event, gpointer data)
+{
+    (void)window;
+    (void)event;
+    (void)data;
+    dx_watch_focus();
+    dx_request_focus();
     return FALSE;
 }
 
@@ -1308,12 +1719,194 @@ static void dx_ungrab_seat(void)
         gdk_seat_ungrab(seat);
 }
 
+static Display *dx_xdisplay(void)
+{
+    GdkDisplay *display = gdk_display_get_default();
+
+    return display == NULL ? NULL : GDK_DISPLAY_XDISPLAY(display);
+}
+
+static Window dx_popup_xid(void)
+{
+    GdkWindow *window;
+
+    if (dx_window == NULL)
+        return None;
+    window = gtk_widget_get_window(dx_window);
+    return window == NULL ? None : gdk_x11_window_get_xid(window);
+}
+
+static Window dx_current_focus(void)
+{
+    Display *display = dx_xdisplay();
+    Window focus = None;
+    int revert = 0;
+
+    if (display == NULL)
+        return None;
+    XGetInputFocus(display, &focus, &revert);
+    return focus;
+}
+
+static Window dx_pointer_child(void)
+{
+    Display *display = dx_xdisplay();
+    Window root, root_return, child_return = None;
+    int root_x, root_y, window_x, window_y;
+    unsigned int mask = 0;
+
+    if (display == NULL)
+        return None;
+    root = DefaultRootWindow(display);
+    if (!XQueryPointer(display, root, &root_return, &child_return, &root_x, &root_y,
+                       &window_x, &window_y, &mask))
+        return None;
+    return child_return;
+}
+
+/* X reports only the window that lost focus, so the new owner is read back
+   from the server. Focus left the popup only when that owner is a foreign
+   window: an ancestor walk covers GTK's own child windows. */
+static int dx_window_is_popup(Window window)
+{
+    Display *display = dx_xdisplay();
+    Window xid = dx_popup_xid();
+    int depth = 0;
+
+    if (display == NULL || xid == None)
+        return 0;
+    while (window != None && window != xid && depth < 64) {
+        Window root = None, parent = None, *children = NULL;
+        unsigned int count = 0;
+
+        if (!XQueryTree(display, window, &root, &parent, &children, &count))
+            return 0;
+        if (children != NULL)
+            XFree(children);
+        window = parent;
+        depth += 1;
+    }
+    return window == xid;
+}
+
+static int dx_focus_lost(void)
+{
+    Window focus = dx_current_focus();
+
+    if (focus == PointerRoot)
+        focus = dx_pointer_child();
+    if (focus == None)
+        return 0;
+    return !dx_window_is_popup(focus);
+}
+
+static void dx_remember_focus(void)
+{
+    Window focus;
+
+    if (dx_prior_focus_valid)
+        return;
+    focus = dx_current_focus();
+    if (focus == None || focus == PointerRoot || dx_window_is_popup(focus))
+        return;
+    dx_prior_focus = focus;
+    dx_prior_focus_valid = 1;
+}
+
+static void dx_focus_window(void)
+{
+    Display *display = dx_xdisplay();
+    Window xid = dx_popup_xid();
+
+    if (display == NULL || xid == None || dx_closing)
+        return;
+    if (dx_window == NULL || !gtk_widget_get_visible(dx_window))
+        return;
+    dx_remember_focus();
+    if (dx_area != NULL)
+        gtk_window_set_focus(GTK_WINDOW(dx_window), dx_area);
+    XSetInputFocus(display, xid, RevertToParent, CurrentTime);
+    XFlush(display);
+    if (dx_trace())
+        g_printerr("dxpopup: focus in xid=0x%lx\n", (unsigned long)xid);
+}
+
+static gboolean dx_focus_idle_cb(gpointer data)
+{
+    (void)data;
+    dx_focus_idle = 0;
+    dx_focus_window();
+    return G_SOURCE_REMOVE;
+}
+
+static void dx_request_focus(void)
+{
+    if (dx_focus_idle != 0)
+        return;
+    dx_focus_idle = g_idle_add(dx_focus_idle_cb, NULL);
+}
+
+static void dx_schedule_focus_check(void)
+{
+    if (dx_focus_timer == 0)
+        dx_focus_timer = g_timeout_add(60, dx_focus_check_cb, NULL);
+}
+
+static gboolean dx_focus_check_cb(gpointer data)
+{
+    (void)data;
+    dx_focus_timer = 0;
+    if (dx_window == NULL || dx_closing || !gtk_widget_get_visible(dx_window))
+        return G_SOURCE_REMOVE;
+    if (!dx_focus_lost()) {
+        if (dx_trace())
+            g_printerr("dxpopup: focus out ignored, still inside\n");
+        return G_SOURCE_REMOVE;
+    }
+    if (dx_trace())
+        g_printerr("dxpopup: focus out to 0x%lx, closing\n", (unsigned long)dx_current_focus());
+    dx_hide_window();
+    return G_SOURCE_REMOVE;
+}
+
+static void dx_restore_focus(void)
+{
+    Display *display = dx_xdisplay();
+    Window focus;
+    XWindowAttributes attributes;
+
+    if (!dx_prior_focus_valid)
+        return;
+    dx_prior_focus_valid = 0;
+    if (display == NULL || dx_prior_focus == None)
+        return;
+    focus = dx_current_focus();
+    if (focus != None && focus != PointerRoot && !dx_window_is_popup(focus))
+        return;
+    if (!XGetWindowAttributes(display, dx_prior_focus, &attributes))
+        return;
+    XSetInputFocus(display, dx_prior_focus, RevertToPointerRoot, CurrentTime);
+    XFlush(display);
+    if (dx_trace())
+        g_printerr("dxpopup: focus restored to 0x%lx\n", (unsigned long)dx_prior_focus);
+}
+
 static void dx_on_load_changed(WebKitWebView *view, WebKitLoadEvent event, gpointer data)
 {
     (void)view;
     (void)data;
-    if (event == WEBKIT_LOAD_FINISHED)
+    if (event == WEBKIT_LOAD_FINISHED) {
+        dx_load_done = 1;
         dx_request_snapshot();
+        dx_request_focus();
+    }
+}
+
+static gboolean dx_snapshot_idle(gpointer data)
+{
+    (void)data;
+    dx_request_snapshot();
+    return G_SOURCE_REMOVE;
 }
 
 static void dx_request_snapshot(void)
@@ -1338,164 +1931,269 @@ static void dx_request_snapshot(void)
                                  dx_on_snapshot, GUINT_TO_POINTER(seq));
 }
 
+static int dx_surface_image(cairo_surface_t *surface)
+{
+    return surface != NULL && cairo_surface_get_type(surface) == CAIRO_SURFACE_TYPE_IMAGE;
+}
+
+static int dx_surface_width(cairo_surface_t *surface)
+{
+    return dx_surface_image(surface) ? cairo_image_surface_get_width(surface) : 0;
+}
+
+static int dx_surface_height(cairo_surface_t *surface)
+{
+    return dx_surface_image(surface) ? cairo_image_surface_get_height(surface) : 0;
+}
+
+static void dx_surface_clear(void)
+{
+    if (dx_surface != NULL)
+        cairo_surface_destroy(dx_surface);
+    dx_surface = NULL;
+    dx_surface_seq = 0;
+    dx_present_invalidate();
+}
+
+static void dx_surface_store(cairo_surface_t *surface, guint seq)
+{
+    if (dx_surface != NULL)
+        cairo_surface_destroy(dx_surface);
+    dx_surface = surface;
+    dx_surface_seq = seq;
+    dx_present_invalidate();
+    if (dx_window_visible() && dx_area != NULL)
+        gtk_widget_queue_draw(dx_area);
+}
+
+static int dx_surface_fits_window(cairo_surface_t *surface)
+{
+    return dx_surface_width(surface) == dx_window_width &&
+           dx_surface_height(surface) == dx_window_height;
+}
+
 static void dx_on_snapshot(GObject *source, GAsyncResult *result, gpointer data)
 {
     cairo_surface_t *surface;
     GError *error = NULL;
+    guint seq = GPOINTER_TO_UINT(data);
     int again;
+    int fits;
 
     dx_snapshot_busy = 0;
     again = dx_snapshot_dirty;
     dx_snapshot_dirty = 0;
-    if (dx_trace())
-        g_printerr("dxpopup: snapshot %.1f ms%s\n",
-                   (g_get_monotonic_time() - dx_snapshot_started) / 1000.0,
-                   again ? " (dirty)" : "");
     surface = webkit_web_view_get_snapshot_finish(WEBKIT_WEB_VIEW(source), result, &error);
     if (error != NULL)
         g_error_free(error);
-    if (surface != NULL && GPOINTER_TO_UINT(data) == dx_snapshot_seq && source == G_OBJECT(dx_view)) {
-        if (dx_surface != NULL)
-            cairo_surface_destroy(dx_surface);
-        dx_surface = surface;
-        if (dx_area != NULL)
-            gtk_widget_queue_draw(dx_area);
-    } else if (surface != NULL) {
+    if (surface == NULL)
+        return;
+    if (seq != dx_snapshot_seq || source != G_OBJECT(dx_view) || seq < dx_accept_seq) {
+        if (dx_trace())
+            g_printerr("dxpopup: SNAPSHOT seq=%u %dx%d dropped (accept>=%u current=%u)\n",
+                       seq, dx_surface_width(surface), dx_surface_height(surface),
+                       dx_accept_seq, dx_snapshot_seq);
         cairo_surface_destroy(surface);
+    } else {
+        fits = dx_surface_fits_window(surface);
+        if (dx_pending_show != 0 && dx_show_ready && !dx_load_done) {
+            if (dx_trace())
+                g_printerr("dxpopup: SNAPSHOT seq=%u before load, dropped\n", seq);
+            cairo_surface_destroy(surface);
+            dx_accept_seq = dx_snapshot_seq + 1;
+            g_idle_add(dx_snapshot_idle, NULL);
+            return;
+        }
+        if (dx_trace())
+            g_printerr("dxpopup: SNAPSHOT seq=%u %dx%d fits=%d %.1fms accept>=%u%s\n",
+                       seq, dx_surface_width(surface), dx_surface_height(surface), fits,
+                       (g_get_monotonic_time() - dx_snapshot_started) / 1000.0,
+                       dx_accept_seq, again ? " dirty" : "");
+        if (!fits) {
+            cairo_surface_destroy(surface);
+            if (dx_pending_show != 0 && dx_show_ready && dx_snapshot_retries++ < 12) {
+                dx_accept_seq = dx_snapshot_seq + 1;
+                dx_request_snapshot();
+            }
+            if (again && dx_view != NULL)
+                dx_request_snapshot();
+            return;
+        }
+        dx_surface_store(surface, seq);
+        if (dx_pending_show != 0 && dx_show_ready) {
+            if (dx_window_visible()) {
+                dx_pending_show = 0;
+                dx_show_ready = 0;
+                dx_snapshot_retries = 0;
+                dx_show_timer_stop();
+            } else {
+                dx_snapshot_retries = 0;
+                dx_show_now();
+            }
+        } else if (fits) {
+            dx_snapshot_retries = 0;
+        }
     }
     if (again && dx_view != NULL)
         dx_request_snapshot();
 }
 
-static cairo_surface_t *dx_composite_frame(void)
+static void dx_present_invalidate(void)
 {
-    cairo_surface_t *frame;
-    cairo_t *cr;
-    int width;
-    int height;
-
-    if (dx_surface == NULL || dx_area == NULL)
-        return NULL;
-    width = gtk_widget_get_allocated_width(dx_area);
-    height = gtk_widget_get_allocated_height(dx_area);
-    if (width <= 0 || height <= 0)
-        return NULL;
-    frame = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, width, height);
-    cr = cairo_create(frame);
-    if (dx_argb) {
-        cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
-        cairo_set_source_rgba(cr, 0.0, 0.0, 0.0, 0.0);
-        cairo_paint(cr);
-        cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
-    } else {
-        cairo_set_source_rgb(cr, 0.070588, 0.070588, 0.113725);
-        cairo_paint(cr);
-    }
-    cairo_set_source_surface(cr, dx_surface, 0, 0);
-    cairo_paint(cr);
-    cairo_destroy(cr);
-    cairo_surface_flush(frame);
-    return frame;
+    if (dx_present != NULL)
+        cairo_surface_destroy(dx_present);
+    dx_present = NULL;
+    dx_present_width = 0;
+    dx_present_height = 0;
+    dx_present_seq = 0;
 }
 
-static gboolean dx_blit_idle(gpointer data)
+/* Fits the accepted snapshot to the window once. A same-size ARGB snapshot is
+   referenced rather than copied; anything else is scaled into one surface. */
+static cairo_surface_t *dx_composite_frame(void)
 {
-    (void)data;
-    dx_blit_frame();
-    return G_SOURCE_REMOVE;
+    cairo_t *cr;
+    int width = dx_window_width;
+    int height = dx_window_height;
+    int source_width;
+    int source_height;
+
+    if (dx_surface == NULL || width <= 0 || height <= 0)
+        return NULL;
+    if (dx_present != NULL && dx_present_width == width && dx_present_height == height &&
+        dx_present_seq == dx_surface_seq)
+        return dx_present;
+    source_width = dx_surface_width(dx_surface);
+    source_height = dx_surface_height(dx_surface);
+    if (source_width <= 0 || source_height <= 0)
+        return NULL;
+    /* A surface of the wrong size is a frame for a previous layout; showing it
+       scaled is exactly the half-menu skew. Keep the last good frame instead. */
+    if (source_width != width || source_height != height)
+        return NULL;
+    dx_present_invalidate();
+    if (dx_argb && dx_surface_image(dx_surface) &&
+        cairo_image_surface_get_format(dx_surface) == CAIRO_FORMAT_ARGB32) {
+        dx_present = cairo_surface_reference(dx_surface);
+    } else {
+        dx_present = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, width, height);
+        cr = cairo_create(dx_present);
+        if (dx_argb) {
+            cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
+            cairo_set_source_rgba(cr, 0.0, 0.0, 0.0, 0.0);
+            cairo_paint(cr);
+            cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
+        } else {
+            cairo_set_source_rgb(cr, 0.070588, 0.070588, 0.113725);
+            cairo_paint(cr);
+        }
+        cairo_set_source_surface(cr, dx_surface, 0, 0);
+        cairo_paint(cr);
+        cairo_destroy(cr);
+        cairo_surface_flush(dx_present);
+    }
+    dx_present_width = width;
+    dx_present_height = height;
+    dx_present_seq = dx_surface_seq;
+    return dx_present;
 }
 
 static void dx_blit_frame(void)
 {
-    cairo_surface_t *frame;
+    cairo_surface_t *frame = dx_composite_frame();
     GdkWindow *window;
     Display *display;
     XWindowAttributes attributes;
     XImage *image;
     GC gc;
-    unsigned char *pixels;
-    size_t bytes;
     int width;
     int height;
+    int stride;
     Window xid;
 
-    frame = dx_composite_frame();
-    if (frame == NULL)
+    if (frame == NULL || cairo_surface_get_type(frame) != CAIRO_SURFACE_TYPE_IMAGE)
         return;
-    window = gtk_widget_get_window(dx_area);
+    window = dx_area != NULL ? gtk_widget_get_window(dx_area) : NULL;
+    if (window == NULL)
+        return;
     width = cairo_image_surface_get_width(frame);
     height = cairo_image_surface_get_height(frame);
-    bytes = (size_t)cairo_image_surface_get_stride(frame) * (size_t)height;
-    pixels = malloc(bytes);
-    if (window != NULL && pixels != NULL) {
-        memcpy(pixels, cairo_image_surface_get_data(frame), bytes);
-        display = GDK_DISPLAY_XDISPLAY(gdk_window_get_display(window));
-        xid = GDK_WINDOW_XID(window);
-        if (XGetWindowAttributes(display, xid, &attributes) == 0) {
-            attributes.visual = DefaultVisual(display, DefaultScreen(display));
-            attributes.depth = DefaultDepth(display, DefaultScreen(display));
-        }
-        image = XCreateImage(display, attributes.visual, (unsigned int)attributes.depth, ZPixmap, 0,
-                             (char *)pixels, (unsigned int)width, (unsigned int)height, 32, width * 4);
-        if (image != NULL) {
-            gc = XCreateGC(display, xid, 0, NULL);
-            XPutImage(display, xid, gc, image, 0, 0, 0, 0, (unsigned int)width, (unsigned int)height);
-            XFreeGC(display, gc);
-            XDestroyImage(image);
-        } else {
-            free(pixels);
-        }
-    } else {
-        free(pixels);
-    }
-    cairo_surface_destroy(frame);
+    stride = cairo_image_surface_get_stride(frame);
+    cairo_surface_flush(frame);
+    display = GDK_DISPLAY_XDISPLAY(gdk_window_get_display(window));
+    xid = GDK_WINDOW_XID(window);
+    if (cairo_image_surface_get_data(frame) == NULL ||
+        XGetWindowAttributes(display, xid, &attributes) == 0)
+        return;
+    image = XCreateImage(display, attributes.visual, (unsigned int)attributes.depth, ZPixmap, 0,
+                         (char *)cairo_image_surface_get_data(frame),
+                         (unsigned int)width, (unsigned int)height, 32, stride);
+    if (image == NULL)
+        return;
+    gc = XCreateGC(display, xid, 0, NULL);
+    XPutImage(display, xid, gc, image, 0, 0, 0, 0, (unsigned int)width, (unsigned int)height);
+    XFreeGC(display, gc);
+    /* The pixels belong to cairo; make XDestroyImage free only the header. */
+    image->data = NULL;
+    XDestroyImage(image);
+    if (dx_trace())
+        g_printerr("dxpopup: BLIT %dx%d stride=%d direct=%d mapped=%d\n", width, height, stride,
+                   frame == dx_surface, dx_window_visible());
 }
 
 static gboolean dx_on_draw(GtkWidget *widget, cairo_t *cr, gpointer data)
 {
     (void)widget;
+    (void)cr;
     (void)data;
-    if (dx_argb) {
-        cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
-        cairo_set_source_rgba(cr, 0.0, 0.0, 0.0, 0.0);
-        cairo_paint(cr);
-    } else {
-        cairo_set_source_rgb(cr, 0.070588, 0.070588, 0.113725);
-        cairo_paint(cr);
-    }
-    if (dx_surface != NULL)
-        g_idle_add_full(G_PRIORITY_LOW, dx_blit_idle, NULL, NULL);
+    /* Cairo cannot composite an image surface onto a window on this server, so
+       the frame is pushed with XPutImage. */
+    dx_blit_frame();
     return TRUE;
 }
 
 static gboolean dx_on_button(GtkWidget *widget, GdkEventButton *event, gpointer data)
 {
-    char script[96];
-
     (void)widget;
     (void)data;
+    if (dx_trace())
+        g_printerr("dxpopup: button %u at %.0f,%.0f widget=%s\n", (unsigned)event->button,
+                   event->x, event->y, widget == dx_area ? "area" : "window");
     if (event->button == 4 || event->button == 5) {
-        snprintf(script, sizeof(script),
-                 "window.__dominux_scroll && window.__dominux_scroll(%d)",
-                 event->button == 4 ? -120 : 120);
-        dx_eval(script);
+        if (dx_trace())
+            g_printerr("dxpopup: wheel button %u\n", (unsigned)event->button);
+        dx_scroll_by(event->button == 4 ? -1 : 1);
         return TRUE;
     }
     if (event->button != 1)
         return FALSE;
+    dx_request_focus();
     dx_hit(event->x, event->y, "click");
     return TRUE;
+}
+
+static void dx_scroll_by(int direction)
+{
+    char script[96];
+
+    if (direction == 0)
+        return;
+    snprintf(script, sizeof(script),
+             "window.__dominux_scroll && window.__dominux_scroll(%d)",
+             direction * 120);
+    dx_eval(script);
 }
 
 /* The WebView is offscreen: GTK cannot scroll it, so wheel motion is handed to
    the page, which owns the one scrollable element. */
 static gboolean dx_on_scroll(GtkWidget *widget, GdkEventScroll *event, gpointer data)
 {
-    char script[96];
     double delta;
 
-    (void)widget;
     (void)data;
+    if (dx_trace())
+        g_printerr("dxpopup: scroll-event dir=%d widget=%s\n", (int)event->direction,
+                   widget == dx_area ? "area" : "window");
     switch (event->direction) {
     case GDK_SCROLL_UP:
         delta = -1.0;
@@ -1511,10 +2209,9 @@ static gboolean dx_on_scroll(GtkWidget *widget, GdkEventScroll *event, gpointer 
     }
     if (delta == 0.0)
         return TRUE;
-    snprintf(script, sizeof(script),
-             "window.__dominux_scroll && window.__dominux_scroll(%d)",
-             (int)(delta * 120.0));
-    dx_eval(script);
+    if (dx_trace())
+        g_printerr("dxpopup: scroll %.2f\n", delta);
+    dx_scroll_by(delta < 0 ? -1 : 1);
     return TRUE;
 }
 
@@ -1544,6 +2241,22 @@ static void dx_hit(double x, double y, const char *kind)
     g_free(script);
 }
 
+/* A size report is only actionable when it names the sequence of the document
+   that is loaded now; a replaced menu may still report its old size. */
+static int dx_size_report_for_document(const char *text)
+{
+    const char *at;
+
+    if (strstr(text, "\"type\":\"size\"") == NULL)
+        return 0;
+    if (!dx_document_seq_known)
+        return 1;
+    at = strstr(text, "\"seq\":");
+    if (at == NULL)
+        return 1;
+    return (guint)strtoul(at + 6, NULL, 10) == dx_document_seq;
+}
+
 static void dx_on_message(WebKitUserContentManager *manager,
                           WebKitJavascriptResult *result, gpointer data)
 {
@@ -1558,6 +2271,14 @@ static void dx_on_message(WebKitUserContentManager *manager,
     text = jsc_value_to_string(value);
     if (text == NULL)
         return;
+    if (dx_pending_show == 1 && dx_size_report_for_document(text)) {
+        dx_pending_show = 2;
+        dx_show_ready = 0;
+        dx_accept_seq = dx_snapshot_seq + 1;
+        if (dx_trace())
+            g_printerr("dxpopup: SIZE seq=%u pending=2 accept>=%u\n",
+                       dx_document_seq, dx_accept_seq);
+    }
     dx_push_message(text);
     g_free(text);
 }

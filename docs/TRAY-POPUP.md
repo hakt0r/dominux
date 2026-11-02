@@ -22,10 +22,10 @@ snapshot.
 
 The blit itself uses `XPutImage`, not cairo. dominux's server does not paint
 pixmap sources through XRender `Composite` (`cairo_set_source_surface` +
-`cairo_paint` silently draws nothing, while solid fills work), so each frame
-is composited on the CPU into an ARGB32 image (transparent when the popup has an
-alpha visual, otherwise over `#12121d`) and pushed with `XPutImage` in a
-low-priority idle after GTK's own frame.
+`cairo_paint` silently draws nothing, while solid fills work), so every frame is
+pushed with `XPutImage` from the drawing area's `draw` handler. A presentation
+surface the exact size of the window is cached and referenced zero-copy from the
+ARGB snapshot; a snapshot of any other size is never scaled or shown.
 
 ## Native ABI (`libdominux.so`)
 
@@ -165,3 +165,36 @@ GTK needs a display. `jsrex test` covers the JS with a fake native and never
 loads the shim. The snapshot/blit path was verified live on the nested dominux
 display (`:81`): a menu rendered with fonts, rows, toggles and the meter, and a
 real click dispatched an action and re-rendered the popup.
+
+## Presentation, input and focus (0.7.6)
+
+The popup is an override-redirect `_NET_WM_WINDOW_TYPE_POPUP_MENU`; i3 does not
+manage it and there is no modal state to negotiate. The shim gives it the X
+input focus explicitly and remembers the previously focused window.
+
+- **Mapping is atomic.** A new document is loaded while the window stays hidden.
+  The host sends the size the page reported (`{"type":"size"}`), the popup is
+  resized, and only a snapshot whose pixel size matches the window is mapped.
+  The window is already painted when `gtk_widget_show_all` runs, so there is no
+  blank or intermediate frame, no unmap/remap, and no size jump.
+- **The hidden WebView does not reflow on resize.** When a size change arrives
+  the offscreen window and `WebKitWebView` are rebuilt at the new size and the
+  same HTML is reloaded; the popup window and its snapshot survive, so the menu
+  is never remapped. This is what makes switching between two menus of different
+  heights render the new menu whole instead of a scaled old frame.
+- **Focus is the dismissal mechanism.** The popup takes focus on map; a core
+  `FocusOut` schedules a 60 ms check that closes the menu only if the new focus
+  owner is outside the popup. Closing restores the previous focus. Escape and
+  the page's `dismiss` message close directly, and a click on the bar outside a
+  tab closes through the host.
+- **Input bypasses GDK's XI2 path.** GDK receives button events over XI2 but
+  never surfaces button 4/5 to the widget, and core `ButtonPress` is not
+  selected on the popup. A second X connection therefore passive-grabs buttons
+  1-5 on the popup window: button 1 runs the page hit test
+  (`window.__dominux_hit`), buttons 4/5 scroll the menu's `<main>` through
+  `window.__dominux_scroll`. Nothing else is grabbed, so clicks outside the
+  popup still reach the bar and the application underneath.
+
+The bar's `create_host` passes the session `milli` and the screen rectangle.
+Documents stay in logical CSS pixels; the window, its right-aligned position and
+its height are physical pixels, clamped to 75% of the screen.

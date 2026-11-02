@@ -2,6 +2,7 @@
 // provider's menu model, forwards page actions back to the owning provider and
 // keeps the popup in step with the new state. Owns no X11 and no native calls.
 
+import { env } from 'rt:io'
 import { menu_document, menu_metrics } from './kit.js'
 import { create_popup } from './popup.js'
 
@@ -9,6 +10,8 @@ const DISMISS = '__dismiss'
 const MAX_HEIGHT_FRACTION = 0.75
 
 const the_error = (error) => error
+const tracing = env('DOMINUX_BAR_TRACE') === '1'
+const trace = (...args) => { if (tracing) console.error('dominux host:', ...args) }
 const noop = () => {}
 
 const row_count = (model) =>
@@ -134,7 +137,8 @@ export const create_host = ({ registry, theme = {}, popup = create_popup(), anch
     state.width = width
     state.height = height
     state.x = clamp_x(state.x, width)
-    await state.handle.move({ x: state.x, y: state.y, width, height })
+    const moved = await state.handle.move({ x: state.x, y: state.y, width, height })
+    trace('resize', message.seq, state.seq, width, height, moved, state.handle.closed)
     return state.id
   }
 
@@ -162,6 +166,12 @@ export const create_host = ({ registry, theme = {}, popup = create_popup(), anch
   return {
     get open_id() {
       return state.id
+    },
+    get seq() {
+      return state.seq
+    },
+    get has_handle() {
+      return state.handle !== null
     },
     open,
     poll,

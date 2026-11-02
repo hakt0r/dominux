@@ -111,9 +111,7 @@ const style = (theme, metrics) => `
 *{box-sizing:border-box}
 html,body{margin:0;padding:0;background:transparent;overflow:hidden}
 body{font-family:var(--font);font-size:${metrics.font}px;line-height:1.35;color:var(--text);-webkit-font-smoothing:antialiased}
-.menu{display:flex;flex-direction:column;width:var(--w);max-height:100vh;background:var(--panel);border:1px solid var(--border);border-radius:8px;box-shadow:0 14px 34px rgba(0,0,0,.55);overflow:hidden;animation:rise 120ms ease-out}
-@keyframes rise{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:none}}
-@media (prefers-reduced-motion:reduce){.menu{animation:none}}
+.menu{display:flex;flex-direction:column;width:var(--w);max-height:100vh;background:var(--panel);border:1px solid var(--border);border-radius:8px;box-shadow:0 14px 34px rgba(0,0,0,.55);overflow:hidden}
 header{display:flex;align-items:center;gap:8px;height:${metrics.header}px;padding:0 10px;border-bottom:1px solid var(--border);background:linear-gradient(180deg,rgba(255,255,255,.03),transparent);flex:none}
 header .txt{align-items:flex-start}
 header .lb{font-weight:700;letter-spacing:.02em}
@@ -188,20 +186,26 @@ window.__dominux_hit = (x, y, kind) => {
 window.__dominux_scroll = (delta) => {
   const main = document.querySelector('main')
   if (main !== null) main.scrollTop += delta / ratio()
+  send({ type: 'scroll', top: main === null ? -1 : Math.round(main.scrollTop), max: main === null ? -1 : Math.round(main.scrollHeight - main.clientHeight) })
 }
 const report = () => {
   const scale = ratio()
+  const menu = document.querySelector('.menu')
   const main = document.querySelector('main')
   const header = document.querySelector('header')
   const footer = document.querySelector('footer')
+  const border = menu === null ? 0 : menu.offsetHeight - menu.clientHeight
   const height = main === null
     ? document.body.scrollHeight
-    : (header === null ? 0 : header.offsetHeight) + main.scrollHeight + (footer === null ? 0 : footer.offsetHeight)
+    : (header === null ? 0 : header.offsetHeight) + main.scrollHeight + (footer === null ? 0 : footer.offsetHeight) + border
   send({ type: 'size', seq: window.__dominux_seq || 0, width: Math.ceil(document.body.scrollWidth * scale), height: Math.ceil(height * scale) })
 }
 const noop = () => {}
 requestAnimationFrame(() => requestAnimationFrame(report))
 if (document.fonts !== undefined) document.fonts.ready.then(report).catch(noop)
+// A resident view can measure before the last row has been laid out.
+setTimeout(report, 60)
+setTimeout(report, 220)
 if (typeof ResizeObserver !== 'undefined') {
   new ResizeObserver(report).observe(document.body)
 }

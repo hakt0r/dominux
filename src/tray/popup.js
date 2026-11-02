@@ -92,6 +92,9 @@ export const create_popup = ({ native = shim_native } = {}) => {
   const make_handle = () => {
     let closed = false
     const handle = {
+      get closed() {
+        return closed
+      },
       async update(document) {
         if (closed) return false
         const code = await settle(() => native.update(document))
@@ -99,8 +102,16 @@ export const create_popup = ({ native = shim_native } = {}) => {
       },
       async move({ x, y, width, height }) {
         if (closed) return false
-        const code = await settle(() => native.move(x, y, width, height))
-        return code !== null && Number(code) >= 0
+        const value = await Promise.resolve().then(() => native.move(x, y, width, height)).catch((error) => error)
+        if (value instanceof Error) {
+          console.error('dominux popup: move failed', value.message)
+          return false
+        }
+        if (value === null || Number(value) < 0) {
+          console.error('dominux popup: move rejected', value)
+          return false
+        }
+        return true
       },
       async eval(script) {
         if (closed) return false
