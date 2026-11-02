@@ -12,12 +12,14 @@ import { DESCRIPTOR_SET_ALLOCATE, DESCRIPTOR_IMAGE_INFO, WRITE_DESCRIPTOR_SET } 
 import { BUFFER_IMAGE_COPY, IMAGE_COPY } from './transfer.js'
 import { VIEWPORT, RECT2D } from './viewport.js'
 import { RENDER_PASS_BEGIN } from './pass.js'
+import { PUSH_CONSTANT_SIZE } from './consts.js'
 
 const SCRATCH = Object.freeze({
   barrier: () => V.IMAGE_MEMORY_BARRIER.size,
   viewport: () => VIEWPORT.size,
   scissor: () => RECT2D.size,
   region: () => BUFFER_IMAGE_COPY.size,
+  push: () => PUSH_CONSTANT_SIZE,
   imageCopy: () => IMAGE_COPY.size,
   allocInfo: () => DESCRIPTOR_SET_ALLOCATE.size,
   texInfo: () => DESCRIPTOR_IMAGE_INFO.size,
@@ -90,6 +92,13 @@ export const create_renderer = async (ctx) => {
     triFrag: await create_shader_module(ctx, shim, SPIRV.TRI_FRAG),
   }
   await create_objects(renderer, modules)
+  renderer.fn = {
+    bindPipeline: await entry(ctx, 'vkCmdBindPipeline', 'void(i64, i32, i64)'),
+    bindSet: await entry(ctx, 'vkCmdBindDescriptorSets', 'void(i64, i32, i64, i32, i32, ptr, i32, ptr)'),
+    pushConstants: await entry(ctx, 'vkCmdPushConstants', 'void(i64, i64, i32, i32, i32, ptr)'),
+    draw: await entry(ctx, 'vkCmdDraw', 'void(i64, i32, i32, i32, i32)'),
+    scissor: await entry(ctx, 'vkCmdSetScissor', 'void(i64, i32, i32, ptr)'),
+  }
   const white = create_image(renderer, 1, 1)
   if (white instanceof Error) throw white
   renderer.white = white

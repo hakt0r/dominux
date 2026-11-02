@@ -107,6 +107,9 @@ const begin = async (renderer) => {
   const start = await entry(ctx, 'vkBeginCommandBuffer', 'i32(i64, ptr)')
   check(await reset(renderer.commandBuffer, 0), 'vkResetCommandBuffer')
   check(await start(renderer.commandBuffer, renderer.scratch.begin), 'vkBeginCommandBuffer')
+  renderer.boundSet = null
+  renderer.boundPipeline = null
+  renderer.lastScissor = undefined
 }
 
 const end = async (renderer) => {

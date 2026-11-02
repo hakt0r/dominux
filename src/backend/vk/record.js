@@ -64,13 +64,13 @@ const normalize = (op, target) => {
 }
 
 const bind_pipeline = async (renderer, cmd, pipeline) => {
-  const bind = await entry(renderer.ctx, 'vkCmdBindPipeline', 'void(i64, i32, i64)')
-  await bind(cmd, 0, pipeline)
+  if (renderer.boundPipeline === pipeline) return
+  await renderer.fn.bindPipeline(cmd, 0, pipeline)
+  renderer.boundPipeline = pipeline
 }
 
 const draw = async (renderer, cmd, count) => {
-  const call = await entry(renderer.ctx, 'vkCmdDraw', 'void(i64, i32, i32, i32, i32)')
-  await call(cmd, count, 1, 0, 0)
+  await renderer.fn.draw(cmd, count, 1, 0, 0)
 }
 
 const vertex_color = (vertex, fallback) => {

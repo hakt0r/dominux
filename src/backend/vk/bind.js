@@ -31,15 +31,29 @@ const clipped = (box, width, height) => {
 export const set_scissor = async (renderer, cmd, target, clip) => {
   const box = clip ?? { x: 0, y: 0, width: target.width, height: target.height }
   const { x, y, width, height } = clipped(box, target.width, target.height)
-  await write_rect2d(renderer.scratch.scissor, { x, y, width, height })
-  const scissor = await entry(renderer.ctx, 'vkCmdSetScissor', 'void(i64, i32, i32, ptr)')
-  await scissor(cmd, 0, 1, renderer.scratch.scissor)
+  const previous = renderer.lastScissor
+  if (previous === undefined || previous.x !== x || previous.y !== y ||
+      previous.width !== width || previous.height !== height) {
+    await write_rect2d(renderer.scratch.scissor, { x, y, width, height })
+    await renderer.fn.scissor(cmd, 0, 1, renderer.scratch.scissor)
+    renderer.lastScissor = { x, y, width, height }
+  }
   return width > 0 && height > 0
 }
 
+const push_scratch = (renderer) => {
+  const scratch = renderer.scratch
+  if (scratch.pushBytes === undefined) {
+    scratch.pushBytes = new Uint8Array(PUSH_CONSTANT_SIZE)
+    scratch.pushView = new DataView(scratch.pushBytes.buffer)
+  }
+  return scratch
+}
+
 export const push_constants = async (renderer, cmd, values) => {
-  const bytes = new Uint8Array(PUSH_CONSTANT_SIZE)
-  const view = new DataView(bytes.buffer)
+  const scratch = push_scratch(renderer)
+  const bytes = scratch.pushBytes
+  const view = scratch.pushView
   const floats = [...values.dst, ...values.src, ...values.color, ...values.target]
   floats.forEach((value, index) => view.setFloat32(index * 4, value, true))
   const srcSize = values.srcSize ?? [1, 1]
@@ -52,11 +66,8 @@ export const push_constants = async (renderer, cmd, values) => {
   const maskSize = values.maskSize ?? [1, 1]
   view.setFloat32(96, maskSize[0], true)
   view.setFloat32(100, maskSize[1], true)
-  const ptr = await renderer.shim.alloc(PUSH_CONSTANT_SIZE)
-  await renderer.shim.write_bytes(ptr, bytes)
-  const push = await entry(renderer.ctx, 'vkCmdPushConstants', 'void(i64, i64, i32, i32, i32, ptr)')
-  await push(cmd, renderer.pipelineLayout, STAGE_VERTEX_FRAGMENT, 0, PUSH_CONSTANT_SIZE, ptr)
-  await renderer.shim.free(ptr)
+  await renderer.shim.write_bytes(scratch.push, bytes)
+  await renderer.fn.pushConstants(cmd, renderer.pipelineLayout, STAGE_VERTEX_FRAGMENT, 0, PUSH_CONSTANT_SIZE, scratch.push)
 }
 
 export const allocate_set = async (renderer, texture, mask, filter) => {
@@ -89,9 +100,10 @@ export const allocate_set = async (renderer, texture, mask, filter) => {
 }
 
 export const bind_set = async (renderer, cmd, set) => {
+  if (renderer.boundSet === set) return
   const bytes = new Uint8Array(8)
   new DataView(bytes.buffer).setBigUint64(0, set, true)
   await renderer.shim.write_bytes(renderer.scratch.handles, bytes)
-  const bind = await entry(renderer.ctx, 'vkCmdBindDescriptorSets', 'void(i64, i32, i64, i32, i32, ptr, i32, ptr)')
-  await bind(cmd, 0, renderer.pipelineLayout, 0, 1, renderer.scratch.handles, 0, NULL)
+  await renderer.fn.bindSet(cmd, 0, renderer.pipelineLayout, 0, 1, renderer.scratch.handles, 0, NULL)
+  renderer.boundSet = set
 }
