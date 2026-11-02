@@ -12,6 +12,7 @@
   --sky: #7dd3fc;
   --violet: #a78bfa;
   --pink: #f472b6;
+  --mint: #86efac;
   --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   --width: 1080px;
   --radius: 10px;
@@ -590,20 +591,24 @@ html.js .release.is-empty {
   box-shadow: 0 10px 30px color-mix(in srgb, var(--accent, var(--cyan)) 12%, transparent);
 }
 
-.emblem:nth-child(4n + 1) {
+.emblem:nth-child(5n + 1) {
   --accent: var(--cyan);
 }
 
-.emblem:nth-child(4n + 2) {
+.emblem:nth-child(5n + 2) {
   --accent: var(--sky);
 }
 
-.emblem:nth-child(4n + 3) {
+.emblem:nth-child(5n + 3) {
   --accent: var(--violet);
 }
 
-.emblem:nth-child(4n + 4) {
+.emblem:nth-child(5n + 4) {
   --accent: var(--pink);
+}
+
+.emblem:nth-child(5n + 5) {
+  --accent: var(--mint);
 }
 
 .emblem-chip {
