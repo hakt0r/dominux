@@ -1,6 +1,6 @@
-// bar — a shader-style status strip. The field is a WGSL compute pass read back
-// into a frame buffer that the X11 dock presents; the same frame buffer is what
-// a server-hosted bar would draw in-process.
+// bar — a shader-style status strip. The field is a WGSL compute pass writing a
+// storage texture that DRI3 exports as a dma-buf and Present puts on the X11
+// dock, so no frame is read back to the CPU.
 
 import { onSignal, SIG } from 'rt:os'
 import { env } from 'rt:io'
@@ -22,6 +22,7 @@ import { connect as connect_bus } from '../dbus/index.js'
 import { create_notifications } from '../notify/index.js'
 import { connect_i3 } from './i3.js'
 import { connect_surface, pixel_of } from './x11.js'
+import { create_presenter } from './present.js'
 
 const SENSOR_MS = 250
 const RECONNECT_MS = 3000
@@ -180,6 +181,17 @@ export const run = async (argv = []) => {
     await surface.close()
     return 1
   }
+  const presenter = await create_presenter({
+    connection: surface.connection,
+    window: surface.window,
+    depth: surface.depth,
+    surface: renderer,
+  }).catch(the_error)
+  if (presenter instanceof Error) {
+    console.error(`dominux bar: dri3/present unavailable: ${presenter.message}`)
+    await surface.close()
+    return 1
+  }
   const registry = config.tray ? create_registry(create_providers()) : null
   const sni_menus = new Map()
   let watcher = null
@@ -236,6 +248,7 @@ export const run = async (argv = []) => {
   const stop = onSignal(SIG.SIGTERM)
   const interrupt = onSignal(SIG.SIGINT)
   let last_sensors = 0
+  let failed = false
   let i3 = await connect(env('I3SOCK'))
   let retry_ms = RECONNECT_MS
   let next_i3 = Date.now() + retry_ms
@@ -282,7 +295,13 @@ export const run = async (argv = []) => {
     }
     if (host !== null) bar.set_active(host.open_id ?? '')
     if (dock !== null) await dock.place(bar.dock_rect())
-    await surface.present(await bar.frame(now / 1000))
+    await bar.frame(now / 1000)
+    const shown = await presenter.present().catch(the_error)
+    if (shown instanceof Error) {
+      console.error(`dominux bar: present failed: ${shown.message}`)
+      failed = true
+      break
+    }
     await sleep(interval)
   }
   if (i3 !== null) i3.close()
@@ -291,6 +310,7 @@ export const run = async (argv = []) => {
   if (host !== null) await host.close()
   if (online) await bus.close().catch(the_error)
   if (dock !== null) await dock.release()
+  await presenter.close().catch(the_error)
   await surface.close()
-  return 0
+  return failed ? 1 : 0
 }
