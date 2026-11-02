@@ -14,7 +14,7 @@ import {
   ungrab_keyboard,
   ungrab_pointer,
 } from '../grabs.js'
-import { sync_pointer_cursor } from '../input.js'
+import { allow_events, sync_pointer_cursor } from '../input.js'
 import { read_string } from './helpers.js'
 
 const query_extension = (ctx) => {
@@ -191,6 +191,11 @@ const ungrab_button_request = (ctx) => {
   return null
 }
 
+const allow_events_request = (ctx) => {
+  allow_events(ctx.state, ctx.client, ctx.req.data)
+  return null
+}
+
 const selectors_of = (state, window, mask) =>
   state.clients.filter((client) => !client.closed && (client_mask(window, client) & mask) !== 0)
 
@@ -240,7 +245,7 @@ export const MISC_HANDLERS = {
   [CORE.UngrabKeyboard]: ungrab_keyboard_request,
   [CORE.GrabKey]: grab_key_request,
   [CORE.UngrabKey]: ungrab_key_request,
-  [CORE.AllowEvents]: no_operation,
+  [CORE.AllowEvents]: allow_events_request,
   [CORE.GrabPointer]: grab_pointer_request,
   [CORE.UngrabPointer]: ungrab_pointer_request,
 }

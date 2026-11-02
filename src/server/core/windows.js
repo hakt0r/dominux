@@ -128,7 +128,7 @@ const get_window_attributes = (ctx) => {
     w.u32(a.backingPlanes).u32(a.backingPixel)
     w.u8(a.saveUnder ? 1 : 0)
     w.u8(windows.is_viewable(ctx.state, window) ? 1 : 0)
-    w.u8(window.mapState).u8(a.overrideRedirect ? 1 : 0)
+    w.u8(windows.map_state(ctx.state, window)).u8(a.overrideRedirect ? 1 : 0)
     w.u32(a.colormap).u32(all >>> 0).u32(your >>> 0)
     w.u16(a.dontPropagate).pad(2)
   })

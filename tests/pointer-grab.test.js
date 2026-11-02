@@ -31,7 +31,7 @@ const fields_of = (bytes) => {
 const add_window = (state, owner, id, { x = 100, y = 100, width = 200, height = 200 } = {}) => {
   const record = {
     type: 'window', id, owner: owner.id, parent: ROOT_WINDOW, children: [],
-    x, y, width, height, borderWidth: 0, depth: 24, class: 1, mapped: true, mapState: 2,
+    x, y, width, height, borderWidth: 0, depth: 24, class: 1, mapped: true,
     attributes: { eventMasks: new Map(), cursor: 0, dontPropagate: 0 },
   }
   state.resources.set(id, record)

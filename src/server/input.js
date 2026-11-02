@@ -1,6 +1,6 @@
 // input — pointer/keyboard state, hit testing and core input event delivery.
 
-import { EVENT_MASK, FOCUS } from '../protocol/opcodes.js'
+import { ALLOW, EVENT_MASK, FOCUS } from '../protocol/opcodes.js'
 import { XKB_STATE } from '../protocol/xkb.js'
 import { button_event, key_event, motion_event } from '../protocol/events.js'
 import { client_mask } from './events.js'
@@ -12,6 +12,12 @@ import {
   create_grabs,
   grabbed_button,
   grabbed_key,
+  pointer_frozen,
+  pointer_frozen_for,
+  queue_pointer_event,
+  replay_keyboard as release_replay_keyboard,
+  replay_pointer as release_replay_pointer,
+  thaw_pointer,
 } from './grabs.js'
 import { is_modifier } from './keymap.js'
 import { set_cursor } from '../backend/cursor.js'
@@ -270,6 +276,11 @@ const to_logical = (state, x, y) => state.view?.active === true ? state.view.toL
 const to_physical = (state, x, y) => state.view?.active === true ? state.view.toPhysical(x, y) : { x, y }
 
 export const motion = (state, x, y) => {
+  if (pointer_frozen(state)) return queue_pointer_event(state, { kind: 'motion', x, y })
+  apply_motion(state, x, y)
+}
+
+const apply_motion = (state, x, y) => {
   state.input.pointer.x = clamp(x, 0, state.screen.width - 1)
   state.input.pointer.y = clamp(y, 0, state.screen.height - 1)
   const point = to_logical(state, x, y)
@@ -289,6 +300,12 @@ const active_button_wins = (state, number, pressed, window) => {
   return true
 }
 
+const deliver_button = (state, window, number, pressed) => {
+  const mask = pressed ? EVENT_MASK.ButtonPress : EVENT_MASK.ButtonRelease
+  deliver_propagating(state, window, mask, (client, target, seq, child) =>
+    button_event(pressed ? 4 : 5, seq, { ...pointer_fields(state, target, child), keycode: number }, client.little))
+}
+
 const route_button = (state, window, number, pressed) => {
   if (active_button_wins(state, number, pressed, window)) return
   const claimed = claim_button(state, {
@@ -299,12 +316,40 @@ const route_button = (state, window, number, pressed) => {
     stateMask: state_mask(state),
   })
   if (claimed) return
-  const mask = pressed ? EVENT_MASK.ButtonPress : EVENT_MASK.ButtonRelease
-  deliver_propagating(state, window, mask, (client, target, seq, child) =>
-    button_event(pressed ? 4 : 5, seq, { ...pointer_fields(state, target, child), keycode: number }, client.little))
+  deliver_button(state, window, number, pressed)
+}
+
+export const allow_events = (state, client, mode) => {
+  if (mode === ALLOW.ReplayPointer) replay_pointer(state, client)
+  else if (mode === ALLOW.ReplayKeyboard) replay_keyboard(state, client)
+  else if ((mode === ALLOW.AsyncPointer || mode === ALLOW.AsyncBoth) && pointer_frozen_for(state, client)) flush_pointer(state)
+}
+
+const replay_pointer = (state, client) => {
+  const grab = release_replay_pointer(state, client)
+  if (grab !== null) deliver_button(state, pointer_window(state), grab.code, true)
+  if (pointer_frozen_for(state, client)) flush_pointer(state)
+}
+
+const replay_keyboard = (state, client) => {
+  const grab = release_replay_keyboard(state, client)
+  if (grab === null) return
+  deliver_key(state, grab.code, true)
+}
+
+const flush_pointer = (state) => {
+  for (const event of thaw_pointer(state)) {
+    if (event.kind === 'button') apply_button(state, event.number, event.pressed)
+    else apply_motion(state, event.x, event.y)
+  }
 }
 
 export const button = (state, number, pressed) => {
+  if (pointer_frozen(state)) return queue_pointer_event(state, { kind: 'button', number, pressed })
+  apply_button(state, number, pressed)
+}
+
+const apply_button = (state, number, pressed) => {
   const bit = 1 << (number - 1)
   state.input.pointer.buttons = pressed ? state.input.pointer.buttons | bit : state.input.pointer.buttons & ~bit
   route_button(state, pointer_window(state), number, pressed)

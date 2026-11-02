@@ -10,6 +10,16 @@ host1 runs the working tree built as `0.6.2`:
 
 ## Fixed, verified on hardware
 
+- **Clicks reached no managed window, so no tray menu could open.** i3 puts a **passive `ButtonPress` grab with`pointerMode = Sync`**
+  on every managed client and expects the server to replay the press with `AllowEvents(ReplayPointer)`; dominux wired
+  `CORE.AllowEvents` to a no-op, so i3 took the press and the click vanished. Override-redirect windows (the launcher) were
+  unaffected, which is why the launcher worked while the bar looked dead. `AllowEvents` now freezes the pointer for a Sync grab,
+  queues motion/button events and replays them to the client under the pointer (`src/server/grabs.js`, `src/server/input.js`).
+  Second, unrelated: `GetWindowAttributes` reported a **snapshot** of `mapState` taken at map time, so a client mapped before
+  its frame stayed `IsUnviewable` forever; map state is now derived from the live ancestor chain (`windows.map_state`), which is
+  also what the compositor and hit test use. Verified on host1: a right-click on `wifi` opens the network menu (640 px wide) and
+  the bar survives; `Map State: IsViewable` for both the bar and its i3 frame.
+
 - **A right-click on a tray item used to kill the bar, and the popup was scaled twice.** Two independent faults:
   (1) `libatk-bridge` segfaults in `spi_register_object_to_path()` when it cannot reach an AT-SPI bus, which is the
   state of the session at boot — the shim now sets `NO_AT_BRIDGE=1`/`GTK_A11Y=none`; (2) the popup is a GTK client, so GTK

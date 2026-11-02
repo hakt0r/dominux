@@ -1,6 +1,5 @@
 // state — the single mutable server record. Everything takes it as arg one.
 
-import { MAP_STATE } from '../protocol/opcodes.js'
 import { create_atoms } from '../protocol/atoms.js'
 import { create_selections } from './selections.js'
 import { create_input } from './input.js'
@@ -65,7 +64,6 @@ const root_record = (screen) => ({
   class: 1,
   visual: screen.rootVisual,
   mapped: true,
-  mapState: MAP_STATE.Viewable,
   attributes: {
     backgroundPixmap: 0,
     backgroundPixel: 0x000000,

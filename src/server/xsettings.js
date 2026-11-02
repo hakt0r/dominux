@@ -1,7 +1,6 @@
 // xsettings — the server's own _XSETTINGS_S0 manager, so toolkits relayout
 // when the UI scale changes.
 
-import { MAP_STATE } from '../protocol/opcodes.js'
 import { change_property } from './properties.js'
 import { notify_property } from './events.js'
 import { set_owner } from './selections.js'
@@ -97,7 +96,6 @@ const window_record = (state, id) => ({
   class: 1,
   visual: state.screen.rootVisual,
   mapped: false,
-  mapState: MAP_STATE.Unmapped,
   attributes: { ...default_attributes(state.resources.get(state.screen.root)), overrideRedirect: true },
   properties: new Map(),
   redirect: null,

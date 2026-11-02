@@ -37,7 +37,6 @@ export const create_window = (state, client, parent, id, { x, y, width, height, 
     class: windowClass,
     visual,
     mapped: false,
-    mapState: MAP_STATE.Unmapped,
     attributes: { ...default_attributes(parent), ...attributes },
     pixmap: null,
     redirect: null,
@@ -60,6 +59,11 @@ export const is_viewable = (state, window) => {
     current = state.resources.get(current.parent)
   }
   return true
+}
+
+export const map_state = (state, window) => {
+  if (!window.mapped) return MAP_STATE.Unmapped
+  return is_viewable(state, window) ? MAP_STATE.Viewable : MAP_STATE.Unviewable
 }
 
 export const absolute_position = (state, window) => {
@@ -110,14 +114,12 @@ export const root_of = (state, window) => {
 export const map_one = (state, window, emit) => {
   if (window.mapped) return
   window.mapped = true
-  window.mapState = is_viewable(state, window) ? MAP_STATE.Viewable : MAP_STATE.Unviewable
   emit?.('map', window)
 }
 
 export const unmap_one = (state, window, emit) => {
   if (!window.mapped) return
   window.mapped = false
-  window.mapState = MAP_STATE.Unmapped
   emit?.('unmap', window)
 }
 

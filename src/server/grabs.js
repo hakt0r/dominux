@@ -5,7 +5,7 @@
 // Matching follows the X rule that Lock and Mod2 (Caps Lock and Num Lock) are
 // ignored, so a grab keeps working with either key latched.
 
-import { GRAB_STATUS } from '../protocol/opcodes.js'
+import { GRAB_MODE, GRAB_STATUS } from '../protocol/opcodes.js'
 import { key_event } from '../protocol/events.js'
 import { deliver_to_client } from './events.js'
 import { absolute_position, child_at, is_viewable } from './windows.js'
@@ -19,6 +19,7 @@ const HALF_RANGE = 0x80000000
 export const create_grabs = () => ({
   keys: [], buttons: [], key: null, button: null,
   keyboard: null, pointer: null,
+  frozen: false, frozenBy: null, pending: [],
   lastKeyboardTime: 0, lastPointerTime: 0,
 })
 
@@ -231,6 +232,17 @@ export const change_active_pointer = (state, { client, cursor, eventMask, time }
   if (time !== 0) held.time = time >>> 0
 }
 
+export const replay_pointer = (state, client) => take_active(store(state), 'button', client)
+
+export const replay_keyboard = (state, client) => take_active(store(state), 'key', client)
+
+const take_active = (grabs, field, client) => {
+  const grab = grabs[field]
+  if (grab === null || grab.client !== client) return null
+  grabs[field] = null
+  return grab
+}
+
 export const grabbed_key = (state, grab, keycode, pressed, stateMask) =>
   send(state, grab, pressed ? 2 : 3, keycode, stateMask)
 
@@ -256,6 +268,24 @@ export const claim_key = (state, { code, pressed, modifiers, focus, stateMask })
   return true
 }
 
+export const pointer_frozen = (state) => store(state).frozen === true
+
+export const pointer_frozen_for = (state, client) => {
+  const grabs = store(state)
+  return grabs.frozen === true && grabs.frozenBy === client
+}
+
+export const queue_pointer_event = (state, event) => store(state).pending.push(event)
+
+export const thaw_pointer = (state) => {
+  const grabs = store(state)
+  const pending = grabs.pending
+  grabs.pending = []
+  grabs.frozen = false
+  grabs.frozenBy = null
+  return pending
+}
+
 export const claim_button = (state, { code, pressed, modifiers, focus, stateMask }) => {
   const grabs = store(state)
   const active = grabs.button
@@ -271,6 +301,10 @@ export const claim_button = (state, { code, pressed, modifiers, focus, stateMask
   const grab = choose(grabs.buttons, chain_of(state, focus), code, ANY_BUTTON, modifiers)
   if (grab === null) return false
   grabs.button = grab
+  if (grab.pointerMode === GRAB_MODE.Sync) {
+    grabs.frozen = true
+    grabs.frozenBy = grab.client
+  }
   send(state, grab, 4, code, stateMask)
   return true
 }
