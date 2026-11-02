@@ -2,7 +2,7 @@
 
 import { test, assert } from 'test:runner'
 import { ROOT_WINDOW } from '../src/server/state.js'
-import { PICT_FORMATS, picture_format } from '../src/server/pictures.js'
+import { PICT_FORMATS, picture_format } from 'rt:x11/server/pictures.js'
 import { CORE } from 'rt:x11/server/protocol/opcodes.js'
 import { named_body, open_client, request, send, u16, u32 } from './wire.js'
 

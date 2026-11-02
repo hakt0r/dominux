@@ -1,7 +1,7 @@
 // RENDER 0.11 — pictures, compositing, gradients and the PictFormat query.
 
 import { RENDER } from 'rt:x11/server/protocol/render.js'
-import { PICT_FORMATS, picture_format, write_pict_format, write_pict_depth } from '../server/pictures.js'
+import { PICT_FORMATS, picture_format, write_pict_format, write_pict_depth } from 'rt:x11/server/pictures.js'
 import { trapezoids, polygon } from './render-shapes.js'
 import {
   create_glyph_set, reference_glyph_set, free_glyph_set, add_glyphs, free_glyphs, composite_glyphs,

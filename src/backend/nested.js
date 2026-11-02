@@ -10,9 +10,9 @@ import { install_software } from './vk/software.js'
 import { compose } from './compositor.js'
 import { set_cursor } from './cursor.js'
 import { motion, button, key as key_event } from '../server/input.js'
-import { take_pending } from '../server/damage.js'
-import { scene_signature } from '../server/windows.js'
-import { KEYCODE_MIN, KEYCODE_MAX } from '../server/keymap.js'
+import { take_pending } from 'rt:x11/server/damage.js'
+import { scene_signature } from 'rt:x11/server/windows.js'
+import { KEYCODE_MIN, KEYCODE_MAX } from 'rt:x11/server/keymap.js'
 import { load_shim, NULL, read_bytes, write_bytes } from './shim.js'
 
 const PROP_MODE_REPLACE = 0

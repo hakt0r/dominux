@@ -1,7 +1,7 @@
 // render-glyphs — glyph sets, AddGlyphs and the CompositeGlyphs text stream.
 
 import { RENDER_ERROR } from 'rt:x11/server/protocol/render.js'
-import { read_glyphs, drop_glyphs } from '../server/pictures.js'
+import { read_glyphs, drop_glyphs } from 'rt:x11/server/pictures.js'
 import { upload_glyph, glyph_rect, release_glyph } from '../backend/glyphs.js'
 
 const BAD_ID_CHOICE = 14

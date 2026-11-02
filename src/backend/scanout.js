@@ -2,7 +2,7 @@
 // out untouched. Every condition is a correctness guard: a border, a sibling,
 // a child or a software cursor means the composed path must keep the frame.
 
-import { absolute_position } from '../server/windows.js'
+import { absolute_position } from 'rt:x11/server/windows.js'
 
 const INPUT_ONLY = 2
 const SCANOUT_DEPTH = 24

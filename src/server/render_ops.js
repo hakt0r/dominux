@@ -4,7 +4,7 @@
 import { reply } from 'rt:x11/server/protocol/replies.js'
 import { GLYPH_WIDTH, GLYPH_HEIGHT, glyph_rows } from '../backend/font8x8.js'
 import { FILL_TILE_LIMIT, drawable_image, tile_pixmap } from './drawables.js'
-import { bitmap_copy, bitmap_fill, is_bitmap } from './bitmap.js'
+import { bitmap_copy, bitmap_fill, is_bitmap } from 'rt:x11/server/bitmap.js'
 import { install_software } from '../backend/vk/software.js'
 
 const FULL = 255

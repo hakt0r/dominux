@@ -1,8 +1,8 @@
 import { PICT_OP, RENDER_ERROR } from 'rt:x11/server/protocol/render.js'
-import { gradient_coverage } from '../server/pictures.js'
-import { mark_damage } from '../server/damage.js'
-import { rect, intersect, intersect_rect } from '../server/regions.js'
-import { bitmap_of, is_bitmap } from '../server/bitmap.js'
+import { gradient_coverage } from 'rt:x11/server/pictures.js'
+import { mark_damage } from 'rt:x11/server/damage.js'
+import { rect, intersect, intersect_rect } from 'rt:x11/server/regions.js'
+import { bitmap_of, is_bitmap } from 'rt:x11/server/bitmap.js'
 import {
   fill, image as paint_image, mask as paint_mask, triangles as paint_triangles, renderer_of,
 } from '../server/render_ops.js'

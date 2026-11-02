@@ -1,5 +1,5 @@
 import { REPEAT } from 'rt:x11/server/protocol/render.js'
-import { intersect_rect } from '../server/regions.js'
+import { intersect_rect } from 'rt:x11/server/regions.js'
 import { image as paint_image, renderer_of } from '../server/render_ops.js'
 
 const FULL = 0xff

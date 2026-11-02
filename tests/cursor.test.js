@@ -8,7 +8,7 @@ import * as S from '../src/backend/structs.js'
 import { renderer_of } from '../src/server/render_ops.js'
 import { drawable_image } from '../src/server/drawables.js'
 import { create_state } from '../src/server/state.js'
-import { apply_cursor } from '../src/server/core/cursor.js'
+import { apply_cursor } from 'rt:x11/server/core/cursor.js'
 
 const the_null = () => null
 

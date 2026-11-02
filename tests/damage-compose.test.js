@@ -3,7 +3,7 @@
 import { test, assert } from 'test:runner'
 import { compose, compose_damage } from '../src/backend/compositor.js'
 import { renderer_of, fill } from '../src/server/render_ops.js'
-import { take_screen_damage } from '../src/server/damage.js'
+import { take_screen_damage } from '../src/server/damage-frame.js'
 import { create_state } from '../src/server/state.js'
 
 const WIDTH = 8

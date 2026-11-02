@@ -2,8 +2,8 @@ import { RENDER_ERROR, PICT_OP } from 'rt:x11/server/protocol/render.js'
 import {
   create_picture, free_picture, picture_format, read_picture_values, read_linear_gradient,
   read_radial_gradient, read_conical_gradient, set_clip_mask, set_clip_rectangles,
-} from '../server/pictures.js'
-import { rect } from '../server/regions.js'
+} from 'rt:x11/server/pictures.js'
+import { rect } from 'rt:x11/server/regions.js'
 import { fill } from '../server/render_ops.js'
 import {
   BAD_DRAWABLE, BAD_PICTURE, blend_of, clip_of, mark, damage_box, drawable_record, mask_layer,

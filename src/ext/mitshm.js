@@ -1,13 +1,13 @@
 // MIT-SHM 1.2 — shared-memory segments and their drawable operations.
 import { MIT_SHM, MIT_SHM_ERROR, completion_event } from 'rt:x11/server/protocol/mitshm.js'
 import { ERROR } from 'rt:x11/server/protocol/opcodes.js'
-import { add_resource, client_owns, free_resource } from '../server/resources.js'
+import { add_resource, client_owns, free_resource } from 'rt:x11/server/resources.js'
 import { isPointer, pointerHandle, readMemory, writeMemory } from 'rt:ffi'
 import { load_shim } from '../backend/shim.js'
 import { renderer_of } from '../server/render_ops.js'
 import { drawable_image, mark_painted } from '../server/drawables.js'
-import { bitmap_of } from '../server/bitmap.js'
-import { mark_damage } from '../server/damage.js'
+import { bitmap_of } from 'rt:x11/server/bitmap.js'
+import { mark_damage } from 'rt:x11/server/damage.js'
 const SHM_READ_WRITE = 0
 const PROT_READ = 1, PROT_WRITE = 2, MAP_SHARED = 1, BPP = 4, XYBITMAP = 1, ZPIXMAP = 2
 const the_null = () => null, the_error = (error) => error, the_minus_one = () => -1

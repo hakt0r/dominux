@@ -4,7 +4,7 @@
 // entries whose `window` is an X window record. Records that already carry an
 // `x`/`y`/`width`/`height` rectangle (the pure-test shape) are used as-is.
 
-import { absolute_position } from '../server/windows.js'
+import { absolute_position } from 'rt:x11/server/windows.js'
 
 export const SEAT_ID = 1
 export const X_TO_EVDEV = 8

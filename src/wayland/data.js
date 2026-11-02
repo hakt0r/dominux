@@ -3,9 +3,9 @@
 // SELECTION or an X owner appears.
 
 import { selection_clear_event, selection_notify_event, selection_request_event } from 'rt:x11/server/protocol/events.js'
-import { deliver_to_client, notify_property } from '../server/events.js'
-import { change_property, delete_property, get_property } from '../server/properties.js'
-import * as x11 from '../server/selections.js'
+import { deliver_to_client, notify_property } from 'rt:x11/server/events.js'
+import { change_property, delete_property, get_property } from 'rt:x11/server/properties.js'
+import * as x11 from 'rt:x11/server/selections.js'
 import { load_shim } from '../backend/shim.js'
 import { EVENT_TYPES } from './events.js'
 import { SEAT_ID } from './seat.js'

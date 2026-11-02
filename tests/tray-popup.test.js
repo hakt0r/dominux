@@ -323,3 +323,45 @@ test('a hidden close only forwards close once and quiets the handle', async () =
   assert.equal(await handle.alive(), false)
   assert.equal(await handle.update('later'), false)
 })
+
+const fake_frames = () => {
+  const seen = []
+  return {
+    seen,
+    resets: 0,
+    async warm() {},
+    async deliver(message) {
+      seen.push(message)
+      return null
+    },
+    reset() {
+      this.resets += 1
+    },
+  }
+}
+
+const with_frames = (native) => {
+  native.frame = async () => 48
+  const frames = fake_frames()
+  return { native, frames, popup: create_popup({ native, frames }) }
+}
+
+test('a frame message is presented through the GPU path and still reaches the host', async () => {
+  const { native, frames, popup } = with_frames(fake_native())
+  const handle = await popup.open({ document: 'a', x: 0, y: 24, width: 300, height: 100 })
+  assert.equal(frames.resets, 1)
+  native.inbox.push('{"type":"frame","seq":3,"window":42,"width":4,"height":3,"stride":16,"depth":32}')
+  const message = await handle.poll()
+  assert.equal(message.type, 'frame')
+  assert.equal(frames.seen.length, 1)
+  assert.equal(frames.seen[0].window, 42)
+})
+
+test('a poll fails quietly but loudly when the frame cannot be presented', async () => {
+  const { native, frames, popup } = with_frames(fake_native())
+  frames.deliver = async () => new Error('dri3/present unavailable')
+  const handle = await popup.open({ document: 'a', x: 0, y: 24, width: 300, height: 100 })
+  native.inbox.push('{"type":"frame","seq":3,"window":42,"width":4,"height":3,"stride":16,"depth":32}')
+  assert.deepEqual(await handle.poll(), { type: 'frame', seq: 3, window: 42, width: 4, height: 3, stride: 16, depth: 32 })
+  assert.equal(await handle.alive(), true)
+})

@@ -559,6 +559,14 @@ int dx_popup_poll(char *buffer, int capacity)
     return dx_popup_absent();
 }
 
+int dx_popup_frame(char *buffer, int capacity, char *meta)
+{
+    (void)buffer;
+    (void)capacity;
+    (void)meta;
+    return dx_popup_absent();
+}
+
 int dx_popup_alive(void) { return dx_popup_absent(); }
 
 #else
@@ -620,6 +628,11 @@ static cairo_surface_t *dx_present;
 static int dx_present_width;
 static int dx_present_height;
 static guint dx_present_seq;
+static unsigned char *dx_frame_data;
+static int dx_frame_width;
+static int dx_frame_height;
+static int dx_frame_stride;
+static guint dx_frame_seq;
 static guint dx_accept_seq;
 static int dx_snapshot_retries;
 static guint dx_document_seq;
@@ -702,7 +715,8 @@ static void dx_surface_store(cairo_surface_t *surface, guint seq);
 static void dx_surface_clear(void);
 static void dx_present_invalidate(void);
 static gboolean dx_on_draw(GtkWidget *widget, cairo_t *cr, gpointer data);
-static void dx_blit_frame(void);
+static void dx_frame_capture(void);
+static void dx_frame_announce(void);
 static cairo_surface_t *dx_composite_frame(void);
 static gboolean dx_on_button(GtkWidget *widget, GdkEventButton *event, gpointer data);
 static gboolean dx_on_motion(GtkWidget *widget, GdkEventMotion *event, gpointer data);
@@ -1200,9 +1214,7 @@ static void dx_show_now(void)
     dx_show_ready = 0;
     dx_show_timer_stop();
     gtk_widget_show_all(dx_window);
-    /* Map and image travel in one X batch, so the first presented frame is the
-       painted one, never a transparent window. */
-    dx_blit_frame();
+    dx_frame_announce();
     if (dx_trace())
         g_printerr("dxpopup: MAP mapped=%d %dx%d seq=%u\n", dx_window_visible(),
                    dx_window_width, dx_window_height, dx_surface_seq);
@@ -1227,8 +1239,7 @@ static gboolean dx_show_timeout(gpointer data)
     dx_show_ready = 1;
     if (dx_window_visible()) {
         dx_pending_show = 0;
-        if (dx_area != NULL)
-            gtk_widget_queue_draw(dx_area);
+        dx_frame_announce();
     } else {
         dx_show_now();
     }
@@ -1451,6 +1462,14 @@ static void dx_destroy_all(void)
         cairo_surface_destroy(surface);
     free(dx_document_html);
     dx_document_html = NULL;
+    pthread_mutex_lock(&dx_lock);
+    g_free(dx_frame_data);
+    dx_frame_data = NULL;
+    dx_frame_width = 0;
+    dx_frame_height = 0;
+    dx_frame_stride = 0;
+    dx_frame_seq = 0;
+    pthread_mutex_unlock(&dx_lock);
     dx_document_width = 0;
     dx_document_height = 0;
     dx_surface_seq = 0;
@@ -1962,8 +1981,7 @@ static void dx_surface_store(cairo_surface_t *surface, guint seq)
     dx_surface = surface;
     dx_surface_seq = seq;
     dx_present_invalidate();
-    if (dx_window_visible() && dx_area != NULL)
-        gtk_widget_queue_draw(dx_area);
+    dx_frame_capture();
 }
 
 static int dx_surface_fits_window(cairo_surface_t *surface)
@@ -2026,12 +2044,14 @@ static void dx_on_snapshot(GObject *source, GAsyncResult *result, gpointer data)
                 dx_show_ready = 0;
                 dx_snapshot_retries = 0;
                 dx_show_timer_stop();
+                dx_frame_announce();
             } else {
                 dx_snapshot_retries = 0;
                 dx_show_now();
             }
         } else if (fits) {
             dx_snapshot_retries = 0;
+            dx_frame_announce();
         }
     }
     if (again && dx_view != NULL)
@@ -2098,47 +2118,95 @@ static cairo_surface_t *dx_composite_frame(void)
     return dx_present;
 }
 
-static void dx_blit_frame(void)
+/* The accepted snapshot as premultiplied BGRA, captured once per frame. The
+   GTK thread owns the cairo surface and the JS thread copies the bytes out, so
+   the copy happens under the queue lock rather than aliasing the surface. */
+static void dx_frame_capture(void)
 {
     cairo_surface_t *frame = dx_composite_frame();
-    GdkWindow *window;
-    Display *display;
-    XWindowAttributes attributes;
-    XImage *image;
-    GC gc;
-    int width;
-    int height;
+    const unsigned char *data;
+    unsigned char *copy;
+    size_t bytes;
     int stride;
-    Window xid;
 
-    if (frame == NULL || cairo_surface_get_type(frame) != CAIRO_SURFACE_TYPE_IMAGE)
+    if (frame == NULL || !dx_surface_image(frame))
         return;
-    window = dx_area != NULL ? gtk_widget_get_window(dx_area) : NULL;
-    if (window == NULL)
-        return;
-    width = cairo_image_surface_get_width(frame);
-    height = cairo_image_surface_get_height(frame);
-    stride = cairo_image_surface_get_stride(frame);
     cairo_surface_flush(frame);
-    display = GDK_DISPLAY_XDISPLAY(gdk_window_get_display(window));
-    xid = GDK_WINDOW_XID(window);
-    if (cairo_image_surface_get_data(frame) == NULL ||
-        XGetWindowAttributes(display, xid, &attributes) == 0)
+    data = cairo_image_surface_get_data(frame);
+    if (data == NULL)
         return;
-    image = XCreateImage(display, attributes.visual, (unsigned int)attributes.depth, ZPixmap, 0,
-                         (char *)cairo_image_surface_get_data(frame),
-                         (unsigned int)width, (unsigned int)height, 32, stride);
-    if (image == NULL)
+    stride = cairo_image_surface_get_stride(frame);
+    bytes = (size_t)stride * (size_t)cairo_image_surface_get_height(frame);
+    copy = g_malloc(bytes);
+    if (copy == NULL)
         return;
-    gc = XCreateGC(display, xid, 0, NULL);
-    XPutImage(display, xid, gc, image, 0, 0, 0, 0, (unsigned int)width, (unsigned int)height);
-    XFreeGC(display, gc);
-    /* The pixels belong to cairo; make XDestroyImage free only the header. */
-    image->data = NULL;
-    XDestroyImage(image);
-    if (dx_trace())
-        g_printerr("dxpopup: BLIT %dx%d stride=%d direct=%d mapped=%d\n", width, height, stride,
-                   frame == dx_surface, dx_window_visible());
+    memcpy(copy, data, bytes);
+    pthread_mutex_lock(&dx_lock);
+    g_free(dx_frame_data);
+    dx_frame_data = copy;
+    dx_frame_width = cairo_image_surface_get_width(frame);
+    dx_frame_height = cairo_image_surface_get_height(frame);
+    dx_frame_stride = stride;
+    dx_frame_seq = dx_surface_seq;
+    pthread_mutex_unlock(&dx_lock);
+}
+
+/* Only a mapped popup has somewhere to put the frame; the JS presenter owns
+   the DRI3/Present call that follows this message. */
+static void dx_frame_announce(void)
+{
+    char text[256];
+    Window xid = dx_popup_xid();
+    guint seq;
+
+    if (xid == None || !dx_window_visible())
+        return;
+    pthread_mutex_lock(&dx_lock);
+    if (dx_frame_data == NULL || dx_frame_width <= 0 || dx_frame_height <= 0) {
+        pthread_mutex_unlock(&dx_lock);
+        return;
+    }
+    seq = dx_frame_seq;
+    snprintf(text, sizeof(text),
+             "{\"type\":\"frame\",\"seq\":%u,\"window\":%lu,\"width\":%d,\"height\":%d,\"stride\":%d,\"depth\":%d}",
+             seq, (unsigned long)xid, dx_frame_width, dx_frame_height,
+             dx_frame_stride, dx_argb ? 32 : 24);
+    pthread_mutex_unlock(&dx_lock);
+    dx_push_message(text);
+}
+
+/* The accepted snapshot, its geometry and the window it belongs to, copied
+   into caller-owned buffers. Returns the byte count or -1. */
+int dx_popup_frame(char *buffer, int capacity, char *meta)
+{
+    int32_t words[5];
+    int bytes;
+
+    if (buffer == NULL || capacity <= 0 || meta == NULL) {
+        errno = EINVAL;
+        return -1;
+    }
+    pthread_mutex_lock(&dx_lock);
+    if (dx_frame_data == NULL || dx_frame_width <= 0 || dx_frame_height <= 0) {
+        pthread_mutex_unlock(&dx_lock);
+        errno = EAGAIN;
+        return -1;
+    }
+    bytes = dx_frame_stride * dx_frame_height;
+    if (bytes > capacity) {
+        pthread_mutex_unlock(&dx_lock);
+        errno = EMSGSIZE;
+        return -1;
+    }
+    memcpy(buffer, dx_frame_data, (size_t)bytes);
+    words[0] = dx_frame_width;
+    words[1] = dx_frame_height;
+    words[2] = dx_frame_stride;
+    words[3] = dx_argb != 0 ? 32 : 24;
+    words[4] = (int32_t)dx_frame_seq;
+    pthread_mutex_unlock(&dx_lock);
+    memcpy(meta, words, sizeof(words));
+    return bytes;
 }
 
 static gboolean dx_on_draw(GtkWidget *widget, cairo_t *cr, gpointer data)
@@ -2146,9 +2214,8 @@ static gboolean dx_on_draw(GtkWidget *widget, cairo_t *cr, gpointer data)
     (void)widget;
     (void)cr;
     (void)data;
-    /* Cairo cannot composite an image surface onto a window on this server, so
-       the frame is pushed with XPutImage. */
-    dx_blit_frame();
+    /* The frame reaches the window through DRI3/Present, so the draw is claimed
+       and left empty: painting here would cover the presented pixels. */
     return TRUE;
 }
 

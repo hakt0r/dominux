@@ -11,9 +11,9 @@ import {
 import { ERROR } from 'rt:x11/server/protocol/opcodes.js'
 import { generic_event } from 'rt:x11/server/protocol/events.js'
 import { device_by_id, pointer_window, set_focus, sync_pointer_cursor, warp, keyboard_mods } from '../server/input.js'
-import { absolute_position } from '../server/windows.js'
-import { active_keyboard, active_pointer, grab_keyboard, grab_pointer, ungrab_keyboard, ungrab_pointer } from '../server/grabs.js'
-import { KEYCODE_MAX, KEYCODE_MIN, TABLE } from '../server/keymap.js'
+import { absolute_position } from 'rt:x11/server/windows.js'
+import { active_keyboard, active_pointer, grab_keyboard, grab_pointer, ungrab_keyboard, ungrab_pointer } from 'rt:x11/server/grabs.js'
+import { KEYCODE_MAX, KEYCODE_MIN, TABLE } from 'rt:x11/server/keymap.js'
 
 const BAD_DEVICE = XINPUT_ERROR.BadDevice
 const bad_device = (ctx, id) => ctx.error(ctx.extension.firstError + BAD_DEVICE, id)

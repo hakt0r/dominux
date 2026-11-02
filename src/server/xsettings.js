@@ -1,10 +1,10 @@
 // xsettings — the server's own _XSETTINGS_S0 manager, so toolkits relayout
 // when the UI scale changes.
 
-import { change_property } from './properties.js'
-import { notify_property } from './events.js'
-import { set_owner } from './selections.js'
-import { default_attributes } from './windows.js'
+import { change_property } from 'rt:x11/server/properties.js'
+import { notify_property } from 'rt:x11/server/events.js'
+import { set_owner } from 'rt:x11/server/selections.js'
+import { default_attributes } from 'rt:x11/server/windows.js'
 
 const SETTINGS_ATOM = '_XSETTINGS_SETTINGS'
 const SELECTION_ATOM = '_XSETTINGS_S0'

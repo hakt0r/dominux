@@ -14,10 +14,10 @@ import {
   ungrab_keyboard,
   ungrab_pointer,
   ANY_MODIFIER,
-} from '../src/server/grabs.js'
+} from 'rt:x11/server/grabs.js'
 import { button, key } from '../src/server/input.js'
 import { create_client } from '../src/server/connection.js'
-import { create_window } from '../src/server/windows.js'
+import { create_window } from 'rt:x11/server/windows.js'
 import { open_client, request, send, u16, u32 } from './wire.js'
 
 const MOD4 = 0x40

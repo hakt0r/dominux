@@ -4,7 +4,7 @@
 
 import { test, assert } from 'test:runner'
 import { ROOT_WINDOW } from '../src/server/state.js'
-import { picture_format } from '../src/server/pictures.js'
+import { picture_format } from 'rt:x11/server/pictures.js'
 import { drawable_image } from '../src/server/drawables.js'
 import { renderer_of } from '../src/server/render_ops.js'
 import { CP } from 'rt:x11/server/protocol/render.js'

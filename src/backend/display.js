@@ -28,7 +28,7 @@ import { load_shim } from './shim.js'
 import { open_nested } from './nested.js'
 import { set_cursor, install_hardware_cursor } from './cursor.js'
 import { compose, compose_and_present, free_export } from './compositor.js'
-import { carry_damage, take_screen_damage } from '../server/damage.js'
+import { carry_damage, take_screen_damage } from '../server/damage-frame.js'
 import {
   direct_still_valid,
   flush_direct_queue,

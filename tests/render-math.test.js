@@ -1,7 +1,7 @@
 // render-math — gradient direction, repeat wrapping and clip rectangle merging.
 
 import { test, assert } from 'test:runner'
-import { gradient_color, gradient_sample } from '../src/server/pictures.js'
+import { gradient_color, gradient_sample } from 'rt:x11/server/pictures.js'
 import { merge_rects } from '../src/server/render_ops.js'
 
 const FIXED = 65536

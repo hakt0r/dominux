@@ -4,7 +4,7 @@
 import {
   KEY_TYPES, KEY_TYPE_INDEX, MODIFIER_NAMES, key_name, keycode_range, modifier_map,
   symbols_for, xkb_type_for,
-} from '../server/keymap.js'
+} from 'rt:x11/server/keymap.js'
 
 const MODIFIER_NAMES_XKB = Object.freeze({
   shift: 'Shift', lock: 'Lock', control: 'Control',

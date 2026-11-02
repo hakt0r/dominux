@@ -3,8 +3,8 @@
 import { test, assert } from 'test:runner'
 import { selection_request_event } from 'rt:x11/server/protocol/events.js'
 import { create_state } from '../src/server/state.js'
-import { get_property, change_property, delete_property } from '../src/server/properties.js'
-import { decode_local_event } from '../src/server/selections.js'
+import { get_property, change_property, delete_property } from 'rt:x11/server/properties.js'
+import { decode_local_event } from 'rt:x11/server/selections.js'
 import {
   TEXT_PLAIN,
   TEXT_UTF8,

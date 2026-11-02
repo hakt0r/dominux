@@ -4,8 +4,8 @@ import { create_server } from 'rt:x11/server'
 import { cookie_matches, find_cookie } from 'rt:x11/server/protocol/xauth.js'
 import { PIXMAP_FORMATS, screen_setup } from './state.js'
 import { dispatch } from './dispatch.js'
-import { free_client_resources } from './resources.js'
-import { peer_allowed } from './access.js'
+import { free_client_resources } from 'rt:x11/server/resources.js'
+import { peer_allowed } from 'rt:x11/server/access.js'
 
 const setup_screen = (state) => {
   const screen = screen_setup(state)

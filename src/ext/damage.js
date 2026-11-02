@@ -2,9 +2,9 @@
 
 import { DAMAGE } from 'rt:x11/server/protocol/damage.js'
 import { writer } from 'rt:x11/server/protocol/writer.js'
-import { extents } from '../server/regions.js'
-import { create_damage, destroy_damage, add_damage, subtract_damage } from '../server/damage.js'
-import { deliver_to_client } from '../server/events.js'
+import { extents } from 'rt:x11/server/regions.js'
+import { create_damage, destroy_damage, add_damage, subtract_damage } from 'rt:x11/server/damage.js'
+import { deliver_to_client } from 'rt:x11/server/events.js'
 
 const BAD_ID_CHOICE = 14
 const BAD_DRAWABLE = 9

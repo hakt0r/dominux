@@ -2,7 +2,7 @@
 // scroll and multi-finger gestures. Pure functions over the device record;
 // evdev_events.js owns the event shapes.
 
-import { evdev_to_xkeycode } from '../server/keymap.js'
+import { evdev_to_xkeycode } from 'rt:x11/server/keymap.js'
 
 export const TOUCHPAD_SENSITIVITY = 1.25
 

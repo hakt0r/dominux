@@ -5,7 +5,7 @@ import { compose } from '../src/backend/compositor.js'
 import { drawable_image, window_background } from '../src/server/drawables.js'
 import { renderer_of } from '../src/server/render_ops.js'
 import { create_state } from '../src/server/state.js'
-import { default_attributes } from '../src/server/windows.js'
+import { default_attributes } from 'rt:x11/server/windows.js'
 
 const headless_state = () => {
   const state = create_state({ width: 8, height: 4 })

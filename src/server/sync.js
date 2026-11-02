@@ -6,7 +6,7 @@
 import { SYNC_ALARM_STATE, SYNC_EVENT, SYNC_TEST_TYPE, SYNC_VALUE_TYPE, write_i64 } from 'rt:x11/server/protocol/sync.js'
 import { current_msc, vblank_ust } from '../backend/vblank.js'
 import { writer } from 'rt:x11/server/protocol/writer.js'
-import { free_resource } from './resources.js'
+import { free_resource } from 'rt:x11/server/resources.js'
 
 const SERVERTIME_ID = 0x1ff00
 const MSC_ID = 0x1ff01

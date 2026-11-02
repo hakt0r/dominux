@@ -1,6 +1,6 @@
 // sync-fence — fence state and the client waits a trigger releases.
 
-import { free_resource } from './resources.js'
+import { free_resource } from 'rt:x11/server/resources.js'
 
 const NOT_TRIGGERED = 'match'
 

@@ -2,10 +2,10 @@
 
 import { test, assert } from 'test:runner'
 import { EVENT_MASK } from 'rt:x11/server/protocol/opcodes.js'
-import { get_property } from '../src/server/properties.js'
+import { get_property } from 'rt:x11/server/properties.js'
 import { renderer_of } from '../src/server/render_ops.js'
 import { create_state } from '../src/server/state.js'
-import { root_window } from '../src/server/windows.js'
+import { root_window } from 'rt:x11/server/windows.js'
 import { EVENT_TYPES } from '../src/wayland/events.js'
 import { create_surface_mapper } from '../src/wayland/surface.js'
 

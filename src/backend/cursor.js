@@ -3,7 +3,7 @@
 import { ARROW_WIDTH, ARROW_HEIGHT, arrow_bytes } from './cursor-art.js'
 import { renderer_of } from '../server/render_ops.js'
 import { drawable_image, image_for_pixmap } from '../server/drawables.js'
-import { mark_damage } from '../server/damage.js'
+import { mark_damage } from 'rt:x11/server/damage.js'
 import {
   create_dumb,
   cursor_ioctl,

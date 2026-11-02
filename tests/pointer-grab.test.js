@@ -7,7 +7,7 @@ import { ROOT_WINDOW } from '../src/server/state.js'
 import { CORE, EVENT_MASK, GRAB_STATUS } from 'rt:x11/server/protocol/opcodes.js'
 import { XTEST, XTEST_FAKE_INPUT } from 'rt:x11/server/protocol/xtest.js'
 import { create_client, take_output } from '../src/server/connection.js'
-import { active_keyboard, active_pointer, grab_key, grab_keyboard, release_client_grabs } from '../src/server/grabs.js'
+import { active_keyboard, active_pointer, grab_key, grab_keyboard, release_client_grabs } from 'rt:x11/server/grabs.js'
 import { button, sync_pointer_cursor } from '../src/server/input.js'
 import { named_body, open_client, request, send, u16, u32 } from './wire.js'
 

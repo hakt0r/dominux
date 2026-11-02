@@ -5,7 +5,7 @@ import { writer } from 'rt:x11/server/protocol/writer.js'
 import {
   KEY_TYPES, KEY_TYPE_INDEX, MODIFIER_NAMES, MODIFIER_MASKS,
   xkb_type_for, keycode_range, symbols_for, modifier_map,
-} from '../server/keymap.js'
+} from 'rt:x11/server/keymap.js'
 import { keyboard_state } from '../server/input.js'
 
 export const DEVICE_ID = 3

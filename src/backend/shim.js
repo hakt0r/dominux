@@ -56,6 +56,7 @@ const SYMBOLS = Object.freeze({
   popup_grab: ['dx_popup_grab', 'i32(i32)'],
   popup_close: ['dx_popup_close', 'i32()'],
   popup_poll: ['dx_popup_poll', 'i32(ptr, i32)'],
+  popup_frame: ['dx_popup_frame', 'i32(ptr, i32, ptr)'],
   popup_alive: ['dx_popup_alive', 'i32()'],
 })
 
@@ -134,6 +135,7 @@ const wrapper = (call) => ({
   popup_grab: (enable) => call.popup_grab(enable ? 1 : 0),
   popup_close: () => call.popup_close(),
   popup_poll: (buffer, capacity) => call.popup_poll(buffer, capacity),
+  popup_frame: (buffer, capacity, meta) => call.popup_frame(buffer, capacity, meta),
   popup_alive: () => call.popup_alive(),
 })
 

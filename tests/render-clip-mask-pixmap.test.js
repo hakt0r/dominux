@@ -2,7 +2,7 @@
 // destination position through the picture's clip origin. Xvfb is the reference.
 
 import { test, assert } from 'test:runner'
-import { picture_format } from '../src/server/pictures.js'
+import { picture_format } from 'rt:x11/server/pictures.js'
 import { i16, request, send, u16, u32 } from './wire.js'
 import {
   SIZE, BLACK, WHITE, RED, setup, fill, create_mask, set_mask_rect, change_mask,

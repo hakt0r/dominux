@@ -2,8 +2,8 @@
 
 import { DRI3 } from 'rt:x11/server/protocol/dri3.js'
 import { ERROR } from 'rt:x11/server/protocol/opcodes.js'
-import { import_pixmap } from '../server/pictures.js'
-import { client_owns } from '../server/resources.js'
+import { import_pixmap } from 'rt:x11/server/pictures.js'
+import { client_owns } from 'rt:x11/server/resources.js'
 import { load_shim, is_null } from '../backend/shim.js'
 import { with_pin } from '../backend/pixmap.js'
 import { read_fence_value } from '../server/present-fence.js'

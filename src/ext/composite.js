@@ -1,7 +1,7 @@
 // Composite 0.4 — redirection, backing pixmaps and overlay windows.
 
 import { COMPOSITE, COMPOSITE_REDIRECT } from 'rt:x11/server/protocol/composite.js'
-import { rect } from '../server/regions.js'
+import { rect } from 'rt:x11/server/regions.js'
 
 const BAD_ID_CHOICE = 14
 

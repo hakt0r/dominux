@@ -1,5 +1,5 @@
 import { REPEAT } from 'rt:x11/server/protocol/render.js'
-import { gradient_bytes, gradient_point, gradient_sample } from '../server/pictures.js'
+import { gradient_bytes, gradient_point, gradient_sample } from 'rt:x11/server/pictures.js'
 import { triangles as paint_triangles, renderer_of } from '../server/render_ops.js'
 
 const FIXED = 65536

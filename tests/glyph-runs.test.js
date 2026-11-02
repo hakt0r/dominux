@@ -7,7 +7,7 @@ import { install_extensions } from '../src/server/extensions.js'
 import { create_client, receive, take_output } from '../src/server/connection.js'
 import { CORE } from 'rt:x11/server/protocol/opcodes.js'
 import { RENDER_ERROR } from 'rt:x11/server/protocol/render.js'
-import { picture_format } from '../src/server/pictures.js'
+import { picture_format } from 'rt:x11/server/pictures.js'
 import { named_body, request, send, setup_request, u16, u32, i16 } from './wire.js'
 
 const WIDTH = 200

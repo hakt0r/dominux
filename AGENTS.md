@@ -7,8 +7,13 @@ Inherits [`../../AGENTS.md`](../../AGENTS.md). These are the local additions.
 - `rt:x11/server/protocol/*` (jsrex) is pure functions over bytes. No server
   state, no I/O, no FFI. It must stay runnable under `jsrex test` with a plain
   `Uint8Array`.
-- `src/server/*` owns state. Functions take `(state, …)` first and return values
-  or `null`. No module-level mutable state.
+- `rt:x11/server/{state,resources,windows,core/*}` (jsrex) owns the generic
+  server state and core handlers. It reaches consumer rendering, input and
+  cursor work only through `state.hooks`, supplied by dominux at state creation.
+- `src/server/*` holds dominux policy and adapters: the state factory, hooks,
+  drawables, render ops, presentation, input devices, damage framing and scale.
+  Functions take `(state, …)` first and return values or `null`. No module-level
+  mutable state.
 - `src/ext/*` exports one `extension` record and `handle(ctx, req)`. A handler
   either replies, raises an X error, or records an effect. It never touches the
   socket directly.

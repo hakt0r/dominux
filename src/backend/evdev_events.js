@@ -2,7 +2,7 @@
 // touch and MT state, and absolute/relative pointer math. The I/O side lives in
 // evdev.js, classification in evdev_caps.js and gestures in touchpad.js.
 
-import { evdev_to_xkeycode, KEYCODE_MAX } from '../server/keymap.js'
+import { evdev_to_xkeycode, KEYCODE_MAX } from 'rt:x11/server/keymap.js'
 import {
   BTN_LEFT,
   BTN_TOOL_PEN,

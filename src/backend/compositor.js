@@ -2,8 +2,8 @@
 // Only damaged rectangles are touched; the root wallpaper lives in its own
 // cached layer so a tiled background is rasterised once, not once per frame.
 
-import { intersect_rect } from '../server/regions.js'
-import { absolute_position, root_window } from '../server/windows.js'
+import { intersect_rect } from 'rt:x11/server/regions.js'
+import { absolute_position, root_window } from 'rt:x11/server/windows.js'
 import { drawable_image, tile_pixmap } from '../server/drawables.js'
 import { fill, image as paint_image, renderer_of, to_color } from '../server/render_ops.js'
 

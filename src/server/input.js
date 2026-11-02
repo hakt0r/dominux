@@ -3,7 +3,7 @@
 import { ALLOW, EVENT_MASK, FOCUS } from 'rt:x11/server/protocol/opcodes.js'
 import { XKB_STATE } from 'rt:x11/server/protocol/xkb.js'
 import { button_event, key_event, motion_event } from 'rt:x11/server/protocol/events.js'
-import { client_mask } from './events.js'
+import { client_mask } from 'rt:x11/server/events.js'
 import {
   active_keyboard,
   active_pointer,
@@ -18,11 +18,11 @@ import {
   replay_keyboard as release_replay_keyboard,
   replay_pointer as release_replay_pointer,
   thaw_pointer,
-} from './grabs.js'
-import { is_modifier } from './keymap.js'
+} from 'rt:x11/server/grabs.js'
+import { is_modifier } from 'rt:x11/server/keymap.js'
 import { set_cursor } from '../backend/cursor.js'
-import { apply_cursor } from './core/cursor.js'
-import { absolute_position } from './windows.js'
+import { apply_cursor } from 'rt:x11/server/core/cursor.js'
+import { absolute_position } from 'rt:x11/server/windows.js'
 
 const DEFAULT_REPEAT_DELAY = 660
 const DEFAULT_REPEAT_INTERVAL = 40

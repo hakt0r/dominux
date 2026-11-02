@@ -3,8 +3,8 @@
 import { test, assert } from 'test:runner'
 import { create_state } from '../src/server/state.js'
 import { create_client } from '../src/server/connection.js'
-import { get_property } from '../src/server/properties.js'
-import { get_owner } from '../src/server/selections.js'
+import { get_property } from 'rt:x11/server/properties.js'
+import { get_owner } from 'rt:x11/server/selections.js'
 import { create_xsettings } from '../src/server/xsettings.js'
 
 const PROPERTY_CHANGE = 1 << 22

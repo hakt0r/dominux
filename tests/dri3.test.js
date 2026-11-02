@@ -6,7 +6,7 @@ import { CORE, ERROR } from 'rt:x11/server/protocol/opcodes.js'
 import { create_state } from '../src/server/state.js'
 import { install_extensions } from '../src/server/extensions.js'
 import { create_client, receive, take_output } from '../src/server/connection.js'
-import { free_resource } from '../src/server/resources.js'
+import { free_resource } from 'rt:x11/server/resources.js'
 import { load_shim } from '../src/backend/shim.js'
 import { named_body, request, setup_request, u16, u32 } from './wire.js'
 

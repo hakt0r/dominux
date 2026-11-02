@@ -5,7 +5,7 @@
 import { test, assert } from 'test:runner'
 import { MAP_STATE } from 'rt:x11/server/protocol/opcodes.js'
 import { create_state, ROOT_WINDOW } from '../src/server/state.js'
-import { child_at, create_window, is_viewable, map_one, map_state, reparent, unmap_one } from '../src/server/windows.js'
+import { child_at, create_window, is_viewable, map_one, map_state, reparent, unmap_one } from 'rt:x11/server/windows.js'
 import { pointer_window } from '../src/server/input.js'
 import { drawable_image } from '../src/server/drawables.js'
 import { renderer_of } from '../src/server/render_ops.js'

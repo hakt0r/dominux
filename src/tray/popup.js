@@ -1,8 +1,10 @@
 // popup — JS adapter over the native WebKitGTK popup in libdominux.so. The
 // native side owns one window and one GTK thread; this module owns the buffer
-// `dx_popup_poll` writes into and the one-popup-at-a-time rule.
+// `dx_popup_poll` writes into, the one-popup-at-a-time rule and the GPU
+// presentation of each accepted frame.
 
 import { load_shim } from '../backend/shim.js'
+import { create_frame_pipe } from './frames.js'
 
 export const POLL_CAPACITY = 8192
 
@@ -45,6 +47,8 @@ const shim_once = () => {
   return loading
 }
 
+const shim_of = () => shim_once().then(({ shim }) => shim)
+
 const shim_native = {
   async open(document, x, y, width, height) {
     const { shim } = await shim_once()
@@ -80,14 +84,24 @@ const shim_native = {
     if (count <= 0) return null
     return decoder.decode(await shim.read_bytes(buffer, count))
   },
+  async frame(buffer, capacity, meta) {
+    const { shim } = await shim_once()
+    return shim.popup_frame(buffer, capacity, meta)
+  },
   async alive() {
     const { shim } = await shim_once()
     return shim.popup_alive()
   },
 }
 
-export const create_popup = ({ native = shim_native } = {}) => {
+export const create_popup = ({ native = shim_native, frames = create_frame_pipe({ native, shim_of }) } = {}) => {
   let current = null
+
+  const present = async (message) => {
+    const outcome = await frames.deliver(message).catch(the_error)
+    if (outcome instanceof Error) console.error(`dominux popup: frame present failed: ${outcome.message}`)
+    return outcome
+  }
 
   const make_handle = () => {
     let closed = false
@@ -126,7 +140,10 @@ export const create_popup = ({ native = shim_native } = {}) => {
       async poll() {
         if (closed) return null
         const text = await settle(() => native.poll())
-        return typeof text === 'string' ? parse_message(text) : null
+        if (typeof text !== 'string') return null
+        const message = parse_message(text)
+        if (message !== null && message.type === 'frame') await present(message)
+        return message
       },
       async alive() {
         if (closed) return false
@@ -146,6 +163,12 @@ export const create_popup = ({ native = shim_native } = {}) => {
 
   const open = async ({ document, x, y, width, height }) => {
     if (current !== null) await current.close()
+    if (typeof native.frame === 'function') {
+      // A resident popup re-announces the frame it was showing; the first frame
+      // of a fresh open must be presented again even at the same sequence.
+      frames.reset()
+      frames.warm()
+    }
     const code = await settle(() => native.open(document, x, y, width, height))
     if (code === null || Number(code) < 0) return null
     current = make_handle()

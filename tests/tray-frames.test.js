@@ -1,0 +1,148 @@
+// tray-frames — the popup's frame pipe: metadata read-back, buffer reuse and
+// the one-upload-per-snapshot rule. Fake shim and presenter stand in for
+// libdominux.so and the GPU, so this file never opens a device or a socket.
+
+import { test, assert } from 'test:runner'
+import { create_frame_pipe } from '../src/tray/frames.js'
+
+const META_POINTER = 2
+
+const frame_message = (overrides = {}) => ({
+  type: 'frame',
+  seq: 7,
+  window: 0x2a,
+  width: 4,
+  height: 3,
+  stride: 16,
+  depth: 32,
+  ...overrides,
+})
+
+const fake_shim = ({ width = 4, height = 3, stride = 16, seq = 9 } = {}) => {
+  const words = new DataView(new ArrayBuffer(20))
+  words.setInt32(0, width, true)
+  words.setInt32(4, height, true)
+  words.setInt32(8, stride, true)
+  words.setInt32(12, 32, true)
+  words.setUint32(16, seq, true)
+  const state = { allocations: 0, frees: 0, pixels: new Uint8Array(stride * height) }
+  return {
+    allocations: () => state.allocations,
+    frees: () => state.frees,
+    set_seq: (value) => words.setUint32(16, value, true),
+    async alloc() {
+      state.allocations += 1
+      return state.allocations
+    },
+    async free() {
+      state.frees += 1
+      return 0
+    },
+    async read_bytes(pointer, length) {
+      return pointer === META_POINTER ? new Uint8Array(words.buffer.slice(0)) : state.pixels.slice(0, length)
+    },
+  }
+}
+
+const fake_native = (count) => {
+  const calls = []
+  return {
+    calls,
+    async frame(buffer, capacity, meta) {
+      calls.push([buffer, capacity, meta])
+      return count
+    },
+  }
+}
+
+const fake_frames = () => {
+  const seen = []
+  return {
+    seen,
+    warm: async () => null,
+    async present(frame) {
+      seen.push(frame)
+      return true
+    },
+  }
+}
+
+test('a frame message reaches the presenter with its native geometry', async () => {
+  const frames = fake_frames()
+  const native = fake_native(48)
+  const pipe = create_frame_pipe({ native, shim_of: async () => fake_shim(), frames })
+  assert.equal(await pipe.deliver(frame_message()), true)
+  const [frame] = frames.seen
+  assert.equal(frame.width, 4)
+  assert.equal(frame.height, 3)
+  assert.equal(frame.stride, 16)
+  assert.equal(frame.depth, 32)
+  assert.equal(frame.seq, 9)
+  assert.equal(frame.window, 0x2a)
+  assert.equal(frame.bytes.length, 48)
+  assert.equal(native.calls.length, 1)
+})
+
+test('an unchanged snapshot sequence is not uploaded twice', async () => {
+  const frames = fake_frames()
+  const pipe = create_frame_pipe({ native: fake_native(48), shim_of: async () => fake_shim(), frames })
+  assert.equal(await pipe.deliver(frame_message()), true)
+  assert.equal(await pipe.deliver(frame_message()), null)
+  assert.equal(frames.seen.length, 1)
+})
+
+test('a reopened resident popup presents its retained frame again', async () => {
+  const frames = fake_frames()
+  const pipe = create_frame_pipe({ native: fake_native(48), shim_of: async () => fake_shim(), frames })
+  await pipe.deliver(frame_message())
+  pipe.reset()
+  assert.equal(await pipe.deliver(frame_message()), true)
+  assert.equal(frames.seen.length, 2)
+})
+
+test('a new snapshot after a failed present is retried', async () => {
+  const frames = fake_frames()
+  let attempts = 0
+  frames.present = async (frame) => {
+    attempts += 1
+    frames.seen.push(frame)
+    return attempts === 1 ? new Error('no presenter') : true
+  }
+  const pipe = create_frame_pipe({ native: fake_native(48), shim_of: async () => fake_shim(), frames })
+  assert.equal((await pipe.deliver(frame_message())) instanceof Error, true)
+  assert.equal(await pipe.deliver(frame_message()), true)
+  assert.equal(attempts, 2)
+})
+
+test('the transfer buffer is allocated once and reused across frames', async () => {
+  const shim = fake_shim()
+  const pipe = create_frame_pipe({ native: fake_native(48), shim_of: async () => shim, frames: fake_frames() })
+  await pipe.deliver(frame_message({ seq: 1 }))
+  shim.set_seq(10)
+  await pipe.deliver(frame_message({ seq: 2 }))
+  assert.equal(shim.allocations(), 2)
+  assert.equal(shim.frees(), 0)
+})
+
+test('a missing, malformed or truncated native frame is a value, not a throw', async () => {
+  const broken = create_frame_pipe({
+    native: fake_native(-1),
+    shim_of: async () => fake_shim(),
+    frames: fake_frames(),
+  })
+  assert.equal((await broken.deliver(frame_message())) instanceof Error, true)
+
+  const malformed = create_frame_pipe({
+    native: fake_native(48),
+    shim_of: async () => fake_shim({ width: 0 }),
+    frames: fake_frames(),
+  })
+  assert.equal((await malformed.deliver(frame_message())) instanceof Error, true)
+
+  const truncated = create_frame_pipe({
+    native: fake_native(4),
+    shim_of: async () => fake_shim(),
+    frames: fake_frames(),
+  })
+  assert.equal((await truncated.deliver(frame_message())) instanceof Error, true)
+})

@@ -4,9 +4,9 @@ import { EVENT_MASK } from 'rt:x11/server/protocol/opcodes.js'
 import { expose_event } from 'rt:x11/server/protocol/events.js'
 import { import_dmabuf } from '../backend/vkimage.js'
 import { DRM_FORMAT_ARGB8888, DRM_FORMAT_XRGB8888 } from '../backend/drm.js'
-import { mark_damage } from './damage.js'
-import { deliver_masked } from './events.js'
-import { absolute_position, is_viewable } from './windows.js'
+import { mark_damage } from 'rt:x11/server/damage.js'
+import { deliver_masked } from 'rt:x11/server/events.js'
+import { absolute_position, is_viewable } from 'rt:x11/server/windows.js'
 import { fill, image as paint_image, renderer_of } from './render_ops.js'
 
 const TILE_LIMIT = 256

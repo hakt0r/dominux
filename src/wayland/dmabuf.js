@@ -3,8 +3,8 @@
 
 import { load_shim } from '../backend/shim.js'
 import { drawable_destroy, image_for_pixmap } from '../server/drawables.js'
-import { import_pixmap } from '../server/pictures.js'
-import { next_id } from '../server/resources.js'
+import { import_pixmap } from 'rt:x11/server/pictures.js'
+import { next_id } from 'rt:x11/server/resources.js'
 
 const PLANE_BYTES = 20
 const ARGB8888 = 0x34325241

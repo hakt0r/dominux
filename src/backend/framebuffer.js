@@ -2,7 +2,7 @@
 // PRESENT and GLX_SwapBuffers. Self-contained so server/present.js may replace
 // the queue with the same three entry points.
 
-import { extents } from '../server/regions.js'
+import { extents } from 'rt:x11/server/regions.js'
 
 const COALESCE_LIMIT = 32
 

@@ -11,7 +11,7 @@ import {
 } from 'rt:x11/server/protocol/present.js'
 import { image as paint_image, renderer_of } from './render_ops.js'
 import { image_for_pixmap } from './drawables.js'
-import { mark_damage } from './damage.js'
+import { mark_damage } from 'rt:x11/server/damage.js'
 import { align_msc, current_msc, period_of, vblank_ust } from '../backend/vblank.js'
 import { with_pin } from '../backend/pixmap.js'
 import { fence_done, wait_dmabuf_read } from './present-fence.js'
