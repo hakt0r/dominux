@@ -9,9 +9,9 @@ export const FONT_STACK = "'SauceCodePro Nerd Font Mono', 'Sauce Code Pro NFM', 
 
 const BASE = Object.freeze({ pad: 8, header: 44, row: 34, section_pad: 8, footer: 26, width: 320, font: 12.5 })
 
-export const MENU_PAD = BASE.pad
-export const HEADER_HEIGHT = BASE.header
-
+// CSS stays in logical pixels: WebKit already renders at the session scale, so
+// the document must not multiply the sizes a second time. The popup window and
+// every height the host computes are physical pixels instead.
 export const menu_metrics = (milli = 1000) => {
   const ratio = clamp_milli(milli) / 1000
   const at = (value) => Math.round(value * ratio)
@@ -26,6 +26,11 @@ export const menu_metrics = (milli = 1000) => {
     font: at(BASE.font),
   })
 }
+
+const LOGICAL = menu_metrics(1000)
+
+export const MENU_PAD = BASE.pad
+export const HEADER_HEIGHT = BASE.header
 
 const ESCAPES = Object.freeze({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })
 
@@ -101,53 +106,55 @@ const theme_vars = (theme) =>
     .map(([name, value]) => `--${name}:${escape_html(value)};`)
     .join('')
 
-const style = (theme, metrics) => {
-  const px = (value) => Math.round(value * metrics.ratio)
-  return `
-:root{${theme_vars(theme)}--font:${FONT_STACK};--w:${metrics.width}px}
+const style = (theme, metrics) => `
+:root{${theme_vars(theme)}--font:${FONT_STACK};--w:${metrics.width}px;color-scheme:dark}
 *{box-sizing:border-box}
 html,body{margin:0;padding:0;background:transparent;overflow:hidden}
 body{font-family:var(--font);font-size:${metrics.font}px;line-height:1.35;color:var(--text);-webkit-font-smoothing:antialiased}
-.menu{width:var(--w);background:var(--panel);border:1px solid var(--border);border-radius:${px(10)}px;box-shadow:0 ${px(14)}px ${px(34)}px rgba(0,0,0,.55);overflow:hidden;animation:rise 120ms ease-out}
-@keyframes rise{from{opacity:0;transform:translateY(-${px(4)}px)}to{opacity:1;transform:none}}
+.menu{display:flex;flex-direction:column;width:var(--w);max-height:100vh;background:var(--panel);border:1px solid var(--border);border-radius:8px;box-shadow:0 14px 34px rgba(0,0,0,.55);overflow:hidden;animation:rise 120ms ease-out}
+@keyframes rise{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:none}}
 @media (prefers-reduced-motion:reduce){.menu{animation:none}}
-header{display:flex;align-items:center;gap:${px(8)}px;height:${metrics.header}px;padding:0 ${px(10)}px;border-bottom:1px solid var(--border);background:linear-gradient(180deg,rgba(255,255,255,.03),transparent)}
+header{display:flex;align-items:center;gap:8px;height:${metrics.header}px;padding:0 10px;border-bottom:1px solid var(--border);background:linear-gradient(180deg,rgba(255,255,255,.03),transparent);flex:none}
 header .txt{align-items:flex-start}
 header .lb{font-weight:700;letter-spacing:.02em}
-header .dt{font-size:${px(11)}px}
-.close{margin-left:auto;width:${px(20)}px;height:${px(20)}px;border:0;border-radius:${px(5)}px;background:transparent;color:var(--dim);font-size:${px(11)}px;cursor:pointer}
+header .dt{font-size:11px}
+.close{margin-left:auto;width:20px;height:20px;border:0;border-radius:5px;background:transparent;color:var(--dim);font-size:11px;cursor:pointer}
 .close:hover{background:rgba(255,255,255,.07);color:var(--text)}
-main{display:flex;flex-direction:column;padding:${px(6)}px ${px(6)}px ${px(4)}px}
-section{display:flex;flex-direction:column;gap:${px(2)}px;padding:${px(2)}px 0}
-section+section{border-top:1px solid var(--border);margin-top:${px(4)}px;padding-top:${px(6)}px}
-h2{margin:${px(2)}px ${px(8)}px ${px(4)}px;font-size:${px(10)}px;font-weight:600;letter-spacing:.12em;text-transform:uppercase;color:var(--dim)}
-.row{display:flex;align-items:center;gap:${px(9)}px;width:100%;min-height:${metrics.row}px;padding:${px(5)}px ${px(8)}px;border:0;border-radius:${px(7)}px;background:transparent;color:var(--text);font:inherit;text-align:left;cursor:default}
+main{flex:1 1 auto;min-height:0;display:flex;flex-direction:column;padding:6px 6px 4px;overflow-y:auto;overscroll-behavior:contain}
+main::-webkit-scrollbar{width:10px}
+main::-webkit-scrollbar-track{background:transparent;margin:4px 0}
+main::-webkit-scrollbar-thumb{background:rgba(124,124,156,.42);border:3px solid transparent;border-radius:6px;background-clip:content-box;min-height:28px}
+main::-webkit-scrollbar-thumb:hover{background:rgba(124,124,156,.75);background-clip:content-box}
+main::-webkit-scrollbar-corner{background:transparent}
+section{display:flex;flex-direction:column;gap:2px;padding:2px 0;flex:none}
+section+section{border-top:1px solid var(--border);margin-top:4px;padding-top:6px}
+h2{margin:2px 8px 4px;font-size:10px;font-weight:600;letter-spacing:.12em;text-transform:uppercase;color:var(--dim)}
+.row{display:flex;align-items:center;gap:9px;width:100%;min-height:${metrics.row}px;padding:5px 8px;border:0;border-radius:7px;background:transparent;color:var(--text);font:inherit;text-align:left;cursor:default}
 button.row{cursor:pointer}
 button.row:hover:not(.is-off),button.row.hover:not(.is-off),button.row:focus-visible{background:rgba(255,255,255,.06);outline:none}
 button.row:focus-visible{box-shadow:inset 0 0 0 1px var(--accent)}
 .row.is-off{opacity:.45}
-.ico{width:${px(16)}px;text-align:center;color:var(--dim);font-size:${px(14)}px;line-height:1}
+.ico{width:16px;text-align:center;color:var(--dim);font-size:14px;line-height:1}
 .tone-accent .ico{color:var(--accent)}.tone-good .ico{color:var(--good)}.tone-warn .ico{color:var(--warn)}
 .tone-bad .ico{color:var(--bad)}.tone-violet .ico{color:var(--violet)}
 .txt{display:flex;flex-direction:column;min-width:0;flex:1}
 .lb{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.dt{color:var(--dim);font-size:${px(11)}px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.tr{color:var(--dim);font-size:${px(11)}px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.dt{color:var(--dim);font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tr{color:var(--dim);font-size:11px;font-variant-numeric:tabular-nums;white-space:nowrap}
 .tone-good .tr{color:var(--good)}.tone-warn .tr{color:var(--warn)}.tone-bad .tr{color:var(--bad)}
-.track{width:${px(52)}px;height:${px(4)}px;border-radius:${px(2)}px;background:rgba(255,255,255,.09);overflow:hidden;flex:none}
-.track i{display:block;height:100%;background:var(--accent);border-radius:${px(2)}px}
+.track{width:52px;height:4px;border-radius:2px;background:rgba(255,255,255,.09);overflow:hidden;flex:none}
+.track i{display:block;height:100%;background:var(--accent);border-radius:2px}
 .tone-good .track i{background:var(--good)}.tone-warn .track i{background:var(--warn)}.tone-bad .track i{background:var(--bad)}
-.mk.radio,.mk.switch{width:${px(15)}px;height:${px(15)}px;border-radius:50%;border:${px(1.5)}px solid var(--border);flex:none;position:relative}
+.mk.radio,.mk.switch{width:15px;height:15px;border-radius:50%;border:1.5px solid var(--border);flex:none;position:relative}
 .mk.radio[data-on="true"]{border-color:var(--accent)}
-.mk.radio[data-on="true"]::after{content:"";position:absolute;inset:${px(3)}px;border-radius:50%;background:var(--accent)}
-.mk.switch{width:${px(26)}px;height:${px(15)}px;border-radius:${px(8)}px;transition:background 120ms}
-.mk.switch i{position:absolute;top:${px(2)}px;left:${px(2)}px;width:${px(9)}px;height:${px(9)}px;border-radius:50%;background:var(--dim);transition:transform 120ms,background 120ms}
+.mk.radio[data-on="true"]::after{content:"";position:absolute;inset:3px;border-radius:50%;background:var(--accent)}
+.mk.switch{width:26px;height:15px;border-radius:8px;transition:background 120ms}
+.mk.switch i{position:absolute;top:2px;left:2px;width:9px;height:9px;border-radius:50%;background:var(--dim);transition:transform 120ms,background 120ms}
 .mk.switch[data-on="true"]{background:rgba(34,211,238,.22);border-color:var(--accent)}
-.mk.switch[data-on="true"] i{transform:translateX(${px(11)}px);background:var(--accent)}
-footer{display:flex;justify-content:space-between;gap:${px(8)}px;padding:${px(5)}px ${px(10)}px;border-top:1px solid var(--border);color:var(--dim);font-size:${px(10.5)}px}
+.mk.switch[data-on="true"] i{transform:translateX(11px);background:var(--accent)}
+footer{display:flex;justify-content:space-between;gap:8px;padding:5px 10px;border-top:1px solid var(--border);color:var(--dim);font-size:10.5px;flex:none}
 .hint{letter-spacing:.08em;text-transform:uppercase}
 `
-}
 
 const CLIENT = `
 const send = (message) => {
@@ -169,14 +176,29 @@ const hover = (row) => {
   for (const entry of document.querySelectorAll('.row.hover')) entry.classList.remove('hover')
   if (row !== null) row.classList.add('hover')
 }
+const ratio = () => window.devicePixelRatio || 1
 window.__dominux_hit = (x, y, kind) => {
-  const element = document.elementFromPoint(x, y)
+  const scale = ratio()
+  const element = document.elementFromPoint(x / scale, y / scale)
   const row = element === null ? null : element.closest('[data-action]')
   if (kind === 'move') hover(row)
   else if (row === null) send({ type: 'dismiss' })
   else send({ type: 'action', action: row.dataset.action })
 }
-const report = () => send({ type: 'size', width: Math.ceil(document.body.scrollWidth), height: Math.ceil(document.body.scrollHeight) })
+window.__dominux_scroll = (delta) => {
+  const main = document.querySelector('main')
+  if (main !== null) main.scrollTop += delta / ratio()
+}
+const report = () => {
+  const scale = ratio()
+  const main = document.querySelector('main')
+  const header = document.querySelector('header')
+  const footer = document.querySelector('footer')
+  const height = main === null
+    ? document.body.scrollHeight
+    : (header === null ? 0 : header.offsetHeight) + main.scrollHeight + (footer === null ? 0 : footer.offsetHeight)
+  send({ type: 'size', seq: window.__dominux_seq || 0, width: Math.ceil(document.body.scrollWidth * scale), height: Math.ceil(height * scale) })
+}
 const noop = () => {}
 requestAnimationFrame(() => requestAnimationFrame(report))
 if (document.fonts !== undefined) document.fonts.ready.then(report).catch(noop)
@@ -185,8 +207,5 @@ if (typeof ResizeObserver !== 'undefined') {
 }
 `
 
-export const menu_document = (model, theme = {}, milli = 1000) => {
-  const metrics = menu_metrics(milli)
-  const width = Math.round(model.width * metrics.ratio)
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${escape_html(model.title)}</title><style>${style(theme, metrics)}.menu{--w:${width}px}</style></head><body>${render_menu(model)}<script>${CLIENT}</script></body></html>`
-}
+export const menu_document = (model, theme = {}, seq = 0) =>
+  `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${escape_html(model.title)}</title><style>${style(theme, LOGICAL)}.menu{--w:${model.width}px}</style></head><body>${render_menu(model)}<script>window.__dominux_seq=${Number(seq) || 0}</script><script>${CLIENT}</script></body></html>`

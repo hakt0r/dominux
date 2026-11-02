@@ -114,3 +114,25 @@ test('menu document carries the font stack and the theme', () => {
   assert.ok(page.includes('--accent:#ff0000'))
   assert.ok(page.includes('--w:320px'))
 })
+
+test('the menu document stays in logical pixels at every scale', () => {
+  const model = menu({ title: 'M', sections: [] })
+  const page = menu_document(model)
+  assert.ok(page.includes('font-size:13px'))
+  assert.ok(page.includes('--w:320px'))
+  assert.ok(!page.includes('font-size:25px'))
+})
+
+test('the menu scrolls its body, not the page, with a themed bar', () => {
+  const page = menu_document(menu({ title: 'M', sections: [] }))
+  assert.ok(page.includes('main::-webkit-scrollbar'))
+  assert.ok(page.includes('max-height:100vh'))
+  assert.ok(page.includes('overflow-y:auto'))
+  assert.ok(page.includes('background:transparent;overflow:hidden'))
+})
+
+test('the menu is a rounded panel (the popup has an alpha visual)', () => {
+  const page = menu_document(menu({ title: 'M', sections: [] }))
+  assert.ok(page.includes('.menu{display:flex'))
+  assert.ok(page.includes('border-radius:8px'))
+})

@@ -23,7 +23,8 @@ snapshot.
 The blit itself uses `XPutImage`, not cairo. dominux's server does not paint
 pixmap sources through XRender `Composite` (`cairo_set_source_surface` +
 `cairo_paint` silently draws nothing, while solid fills work), so each frame
-is composited on the CPU over `#12121d` and pushed with `XPutImage` in a
+is composited on the CPU into an ARGB32 image (transparent when the popup has an
+alpha visual, otherwise over `#12121d`) and pushed with `XPutImage` in a
 low-priority idle after GTK's own frame.
 
 ## Native ABI (`libdominux.so`)
@@ -81,9 +82,22 @@ the right-click is a map rather than a GTK + WebKit construction.
 
 Input: `button-press-event` and `motion-notify-event` on the drawing area
 evaluate `window.__dominux_hit(x, y, "click" | "move")` in the offscreen view.
-The page finds the row under the point and posts the usual `action`/`dismiss`
-messages. Escape arrives from the page and from a `key-press-event` handler on
-the popup window; `focus-out-event` also closes.
+Those are physical coordinates; the page divides by `devicePixelRatio` because
+`elementFromPoint` works in CSS pixels. Scroll events (and wheel buttons 4/5)
+call `window.__dominux_scroll(delta)`, which scrolls the menu's `<main>`; the
+page draws its own themed scrollbar there, never on `<body>`. Escape arrives
+from the page and from a `key-press-event` handler on the popup window;
+`focus-out-event` also closes.
+
+## Alpha and rounded corners
+
+The popup asks GTK for a depth-32 visual when dominux advertises one
+(`XMatchVisualInfo(…, 32, TrueColor)`), and the blit uses the window's own
+visual/depth instead of the default, so the frame keeps its alpha byte. The
+server blends depth-32 drawables with `over`; depth 24 still forces alpha to
+`0xff`. GTK only enables RGBA when `_NET_WM_CM_S0` has an owner, so the dominux
+server owns that selection itself. If no ARGB visual exists the shim falls back
+to an opaque frame (`DOMINUX_POPUP_ALPHA=0` forces that path).
 
 `make -C projects/dominux/native` links with `pkg-config gtk+-3.0
 webkit2gtk-4.1`. When that fails the shim builds with `-DDX_NO_WEBKIT` and the
@@ -117,19 +131,27 @@ fake with the same shape.
 ## `src/tray/host.js`
 
 ```js
-create_host({ registry, theme = {}, popup = create_popup(), anchor = { height: 24 } })
+create_host({ registry, theme = {}, popup = create_popup(), anchor = { height: 24 },
+              milli = 1000, screen = null })
   .open(id, x, y)   // Promise<id|null>
   .poll()           // Promise<message|null>, never throws
   .close()          // Promise<void>
   .open_id          // string|null
 ```
 
-`open` renders `registry.menu(id)` with `menu_document`, places it at
-`(x, y)` (raised to at least `anchor.height`), widths the window from
-`model.width` and seeds its height from `HEADER_HEIGHT` + rows. `x` is clamped
-to `anchor.width` when that is given. Reopening the same provider updates and
-moves the existing window instead of creating a new one; opening another id
-closes the old popup first; a provider with no menu closes the popup.
+Two coordinate spaces meet here. The document is always in **logical CSS
+pixels** (`menu_document` does not multiply by the display scale) because WebKit
+renders at the session scale by itself; multiplying twice is what made every
+menu twice the size at 2x. The popup window, `menu_height` and every `x`/`y`
+here are **physical pixels**, so `model.width` is scaled by `milli`.
+
+`open` renders `registry.menu(id)` with `menu_document` and places it against
+the **right screen edge** (`screen.width - width`), dropping from the bar
+(`y` is raised to at least `anchor.height`). Height is the content estimate,
+clamped to 75% of `screen.height`; past that the page scrolls its own `<main>`.
+A `size` message from the page is also clamped, so a 40-SSID network menu can
+never run off the bottom. Reopening the same provider updates and moves the
+existing window; the bar toggles it closed when the active tab is clicked again.
 
 `poll` drains at most one message per call: `action` runs `registry.act(id,
 action)` and re-renders the menu in place (even when the provider returns

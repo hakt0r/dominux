@@ -21,6 +21,7 @@ import {
   is_open,
   missing_status,
   signal_tone,
+  signal_glyph,
   wifi_radio_on,
   with_error,
 } from './status.js'
@@ -109,6 +110,7 @@ const access_point_items = (status) =>
       action: `${WIFI_PREFIX}${access_point.ssid}`,
       label: access_point.ssid,
       detail: access_point_detail(access_point),
+      icon: signal_glyph(access_point.signal),
       trailing: `${access_point.signal}%`,
       tone: signal_tone(access_point.signal),
       checked: access_point.in_use,
@@ -117,7 +119,7 @@ const access_point_items = (status) =>
 
 const radio_toggle = (status) => {
   const on = wifi_radio_on(status)
-  return item({ kind: 'toggle', action: on ? 'radio:off' : 'radio:on', label: 'Wi-Fi', detail: on ? 'on' : 'off', checked: on })
+  return item({ kind: 'toggle', action: on ? 'radio:off' : 'radio:on', label: 'Wi-Fi', detail: on ? 'on' : 'off', icon: on ? '󰖩' : '󰖪', checked: on })
 }
 
 const signal_meter = (status) =>
@@ -128,13 +130,13 @@ const signal_meter = (status) =>
 const disconnect_item = (status) =>
   status.active === null
     ? []
-    : [item({ action: 'disconnect', label: 'Disconnect', detail: status.active.connection || status.active.device, tone: 'warn' })]
+    : [item({ action: 'disconnect', label: 'Disconnect', detail: status.active.connection || status.active.device, icon: '󰖪', tone: 'warn' })]
 
 const wifi_section = (status) =>
   section('Wi-Fi', [
     ...access_point_items(status),
     radio_toggle(status),
-    item({ action: 'rescan', label: 'Rescan networks' }),
+    item({ action: 'rescan', label: 'Rescan networks', icon: '󰑐' }),
     ...signal_meter(status),
     ...disconnect_item(status),
   ])
@@ -145,6 +147,7 @@ const device_item = (status, device) => {
     action: `${DEVICE_PREFIX}${device.device}:${up ? 'up' : 'down'}`,
     label: device.connection || device.device,
     detail: `${device.type} · ${device.state}`,
+    icon: '󰈀',
     trailing: device.state === CONNECTED ? status.ip : '',
     tone: device.state === CONNECTED ? 'good' : 'dim',
   })

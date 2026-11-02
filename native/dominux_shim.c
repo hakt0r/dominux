@@ -22,6 +22,7 @@
 #include <unistd.h>
 
 #ifndef DX_NO_WEBKIT
+#include <X11/Xutil.h>
 #include <gdk/gdkx.h>
 #include <gtk/gtk.h>
 #include <jsc/jsc.h>
@@ -624,6 +625,7 @@ static int dx_document_width;
 static int dx_document_height;
 static int dx_trace_flag = -1;
 static gint64 dx_snapshot_started;
+static int dx_argb;
 
 static int dx_trace(void)
 {
@@ -641,6 +643,7 @@ static void dx_set_document(const char *html, int width, int height);
 static int dx_document_is(const char *html, int width, int height);
 static int dx_ensure_thread(void);
 static int dx_build_window(int width, int height);
+static int dx_try_argb(GtkWidget *window);
 static void dx_prefetch_window(const struct dx_job *job);
 static void dx_place_window(int x, int y, int width, int height);
 static void dx_show_window(const struct dx_job *job);
@@ -662,6 +665,7 @@ static gboolean dx_blit_idle(gpointer data);
 static cairo_surface_t *dx_composite_frame(void);
 static gboolean dx_on_button(GtkWidget *widget, GdkEventButton *event, gpointer data);
 static gboolean dx_on_motion(GtkWidget *widget, GdkEventMotion *event, gpointer data);
+static gboolean dx_on_scroll(GtkWidget *widget, GdkEventScroll *event, gpointer data);
 static void dx_hit(double x, double y, const char *kind);
 static void dx_eval(const char *script);
 static void dx_on_eval_done(GObject *source, GAsyncResult *result, gpointer data);
@@ -834,6 +838,11 @@ static void *dx_popup_main(void *data)
         pthread_mutex_unlock(&dx_lock);
         return NULL;
     }
+    {
+        GtkSettings *settings = gtk_settings_get_default();
+        if (settings != NULL)
+            g_object_set(settings, "gtk-overlay-scrolling", FALSE, NULL);
+    }
     loop = g_main_loop_new(NULL, FALSE);
     if (loop == NULL)
         return NULL;
@@ -950,6 +959,33 @@ static void dx_apply_job(const struct dx_job *job)
     }
 }
 
+/* A depth-32 visual is what turns the popup's CSS corners into real alpha
+   instead of black pixels. Without one the window stays opaque. */
+static int dx_try_argb(GtkWidget *window)
+{
+    GdkScreen *screen = gtk_widget_get_screen(window);
+    GdkDisplay *display;
+    Display *xdisplay;
+    GdkVisual *visual;
+    XVisualInfo info;
+    const char *setting = getenv("DOMINUX_POPUP_ALPHA");
+
+    if (screen == NULL || (setting != NULL && atoi(setting) == 0))
+        return 0;
+    display = gdk_screen_get_display(screen);
+    if (display == NULL)
+        return 0;
+    xdisplay = GDK_DISPLAY_XDISPLAY(display);
+    if (!XMatchVisualInfo(xdisplay, gdk_x11_screen_get_screen_number(screen), 32, TrueColor, &info))
+        return 0;
+    visual = gdk_x11_screen_lookup_visual(screen, info.visual->visualid);
+    if (visual == NULL)
+        return 0;
+    gtk_widget_set_visual(window, visual);
+    gtk_widget_set_app_paintable(window, TRUE);
+    return 1;
+}
+
 static int dx_build_window(int width, int height)
 {
     GtkWidget *window;
@@ -958,7 +994,7 @@ static int dx_build_window(int width, int height)
     WebKitWebView *view;
     WebKitUserContentManager *manager;
     GtkCssProvider *css;
-    GdkRGBA background = { 0.070588, 0.070588, 0.113725, 1.0 };
+    GdkRGBA clear = { 0.0, 0.0, 0.0, 0.0 };
 
     manager = webkit_user_content_manager_new();
     g_signal_connect(manager, "script-message-received::" DX_POPUP_HANDLER,
@@ -968,7 +1004,7 @@ static int dx_build_window(int width, int height)
     g_object_unref(manager);
     if (view == NULL)
         return -1;
-    webkit_web_view_set_background_color(view, &background);
+    webkit_web_view_set_background_color(view, &clear);
 
     offscreen = gtk_offscreen_window_new();
     gtk_window_set_default_size(GTK_WINDOW(offscreen), width, height);
@@ -980,12 +1016,14 @@ static int dx_build_window(int width, int height)
     area = gtk_drawing_area_new();
     gtk_widget_set_size_request(area, width, height);
     gtk_widget_set_can_focus(area, TRUE);
-    gtk_widget_add_events(area, GDK_BUTTON_PRESS_MASK | GDK_POINTER_MOTION_MASK);
+    gtk_widget_add_events(area, GDK_BUTTON_PRESS_MASK | GDK_POINTER_MOTION_MASK | GDK_SCROLL_MASK);
     g_signal_connect(area, "draw", G_CALLBACK(dx_on_draw), NULL);
     g_signal_connect(area, "button-press-event", G_CALLBACK(dx_on_button), NULL);
     g_signal_connect(area, "motion-notify-event", G_CALLBACK(dx_on_motion), NULL);
+    g_signal_connect(area, "scroll-event", G_CALLBACK(dx_on_scroll), NULL);
 
     window = gtk_window_new(GTK_WINDOW_POPUP);
+    dx_argb = dx_try_argb(window);
     gtk_window_set_decorated(GTK_WINDOW(window), FALSE);
     gtk_window_set_resizable(GTK_WINDOW(window), FALSE);
     gtk_window_set_skip_taskbar_hint(GTK_WINDOW(window), TRUE);
@@ -999,7 +1037,7 @@ static int dx_build_window(int width, int height)
     gtk_window_set_focus(GTK_WINDOW(window), area);
 
     css = gtk_css_provider_new();
-    gtk_css_provider_load_from_data(css, "window{background-color:#12121d}", -1, NULL);
+    gtk_css_provider_load_from_data(css, "window{background-color:transparent}", -1, NULL);
     gtk_style_context_add_provider_for_screen(gtk_widget_get_screen(window),
                                              GTK_STYLE_PROVIDER(css),
                                              GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
@@ -1344,8 +1382,15 @@ static cairo_surface_t *dx_composite_frame(void)
         return NULL;
     frame = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, width, height);
     cr = cairo_create(frame);
-    cairo_set_source_rgb(cr, 0.070588, 0.070588, 0.113725);
-    cairo_paint(cr);
+    if (dx_argb) {
+        cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
+        cairo_set_source_rgba(cr, 0.0, 0.0, 0.0, 0.0);
+        cairo_paint(cr);
+        cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
+    } else {
+        cairo_set_source_rgb(cr, 0.070588, 0.070588, 0.113725);
+        cairo_paint(cr);
+    }
     cairo_set_source_surface(cr, dx_surface, 0, 0);
     cairo_paint(cr);
     cairo_destroy(cr);
@@ -1365,11 +1410,14 @@ static void dx_blit_frame(void)
     cairo_surface_t *frame;
     GdkWindow *window;
     Display *display;
+    XWindowAttributes attributes;
     XImage *image;
+    GC gc;
     unsigned char *pixels;
     size_t bytes;
     int width;
     int height;
+    Window xid;
 
     frame = dx_composite_frame();
     if (frame == NULL)
@@ -1382,12 +1430,17 @@ static void dx_blit_frame(void)
     if (window != NULL && pixels != NULL) {
         memcpy(pixels, cairo_image_surface_get_data(frame), bytes);
         display = GDK_DISPLAY_XDISPLAY(gdk_window_get_display(window));
-        image = XCreateImage(display, DefaultVisual(display, DefaultScreen(display)),
-                             (unsigned int)DefaultDepth(display, DefaultScreen(display)), ZPixmap, 0,
+        xid = GDK_WINDOW_XID(window);
+        if (XGetWindowAttributes(display, xid, &attributes) == 0) {
+            attributes.visual = DefaultVisual(display, DefaultScreen(display));
+            attributes.depth = DefaultDepth(display, DefaultScreen(display));
+        }
+        image = XCreateImage(display, attributes.visual, (unsigned int)attributes.depth, ZPixmap, 0,
                              (char *)pixels, (unsigned int)width, (unsigned int)height, 32, width * 4);
         if (image != NULL) {
-            XPutImage(display, GDK_WINDOW_XID(window), DefaultGC(display, DefaultScreen(display)),
-                      image, 0, 0, 0, 0, (unsigned int)width, (unsigned int)height);
+            gc = XCreateGC(display, xid, 0, NULL);
+            XPutImage(display, xid, gc, image, 0, 0, 0, 0, (unsigned int)width, (unsigned int)height);
+            XFreeGC(display, gc);
             XDestroyImage(image);
         } else {
             free(pixels);
@@ -1402,8 +1455,14 @@ static gboolean dx_on_draw(GtkWidget *widget, cairo_t *cr, gpointer data)
 {
     (void)widget;
     (void)data;
-    cairo_set_source_rgb(cr, 0.070588, 0.070588, 0.113725);
-    cairo_paint(cr);
+    if (dx_argb) {
+        cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
+        cairo_set_source_rgba(cr, 0.0, 0.0, 0.0, 0.0);
+        cairo_paint(cr);
+    } else {
+        cairo_set_source_rgb(cr, 0.070588, 0.070588, 0.113725);
+        cairo_paint(cr);
+    }
     if (dx_surface != NULL)
         g_idle_add_full(G_PRIORITY_LOW, dx_blit_idle, NULL, NULL);
     return TRUE;
@@ -1411,11 +1470,51 @@ static gboolean dx_on_draw(GtkWidget *widget, cairo_t *cr, gpointer data)
 
 static gboolean dx_on_button(GtkWidget *widget, GdkEventButton *event, gpointer data)
 {
+    char script[96];
+
     (void)widget;
     (void)data;
+    if (event->button == 4 || event->button == 5) {
+        snprintf(script, sizeof(script),
+                 "window.__dominux_scroll && window.__dominux_scroll(%d)",
+                 event->button == 4 ? -120 : 120);
+        dx_eval(script);
+        return TRUE;
+    }
     if (event->button != 1)
         return FALSE;
     dx_hit(event->x, event->y, "click");
+    return TRUE;
+}
+
+/* The WebView is offscreen: GTK cannot scroll it, so wheel motion is handed to
+   the page, which owns the one scrollable element. */
+static gboolean dx_on_scroll(GtkWidget *widget, GdkEventScroll *event, gpointer data)
+{
+    char script[96];
+    double delta;
+
+    (void)widget;
+    (void)data;
+    switch (event->direction) {
+    case GDK_SCROLL_UP:
+        delta = -1.0;
+        break;
+    case GDK_SCROLL_DOWN:
+        delta = 1.0;
+        break;
+    case GDK_SCROLL_SMOOTH:
+        delta = event->delta_y;
+        break;
+    default:
+        return TRUE;
+    }
+    if (delta == 0.0)
+        return TRUE;
+    snprintf(script, sizeof(script),
+             "window.__dominux_scroll && window.__dominux_scroll(%d)",
+             (int)(delta * 120.0));
+    dx_eval(script);
     return TRUE;
 }
 

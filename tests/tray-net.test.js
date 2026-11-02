@@ -78,7 +78,7 @@ test('malformed lines are dropped, never thrown', () => {
 test('connected wifi renders the signal and a full menu', async () => {
   const { provider } = await provider_of(connected_wifi())
   const element = provider.element()
-  assert.equal(element.text, 'wifi 72')
+  assert.equal(element.text, '󰖩 72')
   assert.equal(element.tone, 'good')
   assert.ok(element.title.includes('Home:Net'))
 
@@ -108,7 +108,7 @@ test('connected wifi renders the signal and a full menu', async () => {
 
 test('wired devices render eth and a devices section', async () => {
   const { provider, calls } = await provider_of(wired())
-  assert.equal(provider.element().text, 'eth')
+  assert.equal(provider.element().text, '󰈀')
   assert.equal(provider.element().tone, 'good')
   assert.ok(!calls.some((argv) => k(...argv) === k(...WIFI_ARGV)), 'wired-only refresh must not list wifi')
 
@@ -125,7 +125,7 @@ test('wired devices render eth and a devices section', async () => {
 test('a missing NetworkManager degrades to a dim element and an explanation', async () => {
   const { provider } = await provider_of({ all: missing })
   const element = provider.element()
-  assert.equal(element.text, 'net --')
+  assert.equal(element.text, '󰖪')
   assert.equal(element.tone, 'dim')
 
   const model = provider.menu()
@@ -138,7 +138,7 @@ test('a missing NetworkManager degrades to a dim element and an explanation', as
 test('an available backend with no uplink warns instead of throwing', async () => {
   const { provider } = await provider_of({ [k(...DEVICES_ARGV)]: reply('') })
   const element = provider.element()
-  assert.equal(element.text, 'net --')
+  assert.equal(element.text, '󰖪')
   assert.equal(element.tone, 'warn')
   const toggle = rows(provider.menu()).find((entry) => entry.kind === 'toggle')
   assert.equal(toggle.action, 'radio:on')

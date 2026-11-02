@@ -187,16 +187,20 @@ const draw_title = (frame, width, height, title, left, right, y, text, palette) 
   text.draw(frame, width, height, title, x, y, palette[TITLE_COLOR], right)
 }
 
-const draw_elements = (frame, width, height, slots, y, text, palette) => {
+const draw_elements = (frame, width, height, slots, y, text, palette, active) => {
+  const marker = Math.max(1, Math.round(text.line_height * 0.09))
   for (const slot of slots) {
     const color = palette[slot.tone] ?? palette.text
     text.draw(frame, width, height, slot.text, slot.x, y, color, slot.x + slot.width)
+    if (slot.id === active && slot.id !== '') {
+      fill_rect(frame, width, height, slot.x, height - marker, slot.width, marker, palette.accent)
+    }
   }
 }
 
-// The right side reads, left to right: title, provider strip, dock rectangle,
-// clock. Every region is reserved before the left side is allowed to grow, so no
-// label can slide under a neighbour.
+// The right side reads, right to left: gauges, the provider tab strip, the
+// clock, the dock rectangle, then the docked SNI icons. Providers own the edge
+// because they are the elements a click opens a menu from.
 export const bar_layout = ({ width, height, model = {}, scale = 1, tray = true, dock_width = 0, text = null }) => {
   const painter = text ?? bitmap_text(scale)
   const pad = Math.max(3, Math.round(height * 0.16))
@@ -206,13 +210,24 @@ export const bar_layout = ({ width, height, model = {}, scale = 1, tray = true, 
   const right_limit = width - pad - gauge_zone((model.gauges ?? []).length, height)
   const left_start = width >= 640 ? Math.min(field, Math.max(pad, right_limit - 160)) : pad
   const elements = tray ? (model.elements ?? []) : []
+  const gap = Math.max(4, Math.round(line_height * 0.35))
+  const slots = []
+  let cursor = right_limit
+  for (let index = elements.length - 1; index >= 0; index--) {
+    const element = elements[index]
+    const element_width = painter.width(element.text)
+    const x = cursor - element_width
+    if (x < left_start + pad) break
+    slots.unshift({ id: element.id, text: element.text, tone: element.tone, x, width: element_width })
+    cursor = x - gap
+  }
+  const providers_left = cursor
   const wide = `${model.day ?? ''} ${model.clock ?? ''}`
-  const stamp_fits = painter.width(wide) <= right_limit - (left_start + pad)
+  const stamp_fits = painter.width(wide) <= providers_left - (left_start + pad)
   const clock = width >= 640 && stamp_fits ? wide : String(model.clock ?? '')
   const clock_width = painter.width(clock)
-  const clock_x = Math.max(0, right_limit - clock_width)
-  const gap = Math.max(4, Math.round(line_height * 0.35))
-  let cursor = clock_x - pad
+  const clock_x = Math.max(left_start, Math.max(0, providers_left - pad - clock_width))
+  cursor = Math.max(left_start, clock_x - pad)
   const dock = tray && dock_width > 0
     ? { x: Math.max(0, cursor - Math.round(dock_width)), width: Math.max(0, Math.min(Math.round(dock_width), cursor)) }
     : { x: cursor, width: 0 }
@@ -234,19 +249,9 @@ export const bar_layout = ({ width, height, model = {}, scale = 1, tray = true, 
     })),
   }
   if (sni.width > 0) cursor = sni.x - pad
-  const slots = []
-  for (let index = elements.length - 1; index >= 0; index--) {
-    const element = elements[index]
-    const element_width = painter.width(element.text)
-    const x = cursor - element_width
-    if (x < left_start + pad) break
-    slots.unshift({ id: element.id, text: element.text, tone: element.tone, x, width: element_width })
-    cursor = x - gap
-  }
-  const title_right = Math.max(left_start, cursor - pad)
   return {
     pad, y, line_height, left_start, right_limit, clock, clock_x, clock_width,
-    dock, sni, slots, providers_left: cursor, title_right,
+    dock, sni, slots, providers_left, title_right: Math.max(left_start, cursor - pad),
   }
 }
 
@@ -271,12 +276,11 @@ const draw_labels = (frame, width, height, model, scale, palette, options) => {
   const painter = options.text ?? bitmap_text(scale)
   const layout = bar_layout({ width, height, model, scale, ...options, text: painter })
   const left_end = draw_left(frame, width, height, model, layout.left_start, layout.y, painter, palette, layout.title_right)
-  draw_elements(frame, width, height, layout.slots, layout.y, painter, palette)
+  draw_elements(frame, width, height, layout.slots, layout.y, painter, palette, model.active_menu ?? '')
   draw_icons(frame, width, height, layout.sni, model.icons ?? [], painter, palette)
   painter.draw(frame, width, height, layout.clock, layout.clock_x, layout.y, palette.text)
   const title_left = left_end + layout.pad * 2
-  const title_right = layout.providers_left - layout.pad
-  draw_title(frame, width, height, model.title ?? '', title_left, title_right, layout.y, painter, palette)
+  draw_title(frame, width, height, model.title ?? '', title_left, layout.title_right, layout.y, painter, palette)
 }
 
 export const paint_frame = (

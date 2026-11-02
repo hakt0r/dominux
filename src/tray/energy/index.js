@@ -61,7 +61,7 @@ const summary_of = (state) => {
 }
 
 const battery_element = (battery, state) => ({
-  text: `bat ${percent_text(battery)}${battery.charging ? '+' : ''}`,
+  text: `${battery.charging ? '󰂄' : '󰁹'} ${percent_text(battery)}${battery.charging ? '+' : ''}`,
   tone: battery_tone(battery),
   title: summary_of(state),
 })
@@ -72,8 +72,8 @@ const unknown_title = (state) =>
 const element_of = (state) => {
   const battery = state.battery
   if (battery !== null && battery.percent !== null) return battery_element(battery, state)
-  if (battery === null && state.ac !== null) return { text: 'ac', tone: 'accent', title: summary_of(state) }
-  return { text: 'bat --', tone: 'dim', title: unknown_title(state) }
+  if (battery === null && state.ac !== null) return { text: '󰚥', tone: 'accent', title: summary_of(state) }
+  return { text: '󰂃 --', tone: 'dim', title: unknown_title(state) }
 }
 
 const label_of = (name) => {
@@ -88,6 +88,7 @@ const charge_rows = (battery) => {
       kind: 'meter',
       label: 'Charge',
       detail: battery.status,
+      icon: battery.charging ? '󰂄' : '󰁹',
       trailing: `${percent_text(battery)}%`,
       value: (battery.percent ?? 0) / PERCENT_SCALE,
       tone: battery_tone(battery),

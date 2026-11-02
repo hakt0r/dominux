@@ -544,16 +544,31 @@ const tray_bar = (options = {}) =>
     ...options,
   })
 
-await test('the right side reserves providers, dock and clock in order', async () => {
+await test('the right side puts the provider tabs at the edge, then clock and dock', async () => {
   const bar = await tray_bar()
   await bar.update()
   const layout = bar.layout()
   assert.deepEqual(layout.slots.map((slot) => slot.id), ['net', 'bt'])
-  assert.ok(layout.slots[0].x >= layout.left_start, 'the provider strip sits clear of the identity')
-  assert.ok(layout.slots[1].x + layout.slots[1].width <= layout.dock.x, 'providers end before the dock')
+  const last = layout.slots[layout.slots.length - 1]
+  assert.equal(last.x + last.width, layout.right_limit, 'providers end at the gauge edge')
+  assert.ok(layout.clock_x + layout.clock_width <= layout.slots[0].x, 'the clock sits left of the providers')
   assert.equal(layout.dock.width, 96)
-  assert.ok(layout.clock_x >= layout.dock.x + layout.dock.width, 'the clock starts after the dock')
-  assert.ok(layout.title_right <= layout.slots[0].x, 'the title never reaches the provider strip')
+  assert.ok(layout.dock.x + layout.dock.width <= layout.clock_x, 'the dock sits left of the clock')
+  assert.ok(layout.title_right <= layout.dock.x, 'the title never reaches the dock')
+})
+
+await test('an open provider leaves a tab marker under its strip', async () => {
+  const bar = await tray_bar()
+  await bar.update()
+  bar.set_active('bt')
+  await bar.update()
+  const layout = bar.layout()
+  const palette = palette_of(DEFAULT_THEME)
+  const frame = new Uint8Array(960 * 24 * 4)
+  paint_overlay(frame, 960, 24, bar.model, palette, 1, { tray: true, dock_width: 96 })
+  const slot = layout.slots.find((entry) => entry.id === 'bt')
+  const at = ((23 * 960) + slot.x + Math.floor(slot.width / 2)) * 4
+  assert.deepEqual([frame[at + 2], frame[at + 1], frame[at]], palette.accent)
 })
 
 await test('hit-testing maps columns to provider, dock and clock clicks', async () => {

@@ -6,6 +6,7 @@ import { menu_document, menu_metrics } from './kit.js'
 import { create_popup } from './popup.js'
 
 const DISMISS = '__dismiss'
+const MAX_HEIGHT_FRACTION = 0.75
 
 const the_error = (error) => error
 const noop = () => {}
@@ -23,10 +24,21 @@ export const menu_height = (model, milli = 1000) => {
   )
 }
 
-export const create_host = ({ registry, theme = {}, popup = create_popup(), anchor = { height: 24 }, milli = 1000 }) => {
-  const state = { id: null, x: 0, y: 0, width: 0, height: 0, handle: null }
+export const create_host = ({ registry, theme = {}, popup = create_popup(), anchor = { height: 24 }, milli = 1000, screen = null }) => {
+  const state = { id: null, x: 0, y: 0, width: 0, height: 0, handle: null, seq: 0 }
   const metrics = menu_metrics(milli)
   const width_of = (model) => Math.round(model.width * metrics.ratio)
+  const screen_width = Number(screen?.width) || Number(anchor.width) || 0
+  const screen_limit = Number(screen?.height) > 0 ? Math.round(Number(screen.height) * MAX_HEIGHT_FRACTION) : Infinity
+  const fit_height = (height) => Math.max(1, Math.min(Math.round(height), screen_limit))
+  const right_of = (width) => (screen_width > 0 ? Math.max(0, Math.round(screen_width - width)) : 0)
+
+  // A page from a menu that has just been replaced can still report its size;
+  // the sequence is what stops it from resizing the new menu to the old height.
+  const document_of = (model) => {
+    state.seq += 1
+    return menu_document(model, theme, state.seq)
+  }
 
   const prefetch = async (document, width, height) => {
     if (typeof popup.prefetch !== 'function') return
@@ -35,9 +47,7 @@ export const create_host = ({ registry, theme = {}, popup = create_popup(), anch
 
   const clamp_x = (x, width) => {
     const left = Math.max(0, Math.round(Number(x) || 0))
-    const screen = Number(anchor.width)
-    if (!Number.isFinite(screen)) return left
-    return Math.min(left, Math.max(0, Math.round(screen - width)))
+    return screen_width > 0 ? right_of(width) : left
   }
 
   const top_of = (y) => Math.round(Math.max(Number(y) || 0, Number(anchor.height) || 0))
@@ -59,9 +69,9 @@ export const create_host = ({ registry, theme = {}, popup = create_popup(), anch
       await close()
       return null
     }
-    const document = menu_document(model, theme, milli)
+    const document = document_of(model)
     const width = width_of(model)
-    const height = menu_height(model, milli)
+    const height = fit_height(menu_height(model, milli))
     const left = clamp_x(x, width)
     const top = top_of(y)
     if (state.handle !== null && state.id === id) {
@@ -103,7 +113,7 @@ export const create_host = ({ registry, theme = {}, popup = create_popup(), anch
       await close()
       return null
     }
-    const document = menu_document(model, theme, milli)
+    const document = document_of(model)
     const written = await state.handle.update(document)
     if (written) await prefetch(document, state.width, state.height)
     return written ? id : null
@@ -118,8 +128,9 @@ export const create_host = ({ registry, theme = {}, popup = create_popup(), anch
 
   const resize = async (message) => {
     if (state.handle === null) return null
-    const width = Math.max(1, Math.ceil(Number(message.width) || state.width))
-    const height = Math.max(1, Math.ceil(Number(message.height) || state.height))
+    if (message.seq !== undefined && Number(message.seq) !== state.seq) return null
+    const width = Math.min(Math.max(1, Math.ceil(Number(message.width) || state.width)), screen_width > 0 ? screen_width : Infinity)
+    const height = fit_height(Math.ceil(Number(message.height) || state.height))
     state.width = width
     state.height = height
     state.x = clamp_x(state.x, width)

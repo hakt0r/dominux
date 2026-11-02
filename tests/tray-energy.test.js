@@ -99,7 +99,7 @@ test('provider exposes the idle battery element', async () => {
   assert.equal(provider.title, 'Energy')
   assert.equal(provider.interval, 10_000)
   assert.deepEqual(provider.element(), {
-    text: 'bat 87',
+    text: '󰁹 87',
     tone: 'good',
     title: '87% · discharging · 3h 45m left',
   })
@@ -117,7 +117,7 @@ test('charging battery counts up to full and marks the bar text', async () => {
   const battery = parse_power(values).battery
   assert.equal(battery.full_seconds, 10_800)
   assert.equal(eta_text(battery), 'full in 3h')
-  assert.equal(provider.element().text, 'bat 60+')
+  assert.equal(provider.element().text, '󰂄 60+')
   assert.equal(provider.element().tone, 'good')
   const meter = all_items(provider.menu()).find((entry) => entry.kind === 'meter')
   assert.equal(meter.value, 0.6)
@@ -127,7 +127,7 @@ test('charging battery counts up to full and marks the bar text', async () => {
 test('full battery has no ETA and no power reading', async () => {
   const values = paths(supply('BAT0', { capacity: 100, status: 'Full' }))
   const { provider } = await refreshed(values)
-  assert.equal(provider.element().text, 'bat 100')
+  assert.equal(provider.element().text, '󰁹 100')
   assert.equal(provider.element().tone, 'good')
   assert.equal(provider.element().title, '100% · full')
 })
@@ -135,7 +135,7 @@ test('full battery has no ETA and no power reading', async () => {
 test('no battery but AC renders ac', async () => {
   const values = paths(supply('AC', { online: 1 }))
   const { provider } = await refreshed(values)
-  assert.equal(provider.element().text, 'ac')
+  assert.equal(provider.element().text, '󰚥')
   assert.equal(provider.element().tone, 'accent')
   assert.equal(provider.element().title, 'AC online')
   assert.equal(all_items(provider.menu()).some((entry) => entry.kind === 'meter'), false)
@@ -147,7 +147,7 @@ test('a missing power_now degrades to no ETA and keeps the percentage', async ()
   const { provider } = await refreshed(values)
   const { battery } = parse_power(values)
   assert.equal(battery.eta_seconds, null)
-  assert.equal(provider.element().text, 'bat 55')
+  assert.equal(provider.element().text, '󰁹 55')
   assert.equal(provider.element().tone, 'good')
 })
 
@@ -177,12 +177,12 @@ test('multiple batteries aggregate by full capacity', async () => {
   assert.equal(battery.status, 'discharging')
   assert.equal(battery.cycles, 100)
   assert.equal(eta_text(battery), '11h left')
-  assert.equal(provider.element().text, 'bat 69')
+  assert.equal(provider.element().text, '󰁹 69')
 })
 
 test('an empty sysfs map still renders a dim element and a menu', async () => {
   const { provider } = await refreshed({}, { available: false })
-  assert.equal(provider.element().text, 'bat --')
+  assert.equal(provider.element().text, '󰂃 --')
   assert.equal(provider.element().tone, 'dim')
   assert.equal(provider.element().title, 'No power supply')
   const model = provider.menu()
@@ -248,7 +248,7 @@ test('an unknown choice becomes a bad label row instead of a throw', async () =>
   assert.equal(writes.length, 0)
   const failure = all_items(provider.menu()).find((entry) => entry.kind === 'label' && entry.tone === 'bad')
   assert.equal(failure.label, 'unknown choice: turbo')
-  assert.equal(provider.element().text, 'bat 87')
+  assert.equal(provider.element().text, '󰁹 87')
 })
 
 test('a rejected write is reported in the menu', async () => {
@@ -275,7 +275,7 @@ test('sleep inhibit spawns once, toggles the row and kills the child', async () 
   await provider.act('inhibit:toggle')
   assert.ok(calls.some((call) => call.options.signal === 'SIGTERM'))
   assert.equal(row_of(provider.menu(), 'inhibit:toggle').checked, false)
-  assert.equal(provider.element().text, 'bat 87')
+  assert.equal(provider.element().text, '󰁹 87')
 })
 
 test('without systemd the inhibit row hides and the action reports', async () => {

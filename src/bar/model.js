@@ -52,7 +52,7 @@ const normalize_icon = (entry) => ({
   tone: String(entry.tone ?? 'text'),
 })
 
-export const bar_model = ({ sensors = {}, now = new Date(), title = '', workspaces = [], elements = [], icons = [], theme = {} } = {}) => {
+export const bar_model = ({ sensors = {}, now = new Date(), title = '', workspaces = [], elements = [], icons = [], theme = {}, active_menu = '' } = {}) => {
   const palette = palette_of(theme)
   return {
     left: [
@@ -68,6 +68,7 @@ export const bar_model = ({ sensors = {}, now = new Date(), title = '', workspac
     title: String(title ?? '').slice(0, TITLE_LIMIT),
     elements: elements.map(element_of),
     icons: icons.map(normalize_icon),
+    active_menu: String(active_menu ?? ''),
     gauges: gauges_of(sensors, palette),
     series: series_of(sensors),
     clock: clock_text(now),

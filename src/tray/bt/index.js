@@ -43,13 +43,13 @@ export const create_bt = ({ runner = system_runner, interval = INTERVAL } = {}) 
 }
 
 const element_of = (state) => {
-  if (!state.tool) return element('bt --', 'dim', 'Bluetooth: bluetoothctl not found')
-  if (state.controller === null) return element('bt --', 'dim', 'Bluetooth: no adapter')
+  if (!state.tool) return element('󰂲', 'dim', 'Bluetooth: bluetoothctl not found')
+  if (state.controller === null) return element('󰂲', 'dim', 'Bluetooth: no adapter')
   const alias = state.controller.alias
-  if (!state.controller.powered) return element('bt off', 'dim', `Bluetooth off · ${alias}`)
+  if (!state.controller.powered) return element('󰂲', 'dim', `Bluetooth off · ${alias}`)
   const count = state.connected.length
-  if (count === 0) return element('bt on', 'warn', `Bluetooth on · no devices · ${alias}`)
-  return element(`bt ${count}`, 'good', `Bluetooth · ${count} connected · ${alias}`)
+  if (count === 0) return element('󰂯', 'warn', `Bluetooth on · no devices · ${alias}`)
+  return element(`󰂱 ${count}`, 'good', `Bluetooth · ${count} connected · ${alias}`)
 }
 
 const menu_of = (state) =>

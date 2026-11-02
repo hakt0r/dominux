@@ -36,10 +36,11 @@ const trace = (label, value) => {
   if (tracing) console.error(`dominux bar: ${label}`, JSON.stringify(value))
 }
 
-const open_element = (host, id, x, window_y) => {
+const toggle_element = (host, id, x, window_y) => {
   trace('open', { id, x, y: window_y, host: host !== null })
-  if (host === null) return
-  Promise.resolve(host.open(id, x, window_y)).catch(the_error)
+  if (host === null) return Promise.resolve(null)
+  const action = host.open_id === id ? host.close() : host.open(id, x, window_y)
+  return Promise.resolve(action).catch(the_error)
 }
 
 const create_providers = () => [create_net(), create_bt(), create_energy()]
@@ -177,7 +178,7 @@ export const run = async (argv = []) => {
   const online = !(bus instanceof Error)
   if (!online && config.tray) console.error(`dominux bar: dbus unavailable: ${bus.message}`)
   const notifications = online && config.notifications
-    ? create_notifications({ bus, open_popup: () => popup, theme: config.theme, display: { width: surface.screen_width, height: surface.screen_height } })
+    ? create_notifications({ bus, open_popup: () => popup, theme: config.theme, display: { width: surface.screen_width, height: surface.screen_height }, milli })
     : null
   const open_icon = async (key, x, window_y, button) => {
     if (watcher === null) return
@@ -202,7 +203,7 @@ export const run = async (argv = []) => {
     registry,
     tray: config.tray,
     dock_width: config.tray ? config.dock_width : 0,
-    on_element: (id, x, window_y) => open_element(host, id, x, window_y),
+    on_element: (id, x, window_y) => toggle_element(host, id, x, window_y),
     on_icon: open_icon,
   })
   if (online && config.tray && config.sni) {
@@ -215,6 +216,7 @@ export const run = async (argv = []) => {
       theme: config.theme,
       popup,
       anchor: { width: surface.width, height: surface.height },
+      screen: { width: surface.screen_width, height: surface.screen_height },
       milli,
     })
   }
@@ -265,6 +267,7 @@ export const run = async (argv = []) => {
     if (notifications !== null) await notifications.pump(now).catch(the_error)
     if (watcher !== null) bar.set_icons(icons_of(watcher.items()))
     if (host !== null) await host.poll()
+    if (host !== null) bar.set_active(host.open_id ?? '')
     if (dock !== null) await dock.place(bar.dock_rect())
     await surface.present(await bar.frame(now / 1000))
     await sleep(interval)

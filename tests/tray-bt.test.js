@@ -148,7 +148,7 @@ await test('a powered adapter with a connected device renders good and lists bot
   await provider.refresh(0)
 
   const state = provider.element()
-  assert.equal(state.text, 'bt 1')
+  assert.equal(state.text, '󰂱 1')
   assert.equal(state.tone, 'good')
   assert.ok(state.title.includes('dominux'))
 
@@ -190,14 +190,14 @@ await test('a low battery device is warned in its row, trailing and meter', asyn
   const meter = section_of(model, 'Connected').items.find((entry) => entry.kind === 'meter')
   assert.equal(meter.value, 0.15)
   assert.equal(meter.tone, 'warn')
-  assert.equal(provider.element().text, 'bt 1')
+  assert.equal(provider.element().text, '󰂱 1')
 })
 
 await test('a powered adapter with nothing connected warns and offers paired devices', async () => {
   const { provider } = bt(RUN_IDLE)
   await provider.refresh(0)
 
-  assert.equal(provider.element().text, 'bt on')
+  assert.equal(provider.element().text, '󰂯')
   assert.equal(provider.element().tone, 'warn')
 
   const model = provider.menu()
@@ -211,7 +211,7 @@ await test('a powered-off adapter renders dim and toggles back on', async () => 
   const { provider, calls } = bt(RUN_OFF)
   await provider.refresh(0)
 
-  assert.equal(provider.element().text, 'bt off')
+  assert.equal(provider.element().text, '󰂲')
   assert.equal(provider.element().tone, 'dim')
 
   const model = provider.menu()
@@ -225,7 +225,7 @@ await test('no adapter degrades to a dim element and an explanatory menu', async
   const { provider, calls } = bt({ 'bluetoothctl show': answer('No default controller available\n') })
   await provider.refresh(0)
 
-  assert.equal(provider.element().text, 'bt --')
+  assert.equal(provider.element().text, '󰂲')
   assert.equal(provider.element().tone, 'dim')
   assert.equal(provider.menu().subtitle, 'no adapter')
 
@@ -240,7 +240,7 @@ await test('a missing bluetoothctl binary never throws', async () => {
   const { provider } = bt(MISSING)
   await provider.refresh(0)
 
-  assert.equal(provider.element().text, 'bt --')
+  assert.equal(provider.element().text, '󰂲')
   assert.equal(provider.element().tone, 'dim')
   const label = flat_items(provider.menu()).find((entry) => entry.kind === 'label')
   assert.equal(label.label, 'bluetoothctl not found')
@@ -290,7 +290,7 @@ await test('a failed action becomes a bad label row and keeps the element honest
   const label = flat_items(provider.menu()).find((entry) => entry.kind === 'label')
   assert.equal(label.label, 'Failed to set power')
   assert.equal(label.tone, 'bad')
-  assert.equal(provider.element().text, 'bt off')
+  assert.equal(provider.element().text, '󰂲')
 })
 
 await test('a runner that throws is a missing tool, not an exception', async () => {
@@ -301,7 +301,7 @@ await test('a runner that throws is a missing tool, not an exception', async () 
   })
   await provider.refresh(0)
 
-  assert.equal(provider.element().text, 'bt --')
+  assert.equal(provider.element().text, '󰂲')
   assert.equal(provider.element().tone, 'dim')
   assert.equal(flat_items(provider.menu())[0].label, 'bluetoothctl not found')
 })

@@ -4,9 +4,10 @@ const UNAVAILABLE = 'unavailable'
 const CONNECTED = 'connected'
 const WIRED_TYPES = new Set(['ethernet', '802-3-ethernet'])
 const OPEN_SECURITY = new Set(['', '--'])
-const OFFLINE_TEXT = 'net --'
-const WIFI_TEXT = 'wifi'
-const WIRED_TEXT = 'eth'
+const OFFLINE_TEXT = '󰖪'
+const WIFI_TEXT = '󰖩'
+const WIRED_TEXT = '󰈀'
+const SIGNAL_GLYPHS = Object.freeze(['󰤯', '󰤟', '󰤢', '󰤥', '󰤨'])
 const DEFAULT_MISSING = 'NetworkManager not running'
 const GOOD_SIGNAL = 60
 const WARN_SIGNAL = 30
@@ -86,6 +87,9 @@ export const describe = (status) => {
   if (status.active === null) return 'No connection'
   return status.link === 'wifi' ? wifi_line(status) : wired_line(status)
 }
+
+export const signal_glyph = (signal) =>
+  signal === null ? SIGNAL_GLYPHS[0] : SIGNAL_GLYPHS[Math.min(SIGNAL_GLYPHS.length - 1, Math.floor(signal / 25))]
 
 export const element_of = (status) => {
   if (!status.available) return { text: OFFLINE_TEXT, tone: 'dim', title: describe(status) }

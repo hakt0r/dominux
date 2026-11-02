@@ -34,6 +34,7 @@ export const create_bar = async ({
   let icons = []
   const elements_of = () => (tray && registry !== null ? registry.elements() : [])
   let model = bar_model({ sensors: EMPTY_SENSORS, now: new Date(clock()), title, theme, elements: elements_of() })
+  let active_menu = ''
   let last_sample = -Infinity
 
   const sampled = () => ({ ...model, history })
@@ -93,6 +94,12 @@ export const create_bar = async ({
         tone: String(entry.tone ?? 'text'),
       })) }
     },
+    set_active(id = '') {
+      const next = String(id ?? '')
+      if (next === active_menu) return
+      active_menu = next
+      model = { ...model, active_menu }
+    },
     async update() {
       const snapshot = await sensors.read()
       if (tray && registry !== null) await registry.refresh().catch(the_error)
@@ -104,6 +111,7 @@ export const create_bar = async ({
         elements: elements_of(),
         icons,
         theme,
+        active_menu,
       })
       return sampled()
     },

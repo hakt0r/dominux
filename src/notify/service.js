@@ -5,6 +5,7 @@
 import { CLOSE_DISMISSED, create_model } from './model.js'
 import { DISMISS_ACTION, toast_document, toast_height, toast_position, toast_width } from './kit.js'
 import { create_popup } from '../tray/popup.js'
+import { clamp_milli } from '../display.js'
 
 export const NOTIFICATIONS_NAME = 'org.freedesktop.Notifications'
 export const NOTIFICATIONS_PATH = '/org/freedesktop/Notifications'
@@ -30,7 +31,13 @@ export const create_notifications = ({
   theme = {},
   now = Date.now,
   display = DEFAULT_DISPLAY,
+  milli = 1000,
 } = {}) => {
+  const ratio = clamp_milli(milli) / 1000
+  const logical_display = {
+    width: Math.round((Number(display.width) || DEFAULT_DISPLAY.width) / ratio),
+    height: Math.round((Number(display.height) || DEFAULT_DISPLAY.height) / ratio),
+  }
   const model = create_model()
   const state = {
     owned: false,
@@ -179,7 +186,13 @@ export const create_notifications = ({
   const toast_box = (top) => {
     const width = toast_width(top)
     const height = toast_height(top)
-    return { ...toast_position(display, width, TOP_INDEX), width, height }
+    const at = toast_position(logical_display, width, TOP_INDEX)
+    return {
+      x: Math.round(at.x * ratio),
+      y: Math.round(at.y * ratio),
+      width: Math.round(width * ratio),
+      height: Math.round(height * ratio),
+    }
   }
 
   const close_handle = async () => {

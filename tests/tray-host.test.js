@@ -57,6 +57,54 @@ const fake_registry = () => ({
 const kind_calls = (popup, kind) => popup.calls.filter(([name]) => name === kind)
 
 const host_of = (popup, milli) => create_host({ registry: fake_registry(), popup, milli })
+const host_on = (popup, milli, screen) => create_host({ registry: fake_registry(), popup, milli, screen })
+
+test('a menu is right-aligned to the screen edge', async () => {
+  const popup = fake_popup()
+  const host = host_on(popup, 2000, { width: 2880, height: 1800 })
+  await host.open('net', 90, 24)
+  const opened = kind_calls(popup, 'open')[0][1]
+  assert.equal(opened.x, 2880 - 640)
+  assert.equal(opened.y, 24)
+})
+
+test('a tall menu is clamped to three quarters of the screen', async () => {
+  const popup = fake_popup()
+  const tall = {
+    menu: () => menu({ title: 'Tall', sections: [section('Many', Array.from({ length: 80 }, (_, index) => item({ label: `row ${index}` })))] }),
+    act: async () => true,
+  }
+  const host = create_host({ registry: tall, popup, milli: 2000, screen: { width: 2880, height: 1800 } })
+  await host.open('net', 90, 24)
+  const opened = kind_calls(popup, 'open')[0][1]
+  assert.equal(opened.height, Math.round(1800 * 0.75))
+})
+
+test('a content size message cannot exceed the screen clamp', async () => {
+  const popup = fake_popup()
+  const host = host_on(popup, 2000, { width: 2880, height: 1800 })
+  await host.open('net', 90, 24)
+  popup.inbox.push({ type: 'size', seq: 1, width: 640, height: 4000 })
+  await host.poll()
+  const moved = kind_calls(popup, 'move')[0][1]
+  assert.equal(moved.height, Math.round(1800 * 0.75))
+  assert.equal(moved.x, 2880 - 640)
+})
+
+test('a size report from a replaced document is ignored', async () => {
+  const popup = fake_popup()
+  const host = host_on(popup, 2000, { width: 2880, height: 1800 })
+  await host.open('net', 90, 24)
+  await host.open('bt', 90, 24)
+  popup.inbox.push({ type: 'size', seq: 1, width: 640, height: 4000 })
+  await host.poll()
+  assert.equal(kind_calls(popup, 'move').length, 0)
+  popup.inbox.push({ type: 'size', seq: 2, width: 560, height: 240 })
+  await host.poll()
+  const moved = kind_calls(popup, 'move')[0][1]
+  assert.equal(moved.width, 560)
+  assert.equal(moved.height, 240)
+})
 
 test('menu_metrics at 1x are today’s numbers', () => {
   assert.deepEqual(menu_metrics(1000), {
@@ -91,8 +139,10 @@ test('menu_height with one argument is unchanged and doubles at 2x', () => {
   assert.equal(menu_height(fixture_model(), 2000), 360)
 })
 
-test('menu_document defaults to the 1x document', () => {
-  assert.equal(menu_document(net_model(), {}), menu_document(net_model(), {}, 1000))
+test('menu_document does not depend on the display scale', () => {
+  assert.equal(menu_document(net_model(), {}), menu_document(net_model(), {}))
+  assert.ok(menu_document(net_model()).includes('font-size:13px'))
+  assert.ok(menu_document(net_model()).includes('window.__dominux_seq=0'))
 })
 
 test('a 1x host opens at the base size', async () => {
@@ -105,15 +155,16 @@ test('a 1x host opens at the base size', async () => {
   assert.ok(opened.document.includes('font-size:13px'))
 })
 
-test('a 2x host opens at the scaled size and renders scaled fonts', async () => {
+test('a 2x host opens at the scaled size with a logical document', async () => {
   const popup = fake_popup()
   const host = host_of(popup, 2000)
   await host.open('net', 40, 24)
   const opened = kind_calls(popup, 'open')[0][1]
   assert.equal(opened.width, 640)
   assert.equal(opened.height, menu_height(net_model(), 2000))
-  assert.ok(opened.document.includes('font-size:25px'))
-  assert.ok(opened.document.includes('--w:640px'))
+  assert.ok(opened.document.includes('font-size:13px'))
+  assert.ok(opened.document.includes('--w:320px'))
+  assert.ok(!opened.document.includes('font-size:25px'))
 })
 
 test('the opened document is prefetched at the opened size', async () => {
