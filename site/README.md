@@ -10,8 +10,11 @@ no telemetry, no third-party requests.
 | --- | --- |
 | `index.html` | the page: logo, wordmark, spec emblems, install card, latest build, features, trust, footer |
 | `styles.css` | the whole visual system |
-| `assets/logo.svg` | the gremlin, vector, used by the page and the README |
-| `assets/logo.png` | the same gremlin, 512×512, used as the favicon and touch icon |
+| `assets/logo.svg` | the gremlin with its doodles, vector, used by the project README |
+| `assets/logo_plain.svg` | the gremlin without the doodles, used by the homepage |
+| `assets/logo_mono.svg` | the mono stencil, used as the favicon |
+| `assets/logo_mono.png` | the same stencil, 472×490, the PNG/touch fallback |
+| `assets/logo.png` | the doodled gremlin, 512×512, kept for the README |
 | `app/index.js` | the deployed jsrex entry; wraps `staticHandler` with security and cache headers |
 | `install.sh` | the auditable POSIX installer |
 | `dist/` | generated staging tree; never edit, never commit |
