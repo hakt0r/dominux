@@ -15,9 +15,11 @@ import { write_buffer_image_copy, write_image_copy } from './transfer.js'
 import { create_buffer, free_buffer, read_buffer } from './buffer.js'
 import { record_upload, record_group, transition } from './frame.js'
 import { ensure_pipeline } from './record.js'
+import { create_descriptor_pool } from './pipeline.js'
 import { settle_images, free_image } from './images.js'
 
 const FENCE_TIMEOUT = 5000000000n
+const the_error = (error) => error
 
 const write_handle = async (renderer, scratch, value) => {
   const bytes = new Uint8Array(8)
@@ -116,6 +118,47 @@ const reset_pool = async (renderer) => {
   const ctx = renderer.ctx
   const reset = await entry(ctx, 'vkResetDescriptorPool', 'i32(i64, i64, i32)')
   check(await reset(ctx.device, renderer.descriptorPool, 0), 'vkResetDescriptorPool')
+  renderer.setCache.clear()
+}
+
+const POOL_EXHAUSTED = -1000069000
+const MAX_POOL_SETS = 1 << 20
+
+const pool_exhausted = (error) =>
+  typeof error?.message === 'string' && error.message.includes(`VkResult ${POOL_EXHAUSTED}`)
+
+// A frame with more distinct texture/mask binds than the pool holds is a frame
+// that can never record; grow the pool instead of wedging every later present.
+const grow_pool = async (renderer) => {
+  const ctx = renderer.ctx
+  const destroy = await entry(ctx, 'vkDestroyDescriptorPool', 'void(i64, i64, ptr)')
+  await destroy(ctx.device, renderer.descriptorPool, NULL)
+  renderer.poolSets = Math.min(renderer.poolSets * 4, MAX_POOL_SETS)
+  renderer.descriptorPool = await create_descriptor_pool(ctx, renderer.shim, renderer.poolSets)
+  renderer.setCache.clear()
+  return renderer.poolSets
+}
+
+const record_once = async (renderer, ops, cleanup) => {
+  await reset_pool(renderer)
+  for (const op of ops) {
+    if (op.kind === 'upload' || op.kind === 'transfer') continue
+    await ensure_pipeline(renderer, op)
+  }
+  await begin(renderer)
+  await record_runs(renderer, renderer.commandBuffer, ops, cleanup)
+  await end(renderer)
+}
+
+const record_frame = async (renderer, ops, cleanup) => {
+  for (let attempt = 0; ; attempt++) {
+    const recorded = await record_once(renderer, ops, cleanup).then(() => true, the_error)
+    if (recorded === true) return
+    if (!pool_exhausted(recorded) || attempt >= 2) throw recorded
+    await begin(renderer)
+    await grow_pool(renderer)
+    for (const buffer of cleanup.splice(0)) await free_buffer(renderer, buffer)
+  }
 }
 
 export const flush_renderer = async (renderer, { wait = true } = {}) => {
@@ -126,15 +169,8 @@ export const flush_renderer = async (renderer, { wait = true } = {}) => {
   if (ops.length === 0) return
   const frees = wait ? [...renderer.pendingFrees] : []
   if (wait) renderer.pendingFrees.clear()
-  await reset_pool(renderer)
-  for (const op of ops) {
-    if (op.kind === 'upload' || op.kind === 'transfer') continue
-    await ensure_pipeline(renderer, op)
-  }
-  await begin(renderer)
   const cleanup = []
-  await record_runs(renderer, renderer.commandBuffer, ops, cleanup)
-  await end(renderer)
+  await record_frame(renderer, ops, cleanup)
   await submit(renderer, wait)
   if (wait) {
     for (const buffer of cleanup) await free_buffer(renderer, buffer)

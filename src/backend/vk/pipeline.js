@@ -80,7 +80,9 @@ export const create_objects = async (renderer, shaders) => {
     linear: await create_sampler(ctx, shim, FILTER_LINEAR),
   }
   renderer.renderPass = await create_render_pass(ctx, shim)
-  renderer.descriptorPool = await create_descriptor_pool(ctx, shim, 4096)
+  renderer.poolSets = 4096
+  renderer.descriptorPool = await create_descriptor_pool(ctx, shim, renderer.poolSets)
+  renderer.setCache = new Map()
   renderer.modules = shaders
   renderer.mainName = await cstring(shim, 'main')
   renderer.pipelines = new Map()
@@ -124,7 +126,7 @@ const create_sampler = async (ctx, shim, filter) => {
   return read_u64(out)
 }
 
-const create_descriptor_pool = async (ctx, shim, maxSets) => {
+export const create_descriptor_pool = async (ctx, shim, maxSets) => {
   const size = await shim.alloc(DESCRIPTOR_POOL_SIZE.size)
   await write_descriptor_pool_size(size, { type: DESCRIPTOR_COMBINED_IMAGE_SAMPLER, count: maxSets * 2 })
   const info = await shim.alloc(DESCRIPTOR_POOL_CREATE.size)

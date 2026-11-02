@@ -60,6 +60,9 @@ export const push_constants = async (renderer, cmd, values) => {
 }
 
 export const allocate_set = async (renderer, texture, mask, filter) => {
+  const key = `${texture.view}:${texture.layout}:${mask.view}:${mask.layout}:${filter}`
+  const cached = renderer.setCache.get(key)
+  if (cached !== undefined) return cached
   const ctx = renderer.ctx
   const shim = renderer.shim
   await write_descriptor_set_allocate(renderer.scratch.allocInfo, {
@@ -81,6 +84,7 @@ export const allocate_set = async (renderer, texture, mask, filter) => {
   ])
   const update = await entry(ctx, 'vkUpdateDescriptorSets', 'void(i64, i32, ptr, i32, ptr)')
   await update(ctx.device, 2, renderer.scratch.writes, 0, NULL)
+  renderer.setCache.set(key, set)
   return set
 }
 
