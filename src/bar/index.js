@@ -1,5 +1,4 @@
 import { create_engine } from './engine.js'
-import { create_shader_surface } from './gpu.js'
 import { create_history } from './history.js'
 import { bar_model } from './model.js'
 import { bar_layout, paint_overlay } from './paint.js'
@@ -18,7 +17,7 @@ export const create_bar = async ({
   sensors = create_sensors(),
   clock = () => Date.now(),
   scale = null,
-  shader = true,
+  surface = null,
   registry = null,
   tray = true,
   dock_width = 0,
@@ -26,20 +25,8 @@ export const create_bar = async ({
   on_icon = null,
   text = null,
 } = {}) => {
-  const engine = create_engine({ width, height, theme, scale, tray, dock_width, text })
-  let surface = shader
-    ? await create_shader_surface({ width: engine.width, height: engine.height, palette: engine.palette })
-    : null
-  // A lost/failed readback comes back as a zeroed frame; without this the bar
-  // paints black. The panel pixel at (0,0) is never black, so it is a cheap
-  // health check for the whole surface.
-  const shader_frame_ok = (pixels) => pixels[0] + pixels[1] + pixels[2] > 0
-  const drop_shader = () => {
-    if (surface === null) return
-    console.error('dominux bar: wgpu readback is black; using the software field')
-    if (typeof surface.destroy === 'function') surface.destroy()
-    surface = null
-  }
+  if (surface === null || surface === undefined) throw new Error('the bar needs a shader surface')
+  const engine = create_engine({ width, height, theme, scale })
   const history = create_history()
   let icons = []
   const elements_of = () => (tray && registry !== null ? registry.elements() : [])
@@ -84,7 +71,7 @@ export const create_bar = async ({
     },
     engine,
     get backend() {
-      return surface === null ? 'software' : surface.backend
+      return surface.backend
     },
     get model() {
       return sampled()
@@ -132,14 +119,9 @@ export const create_bar = async ({
       }
       const layout = layout_of()
       const next = { ...sampled(), gauge_right: layout.gauge_right }
-      if (surface === null) return engine.render(next, history)
       // The arcs are painted by the overlay (they live at the tab edge now), so
       // the shader must run with an empty gauge set.
       const pixels = await surface.render({ ...next, gauges: [] })
-      if (!shader_frame_ok(pixels)) {
-        drop_shader()
-        return engine.render(next, history)
-      }
       const stamp = { tray, dock_width, text }
       return paint_overlay(pixels, engine.width, engine.height, next, engine.palette, engine.scale, stamp)
     },

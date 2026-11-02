@@ -181,7 +181,10 @@ const build_surface = async ({ width, height, palette }) => {
     encoder.copyBufferToBuffer(output, 0, staging, 0, bytes)
     device.queue.submit([encoder.finish()])
     const mapped = await staging.mapAsync(MAP_READ).catch(the_error)
-    if (mapped instanceof Error) return frame
+    if (mapped instanceof Error) {
+      console.error(`dominux bar: wgpu mapAsync failed: ${mapped.message}`)
+      return frame
+    }
     const view = staging.getMappedRange()
     frame.set(view)
     staging.unmap()
@@ -202,12 +205,10 @@ const build_surface = async ({ width, height, palette }) => {
 }
 
 export const create_shader_surface = async (options) => {
-  if (!shader_available()) return null
+  if (!shader_available()) return new Error('navigator.gpu is not installed; the runtime needs the gpu feature')
   const surface = await build_surface(options).catch(the_error)
-  if (surface instanceof Error) {
-    console.error(`dominux bar: wgpu unavailable (${surface.message}); using the software field`)
-    return null
-  }
+  if (surface instanceof Error) return new Error(`wgpu unavailable (${surface.message})`)
+  if (surface === null) return new Error('wgpu unavailable (no Vulkan adapter)')
   return surface
 }
 

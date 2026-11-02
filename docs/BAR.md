@@ -10,10 +10,10 @@ run
  └─ src/bar/main.js          argv + config, redraw loop, sensor tick, i3 poll
      ├─ src/bar/index.js     create_bar(): model → frame, hit testing
      │   ├─ src/bar/gpu.js   WGSL compute pass → BGRA (wgpu / Vulkan)
-     │   ├─ src/bar/paint.js software field + text/workspace overlay
+     │   ├─ src/bar/paint.js text/workspace/arc overlay
      │   ├─ src/bar/font/*   TrueType outlines → anti-aliased bar text
      │   ├─ src/bar/typeface.js  loads the bundled Nerd Font, or null
-     │   └─ src/bar/engine.js frame buffer, scale
+     │   └─ src/bar/engine.js size, palette, scale
      ├─ src/bar/config.js    ~/.config/dominux/bar.json
      ├─ src/bar/sensors.js   /proc and /sys → one sensor record
      ├─ src/bar/model.js     sensor record + workspaces + elements → segments
@@ -46,13 +46,21 @@ provider contract and [`TRAY-POPUP.md`](./TRAY-POPUP.md) for the menu host.
   a toast top-right; the queue works with no bus or with someone else owning
   the name. See [`NOTIFY.md`](./NOTIFY.md) and [`DBUS.md`](./DBUS.md).
 
-## What runs on the GPU
+## The shader
 
 `src/bar/gpu.js` compiles one WGSL compute shader and dispatches one invocation
 per pixel. The shader draws the animated gradient (moving accent beam, ripple,
 scanlines, bottom accent edge) and the gauge arcs, writing BGRA into a storage
 buffer. wgpu (Vulkan backend) copies it to a mapped staging buffer; only that
 readback is touched by JS.
+
+There is no CPU renderer behind it. A runtime without `navigator.gpu` or without
+a Vulkan adapter fails loudly (`dominux bar: wgpu unavailable …`) and the bar
+exits, because a second rasteriser that draws something slightly different on
+the same buffer is a second renderer to keep in sync, not a fallback.
+
+`create_bar` takes the surface as an argument (`{ render, backend }`), which is
+what the tests inject; the process-level wiring lives in `src/bar/main.js`.
 
 The CPU pass over the mapped frame stamps the workspace strip, the identity, the
 title, the date, the tray elements and the clock. Text is SauceCodePro Nerd
@@ -76,15 +84,15 @@ a few dozen lines of glyph blitting.
 
 Without i3 the strip is simply absent; the rest of the bar works the same.
 
-## Backends
+## Backend
 
 | Backend | When | Cost |
 | --- | --- | --- |
 | `wgpu` | `navigator.gpu` and a Vulkan adapter exist | field is GPU-side; one readback per frame |
-| `software` | no adapter, or `--software` | the same field is rasterised in `paint.js` |
 
 `dominux bar --probe` reports whether the runtime has `navigator.gpu` and which
-adapter it found. Nothing silently pretends to use a GPU.
+adapter it found. Nothing silently pretends to use a GPU, and nothing falls back
+to a CPU raster.
 
 ## Run
 
@@ -92,7 +100,6 @@ adapter it found. Nothing silently pretends to use a GPU.
 dominux bar                       # top, 24px, full width
 dominux bar --position bottom
 dominux bar --height 32 --fps 30
-dominux bar --software            # force the CPU field
 dominux bar --probe               # adapter report, then exit
 dominux bar --dump-config         # print the default config
 ```
@@ -118,7 +125,6 @@ raw X11 wire protocol over the native shim: no libX11, no GTK, no layer-shell.
   "scale": null,
   "width": 0,
   "position": "top",
-  "software": false,
   "tray": true,
   "dock_width": 96,
   "notifications": true,
@@ -134,7 +140,6 @@ raw X11 wire protocol over the native shim: no libX11, no GTK, no layer-shell.
 | `scale` | text scale; `null` follows the height (Nerd Font size 13 at 24 px) |
 | `width` | strip width; `0` is the full screen |
 | `position` | `top` or `bottom` |
-| `software` | skip wgpu |
 | `tray` | draw the net/bt/energy elements and own the icon dock |
 | `dock_width` | pixels reserved for XEmbed icons; `0` disables docking |
 | `notifications` | own `org.freedesktop.Notifications` and show toasts |
@@ -190,7 +195,7 @@ image, does not touch the model, the sensors or the overlay.
 
 ## Verified
 
-- `tests/bar.test.js`: sensors, config clamping, model, software raster, the
+- `tests/bar.test.js`: sensors, config clamping, model, the overlay, the
   overlay/gauge split, the i3 IPC frame and tree walk, the X11 request bytes.
 - Against a headless dominux server on `:19`, a 1280x24 bar, X `GetImage` of the
   window: 384 distinct colours, gauge arcs in `#4ade80`, text in `#22d3ee`,

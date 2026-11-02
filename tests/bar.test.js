@@ -1,6 +1,6 @@
 // bar — the pure half of the status strip: sensors, the model, the shaderbar
-// port (load history + arcs) in the software raster, config, i3 IPC and the X11
-// request bytes. The live surface is exercised by the session tests.
+// port (load history + arcs) in the overlay, config, i3 IPC and the X11 request
+// bytes. The live surface is exercised by the session tests.
 
 import { test, assert } from 'test:runner'
 import { day_text, clock_text } from '../src/bar/format.js'
@@ -18,7 +18,7 @@ import {
 import { bar_model } from '../src/bar/model.js'
 import { create_history } from '../src/bar/history.js'
 import { gauge_pitch, gauge_zone } from '../src/bar/geometry.js'
-import { bar_layout, draw_text, paint_frame, paint_overlay, text_width } from '../src/bar/paint.js'
+import { bar_layout, draw_text, paint_overlay, text_width } from '../src/bar/paint.js'
 import { create_engine } from '../src/bar/engine.js'
 import { create_bar } from '../src/bar/index.js'
 import { DEFAULT_THEME, mix, palette_of, rgb } from '../src/bar/theme.js'
@@ -177,7 +177,7 @@ await test('the history ring wraps and keeps one row per series', () => {
   assert.ok(Math.abs(history.value(0, 1) - 0.9) < 1e-6, 'a Float32 ring keeps the sample')
 })
 
-await test('the software raster draws the panel, load graph, arcs and text', () => {
+await test('the overlay draws the panel, load graph, arcs and text', () => {
   const palette = palette_of(DEFAULT_THEME)
   const model = bar_model({
     sensors: { user: 'a', host: 'b', cpu: 0.5, cores: [0.5], memory: 0.5, net: 0.5, temperature: 40, battery: { level: 0.4 } },
@@ -186,16 +186,19 @@ await test('the software raster draws the panel, load graph, arcs and text', () 
   const width = 200
   const height = 24
   const frame = new Uint8Array(width * height * 4)
-  const history = create_history({ rows: 2, columns: 8 })
-  history.push([1, 0.5])
-  history.push([0.25, 0.75])
-  paint_frame(frame, width, height, model, palette, 2, history)
+  for (let index = 0; index < frame.length; index += 4) {
+    frame[index] = palette.panel[2]
+    frame[index + 1] = palette.panel[1]
+    frame[index + 2] = palette.panel[0]
+    frame[index + 3] = 0xff
+  }
+  paint_overlay(frame, width, height, model, palette, 2)
   for (let index = 3; index < frame.length; index += 4) assert.equal(frame[index], 0xff)
   const colours = new Set()
   for (let index = 0; index < frame.length; index += 4) {
     colours.add(frame[index] | (frame[index + 1] << 8) | (frame[index + 2] << 16))
   }
-  assert.ok(colours.size > 3, 'panel, white current bar, history tint, text')
+  assert.ok(colours.size > 3, 'panel, gauge arc, text')
   assert.equal(text_width('abc', 2), 54)
   assert.equal(gauge_zone(5, 24), 84)
   assert.equal(gauge_pitch(24), 28)
@@ -274,8 +277,6 @@ await test('the bar config clamps values and layers the CLI over the file', () =
   assert.equal(normalize_config({ position: 'left' }).position, 'top')
   assert.equal(normalize_config({ scale: -2 }).scale, 1)
   assert.equal(normalize_config({}).scale, null)
-  assert.equal(normalize_config({}).software, false)
-  assert.equal(normalize_config({ software: true }).software, true)
 })
 
 await test('a broken bar config is an error value, not a throw', () => {
@@ -303,24 +304,28 @@ await test('the focused tree leaf supplies the window title', () => {
   assert.equal(focused_title({ nodes: [{ name: 'no-window', focused: true }] }), '')
 })
 
-await test('the engine resizes and create_bar keeps the status', async () => {
+const test_surface = (width, height) => ({
+  backend: 'test',
+  render: () => new Uint8Array(width * height * 4),
+})
+
+await test('the engine resolves its size and create_bar keeps the status', async () => {
   const engine = create_engine({ width: 64, height: 16 })
   assert.equal(engine.width, 64)
-  assert.deepEqual(engine.render({ left: [], gauges: [], title: '' }, null).length, 64 * 16 * 4)
-  engine.resize(32, 8)
-  assert.equal(engine.width, 32)
-  assert.equal(engine.render({ left: [], gauges: [], title: '' }, null).length, 32 * 8 * 4)
+  assert.equal(engine.height, 16)
+  assert.equal(engine.scale, 1)
+  assert.equal(engine.palette.accent.length, 3)
 
   const bar = await create_bar({
     width: 120,
     height: 24,
-    shader: false,
+    surface: test_surface(120, 24),
     clock: () => Date.UTC(2026, 0, 1),
     sensors: { read: async () => ({ user: 'user1', host: 'host1', cpu: 0.3, memory: 0.4, net: 0.1 }) },
   })
   const model = await bar.update()
   assert.equal(model.left[0].text, 'user1')
-  assert.equal(bar.backend, 'software')
+  assert.equal(bar.backend, 'test')
   bar.set_status({ title: 'xterm', workspaces: [{ label: '2', focused: true }] })
   const withStatus = await bar.update()
   assert.equal(withStatus.title, 'xterm')
@@ -533,7 +538,7 @@ const tray_bar = (options = {}) =>
   create_bar({
     width: 960,
     height: 24,
-    shader: false,
+    surface: test_surface(960, 24),
     tray: true,
     dock_width: 96,
     clock: () => Date.UTC(2026, 0, 1),

@@ -7,10 +7,8 @@ const GLYPH_STEP = GLYPH_WIDTH + 1
 const TITLE_COLOR = 'dim'
 const BAR_MAX = 5
 const HISTORY_WIDTH = 256
-const HISTORY_DIM = 0.8
 const GAUGE_SPACE = 4
 const TAU = 6.28318530718
-const WHITE = [255, 255, 255]
 const GLYPH_FADE = 0.18
 const GAUGE_GLYPHS = { C: '󰍛', M: '󰑭', N: '󰖩', B: '󰁹', T: '󰔑' }
 
@@ -58,41 +56,6 @@ const draw_text_limited = (frame, width, height, text, x, y, scale, color, limit
 export const draw_text = (frame, width, height, text, x, y, scale, color, limit = Infinity) =>
   draw_text_limited(frame, width, height, text, x, y, scale, color, limit)
 
-// shaderbar's field: a five-pixel current bar per row followed by a 256-column
-// fading history, tinted by (x, y, 1).
-const draw_history = (frame, width, height, history, palette) => {
-  if (history === null || history === undefined) return
-  const columns = history.columns
-  const rows = history.rows
-  const span = Math.min(BAR_MAX + HISTORY_WIDTH, width)
-  for (let y = 0; y < height; y++) {
-    const row = Math.min(rows - 1, Math.floor((y * rows) / height))
-    const base = row * columns
-    for (let x = 0; x < span; x++) {
-      if (x < BAR_MAX) {
-        const value = history.data[base + history.head]
-        if (x >= BAR_MAX - BAR_MAX * value) {
-          write_pixel(frame, width, height, x, y, mix(palette.panel, WHITE, value))
-        }
-        continue
-      }
-      const index = x - BAR_MAX
-      if (index >= columns) break
-      const column = (columns + history.head - index) % columns
-      const value = history.data[base + column]
-      const fade = 1 - index / columns
-      const alpha = value * fade * HISTORY_DIM
-      if (alpha <= 0) continue
-      const tint = [
-        Math.min(255, Math.round((x / columns) * 255)),
-        Math.min(255, Math.round((y / height) * 255)),
-        255,
-      ]
-      write_pixel(frame, width, height, x, y, mix(palette.panel, tint, alpha))
-    }
-  }
-}
-
 const gauge_pixel = (gauges, index, x, y, right, height, pitch) => {
   const gauge = gauges[index]
   if (gauge === undefined) return null
@@ -132,10 +95,6 @@ const draw_arcs = (frame, width, height, gauges, right = width) => {
       }
     }
   }
-}
-
-const draw_background = (frame, width, height, palette) => {
-  fill_rect(frame, width, height, 0, 0, width, height, palette.panel)
 }
 
 const bitmap_text = (scale) => ({
@@ -302,18 +261,6 @@ const draw_labels = (frame, width, height, model, scale, palette, options, place
   if (options.text !== null && options.text !== undefined) {
     draw_gauge_glyphs(frame, width, height, model.gauges ?? [], layout, painter, palette)
   }
-}
-
-export const paint_frame = (
-  frame, width, height, model, palette, scale = 1, history = null, options = {},
-) => {
-  const painter = options.text ?? bitmap_text(scale)
-  const layout = bar_layout({ width, height, model, scale, ...options, text: painter })
-  draw_background(frame, width, height, palette)
-  draw_history(frame, width, height, history, palette)
-  draw_arcs(frame, width, height, model.gauges ?? [], layout.gauge_right)
-  draw_labels(frame, width, height, model, scale, palette, options, layout)
-  return frame
 }
 
 // The GPU shader owns the panel, the history and the arcs; the overlay only

@@ -1,13 +1,14 @@
-// bar — a shader-style status strip. The field is a WGSL compute pass; the
-// engine falls back to a software raster when the runtime has no GPU. The same
-// frame buffer is what a server-hosted bar would draw in-process.
+// bar — a shader-style status strip. The field is a WGSL compute pass read back
+// into a frame buffer that the X11 dock presents; the same frame buffer is what
+// a server-hosted bar would draw in-process.
 
 import { onSignal, SIG } from 'rt:os'
 import { env } from 'rt:io'
 import { config_path, load_config, normalize_config, sample_config, scaled_geometry } from './config.js'
 import { display_path, read_display } from '../display.js'
 import { create_bar } from './index.js'
-import { probe_shader } from './gpu.js'
+import { create_shader_surface, probe_shader } from './gpu.js'
+import { palette_of } from './theme.js'
 import { create_typeface } from './typeface.js'
 import { create_dock } from '../tray/dock.js'
 import { create_host } from '../tray/host.js'
@@ -105,7 +106,6 @@ const parse = (argv) => {
     else if (arg === '--no-tray') options.tray = false
     else if (arg === '--no-sni') options.sni = false
     else if (arg === '--no-notify') options.notifications = false
-    else if (arg === '--software') options.software = true
     else if (arg.startsWith(':')) options.display = arg
   }
   return { options, flags }
@@ -170,6 +170,16 @@ export const run = async (argv = []) => {
     background: config.theme.panel ?? DEFAULT_BACKGROUND,
   })
   const popup = create_popup()
+  const renderer = await create_shader_surface({
+    width: surface.width,
+    height: surface.height,
+    palette: palette_of(config.theme),
+  })
+  if (renderer instanceof Error) {
+    console.error(`dominux bar: ${renderer.message}`)
+    await surface.close()
+    return 1
+  }
   const registry = config.tray ? create_registry(create_providers()) : null
   const sni_menus = new Map()
   let watcher = null
@@ -198,7 +208,7 @@ export const run = async (argv = []) => {
     height: surface.height,
     scale: config.scale,
     theme: config.theme,
-    shader: !config.software,
+    surface: renderer,
     text,
     registry,
     tray: config.tray,
