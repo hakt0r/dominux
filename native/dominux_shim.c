@@ -574,6 +574,10 @@ static void dx_disable_a11y_bridge(void)
 {
     setenv("NO_AT_BRIDGE", "1", 0);
     setenv("GTK_A11Y", "none", 0);
+    /* The popup draws its own pixels at the session scale (the kit multiplies
+       every metric), so GTK must not multiply them a second time. */
+    setenv("GDK_SCALE", "1", 0);
+    setenv("GDK_DPI_SCALE", "1", 0);
 }
 
 enum dx_job_kind {
@@ -1103,22 +1107,29 @@ static void dx_hide_window(void)
 
 static void dx_destroy_all(void)
 {
+    /* Detach every pointer first: destroying a widget runs pending draw/idle
+       callbacks, and they must not see a freed surface or a half-destroyed
+       area. */
+    cairo_surface_t *surface = dx_surface;
+    GtkWidget *window = dx_window;
+    GtkWidget *offscreen = dx_offscreen;
+
     dx_ungrab_seat();
-    if (dx_window != NULL)
-        gtk_widget_destroy(dx_window);
-    if (dx_offscreen != NULL)
-        gtk_widget_destroy(dx_offscreen);
-    if (dx_surface != NULL)
-        cairo_surface_destroy(dx_surface);
-    free(dx_document_html);
-    dx_document_html = NULL;
-    dx_document_width = 0;
-    dx_document_height = 0;
     dx_window = NULL;
     dx_area = NULL;
     dx_offscreen = NULL;
     dx_view = NULL;
     dx_surface = NULL;
+    if (window != NULL)
+        gtk_widget_destroy(window);
+    if (offscreen != NULL)
+        gtk_widget_destroy(offscreen);
+    if (surface != NULL)
+        cairo_surface_destroy(surface);
+    free(dx_document_html);
+    dx_document_html = NULL;
+    dx_document_width = 0;
+    dx_document_height = 0;
     dx_snapshot_busy = 0;
     dx_snapshot_dirty = 0;
     dx_window_width = 0;

@@ -10,6 +10,15 @@ host1 runs the working tree built as `0.6.2`:
 
 ## Fixed, verified on hardware
 
+- **A right-click on a tray item used to kill the bar, and the popup was scaled twice.** Two independent faults:
+  (1) `libatk-bridge` segfaults in `spi_register_object_to_path()` when it cannot reach an AT-SPI bus, which is the
+  state of the session at boot — the shim now sets `NO_AT_BRIDGE=1`/`GTK_A11Y=none`; (2) the popup is a GTK client, so GTK
+  multiplied every size and position by `Gdk/WindowScalingFactor` while `src/tray/kit.js` already scaled the menu by the display
+  record — a 320x120 menu at 2x landed at 640x240 and twice the requested offset, i.e. off-screen. The shim now pins
+  `GDK_SCALE=1`/`GDK_DPI_SCALE=1` so the popup is a device-pixel surface like the launcher, and the kit keeps doing the scaling.
+  Teardown also detaches the widgets before destroying them, so a queued blit idle cannot touch a freed surface.
+  `DOMINUX_BAR_TRACE=1` logs every click with its hit, which is how all of this was found.
+
 - **Tray menus are resident and the right size.** The native popup used to be destroyed on close, so every right-click rebuilt a
   GTK window, a `GtkOffscreenWindow`, a `WebKitWebView` and a fresh HTML load + snapshot. Close now hides (the window, view and
   rendered snapshot stay alive), the shim caches the rendered document + size (a reopen with the same document is a map, no WebKit),

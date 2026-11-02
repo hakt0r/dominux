@@ -31,7 +31,13 @@ const BUTTON_PRESS = 4
 
 const the_error = (error) => error
 
+const tracing = env('DOMINUX_BAR_TRACE') === '1'
+const trace = (label, value) => {
+  if (tracing) console.error(`dominux bar: ${label}`, JSON.stringify(value))
+}
+
 const open_element = (host, id, x, window_y) => {
+  trace('open', { id, x, y: window_y, host: host !== null })
   if (host === null) return
   Promise.resolve(host.open(id, x, window_y)).catch(the_error)
 }
@@ -250,6 +256,7 @@ export const run = async (argv = []) => {
     for (const event of await surface.pump()) {
       if (event.type === BUTTON_PRESS) {
         const hit = bar.click(event.x, event.y, event.detail)
+        trace('click', { x: event.x, y: event.y, button: event.detail, hit: hit?.id ?? null, kind: hit?.kind ?? null })
         if (host !== null && hit?.kind !== 'provider' && hit?.kind !== 'sni') await host.close()
       }
       if (dock !== null) await dock.handle(event)
