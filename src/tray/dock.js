@@ -1,7 +1,7 @@
 // dock — the freedesktop XEmbed system-tray manager. Pure protocol state lives
 // in create_dock_model/apply_event; create_dock is the thin X11 orchestrator.
 
-import { intern_atoms, roundtrip } from '../bar/x11.js'
+import { intern_atoms, roundtrip } from 'rt:x11'
 import {
   change_property_u32,
   client_message,
@@ -17,7 +17,7 @@ import {
   select_input,
   send_event,
   set_selection_owner,
-} from '../bar/x11/wire.js'
+} from 'rt:x11/wire.js'
 
 const CLIENT_MESSAGE = 33
 const UNMAP_NOTIFY = 18

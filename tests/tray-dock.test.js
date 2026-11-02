@@ -3,7 +3,7 @@
 
 import { test, assert } from 'test:runner'
 import { apply_event, create_dock_model, OPCODE, tray_request } from '../src/tray/dock.js'
-import { client_message, parse_event } from '../src/bar/x11/wire.js'
+import { client_message, parse_event } from 'rt:x11/wire.js'
 
 const OPCODE_ATOM = 0x1234
 const DOCK_WINDOW = 0x55
