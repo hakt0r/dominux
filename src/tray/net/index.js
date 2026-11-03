@@ -49,6 +49,7 @@ export const create_net = ({
   let state = unavailable()
   let pending = null
   let selected = null
+  let expanded = null
   let action_error = null
   let activation = null
   let in_flight = null
@@ -194,16 +195,24 @@ export const create_net = ({
   }
 
   const act = async (action, fields = null) => {
-    if (action === 'nav:back') {
+    const text = String(action)
+    if (text === 'nav:back') {
       pending = null
       selected = null
+      expanded = null
       action_error = null
+      return
+    }
+    const expand = /^net:expand:(networks|saved)$/.exec(text)
+    if (expand !== null) {
+      expanded = expanded === expand[1] ? null : expand[1]
       return
     }
     const live = await ensure()
     if (live === null) return
-    const outcome = await dispatch({ bus: live, state, pending, action, fields, now: now() })
+    const outcome = await dispatch({ bus: live, state, pending, action: text, fields, now: now() })
     apply_outcome(outcome)
+    if (outcome.error === undefined) expanded = null
     if (outcome.refresh === true) await refresh_status()
   }
 
@@ -214,7 +223,7 @@ export const create_net = ({
     interval: Math.max(INTERVAL, Number(interval) || INTERVAL),
     update: refresh_status,
     element: () => element_of(state),
-    menu: () => build_menu({ state, pending, selected: profile_by_uuid(state, selected), action_error }),
+    menu: () => build_menu({ state, pending, selected: profile_by_uuid(state, selected), action_error, expanded }),
     act: (action) => act(action, null),
   })
 

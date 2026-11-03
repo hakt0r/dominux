@@ -1,6 +1,6 @@
-// menu — the provider's state into one tray menu. Normal rows go through the
-// shared provider helpers; the pairing dialog is appended verbatim because the
-// kit's `input`/`secret` rows carry `name` and `value`, which the normalizer drops.
+// menu — one row per device, with that device's actions inline only while it is
+// expanded. The collapsed list is the answer to "what can I connect to", not a
+// management console.
 
 import { item, menu, section } from '../provider.js'
 import { TYPE_LABELS, battery_tone } from './device.js'
@@ -30,66 +30,36 @@ const subtitle_of = (state) => {
 
 const missing_section = (label, detail, tone) => section('Bluetooth', [item({ kind: 'label', label, detail, tone })])
 
-const error_section = (error) =>
-  section('', [item({ kind: 'label', action: '', label: error, detail: 'last action failed', tone: 'bad' })])
+const error_row = (error) => item({ kind: 'label', action: '', label: error, detail: 'last action failed', tone: 'bad' })
 
-const power_toggle = (adapter) =>
-  section('', [
-    item({
-      kind: 'toggle',
-      action: adapter.powered ? 'power:off' : 'power:on',
-      label: 'Bluetooth',
-      detail: adapter.powered ? 'on' : 'off',
-      checked: adapter.powered,
-    }),
-  ])
-
-const discoverable_toggle = (adapter) =>
+const power_row = (adapter) =>
   item({
     kind: 'toggle',
-    action: adapter.discoverable ? 'discoverable:off' : 'discoverable:on',
-    label: 'Discoverable',
-    detail: adapter.discoverable ? 'on' : 'off',
-    checked: adapter.discoverable,
+    action: adapter.powered ? 'power:off' : 'power:on',
+    label: 'Bluetooth',
+    detail: adapter.powered ? 'on' : 'off',
+    checked: adapter.powered,
   })
 
 const scan_row = (adapter) =>
   item({
     action: adapter.discovering ? 'scan:stop' : 'scan:start',
-    label: adapter.discovering ? 'Stop scanning' : 'Scan for devices',
-    detail: adapter.discovering ? 'discovering · stops automatically' : `${SCAN_SECONDS} seconds`,
+    label: adapter.discovering ? 'Stop scanning' : 'Scan',
+    detail: adapter.discovering ? 'discovering' : `${SCAN_SECONDS}s`,
     icon: '󰗧',
     tone: adapter.discovering ? 'accent' : 'text',
   })
 
-const best_row = (state) =>
-  state.best === null
-    ? []
-    : [item({ action: 'connect:best', label: 'Connect best known', detail: state.best.name, icon: state.best.glyph })]
+const discoverable_row = (adapter) =>
+  item({
+    kind: 'toggle',
+    action: adapter.discoverable ? 'discoverable:off' : 'discoverable:on',
+    label: 'Discoverable',
+    checked: adapter.discoverable,
+    tone: 'dim',
+  })
 
-const connect_all_row = (state) => {
-  const offline = state.devices.filter((device) => device.paired && !device.connected)
-  if (offline.length === 0) return []
-  return [item({ action: 'connect:all', label: 'Connect all known', detail: `${offline.length} devices`, icon: '󰂱' })]
-}
-
-const adapter_section = (state) =>
-  section('Adapter', [
-    discoverable_toggle(state.adapter),
-    scan_row(state.adapter),
-    ...best_row(state),
-    ...connect_all_row(state),
-  ])
-
-const main_action = (device) => {
-  if (device.connected) return `device:${device.address}:disconnect`
-  return device.paired ? `device:${device.address}:connect` : `device:pair:${device.address}`
-}
-
-const progress_tone = (progress, device) =>
-  progress.startsWith('failed') ? 'bad' : battery_tone(device.battery)
-
-const detail_of = (state, device) => {
+const short_detail = (state, device) => {
   const progress = state.progress(device.address)
   if (progress !== '') return progress
   const kind = TYPE_LABELS[device.type] ?? device.type
@@ -98,56 +68,58 @@ const detail_of = (state, device) => {
   return device.rssi === null ? kind : `${kind} · ${device.rssi} dBm`
 }
 
-const main_row = (state, device) => {
+const primary_action = (device) => {
+  if (device.connected) return `bt:more:${device.address}`
+  return device.paired ? `device:${device.address}:connect` : `device:pair:${device.address}`
+}
+
+const device_row = (state, device) => {
   const progress = state.progress(device.address)
   return item({
-    action: main_action(device),
+    action: primary_action(device),
     label: device.name,
-    detail: detail_of(state, device),
+    detail: short_detail(state, device),
     icon: device.glyph,
-    trailing: device.battery === null ? '' : `${device.battery}%`,
-    tone: progress_tone(progress, device),
+    trailing: device.battery === null ? (device.connected ? '•' : '') : `${device.battery}%`,
+    tone: progress.startsWith('failed') ? 'bad' : battery_tone(device.battery),
+    checked: device.connected,
   })
 }
 
-const trust_row = (device) =>
-  item({
-    kind: 'toggle',
-    action: `device:${device.address}:trust`,
-    label: 'Trusted',
-    detail: device.name,
-    checked: device.trusted,
-  })
+const action_row = (action, label, icon, tone = 'text') =>
+  item({ action, label, icon, tone })
 
-const rename_row = (device) =>
-  item({ action: `device:${device.address}:rename`, label: 'Rename', detail: device.name, icon: '󰏫' })
-
-const remove_row = (device) =>
-  item({ action: `device:${device.address}:remove`, label: 'Remove', detail: device.name, tone: 'bad', icon: '󰆴' })
-
-const device_rows = (state, device) => [
-  main_row(state, device),
-  trust_row(device),
-  ...(device.paired ? [rename_row(device)] : []),
-  remove_row(device),
+const expanded_rows = (device, connected) => [
+  item({ kind: 'toggle', action: `device:${device.address}:trust`, label: 'Trusted', checked: device.trusted }),
+  ...(device.paired ? [action_row(`device:${device.address}:rename`, 'Rename', '󰏫')] : []),
+  action_row(
+    `device:${device.address}:${connected ? 'disconnect' : 'connect'}`,
+    connected ? 'Disconnect' : 'Connect',
+    '󰂲',
+  ),
+  action_row(`device:${device.address}:remove`, 'Remove', '󰆴', 'bad'),
+  action_row('bt:collapse', 'Back', '󰁍', 'dim'),
 ]
 
-const battery_meter = (device) =>
-  item({
-    kind: 'meter',
-    label: 'Battery',
-    detail: device.name,
-    value: device.battery / 100,
-    trailing: `${device.battery}%`,
-    tone: battery_tone(device.battery),
-  })
+const device_rows = (state, device) => {
+  const row = device_row(state, device)
+  if (state.expanded !== device.address) return [row]
+  return [row, ...expanded_rows(device, device.connected)]
+}
 
 const devices_section = (state) => {
-  if (state.devices.length === 0) return null
-  const metered = state.devices.find((device) => device.connected && device.battery !== null)
-  const rows = state.devices.flatMap((device) => device_rows(state, device))
-  return section('Devices', metered === undefined ? rows : [battery_meter(metered), ...rows])
+  if (state.devices.length === 0) {
+    return section('', [item({ kind: 'label', label: 'No devices', detail: 'scan to discover', tone: 'dim' })])
+  }
+  return section('Devices', state.devices.flatMap((device) => device_rows(state, device)))
 }
+
+const adapter_section = (state) =>
+  section('', [
+    power_row(state.adapter),
+    scan_row(state.adapter),
+    ...(state.adapter.discoverable ? [discoverable_row(state.adapter)] : []),
+  ])
 
 const dialog_item = (dialog) => ({
   kind: dialog.kind === 'secret' ? 'secret' : 'input',
@@ -185,6 +157,18 @@ const with_dialog = (model, dialog) =>
     sections: Object.freeze([dialog_section(dialog), ...model.sections]),
   })
 
+const sections_of = (state) => {
+  if (!state.available) {
+    return [missing_section('BlueZ unavailable', state.error || 'system D-Bus not reachable', 'warn')]
+  }
+  if (state.adapter === null) return [missing_section('No Bluetooth adapter', 'org.bluez has no Adapter1', 'dim')]
+  return [
+    ...(state.error === '' ? [] : [section('', [error_row(state.error)])]),
+    ...(state.adapter.powered ? [devices_section(state)] : []),
+    adapter_section(state),
+  ]
+}
+
 export const menu_of = (state) => {
   const base = menu({
     title: 'Bluetooth',
@@ -195,20 +179,6 @@ export const menu_of = (state) => {
     sections: sections_of(state),
   })
   return with_dialog(base, state.dialog)
-}
-
-const sections_of = (state) => {
-  if (!state.available) {
-    return [missing_section('BlueZ unavailable', state.error || 'system D-Bus not reachable', 'warn')]
-  }
-  if (state.adapter === null) return [missing_section('No Bluetooth adapter', 'org.bluez has no Adapter1', 'dim')]
-  const devices = devices_section(state)
-  return [
-    power_toggle(state.adapter),
-    ...(state.error === '' ? [] : [error_section(state.error)]),
-    ...(devices === null ? [] : [devices]),
-    adapter_section(state),
-  ]
 }
 
 export const ICON_GLYPH = ICON

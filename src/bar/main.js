@@ -120,9 +120,9 @@ const parse = (argv) => {
 const resolve_socket = (options) =>
   options.socket ?? socket_of(options.display) ?? socket_of(env('DISPLAY')) ?? '/tmp/.X11-unix/X1'
 
-const pacing_ms = (throttled, drew, frame_ms, since) => {
+const pacing_ms = (throttled, frame_ms, since) => {
   if (throttled) return Math.max(1, Math.ceil(frame_ms - since))
-  return drew ? 0 : IDLE_MS
+  return IDLE_MS
 }
 
 // A bar without i3 silently loses its workspaces; the reason must be visible.
@@ -325,7 +325,7 @@ export const run = async (argv = []) => {
       }
       last_present = Date.now()
     }
-    const wait = pacing_ms(throttled, drew, frame_ms, now - last_present)
+    const wait = pacing_ms(throttled, frame_ms, now - last_present)
     if (wait > 0) await surface.wait(wait)
   }
   if (i3 !== null) i3.close()

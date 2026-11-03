@@ -202,7 +202,7 @@ await test('GetManagedObjects seeds the live adapter, devices, battery and glyph
   assert.equal(model.title, 'Bluetooth')
   assert.ok(model.subtitle.includes('dominux'))
   assert.ok(model.subtitle.includes('BC:76:70:1A:2B:3C'))
-  const headset = by_action(model, `device:${HEADSET}:disconnect`)
+  const headset = by_action(model, `bt:more:${HEADSET}`)
   assert.equal(headset.label, 'WH-1000XM4')
   assert.equal(headset.detail, 'headset · connected')
   assert.equal(headset.icon, '󰋋')
@@ -214,9 +214,22 @@ await test('GetManagedObjects seeds the live adapter, devices, battery and glyph
   const mouse = by_action(model, `device:pair:${MOUSE}`)
   assert.equal(mouse.icon, '󰍽')
   assert.equal(mouse.detail, 'mouse · -55 dBm')
-  const meter = flat(model).find((entry) => entry.kind === 'meter')
-  assert.equal(meter.value, 0.9)
-  assert.equal(meter.detail, 'WH-1000XM4')
+  assert.equal(flat(model).filter((entry) => entry.kind === 'meter').length, 0, 'battery is not a row')
+
+await test('three devices are three rows, not three screens', async () => {
+  const { provider } = await setup()
+  const rows = flat(provider.menu())
+  const devices = rows.filter((entry) => [HEADSET, KEYBOARD, MOUSE].some((address) => entry.action?.includes(address)))
+  assert.equal(devices.length, 3, 'one row per device')
+  assert.equal(rows.filter((entry) => entry.label === 'WH-1000XM4').length, 1)
+  assert.ok(rows.length <= 6, `compact menu, got ${rows.length} rows`)
+  await provider.act(`bt:more:${HEADSET}`)
+  const expanded = flat(provider.menu())
+  assert.ok(expanded.length <= 11, `expanded adds at most five rows, got ${expanded.length}`)
+  assert.equal(expanded.filter((entry) => entry.action?.startsWith(`device:${HEADSET}:`)).length >= 3, true)
+  await provider.act('bt:collapse')
+  assert.equal(flat(provider.menu()).length, rows.length)
+})
 })
 
 await test('device_type derives a kind from icon, UUID or Class of Device', () => {
@@ -236,7 +249,7 @@ await test('InterfacesAdded, InterfacesRemoved and PropertiesChanged update the 
     DEVICE_IFACE, new Map([['Connected', v('b', true)], ['RSSI', v('n', -30)]]), [],
   ], MOUSE_PATH)
   assert.equal(provider.element().text, '󰂱 2')
-  assert.equal(by_action(provider.menu(), `device:${MOUSE}:disconnect`).detail, 'mouse · connected')
+  assert.equal(by_action(provider.menu(), `bt:more:${MOUSE}`).detail, 'mouse · connected')
   bus.signal('InterfacesAdded', [PHONE_PATH, new Map([[DEVICE_IFACE, phone_props()]])], '/', OBJECT_MANAGER)
   assert.equal(by_action(provider.menu(), `device:pair:${PHONE}`).icon, '󰏲')
   bus.signal('InterfacesRemoved', [KEYBOARD_PATH, [DEVICE_IFACE]], '/', OBJECT_MANAGER)
@@ -279,6 +292,7 @@ await test('trust, remove and rename address one device each', async () => {
   assert.deepEqual(sets(bus).slice(-1), [
     { iface: DEVICE_IFACE, name: 'Trusted', signature: 'b', value: false },
   ])
+  await provider.act(`bt:more:${KEYBOARD}`)
   assert.equal(by_action(provider.menu(), `device:${KEYBOARD}:trust`).checked, false)
   await provider.act(`device:${KEYBOARD}:rename`)
   const rename = dialog_item(provider.menu())
@@ -309,7 +323,7 @@ await test('pair intent runs Pair, Trusted and Connect with a 25 s call timeout'
     `${DEVICE_IFACE}.Pair`, `${PROPERTIES}.Set:Trusted`, `${DEVICE_IFACE}.Connect`,
   ])
   assert.equal(bus.calls.find((request) => request.member === 'Pair').timeout, 25000)
-  assert.equal(by_action(provider.menu(), `device:${MOUSE}:disconnect`).detail, 'connected')
+  assert.equal(by_action(provider.menu(), `bt:more:${MOUSE}`).detail, 'connected')
 })
 
 await test('an already paired device connects without Pair or Trust changes', async () => {
@@ -340,7 +354,7 @@ await test('Connect retries once after ServicesResolved turns true', async () =>
   await advance(1)
   await settle()
   assert.equal(bus.calls.filter((request) => request.member === 'Connect').length, 2)
-  assert.equal(by_action(provider.menu(), `device:${KEYBOARD}:disconnect`).detail, 'connected')
+  assert.equal(by_action(provider.menu(), `bt:more:${KEYBOARD}`).detail, 'connected')
 })
 
 await test('the agent registers as KeyboardDisplay and serves RequestPinCode', async () => {

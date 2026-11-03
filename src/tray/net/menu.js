@@ -57,7 +57,7 @@ const menu = (raw) =>
     sections: Object.freeze(raw.sections.filter((entry) => entry !== null)),
   })
 
-export const build_menu = ({ state, pending = null, selected = null, action_error = null }) => {
+export const build_menu = ({ state, pending = null, selected = null, action_error = null, expanded = null }) => {
   const failure = error_section(action_error)
   if (pending !== null) return dialog_menu(state, pending, failure)
   const detail = selected === null ? null : profile_section(selected)
@@ -67,7 +67,7 @@ export const build_menu = ({ state, pending = null, selected = null, action_erro
     icon: ICON,
     footer: FOOTER,
     width: WIDTH,
-    sections: [failure, detail, ...sections_of(state)],
+    sections: [failure, detail, ...sections_of(state, expanded)],
   })
 }
 
@@ -81,9 +81,9 @@ const dialog_menu = (state, pending, failure) =>
     sections: [failure, dialog_section(pending), ...(state.available ? [] : [offline_section(state)])],
   })
 
-const sections_of = (state) => {
+const sections_of = (state, expanded) => {
   if (!state.available) return [offline_section(state)]
-  return [connected_section(state), wifi_section(state), saved_section(state), wired_section(state)]
+  return [connected_section(state), wifi_section(state, expanded), saved_section(state, expanded), wired_section(state)]
 }
 
 const error_section = (error) =>
@@ -112,20 +112,36 @@ const connected_section = (state) => {
   ])
 }
 
-const wifi_section = (state) => {
+const wifi_section = (state, expanded) => {
   const profiles = state.profiles.filter((profile) => profile.is_wifi)
   if (wifi_devices(state).length === 0 && profiles.length === 0) return null
   const connection = active_connection(state)
   const device = device_of_active(state, connection)
   const ap = access_point_of_active(state, device)
+  const available = visible_access_points(state).length
+  if (expanded !== 'networks') {
+    return section('Wi-Fi', [
+      wifi_toggle(state),
+      item({
+        action: 'net:expand:networks',
+        label: 'Networks',
+        detail: `${available} available`,
+        icon: signal_glyph(ap === null ? 0 : ap.strength),
+        trailing: ap === null ? '' : `${ap.strength}%`,
+      }),
+    ])
+  }
   return section('Wi-Fi', [
     wifi_toggle(state),
-    rescan_row(state),
     ...access_point_rows(state),
+    rescan_row(state),
     ...signal_rows(device, ap),
     ...disconnect_rows(device),
+    hide_row('Hide networks'),
   ])
 }
+
+const hide_row = (label) => item({ action: 'nav:back', label, icon: '󰁍', tone: 'dim' })
 
 const wifi_toggle = (state) =>
   item({
@@ -182,9 +198,15 @@ const disconnect_rows = (device) =>
     ? []
     : [item({ action: 'wifi:disconnect', label: 'Disconnect', detail: device.interface, icon: '󰖪', tone: 'warn' })]
 
-const saved_section = (state) => {
-  const rows = state.profiles.filter((profile) => profile.is_wifi).map(profile_row)
-  return rows.length === 0 ? null : section('Saved networks', rows)
+const saved_section = (state, expanded) => {
+  const profiles = state.profiles.filter((profile) => profile.is_wifi)
+  if (profiles.length === 0) return null
+  if (expanded !== 'saved') {
+    return section('', [
+      item({ action: 'net:expand:saved', label: 'Saved networks', detail: `${profiles.length}`, icon: '󰒓' }),
+    ])
+  }
+  return section('Saved networks', [...profiles.map(profile_row), hide_row('Hide saved')])
 }
 
 const profile_row = (profile) =>

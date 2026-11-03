@@ -168,6 +168,7 @@ await test('an AP strength change updates the row and the element in place', asy
   const rule = bus.handlers.find((entry) => entry.rule.path_namespace === `${NM_PATH}/AccessPoints`)
   rule.handler({ path: ap(1), body: [PROPS, new Map([['Strength', variant('y', 40)]]), []] })
   assert.equal(provider.element().text, '󰖩 40')
+  await provider.act('net:expand:networks')
   assert.equal(by_action(provider.menu(), 'wifi:connect:Home').trailing, '40%')
   assert.equal(list_calls(bus), 0)
 })

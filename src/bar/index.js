@@ -14,7 +14,6 @@ const EMPTY_ICONS = Object.freeze([])
 const EMPTY_GAUGES = Object.freeze([])
 const SAMPLE_SECONDS = 1 / 30
 const GAUGE_EASE_MS = 110
-const GAUGE_EPSILON = 0.001
 const the_error = (error) => error
 
 const eased_gauges = (shown, target, alpha) =>
@@ -22,9 +21,6 @@ const eased_gauges = (shown, target, alpha) =>
     const previous = shown[index]?.value ?? gauge.value
     return { ...gauge, value: previous + (gauge.value - previous) * alpha }
   })
-
-const gauges_moving = (shown, target) =>
-  target.some((gauge, index) => Math.abs((shown[index]?.value ?? gauge.value) - gauge.value) > GAUGE_EPSILON)
 
 const same_icon = (left, right) =>
   left.key === String(right.key ?? '') &&
@@ -59,7 +55,6 @@ export const create_bar = async ({
   const elements_of = () => (tray && registry !== null ? registry.elements() : [])
   let model = bar_model({ sensors: EMPTY_SENSORS, now: new Date(clock()), title, theme, elements: elements_of() })
   let revision = model_key(model)
-  let drawn_revision = -1
   let active_menu = ''
   let hover_gauge = null
   let last_sample = -Infinity
@@ -170,19 +165,17 @@ export const create_bar = async ({
       return sampled()
     },
     async frame(time = clock() / 1000) {
-      let advanced = false
       if (time - last_sample >= SAMPLE_SECONDS) {
         history.push(model.series ?? [])
         last_sample = time
-        advanced = true
       }
+      // Sensors keep their own sampling rate; the strip presents the last
+      // datapoint at the panel rate, so the field is always fresh to the eye.
       const target = model.gauges ?? EMPTY_GAUGES
       const delta = shown_at === 0 ? 1 : Math.min(0.25, Math.max(0, time - shown_at))
       const alpha = 1 - Math.exp(-delta * 1000 / GAUGE_EASE_MS)
       shown_at = time
       shown_gauges = eased_gauges(shown_gauges, target, alpha)
-      const moving = gauges_moving(shown_gauges, target)
-      if (revision === drawn_revision && !advanced && !moving) return false
       const layout = layout_of()
       const draws = bar_draws({
         width: engine.width,
@@ -196,11 +189,9 @@ export const create_bar = async ({
         dock_width,
         layout,
       })
-      const rendered = await surface.render({
+      return surface.render({
         history, gauges: shown_gauges, draws, atlas, gauge_right: layout.gauge_right,
       })
-      if (rendered !== false) drawn_revision = revision
-      return rendered
     },
   }
 }

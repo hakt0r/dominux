@@ -43,20 +43,17 @@ await test('fps 0 and an absent fps both mean the panel rate', () => {
   assert.ok(Math.abs(frame_interval_ms(120) - 8.333) < 0.01, 'an explicit fps keeps its interval')
 })
 
-await test('an unchanged model draws only when the history advances', async () => {
+await test('every frame presents the last sampled datapoint', async () => {
   const surface = counting_surface()
   const bar = await constant_bar(surface)
   await bar.update()
   assert.equal(await bar.frame(0), true, 'the first frame is drawn')
-  assert.equal(await bar.frame(0.01), false, 'nothing changed within one sample period')
-  assert.equal(await bar.frame(0.05), true, 'the history graph advances at its sample rate')
-  assert.equal(surface.calls, 2, 'the compute pass ran twice')
-  bar.set_status({ title: 'xterm' })
-  assert.equal(await bar.frame(0.06), true, 'a changed model is drawn again')
-  assert.equal(surface.calls, 3)
+  assert.equal(await bar.frame(0.01), true, 'sample-and-hold draws between samples')
+  assert.equal(await bar.frame(0.05), true, 'and after a new sample')
+  assert.equal(surface.calls, 3, 'one compute pass per frame')
 })
 
-await test('a repeated status update stays clean', async () => {
+await test('a repeated status update still redraws the field', async () => {
   const surface = counting_surface()
   const bar = await constant_bar(surface)
   await bar.update()
@@ -64,8 +61,8 @@ await test('a repeated status update stays clean', async () => {
   bar.set_status({ title: 'xterm' })
   await bar.frame(0.05)
   bar.set_status({ title: 'xterm' })
-  assert.equal(await bar.frame(0.06), false, 'the same status does not dirty the bar')
-  assert.equal(surface.calls, 2)
+  assert.equal(await bar.frame(0.06), true)
+  assert.equal(surface.calls, 3)
 })
 
 await test('the bar ring is deeper than the popup ring', () => {
