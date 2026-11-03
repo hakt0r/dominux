@@ -2044,7 +2044,11 @@ static void dx_surface_store(cairo_surface_t *surface, guint seq)
     dx_surface = surface;
     dx_surface_seq = seq;
     dx_present_invalidate();
-    dx_frame_capture(0);
+    /* Every announced frame must carry the whole window: the client uploads it
+       into a two-slot ring, and a changed-row band alone leaves the other slot's
+       untouched rows undefined, which composited as wallpaper on the first
+       open. Full frames cost a few MiB per menu event and keep every slot valid. */
+    dx_frame_capture(1);
 }
 
 static int dx_surface_fits_window(cairo_surface_t *surface)
