@@ -252,12 +252,13 @@ test('the close button action dismisses like a dismiss message', async () => {
   assert.ok(kinds(native).includes('close'))
 })
 
-test('a size message resizes the window in place', async () => {
+test('a size message keeps the geometry the window was opened at', async () => {
   const { native, host } = host_fixture()
   await host.open('net', 40, 24)
+  const opened = native.calls[0]
   native.inbox.push('{"type":"size","width":320,"height":180}')
   await host.poll()
-  assert.deepEqual(last_call(native), ['move', 40, 24, 320, 180])
+  assert.deepEqual(last_call(native), ['move', 40, 24, opened[4], opened[5]])
 })
 
 test('an unknown provider closes whatever is open', async () => {
@@ -351,6 +352,7 @@ test('a frame message is presented through the GPU path and still reaches the ho
   const { native, frames, popup } = with_frames(fake_native())
   const handle = await popup.open({ document: 'a', x: 0, y: 24, width: 300, height: 100 })
   assert.equal(frames.resets, 1)
+  await handle.move({ x: 0, y: 24, width: 4, height: 3 })
   native.inbox.push('{"type":"frame","seq":3,"window":42,"width":4,"height":3,"stride":16,"depth":32}')
   const message = await handle.poll()
   assert.equal(message.type, 'frame')
@@ -358,10 +360,20 @@ test('a frame message is presented through the GPU path and still reaches the ho
   assert.equal(frames.seen[0].window, 42)
 })
 
+test('a frame laid out at another size never reaches the screen', async () => {
+  const { native, frames, popup } = with_frames(fake_native())
+  const handle = await popup.open({ document: 'a', x: 0, y: 24, width: 300, height: 100 })
+  await handle.move({ x: 0, y: 24, width: 4, height: 3 })
+  native.inbox.push('{"type":"frame","seq":3,"window":42,"width":4,"height":9,"stride":16,"depth":32}')
+  await handle.poll()
+  assert.equal(frames.seen.length, 0)
+})
+
 test('a poll fails quietly but loudly when the frame cannot be presented', async () => {
   const { native, frames, popup } = with_frames(fake_native())
   frames.deliver = async () => new Error('dri3/present unavailable')
   const handle = await popup.open({ document: 'a', x: 0, y: 24, width: 300, height: 100 })
+  await handle.move({ x: 0, y: 24, width: 4, height: 3 })
   native.inbox.push('{"type":"frame","seq":3,"window":42,"width":4,"height":3,"stride":16,"depth":32}')
   assert.deepEqual(await handle.poll(), { type: 'frame', seq: 3, window: 42, width: 4, height: 3, stride: 16, depth: 32 })
   assert.equal(await handle.alive(), true)

@@ -7,6 +7,7 @@ import { load_shim } from '../backend/shim.js'
 import { create_frame_pipe } from './frames.js'
 
 export const POLL_CAPACITY = 8192
+const UNMATCHED_LIMIT = 3
 
 const the_error = (error) => error
 const decoder = new TextDecoder()
@@ -112,17 +113,24 @@ const shim_native = {
 export const create_popup = ({ native = shim_native, frames = create_frame_pipe({ native, shim_of }) } = {}) => {
   let current = null
   let geometry_of = null
+  let expected = null
+  let unmatched = 0
 
-  // The frame, not the size message, decides when the window may change shape:
-  // resizing earlier shows the old pixmap stretched into the new window.
+  const settled = (message) =>
+    expected !== null && message.width === expected.width && message.height === expected.height
+
+  // Only a frame at the size the host asked for may reach the screen. The first
+  // snapshot is laid out at the estimated height, and showing it means the menu
+  // jumps (and blanks) when the real height arrives; during a switch it means
+  // the new menu paints at the old menu's size. A frame that never agrees with
+  // the request is still shown after a few tries, so a menu cannot fail to open.
   const present = async (message) => {
+    if (!settled(message) && ++unmatched < UNMATCHED_LIMIT) return null
+    unmatched = 0
     const outcome = await frames.deliver(message, geometry_of).catch(the_error)
     if (outcome instanceof Error) {
       console.error(`dominux popup: frame present failed: ${outcome.message}`)
     } else if (outcome !== null) {
-      // The first Present lands while the window is still unmapped, where the
-      // server has nowhere to keep it; mapping then presenting again is what
-      // makes the very first composited frame already correct.
       await settle(() => native.show())
       await wait_mapped(native)
       await settle(() => frames.represent())
@@ -143,6 +151,7 @@ export const create_popup = ({ native = shim_native, frames = create_frame_pipe(
       },
       async move({ x, y, width, height }) {
         if (closed) return false
+        expected = { width, height }
         const value = await Promise.resolve().then(() => native.move(x, y, width, height)).catch((error) => error)
         if (value instanceof Error) {
           console.error('dominux popup: move failed', value.message)
@@ -189,6 +198,8 @@ export const create_popup = ({ native = shim_native, frames = create_frame_pipe(
   }
 
   const open = async ({ document, x, y, width, height }) => {
+    expected = { width, height }
+    unmatched = 0
     if (current !== null) await current.close()
     if (typeof native.frame === 'function') {
       // A resident popup re-announces the frame it was showing; the first frame

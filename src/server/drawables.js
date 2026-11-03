@@ -57,7 +57,10 @@ export const drawable_image = (state, record) => {
     return null
   }
   const current = cached(record)
-  if (current !== null && record.imageWidth === record.width && record.imageHeight === record.height) return current
+  // Growing needs a new texture; shrinking does not. Re-using the larger image
+  // keeps the pixels the client already painted, so a menu that changes height
+  // never goes blank while the next frame is rendering.
+  if (current !== null && record.imageWidth >= record.width && record.imageHeight >= record.height) return current
   const image = renderer.image(record.width, record.height)
   if (image === null || image === undefined || image instanceof Error) return null
   if (current !== null) {

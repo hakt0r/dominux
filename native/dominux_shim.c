@@ -747,6 +747,7 @@ static void dx_restore_focus(void);
 static gboolean dx_focus_idle_cb(gpointer data);
 static gboolean dx_focus_check_cb(gpointer data);
 static gboolean dx_on_map(GtkWidget *widget, GdkEvent *event, gpointer data);
+static gboolean dx_on_unmap(GtkWidget *widget, GdkEvent *event, gpointer data);
 static void dx_json_escape(char *out, size_t capacity, const char *text);
 static void dx_center_window(int *x, int *y, int width, int height);
 static int dx_push_job(enum dx_job_kind kind, const char *html, int x, int y,
@@ -1158,7 +1159,13 @@ static int dx_build_window(int width, int height)
     gtk_window_set_default_size(GTK_WINDOW(window), width, height);
     gtk_container_add(GTK_CONTAINER(window), area);
     g_signal_connect(window, "focus-out-event", G_CALLBACK(dx_on_focus_out), NULL);
+    /* The window's own draw must be claimed too: GtkWindow paints its
+       (transparent) background on every expose, and on a resize that erases the
+       frame the presenter already put there — the menu blanked for as long as
+       the next snapshot took. */
+    g_signal_connect(window, "draw", G_CALLBACK(dx_on_draw), NULL);
     g_signal_connect(window, "map-event", G_CALLBACK(dx_on_map), NULL);
+    g_signal_connect(window, "unmap-event", G_CALLBACK(dx_on_unmap), NULL);
     g_signal_connect(window, "scroll-event", G_CALLBACK(dx_on_scroll), NULL);
     g_signal_connect(window, "button-press-event", G_CALLBACK(dx_on_button), NULL);
     g_signal_connect(window, "key-press-event", G_CALLBACK(dx_on_key_press), NULL);
@@ -1656,8 +1663,20 @@ static gboolean dx_on_map(GtkWidget *window, GdkEvent *event, gpointer data)
     (void)window;
     (void)event;
     (void)data;
+    if (dx_trace())
+        g_printerr("dxpopup: MAP xid=%lu\n", (unsigned long)dx_popup_xid());
     dx_watch_focus();
     dx_request_focus();
+    return FALSE;
+}
+
+static gboolean dx_on_unmap(GtkWidget *window, GdkEvent *event, gpointer data)
+{
+    (void)window;
+    (void)event;
+    (void)data;
+    if (dx_trace())
+        g_printerr("dxpopup: UNMAP xid=%lu\n", (unsigned long)dx_popup_xid());
     return FALSE;
 }
 

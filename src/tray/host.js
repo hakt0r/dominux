@@ -35,6 +35,11 @@ export const create_host = ({ registry, theme = {}, popup = create_popup(), anch
   const screen_limit = Number(screen?.height) > 0 ? Math.round(Number(screen.height) * MAX_HEIGHT_FRACTION) : Infinity
   const fit_height = (height) => Math.max(1, Math.min(Math.round(height), screen_limit))
   const right_of = (width) => (screen_width > 0 ? Math.max(0, Math.round(screen_width - width)) : 0)
+  // One window, one height: the page paints a menu of its own size and leaves
+  // the rest transparent, so switching menus never resizes a mapped window and
+  // never blanks it while the next snapshot renders. A click below the menu is
+  // a click outside it and dismisses.
+  const window_height = () => (Number.isFinite(screen_limit) ? screen_limit : null)
 
   // A page from a menu that has just been replaced can still report its size;
   // the sequence is what stops it from resizing the new menu to the old height.
@@ -84,29 +89,21 @@ export const create_host = ({ registry, theme = {}, popup = create_popup(), anch
     }
     const document = document_of(model)
     const width = width_of(model)
-    const height = fit_height(menu_height(model, milli))
+    const height = window_height() ?? fit_height(menu_height(model, milli))
     const left = clamp_x(x, width)
     const top = top_of(y)
-    if (state.handle !== null && state.id === id) {
-      const written = await state.handle.update(document)
-      if (written) {
-        state.pending = { x: left, y: top, width, height }
-      } else {
-        // A toast may have taken the single native popup; reopen rather than
-        // leave the menu dead behind a stale handle.
-        await close()
-        const handle = await popup.open({ document, x: left, y: top, width, height })
-        if (handle === null) return null
-        state.id = id
-        state.handle = handle
-      }
+    // A resident window reloads in place: it keeps showing the previous menu
+    // until the new snapshot is ready, so switching never unmaps anything.
+    const written = state.handle === null ? false : await state.handle.update(document)
+    if (written) {
+      state.pending = { x: left, y: top, width, height }
     } else {
       await close()
       const handle = await popup.open({ document, x: left, y: top, width, height })
       if (handle === null) return null
-      state.id = id
       state.handle = handle
     }
+    state.id = id
     state.x = left
     state.y = top
     state.width = width
@@ -142,15 +139,15 @@ export const create_host = ({ registry, theme = {}, popup = create_popup(), anch
   const resize = async (message) => {
     if (state.handle === null) return null
     if (message.seq !== undefined && Number(message.seq) !== state.seq) return null
-    const width = Math.min(Math.max(1, Math.ceil(Number(message.width) || state.width)), screen_width > 0 ? screen_width : Infinity)
-    const height = fit_height(Math.ceil(Number(message.height) || state.height))
-    state.width = width
-    state.height = height
-    state.x = clamp_x(state.x, width)
-    // The capture geometry follows the window, so the resize must happen now;
-    // it is only the *paint* that waits for the new frame.
-    const moved = await state.handle.move({ x: state.x, y: state.y, width, height })
-    trace('resize', message.seq, state.seq, width, height, moved, state.handle.closed)
+    // The page's size supersedes the model estimate that was queued at open:
+    // applying the stale estimate after this would move the window to a size
+    // the frame was not laid out for.
+    state.pending = null
+    // The window keeps the height it was opened at; the page's report only
+    // tells the native side that this document has laid out. Geometry is
+    // re-sent unchanged so the popup never resizes while it is mapped.
+    const moved = await state.handle.move({ x: state.x, y: state.y, width: state.width, height: state.height })
+    trace('resize', message.seq, state.seq, state.width, state.height, moved, state.handle.closed)
     return state.id
   }
 

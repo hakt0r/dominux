@@ -80,6 +80,21 @@ map. Prefetching while a popup is visible is ignored so it cannot swap the
 open menu's content. The bar can prefetch the moment a tray model changes, so
 the right-click is a map rather than a GTK + WebKit construction.
 
+## One window, one height
+
+The popup window is opened once at the **maximum menu height** (75% of the
+screen) and is never resized afterwards. The page paints a content-sized card
+and leaves the rest of the viewport transparent, so switching menus only swaps
+the document: the window stays mapped, keeps its geometry, and the old menu
+stays visible until the new snapshot lands. A click below the card misses every
+`[data-action]` row and is sent as `dismiss`, which is the same path a click
+outside the window takes.
+
+The page still reports its own size; the host re-sends the unchanged geometry in
+response. That keeps the native document/sequence bookkeeping intact without a
+`ConfigureWindow`, and it is why a stretched menu and a short one share one
+window.
+
 Input: `button-press-event` and `motion-notify-event` on the drawing area
 evaluate `window.__dominux_hit(x, y, "click" | "move")` in the offscreen view.
 Those are physical coordinates; the page divides by `devicePixelRatio` because
@@ -155,9 +170,9 @@ existing window; the bar toggles it closed when the active tab is clicked again.
 
 `poll` drains at most one message per call: `action` runs `registry.act(id,
 action)` and re-renders the menu in place (even when the provider returns
-`false`), `action: "__dismiss"` and `dismiss` close, `size` resizes the window
-(the page reports its real height right after render, which corrects the
-initial estimate).
+`false`), `action: "__dismiss"` and `dismiss` close, `size` re-sends the
+geometry the window was opened at (the popup never changes shape while it is
+mapped).
 
 ## Live caveat
 

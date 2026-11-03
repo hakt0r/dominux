@@ -10,6 +10,7 @@ An index of the design and coverage pages in this directory.
 | [`BACKEND.md`](./BACKEND.md) | The C shim ABI, struct offsets, ioctl numbers, DRM/KMS flow and Vulkan entry points. |
 | [`RUNTIME-GAPS.md`](./RUNTIME-GAPS.md) | Runtime primitives dominux needs, which are resolved, and which are still required. |
 | [`BUNDLES.md`](./BUNDLES.md) | Session profiles, the inherit → system → bundle policy, and the systemd display manager. |
+| [`BACKLOG.md`](./BACKLOG.md) | Open defects with live evidence, suspected cause and the intended fix. |
 
 Related top-level pages:
 

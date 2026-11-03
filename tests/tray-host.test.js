@@ -95,15 +95,15 @@ test('a size report from a replaced document is ignored', async () => {
   const popup = fake_popup()
   const host = host_on(popup, 2000, { width: 2880, height: 1800 })
   await host.open('net', 90, 24)
-  await host.open('bt', 90, 24)
   popup.inbox.push({ type: 'size', seq: 1, width: 640, height: 4000 })
   await host.poll()
-  assert.equal(kind_calls(popup, 'move').length, 0)
-  popup.inbox.push({ type: 'size', seq: 2, width: 560, height: 240 })
-  await host.poll()
   const moved = kind_calls(popup, 'move')[0][1]
-  assert.equal(moved.width, 560)
-  assert.equal(moved.height, 240)
+  assert.equal(moved.width, 640)
+  assert.equal(moved.height, Math.round(1800 * 0.75))
+  await host.open('bt', 90, 24)
+  popup.inbox.push({ type: 'size', seq: 1, width: 560, height: 240 })
+  await host.poll()
+  assert.equal(kind_calls(popup, 'move').length, 1)
 })
 
 test('menu_metrics at 1x are today’s numbers', () => {
@@ -190,16 +190,18 @@ test('an action re-render prefetches at the same opened size', async () => {
   assert.deepEqual(prefetched[1], ['prefetch', updated, opened.width, opened.height])
 })
 
-test('opening a different id prefetches that menu at its own size', async () => {
+test('switching to a different id reloads the resident window in place', async () => {
   const popup = fake_popup()
   const host = host_of(popup, 2000)
   await host.open('net', 40, 24)
   await host.open('bt', 40, 24)
-  const opened = kind_calls(popup, 'open')[1][1]
+  assert.equal(kind_calls(popup, 'open').length, 1, 'the window is not reopened')
+  assert.equal(kind_calls(popup, 'close').length, 0, 'the window is never unmapped')
+  const updated = kind_calls(popup, 'update')[0][1]
   const prefetched = kind_calls(popup, 'prefetch')
   assert.equal(prefetched.length, 2)
-  assert.equal(opened.width, 560)
-  assert.deepEqual(prefetched[1], ['prefetch', opened.document, opened.width, opened.height])
+  assert.equal(host.open_id, 'bt')
+  assert.deepEqual(prefetched[1], ['prefetch', updated, Math.round(bt_model().width * 2), menu_height(bt_model(), 2000)])
 })
 
 test('a popup without prefetch still opens', async () => {
