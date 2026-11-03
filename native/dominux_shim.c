@@ -2053,6 +2053,40 @@ static int dx_surface_fits_window(cairo_surface_t *surface)
            dx_surface_height(surface) == dx_window_height;
 }
 
+/* WebKit hands over a snapshot of a page it has not painted yet: an ARGB
+   surface whose every pixel is transparent. Presenting it blanks the menu for
+   as long as the next snapshot takes, so it is dropped and asked for again. */
+static int dx_surface_blank(cairo_surface_t *surface)
+{
+    const unsigned char *data;
+    int width;
+    int height;
+    int stride;
+    int x;
+    int y;
+
+    if (surface == NULL || !dx_surface_image(surface))
+        return 0;
+    cairo_surface_flush(surface);
+    data = cairo_image_surface_get_data(surface);
+    if (data == NULL)
+        return 0;
+    width = cairo_image_surface_get_width(surface);
+    height = cairo_image_surface_get_height(surface);
+    stride = cairo_image_surface_get_stride(surface);
+    if (width <= 0 || height <= 0 || stride <= 0)
+        return 1;
+    for (y = 0; y < 64; y++) {
+        int py = (y * (height - 1)) / 63;
+        for (x = 0; x < 64; x++) {
+            int px = (x * (width - 1)) / 63;
+            if (data[(size_t)py * (size_t)stride + (size_t)px * 4 + 3] > 8)
+                return 0;
+        }
+    }
+    return 1;
+}
+
 static void dx_on_snapshot(GObject *source, GAsyncResult *result, gpointer data)
 {
     cairo_surface_t *surface;
@@ -2098,6 +2132,14 @@ static void dx_on_snapshot(GObject *source, GAsyncResult *result, gpointer data)
             }
             if (again && dx_view != NULL)
                 dx_request_snapshot();
+            return;
+        }
+        if (dx_surface_blank(surface) && dx_snapshot_retries++ < 12) {
+            if (dx_trace())
+                g_printerr("dxpopup: SNAPSHOT seq=%u blank, dropped\n", seq);
+            cairo_surface_destroy(surface);
+            dx_accept_seq = dx_snapshot_seq + 1;
+            g_idle_add(dx_snapshot_idle, NULL);
             return;
         }
         dx_surface_store(surface, seq);

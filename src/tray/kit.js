@@ -211,5 +211,5 @@ if (typeof ResizeObserver !== 'undefined') {
 }
 `
 
-export const menu_document = (model, theme = {}, seq = 0) =>
-  `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${escape_html(model.title)}</title><style>${style(theme, LOGICAL)}.menu{--w:${model.width}px}</style></head><body>${render_menu(model)}<script>window.__dominux_seq=${Number(seq) || 0}</script><script>${CLIENT}</script></body></html>`
+export const menu_document = (model, theme = {}, seq = 0, width = model.width) =>
+  `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${escape_html(model.title)}</title><style>${style(theme, LOGICAL)}.menu{--w:${width}px}</style></head><body>${render_menu(model)}<script>window.__dominux_seq=${Number(seq) || 0}</script><script>${CLIENT}</script></body></html>`

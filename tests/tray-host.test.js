@@ -64,7 +64,7 @@ test('a menu is right-aligned to the screen edge', async () => {
   const host = host_on(popup, 2000, { width: 2880, height: 1800 })
   await host.open('net', 90, 24)
   const opened = kind_calls(popup, 'open')[0][1]
-  assert.equal(opened.x, 2880 - 640)
+  assert.equal(opened.x, 2880 - 680)
   assert.equal(opened.y, 24)
 })
 
@@ -88,7 +88,7 @@ test('a content size message cannot exceed the screen clamp', async () => {
   await host.poll()
   const moved = kind_calls(popup, 'move')[0][1]
   assert.equal(moved.height, Math.round(1800 * 0.75))
-  assert.equal(moved.x, 2880 - 640)
+  assert.equal(moved.x, 2880 - 680)
 })
 
 test('a size report from a replaced document is ignored', async () => {
@@ -98,7 +98,7 @@ test('a size report from a replaced document is ignored', async () => {
   popup.inbox.push({ type: 'size', seq: 1, width: 640, height: 4000 })
   await host.poll()
   const moved = kind_calls(popup, 'move')[0][1]
-  assert.equal(moved.width, 640)
+  assert.equal(moved.width, 680)
   assert.equal(moved.height, Math.round(1800 * 0.75))
   await host.open('bt', 90, 24)
   popup.inbox.push({ type: 'size', seq: 1, width: 560, height: 240 })
@@ -150,7 +150,7 @@ test('a 1x host opens at the base size', async () => {
   const host = host_of(popup)
   await host.open('net', 40, 24)
   const opened = kind_calls(popup, 'open')[0][1]
-  assert.equal(opened.width, 320)
+  assert.equal(opened.width, 340)
   assert.equal(opened.height, menu_height(net_model()))
   assert.ok(opened.document.includes('font-size:13px'))
 })
@@ -160,10 +160,10 @@ test('a 2x host opens at the scaled size with a logical document', async () => {
   const host = host_of(popup, 2000)
   await host.open('net', 40, 24)
   const opened = kind_calls(popup, 'open')[0][1]
-  assert.equal(opened.width, 640)
+  assert.equal(opened.width, 680)
   assert.equal(opened.height, menu_height(net_model(), 2000))
   assert.ok(opened.document.includes('font-size:13px'))
-  assert.ok(opened.document.includes('--w:320px'))
+  assert.ok(opened.document.includes('--w:340px'))
   assert.ok(!opened.document.includes('font-size:25px'))
 })
 
@@ -201,7 +201,7 @@ test('switching to a different id reloads the resident window in place', async (
   const prefetched = kind_calls(popup, 'prefetch')
   assert.equal(prefetched.length, 2)
   assert.equal(host.open_id, 'bt')
-  assert.deepEqual(prefetched[1], ['prefetch', updated, Math.round(bt_model().width * 2), menu_height(bt_model(), 2000)])
+  assert.deepEqual(prefetched[1], ['prefetch', updated, 680, menu_height(bt_model(), 2000)])
 })
 
 test('a popup without prefetch still opens', async () => {

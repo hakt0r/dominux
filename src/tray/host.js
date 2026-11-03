@@ -8,6 +8,7 @@ import { create_popup } from './popup.js'
 
 const DISMISS = '__dismiss'
 const MAX_HEIGHT_FRACTION = 0.75
+const POPUP_WIDTH = 340
 
 const the_error = (error) => error
 const tracing = env('DOMINUX_BAR_TRACE') === '1'
@@ -30,7 +31,6 @@ export const menu_height = (model, milli = 1000) => {
 export const create_host = ({ registry, theme = {}, popup = create_popup(), anchor = { height: 24 }, milli = 1000, screen = null }) => {
   const state = { id: null, x: 0, y: 0, width: 0, height: 0, handle: null, seq: 0, pending: null }
   const metrics = menu_metrics(milli)
-  const width_of = (model) => Math.round(model.width * metrics.ratio)
   const screen_width = Number(screen?.width) || Number(anchor.width) || 0
   const screen_limit = Number(screen?.height) > 0 ? Math.round(Number(screen.height) * MAX_HEIGHT_FRACTION) : Infinity
   const fit_height = (height) => Math.max(1, Math.min(Math.round(height), screen_limit))
@@ -43,9 +43,9 @@ export const create_host = ({ registry, theme = {}, popup = create_popup(), anch
 
   // A page from a menu that has just been replaced can still report its size;
   // the sequence is what stops it from resizing the new menu to the old height.
-  const document_of = (model) => {
+  const document_of = (model, width) => {
     state.seq += 1
-    return menu_document(model, theme, state.seq)
+    return menu_document(model, theme, state.seq, width)
   }
 
   const prefetch = async (document, width, height) => {
@@ -87,8 +87,8 @@ export const create_host = ({ registry, theme = {}, popup = create_popup(), anch
       await close()
       return null
     }
-    const document = document_of(model)
-    const width = width_of(model)
+    const document = document_of(model, POPUP_WIDTH)
+    const width = Math.round(POPUP_WIDTH * metrics.ratio)
     const height = window_height() ?? fit_height(menu_height(model, milli))
     const left = clamp_x(x, width)
     const top = top_of(y)
@@ -123,7 +123,7 @@ export const create_host = ({ registry, theme = {}, popup = create_popup(), anch
       await close()
       return null
     }
-    const document = document_of(model)
+    const document = document_of(model, POPUP_WIDTH)
     const written = await state.handle.update(document)
     if (written) await prefetch(document, state.width, state.height)
     return written ? id : null
