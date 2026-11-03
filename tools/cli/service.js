@@ -21,6 +21,7 @@ const main_spec = (root, scope) => ({
   type: 'simple',
   restart: 'on-failure',
   restartSec: 6,
+  timeoutStopSec: 10,
   after: [],
   env: { DOMINUX_ROOT: root },
   environmentFile: ['-%h/.config/dominux/env'],

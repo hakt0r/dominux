@@ -256,6 +256,21 @@ await test('a child exit reports its code and signal name', () => {
   assert.equal(describe_status({ code: null, signal: 'SIGSEGV' }), 'code=none signal=SIGSEGV')
 })
 
+await test('a child that ignores SIGTERM is killed so teardown stays bounded', async () => {
+  const env = { set: {}, unset: [] }
+  const stubborn = spawn_shell('trap "" TERM; while :; do sleep 1; done', env)
+  const server = spawn_shell('true', env)
+  const started = Date.now()
+  const code = await supervise([
+    { id: 'server', child: server, fatal: true, respawn: null, attempts: 0 },
+    { id: 'stubborn', child: stubborn, fatal: false, respawn: null, attempts: 0 },
+  ], false)
+  assert.equal(code, 0, 'the fatal server status still decides the session code')
+  assert.ok(Date.now() - started < 5000, 'teardown escalates to SIGKILL instead of waiting out TimeoutStopSec')
+  const status = await stubborn.status
+  assert.equal(status.signal, 'SIGKILL', 'the child that ignored SIGTERM is killed')
+})
+
 const flaky_stream = () => {
   let attempts = 0
   return {

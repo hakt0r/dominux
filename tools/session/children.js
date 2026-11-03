@@ -3,7 +3,7 @@
 // daemon that dies is restarted a few times instead of taking the desktop down.
 
 import { Command } from 'rt:process'
-import { appendFile } from 'rt:io'
+import { appendFile, readFile, readDir, env } from 'rt:io'
 import { onSignal, SIG } from 'rt:os'
 import { effect } from 'rt:signals'
 import { env_prefix } from './env.js'
@@ -12,6 +12,7 @@ const MAX_RESTARTS = 3
 const RESTART_MS = 1000
 const PUMP_RETRY_MS = 250
 const SETTLE_MS = 2000
+const STOP_GRACE_MS = 1000
 
 const SHELL_META = /[;&|<>`\n]|\$\(|\$\{/
 
@@ -74,6 +75,64 @@ const settle_within = (entry, ms) =>
     settled(entry),
     new Promise((resolve) => setTimeout(resolve, ms)).then(() => null),
   ])
+
+const signal_entries = (entries, signal) => {
+  for (const entry of entries) kill_quietly(entry.child, signal)
+}
+
+const settle_all = (entries, ms) => Promise.all(entries.map((entry) => settle_within(entry, ms)))
+
+const as_empty = () => []
+const as_zero = () => 0
+const as_ignored = () => null
+
+const cgroup_paths = (text) =>
+  text.trim().split('\n').map((line) => line.split(':').slice(2).join(':')).filter((path) => path !== '')
+
+const cgroup_of = (pid) =>
+  readFile(`/proc/${pid}/cgroup`, { encoding: 'utf8' }).then(cgroup_paths, as_empty)
+
+const SWEEP_PATH = /\/dominux\.service$/
+
+const own_cgroup = () => cgroup_of('self').then((paths) => paths.filter((path) => SWEEP_PATH.test(path)))
+
+const read_self_pid = () =>
+  new Command('/bin/sh', { args: ['-c', 'echo $PPID'], stdout: { encoding: 'utf8' } })
+    .output()
+    .then((result) => Number.parseInt(String(result.stdout ?? '').trim(), 10), as_zero)
+
+const member_pids = async (paths) => {
+  const own = new Set(paths)
+  const entries = await readDir('/proc').catch(as_empty)
+  const pids = entries.map((entry) => Number(entry.name)).filter((pid) => Number.isInteger(pid) && pid > 0)
+  const rows = await Promise.all(pids.map(async (pid) => [pid, await cgroup_of(pid)]))
+  return rows.filter(([, group]) => group.some((path) => own.has(path))).map(([pid]) => pid)
+}
+
+// A daemonised child (gnome-keyring-daemon --daemonize) reparents to init and
+// leaves the tracked set while staying in the unit's cgroup. Sweeping the
+// cgroup is the only way to stop it before systemd's TimeoutStopSec. Only the
+// dominux service's own cgroup is swept, so a terminal session or a service
+// that merely spawned us is never touched.
+const sweep_cgroup = async (signal) => {
+  if (!env('INVOCATION_ID')) return null
+  const paths = await own_cgroup()
+  if (paths.length === 0) return null
+  const self = await read_self_pid()
+  if (self <= 0) return null
+  const members = await member_pids(paths)
+  const targets = members.filter((pid) => pid !== self)
+  if (targets.length === 0) return null
+  return new Command('/bin/sh', { args: ['-c', `kill -${signal} ${targets.join(' ')}`] }).status().catch(as_ignored)
+}
+
+const stop_children = async (entries, observe_exit) => {
+  signal_entries(entries, 'SIGTERM')
+  await settle_all(entries, STOP_GRACE_MS)
+  signal_entries(entries, 'SIGKILL')
+  await sweep_cgroup('SIGKILL')
+  return Promise.all(entries.map(observe_exit))
+}
 
 export const supervise = async (entries, service) => {
   const stopped = { signal: null }
@@ -149,8 +208,7 @@ export const supervise = async (entries, service) => {
 
   for (const entry of entries) track(entry)
   await done
-  for (const entry of entries) kill_quietly(entry.child, 'SIGTERM')
-  await Promise.all(entries.map(observe_exit))
+  await stop_children(entries, observe_exit)
   if (stopped.signal !== null) return 0
   const detail = describe_status(ended.status)
   console.error(`dominux: session ended by ${ended.entry.id} (${detail})`)
