@@ -149,6 +149,8 @@ await test('the wallpaper is rasterised once and then blitted', async () => {
 
 await test('cursor motion damages both corners of the move', async () => {
   const state = headless_state()
+  const renderer = renderer_of(state)
+  state.cursorImage = renderer.image(2, 2)
   state.cursor = { width: 2, height: 2, hotspotX: 0, hotspotY: 0 }
   state.cursorVisible = true
   state.input.pointer = { x: 1, y: 1 }

@@ -72,26 +72,39 @@ const pointer_at = (state) => {
   return pointer === undefined || pointer === null ? null : { x: Math.round(pointer.x), y: Math.round(pointer.y) }
 }
 
-const cursor_box = (cursor, point) => rect(
-  point.x - (cursor.hotspotX ?? 0),
-  point.y - (cursor.hotspotY ?? 0),
-  cursor.width ?? 0,
-  cursor.height ?? 0,
-)
+const cursor_box = (state, point) => {
+  const cursor = state.cursor ?? {}
+  return rect(
+    point.x - (cursor.hotspotX ?? 0),
+    point.y - (cursor.hotspotY ?? 0),
+    state.cursorImage?.width ?? cursor.width ?? 0,
+    state.cursorImage?.height ?? cursor.height ?? 0,
+  )
+}
 
-// The pointer's old and new positions both need repainting: the old one to erase
-// the sprite, the new one to draw it.
+const cursor_drawn = (state, backend) => {
+  const image = state.cursorImage
+  return image !== null && image !== undefined && image.width > 0 && image.height > 0 &&
+    state.cursorVisible !== false && backend.cursorInHardware !== true && backend.cursorProxied !== true
+}
+
+// The erase rectangle must be the box the compositor painted last frame, not one
+// derived from the current sprite: the shape, hotspot, size or visibility may all
+// have changed since. Chasing only pointer motion left the old sprite on screen.
 const cursor_boxes = (state) => {
   const backend = state.backend
   const point = pointer_at(state)
   if (point === null) return []
-  const previous = backend.cursorAt ?? null
-  if (previous !== null && previous.x === point.x && previous.y === point.y) return []
   backend.cursorAt = point
-  if (backend.cursorInHardware === true || backend.cursorProxied === true) return []
-  if (state.cursorVisible === false || state.cursor === undefined || state.cursor === null) return []
-  const current = cursor_box(state.cursor, point)
-  return previous === null ? [current] : [cursor_box(state.cursor, previous), current]
+  const drawn = backend.cursorBox ?? null
+  if (cursor_drawn(state, backend) !== true) {
+    backend.cursorBox = null
+    return drawn === null ? [] : [drawn]
+  }
+  const current = cursor_box(state, point)
+  if (drawn !== null && same_box(drawn, current)) return []
+  backend.cursorBox = current
+  return drawn === null ? [current] : [drawn, current]
 }
 
 const clamped_box = (state, box) => {
