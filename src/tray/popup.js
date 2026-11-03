@@ -133,7 +133,6 @@ export const create_popup = ({ native = shim_native, frames = create_frame_pipe(
     } else if (outcome !== null) {
       await settle(() => native.show())
       await wait_mapped(native)
-      await settle(() => frames.represent())
     }
     return outcome
   }

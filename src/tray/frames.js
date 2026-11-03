@@ -66,7 +66,6 @@ export const create_frame_pipe = ({ native, shim_of, frames = create_frames() })
   return {
     warm: () => frames.warm(),
     deliver,
-    represent: () => frames.represent(),
     reset: () => (state.seq = -1),
   }
 }

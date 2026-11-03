@@ -161,6 +161,5 @@ export const create_frames = ({ connection_of = open_connection } = {}) => {
   return {
     warm: () => Promise.all([connection(), device_of()]).catch(the_error),
     present,
-    represent: () => (state.presenter === null ? true : state.presenter.present().catch(the_error)),
   }
 }

@@ -748,6 +748,8 @@ static gboolean dx_focus_idle_cb(gpointer data);
 static gboolean dx_focus_check_cb(gpointer data);
 static gboolean dx_on_map(GtkWidget *widget, GdkEvent *event, gpointer data);
 static gboolean dx_on_unmap(GtkWidget *widget, GdkEvent *event, gpointer data);
+static void dx_pin_background(GtkWidget *widget);
+static void dx_on_realize(GtkWidget *widget, gpointer data);
 static void dx_json_escape(char *out, size_t capacity, const char *text);
 static void dx_center_window(int *x, int *y, int width, int height);
 static int dx_push_job(enum dx_job_kind kind, const char *html, int x, int y,
@@ -1138,14 +1140,24 @@ static int dx_build_window(int width, int height)
 
     area = gtk_drawing_area_new();
     gtk_widget_set_size_request(area, width, height);
+    G_GNUC_BEGIN_IGNORE_DEPRECATIONS
+    gtk_widget_set_double_buffered(area, FALSE);
+    G_GNUC_END_IGNORE_DEPRECATIONS
     gtk_widget_set_can_focus(area, TRUE);
     gtk_widget_add_events(area, GDK_BUTTON_PRESS_MASK | GDK_POINTER_MOTION_MASK | GDK_SCROLL_MASK);
     g_signal_connect(area, "draw", G_CALLBACK(dx_on_draw), NULL);
+    g_signal_connect_after(area, "realize", G_CALLBACK(dx_on_realize), NULL);
     g_signal_connect(area, "button-press-event", G_CALLBACK(dx_on_button), NULL);
     g_signal_connect(area, "motion-notify-event", G_CALLBACK(dx_on_motion), NULL);
     g_signal_connect(area, "scroll-event", G_CALLBACK(dx_on_scroll), NULL);
 
     window = gtk_window_new(GTK_WINDOW_POPUP);
+    /* GTK double-buffers through a client-side pixmap and flushes it with a
+       window-sized CopyArea. Since the presented pixels are not drawn through
+       GTK, that flush copied an empty pixmap over the menu on the first expose. */
+    G_GNUC_BEGIN_IGNORE_DEPRECATIONS
+    gtk_widget_set_double_buffered(window, FALSE);
+    G_GNUC_END_IGNORE_DEPRECATIONS
     dx_argb = dx_try_argb(window);
     gtk_widget_add_events(window, GDK_SCROLL_MASK | GDK_BUTTON_PRESS_MASK | GDK_FOCUS_CHANGE_MASK);
     gtk_window_set_decorated(GTK_WINDOW(window), FALSE);
@@ -1164,6 +1176,7 @@ static int dx_build_window(int width, int height)
        frame the presenter already put there — the menu blanked for as long as
        the next snapshot took. */
     g_signal_connect(window, "draw", G_CALLBACK(dx_on_draw), NULL);
+    g_signal_connect_after(window, "realize", G_CALLBACK(dx_on_realize), NULL);
     g_signal_connect(window, "map-event", G_CALLBACK(dx_on_map), NULL);
     g_signal_connect(window, "unmap-event", G_CALLBACK(dx_on_unmap), NULL);
     g_signal_connect(window, "scroll-event", G_CALLBACK(dx_on_scroll), NULL);
@@ -1660,9 +1673,10 @@ static gboolean dx_on_wheel_io(GIOChannel *channel, GIOCondition cond, gpointer 
 
 static gboolean dx_on_map(GtkWidget *window, GdkEvent *event, gpointer data)
 {
-    (void)window;
     (void)event;
     (void)data;
+    dx_pin_background(window);
+    dx_pin_background(dx_area);
     if (dx_trace())
         g_printerr("dxpopup: MAP xid=%lu\n", (unsigned long)dx_popup_xid());
     dx_watch_focus();
@@ -2366,11 +2380,38 @@ int dx_popup_frame(char *buffer, int capacity, char *meta)
     return bytes;
 }
 
+static void dx_pin_background(GtkWidget *widget)
+{
+    GdkWindow *window;
+
+    if (widget == NULL || !gtk_widget_get_realized(widget))
+        return;
+    window = gtk_widget_get_window(widget);
+    if (window == NULL)
+        return;
+    /* GDK clears a toplevel's background through cairo on expose unless the
+       window has no background pattern. That clear ran just after the first
+       Present and erased the presented menu: the first-open blip. */
+    gtk_widget_set_app_paintable(widget, TRUE);
+    G_GNUC_BEGIN_IGNORE_DEPRECATIONS
+    gdk_window_set_background_pattern(window, NULL);
+    G_GNUC_END_IGNORE_DEPRECATIONS
+}
+
+static void dx_on_realize(GtkWidget *widget, gpointer data)
+{
+    (void)data;
+    dx_pin_background(widget);
+}
+
 static gboolean dx_on_draw(GtkWidget *widget, cairo_t *cr, gpointer data)
 {
-    (void)widget;
     (void)cr;
     (void)data;
+    /* GTK applies the CSS background after the default realize handler, so the
+       window can regain a background pixmap that GDK then clears with
+       CopyArea. Re-assert the no-background state on every draw. */
+    dx_pin_background(widget);
     /* The frame reaches the window through DRI3/Present, so the draw is claimed
        and left empty: painting here would cover the presented pixels. */
     return TRUE;

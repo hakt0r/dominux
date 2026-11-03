@@ -16,7 +16,7 @@ fix proves it.
 | 7 | medium | session | **fixed** (0.7.17) |
 | 8 | low | fonts | **fixed** (0.7.17) |
 | 9 | low | hover | **fixed** (0.7.17) |
-| 10 | medium | tray | **fixed** (0.7.17) |
+| 10 | medium | tray | **fixed** (0.7.18) |
 | 11 | medium | capture | **fixed** (0.7.17) |
 
 ---
@@ -353,19 +353,27 @@ The window is mapped and correctly placed throughout (`XGetWindowAttributes`
 reports `map_state = IsViewable`, geometry stable), so one composited frame is
 produced from an image that has no content yet.
 
-**Cause.** The client uploads each announced frame into a two-texture ring in
-`src/x11p/frames.js`, alternating slots per present. After the first full frame
-went into slot 0, WebKit's next snapshot differed only in a few rows, so
-`dx_frame_capture(0)` sent just that band. Uploaded into the still-empty slot 1,
-the untouched rows stayed undefined and composited as wallpaper: the
-`appear → wallpaper → appear` trace. Every later open starts from two seeded
-slots, which is why only the first open blipped.
+**Cause.** Each announced frame is uploaded into a two-texture ring in
+`src/x11p/frames.js` and the ring alternates slots per present. GTK also
+double-buffers the popup through a client-side pixmap and flushes that pixmap
+with a window-sized `CopyArea` on the first expose after the window maps. The
+draw handler is claimed, so the buffered pixmap is empty and the flush copied
+transparency over the just-presented menu. The previous code re-presented after
+mapping, which restored the frame and is why only the first open (the one
+without an earlier frame) looked like a blip.
 
-**Fixed in 0.7.17.** `dx_surface_store` now captures a full frame (`dx_frame_capture(1)`),
-so every announced frame carries the whole window and any ring slot is a valid
-image. The band optimisation had to give way to that invariant; a menu event
-costs a few MiB more, and the resize/unmap guarantees from 0.7.15/0.7.16 are
-untouched.
+**Fixed in 0.7.18.** The popup window and its drawing area disable GTK's
+client-side double buffering (`gtk_widget_set_double_buffered(FALSE)`), and the
+window's background pattern is cleared after realize, on map and on every draw,
+so GTK never flushes an empty pixmap over the presented pixels. The re-present
+after `show` is gone with it. Measured with `XGetImage` root sampling at ~20 Hz
+over the first open of a fresh session and over open → switch → switch → close:
+one `APPEAR`, no frame returning to the wallpaper.
+
+An earlier attempt captured a full frame for every announce
+(`dx_frame_capture(1)`) on the theory that a changed-row band left ring slots
+empty. It does not cause the blip, but it is kept: a full frame makes any ring
+slot a valid image.
 
 ---
 
