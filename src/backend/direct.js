@@ -144,10 +144,21 @@ const apply_direct_flip = async (target, entry, window, pixmap) => {
   return true
 }
 
+// A newer present that cannot be scanned out supersedes anything still queued:
+// applying the old flip afterwards would put a stale generation on screen over
+// the frame the compositor just built.
+const cancel_queued = (backend, window) => {
+  const queued = backend.directQueued ?? null
+  if (queued !== null && queued.window.id === window.id) backend.directQueued = null
+}
+
 export const present_direct = async (target, window, pixmap) => {
   const backend = target.backend
   if (backend === null || backend === undefined || backend.modeSet !== true) return false
-  if (direct_scanout_eligible(target, window, pixmap) !== true) return false
+  if (direct_scanout_eligible(target, window, pixmap) !== true) {
+    cancel_queued(backend, window)
+    return false
+  }
   const entry = await ensure_pixmap_fb(target, backend, pixmap).catch(the_error)
   if (entry instanceof Error || entry === undefined) {
     backend.lastDirectError = `ADDFB2: ${entry?.message}`
@@ -174,6 +185,7 @@ export const flush_direct_queue = async (target) => {
   const queued = backend.directQueued ?? null
   if (queued === null || backend.directPending === true || backend.flipPending === true) return null
   backend.directQueued = null
+  if (direct_scanout_eligible(target, queued.window, queued.pixmap) !== true) return null
   await apply_direct_flip(target, queued.entry, queued.window, queued.pixmap)
   return null
 }
