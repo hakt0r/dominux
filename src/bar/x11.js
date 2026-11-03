@@ -55,7 +55,7 @@ export const connect_surface = async ({ socket, title = 'dominux bar', width = 0
     change_property_u32(window, atoms['_NET_WM_STRUT'], atoms.CARDINAL, strut_edges(surface_height, position)),
     change_property_string(window, atoms['_NET_WM_NAME'], atoms.UTF8_STRING, title),
     change_property_string(window, atoms.WM_NAME, atoms.STRING, title),
-    select_input(window, EVENT_MASK.BUTTON_PRESS | EVENT_MASK.BUTTON_RELEASE | EVENT_MASK.EXPOSURE),
+    select_input(window, EVENT_MASK.BUTTON_PRESS | EVENT_MASK.BUTTON_RELEASE | EVENT_MASK.POINTER_MOTION | EVENT_MASK.LEAVE_WINDOW | EVENT_MASK.EXPOSURE),
     map_window(window),
   ]))
   await connection.roundtrip(get_input_focus())

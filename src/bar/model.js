@@ -6,23 +6,30 @@ const TITLE_LIMIT = 56
 const BATTERY_FULL = 1
 const TEMP_FULL = 100
 
-const gauge = (label, value, palette) => ({
+const gauge = (label, value, palette, title) => ({
   label,
   value: clamp01(value),
   color: level_color(clamp01(value), palette),
+  title,
 })
 
+const percent = (value) => `${Math.round(clamp01(value) * 100)}%`
+
 const gauges_of = (sensors, palette) => {
+  const cpu = sensors.cpu ?? 0
+  const memory = sensors.memory ?? 0
+  const net = sensors.net ?? 0
   const gauges = [
-    gauge('C', sensors.cpu ?? 0, palette),
-    gauge('M', sensors.memory ?? 0, palette),
-    gauge('N', sensors.net ?? 0, palette),
+    gauge('C', cpu, palette, `CPU ${percent(cpu)}`),
+    gauge('M', memory, palette, `Memory ${percent(memory)}`),
+    gauge('N', net, palette, `Network ${percent(net)}`),
   ]
   if (sensors.battery !== null && sensors.battery !== undefined) {
-    gauges.push(gauge('B', sensors.battery.level / BATTERY_FULL, palette))
+    const level = sensors.battery.level / BATTERY_FULL
+    gauges.push(gauge('B', level, palette, `Battery ${percent(level)}`))
   }
   if (typeof sensors.temperature === 'number') {
-    gauges.push(gauge('T', sensors.temperature / TEMP_FULL, palette))
+    gauges.push(gauge('T', sensors.temperature / TEMP_FULL, palette, `Temperature ${Math.round(sensors.temperature)} C`))
   }
   return gauges
 }
@@ -52,7 +59,7 @@ const normalize_icon = (entry) => ({
   tone: String(entry.tone ?? 'text'),
 })
 
-export const bar_model = ({ sensors = {}, now = new Date(), title = '', workspaces = [], elements = [], icons = [], theme = {}, active_menu = '' } = {}) => {
+export const bar_model = ({ sensors = {}, now = new Date(), title = '', workspaces = [], elements = [], icons = [], theme = {}, active_menu = '', hover_gauge = null } = {}) => {
   const palette = palette_of(theme)
   return {
     left: [
@@ -69,6 +76,7 @@ export const bar_model = ({ sensors = {}, now = new Date(), title = '', workspac
     elements: elements.map(element_of),
     icons: icons.map(normalize_icon),
     active_menu: String(active_menu ?? ''),
+    hover_gauge: Number.isInteger(hover_gauge) ? hover_gauge : null,
     gauges: gauges_of(sensors, palette),
     series: series_of(sensors),
     clock: clock_text(now),

@@ -30,6 +30,17 @@ fn unpack(color: u32) -> vec3<f32> {
   return vec3<f32>(f32((color >> 16u) & 0xFFu), f32((color >> 8u) & 0xFFu), f32(color & 0xFFu)) / 255.0;
 }
 
+fn sample_glyph(base: vec3<f32>, index: u32, px: u32, py: u32, cell_size: u32, atlas_width: u32, atlas_columns: u32) -> vec3<f32> {
+  let glyph = glyphs[index];
+  if (px < glyph.pos.x || py < glyph.pos.y || px >= glyph.pos.x + glyph.size.x || py >= glyph.pos.y + glyph.size.y) { return base; }
+  let cell = glyph.cell;
+  let at_x = (cell % atlas_columns) * cell_size + (px - glyph.pos.x);
+  let at_y = (cell / atlas_columns) * cell_size + (py - glyph.pos.y);
+  let word = font_atlas[(at_y * atlas_width + at_x) >> 2u];
+  let coverage = f32((word >> ((at_x & 3u) * 8u)) & 0xFFu) / 255.0;
+  return mix(base, unpack(glyph.color), coverage);
+}
+
 fn circle(base: vec3<f32>, p: vec2<f32>, index: u32, width: f32, height: f32, pitch: f32, count: u32) -> vec3<f32> {
   if (index >= count) { return base; }
   let gauge = params.gauges[index];
@@ -98,7 +109,8 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
   }
 
   let rect_count = params.counts.y;
-  for (var i = 0u; i < rect_count; i++) {
+  let rect_split = params.atlas.w;
+  for (var i = 0u; i < rect_split; i++) {
     let rect = rects[i];
     if (px < rect.pos.x || py < rect.pos.y || px >= rect.pos.x + rect.size.x || py >= rect.pos.y + rect.size.y) { continue; }
     color = unpack(rect.color);
@@ -108,15 +120,9 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
   let atlas_width = params.atlas.x;
   let atlas_columns = params.atlas.y;
   let glyph_count = params.counts.x;
-  for (var i = 0u; i < glyph_count; i++) {
-    let glyph = glyphs[i];
-    if (px < glyph.pos.x || py < glyph.pos.y || px >= glyph.pos.x + glyph.size.x || py >= glyph.pos.y + glyph.size.y) { continue; }
-    let cell = glyph.cell;
-    let at_x = (cell % atlas_columns) * cell_size + (px - glyph.pos.x);
-    let at_y = (cell / atlas_columns) * cell_size + (py - glyph.pos.y);
-    let word = font_atlas[(at_y * atlas_width + at_x) >> 2u];
-    let coverage = f32((word >> ((at_x & 3u) * 8u)) & 0xFFu) / 255.0;
-    color = mix(color, unpack(glyph.color), coverage);
+  let glyph_split = u32(params.size.w);
+  for (var i = 0u; i < glyph_split; i++) {
+    color = sample_glyph(color, i, px, py, cell_size, atlas_width, atlas_columns);
   }
 
   let icon_count = params.counts.z;
@@ -129,6 +135,16 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     let alpha = f32((texel >> 24u) & 0xFFu) / 255.0;
     let rgb = vec3<f32>(f32(texel & 0xFFu), f32((texel >> 8u) & 0xFFu), f32((texel >> 16u) & 0xFFu)) / 255.0;
     color = mix(color, rgb, alpha);
+  }
+
+  for (var i = rect_split; i < rect_count; i++) {
+    let rect = rects[i];
+    if (px < rect.pos.x || py < rect.pos.y || px >= rect.pos.x + rect.size.x || py >= rect.pos.y + rect.size.y) { continue; }
+    color = unpack(rect.color);
+  }
+
+  for (var i = glyph_split; i < glyph_count; i++) {
+    color = sample_glyph(color, i, px, py, cell_size, atlas_width, atlas_columns);
   }
 
   let rgb = clamp(color, vec3<f32>(0.0), vec3<f32>(1.0));

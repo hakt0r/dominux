@@ -30,6 +30,8 @@ const RECONNECT_MAX_MS = 60000
 const MIN_INTERVAL = 10
 const DEFAULT_BACKGROUND = '#12121d'
 const BUTTON_PRESS = 4
+const MOTION_NOTIFY = 6
+const LEAVE_NOTIFY = 8
 
 const the_error = (error) => error
 
@@ -279,6 +281,8 @@ export const run = async (argv = []) => {
       }
     }
     for (const event of await surface.pump()) {
+      if (event.type === MOTION_NOTIFY) bar.hover(event.x, event.y)
+      if (event.type === LEAVE_NOTIFY) bar.hover(-1, -1)
       if (event.type === BUTTON_PRESS) {
         const hit = bar.click(event.x, event.y, event.detail)
         trace('click', { x: event.x, y: event.y, button: event.detail, hit: hit?.id ?? null, kind: hit?.kind ?? null })

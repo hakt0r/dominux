@@ -4,6 +4,7 @@ import { create_engine } from './engine.js'
 import { create_history } from './history.js'
 import { bar_model } from './model.js'
 import { bar_draws, bar_layout } from './paint.js'
+import { gauge_hit } from './geometry.js'
 import { create_sensors } from './sensors.js'
 import { DEFAULT_THEME } from './theme.js'
 
@@ -35,13 +36,14 @@ export const create_bar = async ({
   const elements_of = () => (tray && registry !== null ? registry.elements() : [])
   let model = bar_model({ sensors: EMPTY_SENSORS, now: new Date(clock()), title, theme, elements: elements_of() })
   let active_menu = ''
+  let hover_gauge = null
   let last_sample = -Infinity
 
   const sampled = () => ({ ...model, history })
   const layout_of = () => bar_layout({
     width: engine.width, height: engine.height, model, scale: engine.scale, tray, dock_width, text,
   })
-  const hit_test = (x) => {
+  const hit_test = (x, y) => {
     const layout = layout_of()
     for (const slot of layout.sni.slots) {
       if (x >= slot.x && x < slot.x + slot.size) return { kind: 'sni', id: slot.key }
@@ -49,12 +51,23 @@ export const create_bar = async ({
     for (const slot of layout.slots) {
       if (x >= slot.x && x < slot.x + slot.width) return { kind: 'provider', id: slot.id }
     }
+    const gauge = gauge_hit(layout.gauge_slots, x, y)
+    if (gauge !== null) return { kind: 'gauge', index: gauge.index }
     if (layout.dock.width > 0 && x >= layout.dock.x && x < layout.dock.x + layout.dock.width) return { kind: 'dock' }
     if (x >= layout.clock_x && x < layout.clock_x + layout.clock_width) return { kind: 'clock' }
     return null
   }
+  const hover = (x, y) => {
+    const gauge = gauge_hit(layout_of().gauge_slots, x, y)
+    const next = gauge === null ? null : gauge.index
+    if (next === hover_gauge) return gauge
+    hover_gauge = next
+    model = { ...model, hover_gauge }
+    return gauge
+  }
   const click = (x, window_y, button = 1) => {
-    const hit = hit_test(x)
+    hover(x, window_y)
+    const hit = hit_test(x, window_y)
     if (hit?.kind === 'provider' && typeof on_element === 'function') {
       Promise.resolve(on_element(hit.id, x, window_y)).catch(the_error)
     }
@@ -66,6 +79,7 @@ export const create_bar = async ({
 
   return {
     hit_test,
+    hover,
     click,
     layout: layout_of,
     dock_rect() {
@@ -112,6 +126,7 @@ export const create_bar = async ({
         icons,
         theme,
         active_menu,
+        hover_gauge,
       })
       return sampled()
     },

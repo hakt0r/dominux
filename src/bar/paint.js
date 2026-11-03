@@ -1,7 +1,7 @@
 import { GLYPH_HEIGHT } from '../backend/font8x8.js'
 import { bitmap_source, text_width } from './bitmap.js'
 import { icon_box } from './icons.js'
-import { gauge_pitch, gauge_zone } from './geometry.js'
+import { gauge_center, gauge_centers, gauge_zone } from './geometry.js'
 import { mix } from './theme.js'
 
 const TITLE_COLOR = 'dim'
@@ -12,6 +12,8 @@ const GAUGE_GLYPHS = { C: '󰍛', M: '󰑭', N: '󰖩', B: '󰁹', T: '󰔑' }
 const GLYPH_LIMIT = 1024
 const RECT_LIMIT = 256
 const ICON_LIMIT = 32
+const TOOLTIP_FILL = 0.12
+const TOOLTIP_INSET = 0.5
 
 export const pack = (color) => ((color[0] & 0xff) << 16) | ((color[1] & 0xff) << 8) | (color[2] & 0xff)
 
@@ -44,6 +46,11 @@ export const bar_layout = ({ width, height, model = {}, scale = 1, tray = true, 
   const gauges = tray ? (model.gauges ?? []) : []
   const gauge_right = Math.max(left_start, providers_left - (elements.length === 0 ? 0 : pad))
   const gauge_left = Math.max(left_start, gauge_right - gauge_zone(gauges.length, height))
+  const gauge_slots = gauge_centers(gauges.length, height, gauge_right).map((slot, index) => ({
+    ...slot,
+    label: gauges[index].label,
+    title: gauges[index].title ?? gauges[index].label,
+  }))
   const wide = `${model.day ?? ''} ${model.clock ?? ''}`
   const stamp_fits = painter.width(wide) <= gauge_left - (left_start + pad)
   const clock = width >= 640 && stamp_fits ? wide : String(model.clock ?? '')
@@ -73,15 +80,16 @@ export const bar_layout = ({ width, height, model = {}, scale = 1, tray = true, 
   if (sni.width > 0) cursor = sni.x - pad
   return {
     pad, y, line_height, left_start, right_limit, clock, clock_x, clock_width,
-    dock, sni, slots, providers_left, gauge_right, title_right: Math.max(left_start, cursor - pad),
+    dock, sni, slots, providers_left, gauge_left, gauge_right, gauge_slots,
+    title_right: Math.max(left_start, cursor - pad),
   }
 }
 
-const push_glyph = (draws, atlas, character, x, baseline, color) => {
+const push_glyph = (draws, atlas, character, x, baseline, color, sink = draws.glyphs) => {
   const glyph = atlas.glyph(character)
   if (glyph.width === 0 || glyph.height === 0) return glyph.advance
-  if (draws.glyphs.length >= GLYPH_LIMIT) return glyph.advance
-  draws.glyphs.push({
+  if (draws.glyphs.length + draws.overlay_glyphs.length >= GLYPH_LIMIT) return glyph.advance
+  sink.push({
     x: x + glyph.left,
     y: baseline - glyph.top,
     width: glyph.width,
@@ -92,20 +100,20 @@ const push_glyph = (draws, atlas, character, x, baseline, color) => {
   return glyph.advance
 }
 
-const push_text = (draws, atlas, value, x, baseline, color, limit = Infinity) => {
+const push_text = (draws, atlas, value, x, baseline, color, limit = Infinity, sink = draws.glyphs) => {
   let cursor = x
   for (const character of String(value ?? '')) {
     const advance = atlas.glyph(character).advance
     if (cursor + advance > limit) break
-    push_glyph(draws, atlas, character, cursor, baseline, color)
+    push_glyph(draws, atlas, character, cursor, baseline, color, sink)
     cursor += advance
   }
   return cursor - x
 }
 
-const push_rect = (draws, x, y, width, height, color) => {
-  if (draws.rects.length >= RECT_LIMIT) return
-  draws.rects.push({ x, y, width, height, color })
+const push_rect = (draws, x, y, width, height, color, sink = draws.rects) => {
+  if (draws.rects.length + draws.overlay_rects.length >= RECT_LIMIT) return
+  sink.push({ x, y, width, height, color })
 }
 
 const push_icon = (draws, slot, icon, size) => {
@@ -194,18 +202,38 @@ const emit_icons = (draws, atlas, sni, icons, palette, baseline) => {
 }
 
 const emit_gauge_glyphs = (draws, atlas, gauges, layout, palette, baseline, height) => {
-  const pitch = gauge_pitch(height)
   const color = pack(mix(palette.panel, palette.text, GLYPH_FADE))
   for (let index = 0; index < gauges.length; index++) {
     const glyph = GAUGE_GLYPHS[gauges[index].label]
     if (glyph === undefined) continue
-    const center = layout.gauge_right - pitch * Math.floor(index / 2) - pitch / 2
+    const center = gauge_center(index, height, layout.gauge_right).x
     const x = Math.round(center - atlas.width_of(glyph) / 2)
     push_text(draws, atlas, glyph, x, baseline, color, layout.gauge_right)
   }
 }
 
-export const create_draws = () => ({ glyphs: [], rects: [], icons: [] })
+const tooltip_box = (atlas, layout, slot, text, width, height) => {
+  const box_width = Math.min(width, Math.round(atlas.width_of(text) + layout.pad * 2))
+  const box_height = Math.min(height, Math.round(layout.line_height + layout.pad))
+  const x = Math.max(0, Math.min(width - box_width, Math.round(slot.x - box_width / 2)))
+  return { x, y: Math.max(0, Math.round((height - box_height) / 2)), width: box_width, height: box_height }
+}
+
+const emit_tooltip = (draws, atlas, layout, model, palette, height, width) => {
+  const index = model.hover_gauge
+  if (!Number.isInteger(index) || index < 0 || index >= layout.gauge_slots.length) return
+  const slot = layout.gauge_slots[index]
+  const text = String(slot.title ?? '')
+  if (text === '') return
+  const box = tooltip_box(atlas, layout, slot, text, width, height)
+  const fill = pack(mix(palette.panel, palette.text, TOOLTIP_FILL))
+  const baseline = box.y + Math.round((box.height - layout.line_height) * TOOLTIP_INSET) + atlas.ascent
+  const limit = box.x + box.width - layout.pad
+  push_rect(draws, box.x, box.y, box.width, box.height, fill, draws.overlay_rects)
+  push_text(draws, atlas, text, box.x + layout.pad, baseline, pack(palette.text), limit, draws.overlay_glyphs)
+}
+
+export const create_draws = () => ({ glyphs: [], rects: [], icons: [], overlay_rects: [], overlay_glyphs: [] })
 
 export const bar_draws = ({
   width, height, model = {}, palette, scale = 1, text = null, atlas, tray = true, dock_width = 0, layout = null,
@@ -219,5 +247,6 @@ export const bar_draws = ({
   push_text(draws, atlas, placed.clock, placed.clock_x, baseline, pack(palette.text))
   emit_title(draws, atlas, model.title ?? '', left_end + placed.pad * 2, placed.title_right, placed, palette, baseline)
   emit_gauge_glyphs(draws, atlas, model.gauges ?? [], placed, palette, baseline, height)
+  emit_tooltip(draws, atlas, placed, model, palette, height, width)
   return draws
 }

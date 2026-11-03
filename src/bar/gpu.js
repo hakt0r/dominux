@@ -30,29 +30,36 @@ const FORMAT = 'bgra8unorm'
 
 const SHADER = shader_source({ workgroup: WORKGROUP, gauge_slots: GAUGE_SLOTS, history_columns: HISTORY_COLUMNS })
 
+const EMPTY_DRAWS = Object.freeze({ glyphs: [], rects: [], icons: [], overlay_rects: [], overlay_glyphs: [] })
 const the_null = () => null
 const the_error = (error) => error
 
 const normalize = (color) => color.map((channel) => channel / 255)
 
 const write_params = (floats, uints, width, height, model) => {
-  const draws = model.draws ?? { glyphs: [], rects: [], icons: [] }
+  const draws = model.draws ?? EMPTY_DRAWS
   const gauges = model.gauges ?? []
   const count = Math.min(gauges.length, GAUGE_SLOTS)
+  const glyphs = draws.glyphs ?? []
+  const rects = draws.rects ?? []
+  const overlay_glyphs = draws.overlay_glyphs ?? []
+  const overlay_rects = draws.overlay_rects ?? []
   floats[0] = width
   floats[1] = height
   floats[2] = model.gauge_right ?? width
+  floats[3] = Math.min(glyphs.length, GLYPH_CAPACITY)
   floats[4] = gauge_pitch(height)
   floats[5] = model.history?.rows ?? 0
   floats[6] = model.history?.head ?? 0
   floats[7] = Math.ceil(count / 2)
-  uints[12] = Math.min(draws.glyphs.length, GLYPH_CAPACITY)
-  uints[13] = Math.min(draws.rects.length, RECT_CAPACITY)
-  uints[14] = Math.min(draws.icons.length, ICON_CAPACITY)
+  uints[12] = Math.min(glyphs.length + overlay_glyphs.length, GLYPH_CAPACITY)
+  uints[13] = Math.min(rects.length + overlay_rects.length, RECT_CAPACITY)
+  uints[14] = Math.min((draws.icons ?? []).length, ICON_CAPACITY)
   uints[15] = count
   uints[16] = atlas_dimensions.width
   uints[17] = ATLAS_COLUMNS
   uints[18] = ATLAS_CELL
+  uints[19] = Math.min(rects.length, RECT_CAPACITY)
   for (let slot = 0; slot < count; slot++) {
     const at = 20 + slot * 4
     floats[at] = gauges[slot].value
@@ -70,31 +77,33 @@ const write_panel = (floats, palette) => {
   floats[11] = 1
 }
 
-const pack_glyphs = (words, glyphs) => {
-  const count = Math.min(glyphs.length, GLYPH_CAPACITY)
-  for (let index = 0; index < count; index++) {
-    const glyph = glyphs[index]
-    const at = index * GLYPH_WORDS
+const pack_glyphs = (words, glyphs, offset = 0) => {
+  let count = 0
+  for (const glyph of glyphs) {
+    if (offset + count >= GLYPH_CAPACITY) break
+    const at = (offset + count) * GLYPH_WORDS
     words[at] = glyph.x
     words[at + 1] = glyph.y
     words[at + 2] = glyph.width
     words[at + 3] = glyph.height
     words[at + 4] = glyph.cell
     words[at + 5] = glyph.color
+    count += 1
   }
   return count
 }
 
-const pack_rects = (words, rects) => {
-  const count = Math.min(rects.length, RECT_CAPACITY)
-  for (let index = 0; index < count; index++) {
-    const rect = rects[index]
-    const at = index * RECT_WORDS
+const pack_rects = (words, rects, offset = 0) => {
+  let count = 0
+  for (const rect of rects) {
+    if (offset + count >= RECT_CAPACITY) break
+    const at = (offset + count) * RECT_WORDS
     words[at] = rect.x
     words[at + 1] = rect.y
     words[at + 2] = rect.width
     words[at + 3] = rect.height
     words[at + 4] = rect.color
+    count += 1
   }
   return count
 }
@@ -192,15 +201,19 @@ const build_surface = async ({ width, height, palette }) => {
 
   const upload = (model) => {
     write_params(floats, uints, size.width, size.height, model)
-    const draws = model.draws ?? { glyphs: [], rects: [], icons: [] }
+    const draws = model.draws ?? EMPTY_DRAWS
     device.queue.writeBuffer(uniforms, 0, params)
     if (model.history !== null && model.history !== undefined) device.queue.writeBuffer(history, 0, model.history.data)
     if (model.atlas !== undefined && model.atlas.version !== atlas_version) {
       device.queue.writeBuffer(atlas, 0, model.atlas.words)
       atlas_version = model.atlas.version
     }
-    device.queue.writeBuffer(glyphs, 0, glyph_words.subarray(0, pack_glyphs(glyph_words, draws.glyphs) * GLYPH_WORDS))
-    device.queue.writeBuffer(rects, 0, rect_words.subarray(0, pack_rects(rect_words, draws.rects) * RECT_WORDS))
+    const normal_glyphs = pack_glyphs(glyph_words, draws.glyphs ?? [])
+    const overlay_glyphs = pack_glyphs(glyph_words, draws.overlay_glyphs ?? [], normal_glyphs)
+    device.queue.writeBuffer(glyphs, 0, glyph_words.subarray(0, (normal_glyphs + overlay_glyphs) * GLYPH_WORDS))
+    const normal_rects = pack_rects(rect_words, draws.rects ?? [])
+    const overlay_rects = pack_rects(rect_words, draws.overlay_rects ?? [], normal_rects)
+    device.queue.writeBuffer(rects, 0, rect_words.subarray(0, (normal_rects + overlay_rects) * RECT_WORDS))
     const icon_count = pack_icons(icon_words, image_words, draws.icons)
     if (icon_count > 0) {
       device.queue.writeBuffer(icons, 0, icon_words.subarray(0, icon_count * ICON_WORDS))
