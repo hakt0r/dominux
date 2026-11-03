@@ -1,7 +1,7 @@
 // present — the pixmap copy into the window and its complete/idle events.
 
 import { test, assert } from 'test:runner'
-import { PRESENT, PRESENT_COMPLETE_MODE } from 'rt:x11/server/protocol/present.js'
+import { PRESENT } from 'rt:x11/server/protocol/present.js'
 import { DRI3 } from 'rt:x11/server/protocol/dri3.js'
 import { CORE, ERROR } from 'rt:x11/server/protocol/opcodes.js'
 import { create_state } from '../src/server/state.js'
@@ -358,31 +358,6 @@ if (shim !== null) {
     assert.equal(second.msc - first.msc, 1, 'back-to-back presents take consecutive vblanks')
     assert.equal(second.ust - first.ust, 8333, 'one panel period apart')
     free_resource(state, pixmap)
-  })
-
-  await test('a newer present for a window skips the older copy', async () => {
-    const { state, client } = open()
-    const window = add_window(state, client, client.base | 0x240, 2, 2)
-    const older = client.base | 0x241
-    const newer = client.base | 0x242
-    await select_input(state, client, client.base | 0x243, window.id, MASK_COMPLETE)
-    await import_pixmap(state, client, shim, older, window.id, Uint8Array.from([
-      1, 1, 1, 255, 1, 1, 1, 255, 1, 1, 1, 255, 1, 1, 1, 255,
-    ]), 2, 2)
-    await import_pixmap(state, client, shim, newer, window.id, Uint8Array.from([
-      9, 8, 7, 255, 9, 8, 7, 255, 9, 8, 7, 255, 9, 8, 7, 255,
-    ]), 2, 2)
-    send_present(state, client, present_body(window.id, older, 1))
-    send_present(state, client, present_body(window.id, newer, 2))
-    await settle()
-    await pump(state)
-    const output = take_output(client)
-    assert.equal(complete_at(output.bytes, 0).mode, PRESENT_COMPLETE_MODE.Skip, 'the superseded frame is skipped')
-    assert.equal(complete_at(output.bytes, 40).mode, PRESENT_COMPLETE_MODE.Copy, 'the newest frame is copied')
-    const stored = window.image.pixels
-    assert.deepEqual([...stored.subarray(0, 4)], [9, 8, 7, 255], 'only the newest pixmap reached the window')
-    free_resource(state, older)
-    free_resource(state, newer)
   })
 
   await test('a scheduled target beyond two frames is honoured exactly', async () => {

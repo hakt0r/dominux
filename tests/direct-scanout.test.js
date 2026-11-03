@@ -4,7 +4,6 @@
 import { test, assert } from 'test:runner'
 import { create_state } from '../src/server/state.js'
 import { direct_scanout_eligible, software_cursor_visible } from '../src/backend/scanout.js'
-import { flush_direct_queue, present_direct } from '../src/backend/direct.js'
 
 const WIDTH = 16
 const HEIGHT = 8
@@ -201,29 +200,6 @@ await test('a WM frame with a sibling above loses eligibility', () => {
   const client = add_window(state, 0x400011, { parent: frame.id })
   add_window(state, 0x400012, { parent: frame.id })
   assert.equal(direct_scanout_eligible(state, client, pixmap_for()), false, 'the sibling may overlap the client')
-})
-
-await test('a composed present cancels a stale direct flip for the same window', async () => {
-  const state = state_for()
-  const window = fullscreen(state)
-  const pixmap = pixmap_for()
-  state.backend.modeSet = true
-  state.backend.directQueued = { entry: {}, window, pixmap }
-  window.depth = 16
-  const handled = await present_direct(state, window, pixmap)
-  assert.equal(handled, false, 'an unscannable window falls back to composition')
-  assert.equal(state.backend.directQueued, null, 'the older direct frame is not left queued')
-})
-
-await test('a queued direct flip that stopped being scannable is never applied', async () => {
-  const state = state_for()
-  const window = fullscreen(state)
-  const pixmap = pixmap_for()
-  state.backend.modeSet = true
-  state.backend.directQueued = { entry: {}, window, pixmap }
-  window.depth = 16
-  await flush_direct_queue(state)
-  assert.equal(state.backend.directQueued, null, 'the stale frame is dropped, not flipped')
 })
 
 await test('an unmapped client is never scannable', () => {

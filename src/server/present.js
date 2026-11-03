@@ -52,9 +52,9 @@ const schedule = (state, record) => {
 
 // The server loop only yields to timers every YIELD_MS, so deadlines are
 // drained from the per-iteration hook instead of sleeping on setTimeout.
-const enqueue = (state, ust, task, meta = null) => {
+const enqueue = (state, ust, task) => {
   const queue = state.presents ?? (state.presents = [])
-  queue.push({ ust, task, ...meta })
+  queue.push({ ust, task })
   install_pump(state)
   return null
 }
@@ -77,19 +77,6 @@ const install_pump = (state) => {
 // the present half a period early hands the client the whole following period.
 export const present_lead = (period) => period >> 1
 
-// A tick that missed its wake-up collects several due presents for one window.
-// Only the newest can reach the screen, so copying the older buffers first is
-// work that makes the next tick later still: a burst of copies, then a stall.
-// The superseded requests are completed as Skip instead — the client still gets
-// one event per request, but its buffer is never sampled.
-const newest_per_window = (due) => {
-  const latest = new Map()
-  for (let index = 0; index < due.length; index++) {
-    if (due[index].window !== undefined) latest.set(due[index].window, index)
-  }
-  return latest
-}
-
 const pump = async (state) => {
   await drain_fences(state)
   await drain_flips(state)
@@ -100,12 +87,7 @@ const pump = async (state) => {
   const due = queue.filter((entry) => entry.ust - now <= lead)
   if (due.length === 0) return null
   state.presents = queue.filter((entry) => entry.ust - now > lead)
-  const latest = newest_per_window(due)
-  for (let index = 0; index < due.length; index++) {
-    const entry = due[index]
-    const superseded = entry.window !== undefined && latest.get(entry.window) !== index
-    await Promise.resolve().then(superseded ? entry.superseded : entry.task).catch(report)
-  }
+  for (const entry of due) await Promise.resolve().then(entry.task).catch(report)
   return null
 }
 
@@ -422,9 +404,7 @@ export const present = (state, record) => {
     return null
   }
   const target = schedule(state, record)
-  const superseded = () => complete_present(state, record, PRESENT_COMPLETE_MODE.Skip, target)
-  const meta = { window: record.window, superseded }
-  return enqueue(state, target.ust, () => deliver_when_ready(state, record, target), meta)
+  return enqueue(state, target.ust, () => deliver_when_ready(state, record, target))
 }
 
 export const queue_present = (state, record) =>
