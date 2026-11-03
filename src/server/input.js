@@ -12,8 +12,10 @@ import {
   create_grabs,
   grabbed_button,
   grabbed_key,
+  grabbed_motion,
   pointer_frozen,
   pointer_frozen_for,
+  pointer_owned_by,
   queue_pointer_event,
   replay_keyboard as release_replay_keyboard,
   replay_pointer as release_replay_pointer,
@@ -280,13 +282,21 @@ export const motion = (state, x, y) => {
   apply_motion(state, x, y)
 }
 
+const deliver_motion = (state, window) => {
+  const grab = active_pointer(state)
+  if (grab !== null && !pointer_owned_by(state, grab, window)) {
+    grabbed_motion(state, grab, state_mask(state))
+    return
+  }
+  deliver_propagating(state, window, EVENT_MASK.PointerMotion | EVENT_MASK.ButtonMotion, (client, target, seq, child) =>
+    motion_event(seq, pointer_fields(state, target, child), client.little))
+}
+
 const apply_motion = (state, x, y) => {
   state.input.pointer.x = clamp(x, 0, state.screen.width - 1)
   state.input.pointer.y = clamp(y, 0, state.screen.height - 1)
   const point = to_logical(state, x, y)
-  const window = pointer_window(state)
-  deliver_propagating(state, window, EVENT_MASK.PointerMotion | EVENT_MASK.ButtonMotion, (client, target, seq, child) =>
-    motion_event(seq, pointer_fields(state, target, child), client.little))
+  deliver_motion(state, pointer_window(state))
   sync_pointer_cursor(state)
   xi_notify(state, { type: 'motion', x: point.x, y: point.y, deviceid: 2 })
   wayland_pointer(state)
@@ -319,10 +329,12 @@ const route_button = (state, window, number, pressed) => {
   deliver_button(state, window, number, pressed)
 }
 
+const THAW_POINTER = new Set([ALLOW.AsyncPointer, ALLOW.SyncPointer, ALLOW.AsyncBoth, ALLOW.SyncBoth])
+
 export const allow_events = (state, client, mode) => {
   if (mode === ALLOW.ReplayPointer) replay_pointer(state, client)
   else if (mode === ALLOW.ReplayKeyboard) replay_keyboard(state, client)
-  else if ((mode === ALLOW.AsyncPointer || mode === ALLOW.AsyncBoth) && pointer_frozen_for(state, client)) flush_pointer(state)
+  else if (THAW_POINTER.has(mode) && pointer_frozen_for(state, client)) flush_pointer(state)
 }
 
 const replay_pointer = (state, client) => {

@@ -4,11 +4,20 @@
 
 import { test, assert } from 'test:runner'
 import { ROOT_WINDOW } from '../src/server/state.js'
-import { CORE, EVENT_MASK, GRAB_STATUS } from 'rt:x11/server/protocol/opcodes.js'
+import { ALLOW, CORE, EVENT_MASK, GRAB_STATUS } from 'rt:x11/server/protocol/opcodes.js'
 import { XTEST, XTEST_FAKE_INPUT } from 'rt:x11/server/protocol/xtest.js'
 import { create_client, take_output } from '../src/server/connection.js'
-import { active_keyboard, active_pointer, grab_key, grab_keyboard, release_client_grabs } from 'rt:x11/server/grabs.js'
-import { button, sync_pointer_cursor } from '../src/server/input.js'
+import {
+  ANY_MODIFIER,
+  active_keyboard,
+  active_pointer,
+  grab_button,
+  grab_key,
+  grab_keyboard,
+  pointer_frozen,
+  release_client_grabs,
+} from 'rt:x11/server/grabs.js'
+import { allow_events, button, motion, sync_pointer_cursor } from '../src/server/input.js'
 import { named_body, open_client, request, send, u16, u32 } from './wire.js'
 
 const BUTTONS = EVENT_MASK.ButtonPress | EVENT_MASK.ButtonRelease
@@ -50,8 +59,8 @@ const scene = ({ mask = 0 } = {}) => {
   return { state, client, other, target }
 }
 
-const grab_body = ({ cursor = 0, mode = 1, confineTo = 0 }) => [
-  ...u32(ROOT_WINDOW), ...u16(BUTTONS), mode, 1, ...u32(confineTo), ...u32(cursor), ...u32(0),
+const grab_body = ({ cursor = 0, mode = 1, confineTo = 0, mask = BUTTONS }) => [
+  ...u32(ROOT_WINDOW), ...u16(mask), mode, 1, ...u32(confineTo), ...u32(cursor), ...u32(0),
 ]
 
 const grab_pointer_on_root = (state, client, { ownerEvents = 0, ...options } = {}) => {
@@ -112,6 +121,32 @@ await test('owner-events true still grabs a press over another client\'s window'
   button(state, 1, true)
   assert.equal(fields_of(client.out[0]).event, ROOT_WINDOW, 'the grab window received it')
   assert.equal(other.out.length, 0, 'the foreign window owner saw nothing')
+})
+
+await test('an active grab receives motion relative to the grab window', () => {
+  const { state, client, target } = scene()
+  grab_pointer_on_root(state, client, { mask: BUTTONS | EVENT_MASK.PointerMotion })
+  motion(state, 175, 160)
+  assert.deepEqual(fields_of(client.out[0]), {
+    type: 6, detail: 0, event: ROOT_WINDOW, child: target.id, rootX: 175, eventX: 175,
+  }, 'motion follows the grab window, not the window under the pointer')
+})
+
+await test('an async grab over a frozen Sync grab thaws it and receives the drag', () => {
+  const { state, client, target } = scene({ mask: BUTTONS })
+  grab_button(state, {
+    client, window: target.id, code: 1, modifiers: ANY_MODIFIER, eventMask: EVENT_MASK.ButtonPress,
+    pointerMode: 0, keyboardMode: 1, confineTo: 0, cursor: 0, ownerEvents: 0,
+  })
+  button(state, 1, true)
+  assert.equal(take_output(client).bytes[0], 4, 'the Sync passive grab owns the press')
+  assert.equal(pointer_frozen(state), true, 'the Sync passive grab froze the pointer')
+  grab_pointer_on_root(state, client, { mask: BUTTONS | EVENT_MASK.PointerMotion })
+  assert.equal(pointer_frozen(state), false, 'the async grab thaws the device')
+  motion(state, 180, 170)
+  button(state, 1, false)
+  const types = client.out.map((packet) => packet[0])
+  assert.deepEqual(types, [6, 5], 'the drag owner sees motion and release')
 })
 
 await test('the grab cursor is installed and the window cursor restored on ungrab', () => {
@@ -179,6 +214,7 @@ await test('the picked child and QueryTree agree, so a frame walk reaches the re
   target.x = 0
   target.y = 0
   grab_pointer_on_root(state, client, { mode: 0 })
+  allow_events(state, client, ALLOW.SyncPointer)
   fake_input(state, client, XTEST_FAKE_INPUT.MotionNotify, 0, 150, 150)
   const picked = fields_of(press(state, client)).child
   assert.equal(picked, frame.id, 'the press names the frame, the immediate child of root')
@@ -196,6 +232,7 @@ await test('the picked child and QueryTree agree, so a frame walk reaches the re
 await test('an interactive xkill-style pick kills the client owning the picked window', () => {
   const { state, client, other, target } = scene()
   grab_pointer_on_root(state, client, { mode: 0 })
+  allow_events(state, client, ALLOW.SyncPointer)
   fake_input(state, client, XTEST_FAKE_INPUT.MotionNotify, 0, 150, 150)
   const picked = fields_of(press(state, client)).child
   assert.equal(picked, target.id, 'the press names the window under the pointer')
