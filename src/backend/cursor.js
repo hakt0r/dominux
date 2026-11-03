@@ -11,6 +11,7 @@ import {
   DRM_MODE_CURSOR_FLAGS,
 } from './drm.js'
 import { load_shim } from './shim.js'
+import { trace } from '../server/trace.js'
 
 export const CURSOR_WIDTH = 24
 export const CURSOR_HEIGHT = 24
@@ -95,15 +96,33 @@ const upload_cursor = (state, bytes, width, height) => {
 }
 
 const BITMAP_BYTES = new WeakMap()
+const CORE_SHADE = 0xff
+const RIM_SHADE = 0x00
 
+const inked = (bitmap, x, y, width, height) =>
+  x >= 0 && y >= 0 && x < width && y < height && (bitmap[y] & (1 << x)) !== 0
+
+const beside_ink = (bitmap, x, y, width, height) =>
+  inked(bitmap, x - 1, y, width, height) || inked(bitmap, x + 1, y, width, height) ||
+  inked(bitmap, x, y - 1, width, height) || inked(bitmap, x, y + 1, width, height)
+
+// A one-colour sprite disappears whenever the pointer sits on a background of
+// that colour: the I-beam was opaque black, so it vanished on a dark terminal.
+// The lit pixels keep a white core and gain a black rim, which stays legible on
+// any backdrop the cursor plane can be over.
 const bitmap_bytes = (bitmap, width, height) => {
   const cached = BITMAP_BYTES.get(bitmap)
   if (cached !== undefined) return cached
   const bytes = new Uint8Array(width * height * 4)
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) {
-      if ((bitmap[y] & (1 << x)) === 0) continue
-      bytes[(y * width + x) * 4 + 3] = FULL
+      const core = inked(bitmap, x, y, width, height)
+      if (!core && !beside_ink(bitmap, x, y, width, height)) continue
+      const at = (y * width + x) * 4
+      bytes[at] = core ? CORE_SHADE : RIM_SHADE
+      bytes[at + 1] = bytes[at]
+      bytes[at + 2] = bytes[at]
+      bytes[at + 3] = FULL
     }
   }
   BITMAP_BYTES.set(bitmap, bytes)
@@ -120,6 +139,7 @@ const remember_builtin = (state, shape) => {
   state.cursorPixels = bytes
   state.cursorMask = null
   state.cursorHot = { x: shape.hotspotX, y: shape.hotspotY }
+  trace('cursor/builtin', () => ({ arrow: shape === ARROW, width: shape.width, height: shape.height }))
 }
 
 export const set_cursor = (state, name = 'default') => {
@@ -175,6 +195,12 @@ const rgb = (color) => ({ r: byte(color?.red), g: byte(color?.green), b: byte(co
 
 const lit = (pixels, offset) => pixels !== null && (pixels[offset] | pixels[offset + 1] | pixels[offset + 2]) !== 0
 
+const ink_rows = (bytes) => {
+  let ink = 0
+  for (let index = 3; index < bytes.length; index += 4) if (bytes[index] !== 0) ink++
+  return ink
+}
+
 const cursor_bytes = (source, mask, width, height, fore, back, full_color) => {
   const bytes = new Uint8Array(width * height * 4)
   const foreground = rgb(fore)
@@ -204,6 +230,10 @@ export const cursor_from_pixmaps = async (state, source, mask, fore, back, xhot 
   const mask_pixels = mask_record === null ? null : await read_pixels(state, await image_of(state, mask_record), width, height)
   const bytes = cursor_bytes(source_pixels, mask_pixels, width, height, fore, back, (source_record?.depth ?? 0) >= 24)
   const image = upload_cursor(state, bytes, width, height)
+  trace('cursor/pixmaps', () => ({
+    width, height, source: source_record?.id ?? 0, mask: mask_record?.id ?? 0,
+    sourceDepth: source_record?.depth ?? 0, ink: ink_rows(bytes),
+  }))
   state.cursorImage = image
   state.cursorPixels = bytes
   state.cursorMask = null
@@ -245,6 +275,14 @@ const load_image = async (state, cursor) => {
   if (unchanged) return null
   const pixels = await read_pixels(state, state.cursorImage, width, height)
   if (pixels === null) return new Error('dominux: cursor image has no readable pixels')
+  let ink = 0
+  let light = 0
+  for (let index = 3; index < pixels.length; index += 4) {
+    if (pixels[index] === 0) continue
+    ink++
+    if (pixels[index - 3] > 0x80) light++
+  }
+  trace('cursor/load', () => ({ width, height, bufferSize, ink, light }))
   const backend = state.backend
   const shim = await load_shim()
   const dumb = await create_dumb(backend.drmFd, bufferSize, bufferSize, 32)
@@ -338,6 +376,7 @@ export const sync_cursor = async (state) => {
   if (loaded instanceof Error) return cursor_failed(state, loaded)
   const position = cursor_position(state)
   const reload = cursor.reload === true || cursor.enabled !== true
+  trace('cursor/sync', () => ({ reload, enabled: cursor.enabled, x: position.x, y: position.y }))
   if (reload === false && cursor.x === position.x && cursor.y === position.y) return
   const applied = await send_cursor(state, cursor, reload, position)
   if (applied instanceof Error) cursor_failed(state, applied)

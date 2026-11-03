@@ -1,0 +1,172 @@
+#ifndef DOMINUX_PW_H
+#define DOMINUX_PW_H
+
+#include <pthread.h>
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include <pipewire/pipewire.h>
+#include <pipewire/core.h>
+#include <pipewire/device.h>
+#include <pipewire/extensions/metadata.h>
+#include <pipewire/node.h>
+#include <pipewire/proxy.h>
+#include <pipewire/thread-loop.h>
+
+#define DXPW_TEXT 256
+#define DXPW_MAX_NODES 128
+#define DXPW_MAX_DEVICES 32
+#define DXPW_MAX_PROFILES 24
+#define DXPW_MAX_PORTS 24
+#define DXPW_BUFFER (1024 * 1024)
+
+/* SPA availability is an Id enum: unknown, no, yes. Keep the wire value so the
+   JS side owns the wording. */
+#define DXPW_AVAILABLE_UNKNOWN 0
+#define DXPW_AVAILABLE_NO 1
+#define DXPW_AVAILABLE_YES 2
+
+typedef struct {
+	int32_t index;
+	char name[DXPW_TEXT];
+	char description[DXPW_TEXT];
+	int32_t available;
+} dxpw_profile;
+
+typedef struct {
+	int32_t index;
+	int32_t direction;
+	int32_t device;
+	char name[DXPW_TEXT];
+	char description[DXPW_TEXT];
+	int32_t available;
+	int active;
+} dxpw_port;
+
+typedef struct dxpw dxpw;
+
+typedef struct dxpw_node {
+	dxpw *owner;
+	struct pw_proxy *proxy;
+	struct spa_hook listener;
+	uint32_t id;
+	char name[DXPW_TEXT];
+	char description[DXPW_TEXT];
+	char klass[DXPW_TEXT];
+	char app[DXPW_TEXT];
+	char media[DXPW_TEXT];
+	float volume;
+	uint32_t channels;
+	int mute;
+	int state;
+	uint32_t device;
+} dxpw_node;
+
+typedef struct dxpw_device {
+	dxpw *owner;
+	struct pw_proxy *proxy;
+	struct spa_hook listener;
+	uint32_t id;
+	char name[DXPW_TEXT];
+	char description[DXPW_TEXT];
+	char klass[DXPW_TEXT];
+	char form_factor[DXPW_TEXT];
+	int32_t profile;
+	dxpw_profile profiles[DXPW_MAX_PROFILES];
+	uint32_t n_profiles;
+	dxpw_port ports[DXPW_MAX_PORTS];
+	uint32_t n_ports;
+} dxpw_device;
+
+struct dxpw {
+	struct pw_thread_loop *loop;
+	struct pw_context *context;
+	struct pw_core *core;
+	struct pw_registry *registry;
+	struct pw_metadata *metadata;
+	struct spa_hook core_listener;
+	struct spa_hook registry_listener;
+	struct spa_hook metadata_listener;
+	pthread_mutex_t lock;
+	dxpw_node *nodes[DXPW_MAX_NODES];
+	dxpw_device *devices[DXPW_MAX_DEVICES];
+	uint32_t metadata_id;
+	uint32_t version;
+	uint32_t seen;
+	char default_sink[DXPW_TEXT];
+	char default_source[DXPW_TEXT];
+	char error[DXPW_TEXT];
+	char buffer[DXPW_BUFFER];
+	int open;
+	int dead;
+	int started;
+	int synced;
+	int wait_seq;
+};
+
+extern dxpw dxpw_global;
+
+/* Only these PipeWire entry points are real symbols; the rest of the API is
+   inline over the interface structs. Resolve them at runtime so loading
+   libdominux.so does not require PipeWire to be installed. */
+typedef struct {
+	void *handle;
+	void (*init)(int *, char ***);
+	struct pw_thread_loop *(*thread_loop_new)(const char *, const struct spa_dict *);
+	void (*thread_loop_destroy)(struct pw_thread_loop *);
+	struct pw_loop *(*thread_loop_get_loop)(struct pw_thread_loop *);
+	int (*thread_loop_start)(struct pw_thread_loop *);
+	void (*thread_loop_stop)(struct pw_thread_loop *);
+	void (*thread_loop_lock)(struct pw_thread_loop *);
+	void (*thread_loop_unlock)(struct pw_thread_loop *);
+	int (*thread_loop_timed_wait)(struct pw_thread_loop *, int);
+	void (*thread_loop_signal)(struct pw_thread_loop *, bool);
+	struct pw_context *(*context_new)(struct pw_loop *, struct pw_properties *, size_t);
+	void (*context_destroy)(struct pw_context *);
+	struct pw_core *(*context_connect)(struct pw_context *, struct pw_properties *, size_t);
+	void (*proxy_destroy)(struct pw_proxy *);
+} dxpw_pw_api;
+
+extern dxpw_pw_api dxpw_pw;
+int dxpw_pw_load(void);
+
+#define pw_init dxpw_pw.init
+#define pw_thread_loop_new dxpw_pw.thread_loop_new
+#define pw_thread_loop_destroy dxpw_pw.thread_loop_destroy
+#define pw_thread_loop_get_loop dxpw_pw.thread_loop_get_loop
+#define pw_thread_loop_start dxpw_pw.thread_loop_start
+#define pw_thread_loop_stop dxpw_pw.thread_loop_stop
+#define pw_thread_loop_lock dxpw_pw.thread_loop_lock
+#define pw_thread_loop_unlock dxpw_pw.thread_loop_unlock
+#define pw_thread_loop_timed_wait dxpw_pw.thread_loop_timed_wait
+#define pw_thread_loop_signal dxpw_pw.thread_loop_signal
+#define pw_context_new dxpw_pw.context_new
+#define pw_context_destroy dxpw_pw.context_destroy
+#define pw_context_connect dxpw_pw.context_connect
+#define pw_proxy_destroy dxpw_pw.proxy_destroy
+
+int dxpw_open(void);
+void dxpw_close(void);
+void *dxpw_buffer(void);
+int dxpw_snapshot(void);
+int dxpw_reconcile(void);
+const char *dxpw_error(void);
+int dxpw_set_default(const char *name, int source);
+int dxpw_set_volume(int id, int milli);
+int dxpw_set_mute(int id, int mute);
+int dxpw_set_profile(int id, int profile);
+int dxpw_set_port(int id, int index);
+
+void dxpw_dirty(dxpw *self);
+void dxpw_text(char *dest, const char *value);
+void dxpw_registry_attach(dxpw *self);
+void dxpw_node_param(void *data, int seq, uint32_t id, uint32_t index,
+		uint32_t next, const struct spa_pod *param);
+void dxpw_device_param(void *data, int seq, uint32_t id, uint32_t index,
+		uint32_t next, const struct spa_pod *param);
+int dxpw_snapshot_json(dxpw *self, char *out, size_t size);
+dxpw_node *dxpw_node_of(dxpw *self, uint32_t id);
+dxpw_device *dxpw_device_of(dxpw *self, uint32_t id);
+
+#endif

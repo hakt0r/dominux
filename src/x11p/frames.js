@@ -1,7 +1,7 @@
-// frames — the popup's GPU frame. A two-slot ring of bgra8unorm textures is
-// uploaded from a WebKit snapshot and presented through the shared DRI3 path.
-// The native side reports the changed row band, so a partial update uploads and
-// presents only that band instead of the whole window.
+// frames — a GPU frame canvas shared by the popup and the launcher. A two-slot
+// ring of bgra8unorm textures is uploaded once per changed frame and presented
+// through the shared DRI3 path. A partial update uploads and presents only the
+// changed row band.
 
 import { connect, socket_of } from 'rt:x11'
 import { env } from 'rt:io'
@@ -42,7 +42,7 @@ export const create_frames = ({ connection_of = open_connection } = {}) => {
     exported: new Array(SLOTS).fill(null),
     dims: new Array(SLOTS).fill(null),
     tops: new Array(SLOTS).fill(0),
-    ring: { begin: async () => 0 },
+    ring: { begin: () => 0 },
     presenter: null,
     width: 0,
     height: 0,
@@ -105,13 +105,19 @@ export const create_frames = ({ connection_of = open_connection } = {}) => {
   const export_target = async (slot) => {
     if (state.exported[slot] !== null) return state.exported[slot]
     const texture = state.textures[slot]
-    if (texture === null) return new Error('the popup frame was presented before it was uploaded')
+    if (texture === null) return new Error('the frame was presented before it was uploaded')
     const done = await state.device.queue.onSubmittedWorkDone().catch(the_error)
     if (done instanceof Error) return done
     const result = await Promise.resolve().then(() => texture.exportDmabuf()).catch(the_error)
     if (result instanceof Error) return result
     const dims = state.dims[slot]
-    state.exported[slot] = { fd: result.fd, width: dims.width, height: dims.height, stride: Number(result.stride), top: state.tops[slot] }
+    state.exported[slot] = {
+      fd: result.fd,
+      width: dims.width,
+      height: dims.height,
+      stride: Number(result.stride),
+      top: state.tops[slot],
+    }
     return state.exported[slot]
   }
 
@@ -158,8 +164,24 @@ export const create_frames = ({ connection_of = open_connection } = {}) => {
     return presenter.present().catch(the_error)
   }
 
+  const close = async () => {
+    if (state.presenter !== null) await state.presenter.close().catch(the_error)
+    state.presenter = null
+    for (let slot = 0; slot < SLOTS; slot += 1) {
+      if (state.textures[slot] !== null) state.textures[slot].destroy()
+      state.textures[slot] = null
+      state.dims[slot] = null
+      if (state.exported[slot] !== null) await close_fd(state.connection, state.exported[slot].fd)
+      state.exported[slot] = null
+    }
+    state.window = 0
+    state.width = 0
+    state.height = 0
+  }
+
   return {
     warm: () => Promise.all([connection(), device_of()]).catch(the_error),
     present,
+    close,
   }
 }

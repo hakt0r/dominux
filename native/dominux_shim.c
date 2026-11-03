@@ -669,6 +669,10 @@ static GdkWindow *dx_focus_watch;
 static Display *dx_wheel_display;
 static GIOChannel *dx_wheel_channel;
 static guint dx_wheel_source;
+/* Sits under the popup and over every ordinary window, from the popup's top
+   edge down, so a click anywhere outside the menu dismisses it while the bar
+   strip above stays clickable. */
+static Window dx_catcher;
 static Window dx_prior_focus;
 static int dx_prior_focus_valid;
 
@@ -736,6 +740,8 @@ static void dx_eval(const char *script);
 static void dx_on_eval_done(GObject *source, GAsyncResult *result, gpointer data);
 static void dx_grab_seat(void);
 static void dx_ungrab_seat(void);
+static void dx_catcher_show(void);
+static void dx_catcher_hide(void);
 static void dx_focus_window(void);
 static void dx_request_focus(void);
 static int dx_window_is_popup(Window window);
@@ -1246,6 +1252,21 @@ static void dx_show_window(const struct dx_job *job)
         dx_show_now();
         return;
     }
+    if (!fresh) {
+        /* Prefetched: the snapshot may still be in flight. Wait for it instead of
+           loading the same document a second time; the frame is announced as
+           soon as the renderer hands it over. */
+        dx_pending_show = 1;
+        dx_show_ready = 0;
+        dx_snapshot_retries = 0;
+        dx_accept_seq = dx_snapshot_seq;
+        dx_show_timer_arm();
+        if (!dx_snapshot_busy)
+            dx_request_snapshot();
+        if (dx_trace())
+            g_printerr("dxpopup: OPEN prefetched %dx%d waiting for snapshot\n", width, height);
+        return;
+    }
     if (!dx_window_visible())
         dx_surface_clear();
     if (dx_trace())
@@ -1264,8 +1285,12 @@ static void dx_show_now(void)
        window must not be composited before that Present lands. */
     if (!gtk_widget_get_realized(dx_window))
         gtk_widget_realize(dx_window);
-    /* A remapped window has no retained pixels below or above a partial band. */
-    dx_frame_capture(1);
+    /* A remapped window has no retained pixels below or above a partial band.
+       A prefetch already captured this surface; copying it again would put a
+       full-frame memcpy back on the click path. */
+    if (!dx_frame_changed || dx_frame_seq != dx_surface_seq ||
+        dx_frame_width != dx_window_width || dx_frame_height != dx_window_height)
+        dx_frame_capture(1);
     dx_frame_announce();
     if (dx_presented && !dx_window_visible()) {
         gtk_widget_show_all(dx_window);
@@ -1304,7 +1329,9 @@ static gboolean dx_show_timeout(gpointer data)
 
 static void dx_prefetch_window(const struct dx_job *job)
 {
-    if (dx_is_open())
+    /* The open flag is raised when the open job is queued, before the prefetch
+       that precedes it is applied; only a mapped window must not be reloaded. */
+    if (dx_window_visible())
         return;
     if (dx_window == NULL && dx_build_window(job->width, job->height) < 0)
         return;
@@ -1378,7 +1405,10 @@ static void dx_set_document(const char *html, int width, int height)
         dx_pending_show = 1;
         dx_show_ready = 0;
         dx_snapshot_retries = 0;
-        dx_accept_seq = G_MAXUINT;
+        /* Sequence numbers are global, so a snapshot from the previous document
+           is already rejected by seq != dx_snapshot_seq. Anything from this
+           document must be accepted; a larger lower bound would drop it. */
+        dx_accept_seq = 0;
         dx_show_timer_arm();
         if (dx_trace())
             g_printerr("dxpopup: LOAD seq=%u %dx%d pending=1\n",
@@ -1487,6 +1517,7 @@ static void dx_destroy_all(void)
     GtkWidget *offscreen = dx_offscreen;
 
     dx_ungrab_seat();
+    dx_catcher_hide();
     if (dx_focus_watch != NULL) {
         gdk_window_remove_filter(dx_focus_watch, dx_focus_filter, NULL);
         dx_focus_watch = NULL;
@@ -1649,6 +1680,56 @@ static void dx_watch_wheel(Window xid)
                    ConnectionNumber(dx_wheel_display));
 }
 
+static void dx_catcher_ensure(void)
+{
+    XSetWindowAttributes attributes;
+
+    if (dx_catcher != None || dx_wheel_display == NULL)
+        return;
+    attributes.override_redirect = True;
+    attributes.event_mask = ButtonPressMask | ButtonReleaseMask;
+    dx_catcher = XCreateWindow(dx_wheel_display, DefaultRootWindow(dx_wheel_display),
+                               0, 0, 1, 1, 0, 0, InputOnly, CopyFromParent,
+                               CWOverrideRedirect | CWEventMask, &attributes);
+}
+
+/* The popup is an override-redirect window that is kept above ordinary
+   windows; the catcher is mapped one stacking position below it so a press on
+   the menu reaches the menu and a press anywhere else reaches the catcher. It
+   starts at the popup's top edge, leaving the bar strip above it clickable. */
+static void dx_catcher_show(void)
+{
+    Display *display = dx_wheel_display;
+    Window popup = dx_popup_xid();
+    XWindowAttributes attributes;
+    int screen;
+
+    dx_catcher_ensure();
+    if (dx_catcher == None || popup == None)
+        return;
+    if (!XGetWindowAttributes(display, popup, &attributes))
+        return;
+    screen = DefaultScreen(display);
+    XMoveResizeWindow(display, dx_catcher, 0, attributes.y,
+                      DisplayWidth(display, screen),
+                      DisplayHeight(display, screen) - attributes.y);
+    /* Raise the catcher over the tiled windows, then put the popup back on top
+       of it. Stacking it directly below the popup is not enough: the window
+       manager keeps the popup above the frames, so its sibling would stay
+       below them and never see a click. */
+    XMapRaised(display, dx_catcher);
+    XRaiseWindow(display, popup);
+    XFlush(display);
+}
+
+static void dx_catcher_hide(void)
+{
+    if (dx_catcher == None || dx_wheel_display == NULL)
+        return;
+    XUnmapWindow(dx_wheel_display, dx_catcher);
+    XFlush(dx_wheel_display);
+}
+
 static gboolean dx_on_wheel_io(GIOChannel *channel, GIOCondition cond, gpointer data)
 {
     (void)channel;
@@ -1658,6 +1739,11 @@ static gboolean dx_on_wheel_io(GIOChannel *channel, GIOCondition cond, gpointer 
         XNextEvent(dx_wheel_display, &event);
         if (event.type != ButtonPress)
             continue;
+        if (event.xbutton.window == dx_catcher) {
+            dx_hit(-1, -1, "click");
+            dx_push_message("{\"type\":\"dismiss\"}");
+            continue;
+        }
         if (event.xbutton.button == 4 || event.xbutton.button == 5) {
             if (dx_trace())
                 g_printerr("dxpopup: wheel %u\n", (unsigned)event.xbutton.button);
@@ -1681,6 +1767,8 @@ static gboolean dx_on_map(GtkWidget *window, GdkEvent *event, gpointer data)
         g_printerr("dxpopup: MAP xid=%lu\n", (unsigned long)dx_popup_xid());
     dx_watch_focus();
     dx_request_focus();
+    dx_grab_seat();
+    dx_catcher_show();
     return FALSE;
 }
 
@@ -1691,6 +1779,7 @@ static gboolean dx_on_unmap(GtkWidget *window, GdkEvent *event, gpointer data)
     (void)data;
     if (dx_trace())
         g_printerr("dxpopup: UNMAP xid=%lu\n", (unsigned long)dx_popup_xid());
+    dx_catcher_hide();
     return FALSE;
 }
 
@@ -1787,20 +1876,11 @@ static void dx_on_eval_done(GObject *source, GAsyncResult *result, gpointer data
 
 static void dx_grab_seat(void)
 {
-    GdkDisplay *display;
-    GdkSeat *seat;
-    GdkWindow *gdk_window;
-
-    if (dx_window == NULL)
-        return;
-    display = gtk_widget_get_display(dx_window);
-    if (display == NULL)
-        return;
-    seat = gdk_display_get_default_seat(display);
-    gdk_window = gtk_widget_get_window(dx_window);
-    if (seat == NULL || gdk_window == NULL)
-        return;
-    gdk_seat_grab(seat, gdk_window, GDK_SEAT_CAPABILITY_KEYBOARD, FALSE, NULL, NULL, NULL, NULL);
+    /* Focus, not a seat grab. A pointer or keyboard grab would swallow the
+       bar's clicks and every global shortcut, so a menu could not be switched
+       or the launcher opened while it is up. Outside clicks are caught by the
+       dedicated window below instead. */
+    dx_request_focus();
 }
 
 static void dx_ungrab_seat(void)
@@ -2417,6 +2497,23 @@ static gboolean dx_on_draw(GtkWidget *widget, cairo_t *cr, gpointer data)
     return TRUE;
 }
 
+static int dx_popup_outside(const GdkEventButton *event)
+{
+    GdkWindow *window;
+    int origin_x = 0;
+    int origin_y = 0;
+
+    if (dx_window == NULL)
+        return 0;
+    window = gtk_widget_get_window(dx_window);
+    if (window == NULL)
+        return 0;
+    gdk_window_get_origin(window, &origin_x, &origin_y);
+    return event->x_root < origin_x || event->y_root < origin_y ||
+           event->x_root >= origin_x + dx_window_width ||
+           event->y_root >= origin_y + dx_window_height;
+}
+
 static gboolean dx_on_button(GtkWidget *widget, GdkEventButton *event, gpointer data)
 {
     (void)widget;
@@ -2424,6 +2521,13 @@ static gboolean dx_on_button(GtkWidget *widget, GdkEventButton *event, gpointer 
     if (dx_trace())
         g_printerr("dxpopup: button %u at %.0f,%.0f widget=%s\n", (unsigned)event->button,
                    event->x, event->y, widget == dx_area ? "area" : "window");
+    if (dx_popup_outside(event)) {
+        dx_hit(-1, -1, "click");
+        /* Pages that do not implement the hit test (toasts, the launcher) must
+           still receive the dismissal; a missing function cannot send one. */
+        dx_push_message("{\"type\":\"dismiss\"}");
+        return TRUE;
+    }
     if (event->button == 4 || event->button == 5) {
         if (dx_trace())
             g_printerr("dxpopup: wheel button %u\n", (unsigned)event->button);

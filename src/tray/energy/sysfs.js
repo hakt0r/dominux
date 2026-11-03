@@ -1,66 +1,30 @@
-import { readFile, writeFile } from 'rt:io'
-import { Command } from 'rt:process'
+// Read-only sysfs fallbacks for values UPower and PowerProfiles do not expose.
+import { readFile } from 'rt:io'
 
-const POWER_SUPPLY_PATH = '/sys/class/power_supply'
-const CPUFREQ_PATH = '/sys/devices/system/cpu/cpu0/cpufreq'
-const ACPI_PATH = '/sys/firmware/acpi'
+export const PLATFORM_PROFILE_PATH = '/sys/firmware/acpi/platform_profile'
+export const PLATFORM_PROFILE_CHOICES_PATH = '/sys/firmware/acpi/platform_profile_choices'
+export const CHARGE_THRESHOLD_FILE = 'charge_control_end_threshold'
 
-export const GOVERNOR_PATH = `${CPUFREQ_PATH}/scaling_governor`
-export const GOVERNORS_PATH = `${CPUFREQ_PATH}/available_governors`
-export const PROFILE_PATH = `${ACPI_PATH}/platform_profile`
-export const PROFILES_PATH = `${ACPI_PATH}/platform_profile_choices`
-export const THERMAL_PATH = '/sys/class/thermal/thermal_zone0/temp'
+const FULL_PERCENT = 100
 
-const BATTERY_SLOTS = Object.freeze(['BAT0', 'BAT1', 'BAT2', 'BAT3'])
-const AC_SLOTS = Object.freeze(['AC', 'AC0', 'ADP0', 'ADP1'])
-const BATTERY_FIELDS = Object.freeze([
-  'capacity',
-  'status',
-  'power_now',
-  'energy_now',
-  'energy_full',
-  'charge_now',
-  'charge_full',
-  'current_now',
-  'cycle_count',
-])
-
-const supply_paths = (slot, fields) => fields.map((field) => `${POWER_SUPPLY_PATH}/${slot}/${field}`)
-
-export const SYSTEM_PATHS = Object.freeze([
-  ...BATTERY_SLOTS.flatMap((slot) => supply_paths(slot, BATTERY_FIELDS)),
-  ...AC_SLOTS.map((slot) => `${POWER_SUPPLY_PATH}/${slot}/online`),
-  GOVERNOR_PATH,
-  GOVERNORS_PATH,
-  PROFILE_PATH,
-  PROFILES_PATH,
-  THERMAL_PATH,
-])
-
-const as_text = (value) => (typeof value === 'string' ? value : null)
+const as_text = (value) => (typeof value === 'string' ? value.trim() : null)
 const missing = () => null
 
 const read_text = (path) => readFile(path, { encoding: 'utf8' }).then(as_text, missing)
 
-export const system_read = (paths = SYSTEM_PATHS) =>
-  Promise.all(paths.map(read_text)).then((texts) =>
-    Object.fromEntries(paths.map((path, index) => [path, texts[index]])),
-  )
+const words = (text) => String(text ?? '').split(/\s+/).filter((word) => word !== '')
 
-export const system_write = (path, text) => writeFile(path, text)
+export const read_platform_profile = async (read = read_text) => {
+  const current = await read(PLATFORM_PROFILE_PATH)
+  const choices = await read(PLATFORM_PROFILE_CHOICES_PATH)
+  if (current === null && choices === null) return null
+  return { current: current ?? '', choices: words(choices) }
+}
 
-const spawned = (argv) =>
-  new Command(argv[0], { args: argv.slice(1), stdin: 'null', stdout: 'null', stderr: 'null' }).spawn()
-
-const completed = (argv) =>
-  new Command(argv[0], {
-    args: argv.slice(1),
-    stdin: 'null',
-    stdout: { encoding: 'utf-8' },
-    stderr: { encoding: 'utf-8' },
-  })
-    .output()
-    .then((result) => ({ ok: result.success, code: result.code, stdout: result.stdout, stderr: result.stderr }))
-
-export const system_runner = (argv, options = {}) =>
-  Promise.resolve().then(() => (options.spawn === true ? spawned(argv) : completed(argv)))
+export const read_charge_threshold = async (native_path, read = read_text) => {
+  if (typeof native_path !== 'string' || native_path === '') return null
+  const text = await read(`${native_path}/${CHARGE_THRESHOLD_FILE}`)
+  if (text === null) return null
+  const value = Number.parseFloat(text)
+  return Number.isFinite(value) && value >= 0 && value <= FULL_PERCENT ? value : null
+}

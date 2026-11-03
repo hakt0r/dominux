@@ -71,14 +71,16 @@ const char *dx_strerror(int err);
    returns its length, 0 when no message is pending, -1 on error. Messages are
    bounded (8 KiB each, oldest dropped); the ring is drained one per call.
    dx_popup_alive returns 1 while a popup is open. dx_popup_close may be called
-   twice. Built with -DDX_NO_WEBKIT, all six return -1. */
+   twice. Built with -DDX_NO_WEBKIT, every entry point returns -1. */
 int dx_popup_open(const char *html, int x, int y, int width, int height);
 int dx_popup_update(const char *html);
+int dx_popup_prefetch(const char *html, int width, int height);
 int dx_popup_move(int x, int y, int width, int height);
 int dx_popup_eval(const char *script);
 int dx_popup_grab(int enable);
 int dx_popup_close(void);
 int dx_popup_poll(char *buffer, int capacity);
+int dx_popup_frame(char *buffer, int capacity, char *meta);
 int dx_popup_alive(void);
 
 #ifdef __cplusplus

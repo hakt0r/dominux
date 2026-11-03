@@ -5,6 +5,7 @@ import { test, assert } from 'test:runner'
 import {
   read_fence_value,
   fence_done,
+  pixmap_ready,
   wait_sync_file,
   wait_dmabuf_read,
 } from '../src/server/present-fence.js'
@@ -12,6 +13,8 @@ import { create_state } from '../src/server/state.js'
 import { install_extensions } from '../src/server/extensions.js'
 import { create_client, receive, take_output } from '../src/server/connection.js'
 import { select_input } from '../src/server/present.js'
+import { wait_renderer } from '../src/backend/display.js'
+import { settle_ready } from '../src/backend/vk/submit.js'
 import { PRESENT } from 'rt:x11/server/protocol/present.js'
 import { request, setup_request, u32, i16 } from './wire.js'
 
@@ -125,6 +128,24 @@ await test('wait_dmabuf_read waits through the state shim', async () => {
   assert.deepEqual(shim.calls.ioctl, [{ fd: 4, request: EXPORT_SYNC_FILE }])
 })
 
+await test('pixmap_ready asks the sync file without sleeping', async () => {
+  const ready = { presentShim: Promise.resolve(fake_shim({ poll_result: 1 })) }
+  const waiting = { presentShim: Promise.resolve(fake_shim({ poll_result: 0 })) }
+  assert.equal(await pixmap_ready(ready, { fd: 4 }), true)
+  assert.equal(await pixmap_ready(waiting, { fd: 4 }), false)
+})
+
+await test('the implicit fence poll has a zero timeout', async () => {
+  const shim = fake_shim()
+  await pixmap_ready({ presentShim: Promise.resolve(shim) }, { fd: 4 })
+  assert.deepEqual(shim.calls.poll, [{ count: 1, timeout: 0 }], 'the isolate never sleeps on the GPU fence')
+  assert.deepEqual(shim.calls.close, [77])
+})
+
+await test('a pixmap without a descriptor needs no fence wait', async () => {
+  assert.equal(await pixmap_ready({ presentShim: Promise.resolve(null) }, { width: 4 }), true)
+})
+
 const open = () => {
   const state = create_state({ config: { noauth: true } })
   install_extensions(state)
@@ -194,4 +215,46 @@ await test('a failed copy is reported while the present still completes', async 
   } finally {
     console.error = original
   }
+})
+
+await test('the composition wait joins the fence instead of submitting again', async () => {
+  let submits = 0
+  const renderer = {
+    serial: Promise.resolve(), ops: [], pending: false,
+    flush: () => { submits += 1 },
+  }
+  assert.equal(await wait_renderer(renderer), undefined)
+  assert.equal(submits, 0, 'an empty op queue is only settled')
+})
+
+await test('the composition wait queues behind an in-flight flush', async () => {
+  const order = []
+  const renderer = { serial: Promise.resolve(), ops: [], pending: false }
+  renderer.serial = Promise.resolve().then(() => order.push('flush'))
+  await wait_renderer(renderer)
+  order.push('wait')
+  assert.deepEqual(order, ['flush', 'wait'])
+})
+
+const fence_renderer = (status) => ({
+  pending: true, pendingBuffers: [], fence: 9n,
+  ctx: { device: 1n, instance: null, loader: { resolve: () => async () => status } },
+})
+
+await test('settle_ready does not block on a running render fence', async () => {
+  const renderer = fence_renderer(1)
+  assert.equal(await settle_ready(renderer), false, 'VK_NOT_READY keeps the frame pending')
+  assert.equal(renderer.pending, true, 'the submission is not reaped early')
+})
+
+await test('settle_ready reaps the frame once the fence signals', async () => {
+  const renderer = fence_renderer(0)
+  assert.equal(await settle_ready(renderer), true, 'VK_SUCCESS is ready')
+  assert.equal(renderer.pending, false)
+})
+
+await test('settle_ready skips a renderer with no submission in flight', async () => {
+  const renderer = fence_renderer(0)
+  renderer.pending = false
+  assert.equal(await settle_ready(renderer), true)
 })

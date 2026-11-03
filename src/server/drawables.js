@@ -8,6 +8,7 @@ import { mark_damage } from 'rt:x11/server/damage.js'
 import { deliver_masked } from 'rt:x11/server/events.js'
 import { absolute_position, is_viewable } from 'rt:x11/server/windows.js'
 import { fill, image as paint_image, renderer_of } from './render_ops.js'
+import { detach, detach_pixmap } from './present-source.js'
 
 const TILE_LIMIT = 256
 export const FILL_TILE_LIMIT = 65536
@@ -92,7 +93,11 @@ const import_pixmap_image = async (state, pixmap) => {
   if (ctx === null || !(pixmap.fd >= 0)) return null
   const format = (pixmap.depth ?? 24) === 32 ? DRM_FORMAT_ARGB8888 : DRM_FORMAT_XRGB8888
   const stride = pixmap.stride > 0 ? pixmap.stride : pixmap.width * 4
-  const imported = await Promise.resolve(import_dmabuf(ctx, pixmap.fd, pixmap.width, pixmap.height, stride, format)).catch(the_error)
+  const modifier = pixmap.modifier ?? 0n
+  const offset = BigInt(pixmap.offsets?.[0] ?? 0)
+  const imported = await Promise.resolve(import_dmabuf(
+    ctx, pixmap.fd, pixmap.width, pixmap.height, stride, format, modifier, offset,
+  )).catch(the_error)
   return imported instanceof Error ? null : imported
 }
 
@@ -111,8 +116,29 @@ export const mark_painted = (record) => {
   return null
 }
 
+const drop_sources = (record) => {
+  if (record.type === 'pixmap') return detach_pixmap(record)
+  if (record.type !== 'window') return []
+  const source = detach(record)
+  return source === null ? [] : [source]
+}
+
+// A freed pixmap or a destroyed window may still be the compositor's present
+// source. Drop it before the image goes away, tell the presenter so the idle
+// fence fires, and repaint the window that was showing it.
+const forget_sources = (state, record) => {
+  for (const source of drop_sources(record)) {
+    const window = state.resources.get(source.record?.window)
+    if (record.type === 'pixmap' && window !== null && window !== undefined) {
+      mark_damage(state, window.id, 0, 0, window.width, window.height)
+    }
+    state.presentSourceGone?.(state, source)
+  }
+}
+
 export const drawable_destroy = (state, record) => {
   if (record === null || record === undefined) return
+  forget_sources(state, record)
   const renderer = renderer_of(state)
   const current = cached(record)
   if (renderer !== null && current !== null) release(renderer, record, current)

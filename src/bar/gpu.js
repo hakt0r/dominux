@@ -8,6 +8,7 @@ import { HISTORY_ROWS } from './history.js'
 import { ATLAS_CELL, ATLAS_COLUMNS, atlas_dimensions } from './atlas.js'
 import { shader_source } from './shader.js'
 import { load_shim } from '../backend/shim.js'
+import { BAR_RING } from './present.js'
 
 const WORKGROUP = 64
 const GAUGE_SLOTS = 8
@@ -31,19 +32,18 @@ const FORMAT = 'bgra8unorm'
 const SHADER = shader_source({ workgroup: WORKGROUP, gauge_slots: GAUGE_SLOTS, history_columns: HISTORY_COLUMNS })
 
 const EMPTY_DRAWS = Object.freeze({ glyphs: [], rects: [], icons: [], overlay_rects: [], overlay_glyphs: [] })
+const EMPTY_LIST = Object.freeze([])
 const the_null = () => null
 const the_error = (error) => error
 
-const normalize = (color) => color.map((channel) => channel / 255)
-
 const write_params = (floats, uints, width, height, model) => {
   const draws = model.draws ?? EMPTY_DRAWS
-  const gauges = model.gauges ?? []
+  const gauges = model.gauges ?? EMPTY_LIST
   const count = Math.min(gauges.length, GAUGE_SLOTS)
-  const glyphs = draws.glyphs ?? []
-  const rects = draws.rects ?? []
-  const overlay_glyphs = draws.overlay_glyphs ?? []
-  const overlay_rects = draws.overlay_rects ?? []
+  const glyphs = draws.glyphs ?? EMPTY_LIST
+  const rects = draws.rects ?? EMPTY_LIST
+  const overlay_glyphs = draws.overlay_glyphs ?? EMPTY_LIST
+  const overlay_rects = draws.overlay_rects ?? EMPTY_LIST
   floats[0] = width
   floats[1] = height
   floats[2] = model.gauge_right ?? width
@@ -54,7 +54,7 @@ const write_params = (floats, uints, width, height, model) => {
   floats[7] = Math.ceil(count / 2)
   uints[12] = Math.min(glyphs.length + overlay_glyphs.length, GLYPH_CAPACITY)
   uints[13] = Math.min(rects.length + overlay_rects.length, RECT_CAPACITY)
-  uints[14] = Math.min((draws.icons ?? []).length, ICON_CAPACITY)
+  uints[14] = Math.min((draws.icons ?? EMPTY_LIST).length, ICON_CAPACITY)
   uints[15] = count
   uints[16] = atlas_dimensions.width
   uints[17] = ATLAS_COLUMNS
@@ -62,11 +62,11 @@ const write_params = (floats, uints, width, height, model) => {
   uints[19] = Math.min(rects.length, RECT_CAPACITY)
   for (let slot = 0; slot < count; slot++) {
     const at = 20 + slot * 4
-    floats[at] = gauges[slot].value
-    const [red, green, blue] = normalize(gauges[slot].color)
-    floats[at + 1] = red
-    floats[at + 2] = green
-    floats[at + 3] = blue
+    const gauge = gauges[slot]
+    floats[at] = gauge.value
+    floats[at + 1] = gauge.color[0] / 255
+    floats[at + 2] = gauge.color[1] / 255
+    floats[at + 3] = gauge.color[2] / 255
   }
 }
 
@@ -161,7 +161,7 @@ const build_surface = async ({ width, height, palette }) => {
   const bindLayout = pipeline.getBindGroupLayout(0)
 
   const size = { width, height }
-  const targets = [create_target(device, width, height), create_target(device, width, height)]
+  const targets = Array.from({ length: BAR_RING }, () => create_target(device, width, height))
   const uniforms = device.createBuffer({ size: BYTES, usage: UNIFORM | COPY_DST })
   const history = device.createBuffer({ size: HISTORY_COLUMNS * HISTORY_ROWS * 4, usage: STORAGE | COPY_DST })
   const atlas = device.createBuffer({ size: atlas_dimensions.bytes, usage: STORAGE | COPY_DST })
@@ -183,7 +183,8 @@ const build_surface = async ({ width, height, palette }) => {
       { binding: 7, resource: { buffer: images } },
     ],
   })
-  const bindGroups = [bind_group(0), bind_group(1)]
+  const bindGroups = []
+  for (let slot = 0; slot < BAR_RING; slot++) bindGroups[slot] = bind_group(slot)
 
   const params = new ArrayBuffer(BYTES)
   const floats = new Float32Array(params)
@@ -194,10 +195,30 @@ const build_surface = async ({ width, height, palette }) => {
   const image_words = new Uint32Array(IMAGE_CAPACITY)
   write_panel(floats, palette)
   let atlas_version = -1
-  const exported = [null, null]
+  let uploaded_icons = EMPTY_LIST
+  const exported = new Array(BAR_RING).fill(null)
   const shim = await load_shim().catch(the_null)
   const close_fd = (fd) => (shim === null ? null : shim.close(fd).catch(the_error))
   let controller = { begin: async () => 0 }
+
+  const same_icon = (drawn, held) =>
+    drawn.rgba === held.rgba && drawn.x === held.x && drawn.y === held.y &&
+    drawn.width === held.width && drawn.height === held.height &&
+    drawn.source_width === held.source_width && drawn.source_height === held.source_height
+
+  const same_icons = (drawn) =>
+    drawn.length === uploaded_icons.length && drawn.every((icon, at) => same_icon(icon, uploaded_icons[at]))
+
+  const upload_icons = (drawn) => {
+    if (same_icons(drawn)) return null
+    const count = pack_icons(icon_words, image_words, drawn)
+    if (count > 0) {
+      device.queue.writeBuffer(icons, 0, icon_words)
+      device.queue.writeBuffer(images, 0, image_words)
+    }
+    uploaded_icons = drawn.slice()
+    return null
+  }
 
   const upload = (model) => {
     write_params(floats, uints, size.width, size.height, model)
@@ -208,20 +229,17 @@ const build_surface = async ({ width, height, palette }) => {
       device.queue.writeBuffer(atlas, 0, model.atlas.words)
       atlas_version = model.atlas.version
     }
-    const normal_glyphs = pack_glyphs(glyph_words, draws.glyphs ?? [])
-    const overlay_glyphs = pack_glyphs(glyph_words, draws.overlay_glyphs ?? [], normal_glyphs)
-    device.queue.writeBuffer(glyphs, 0, glyph_words.subarray(0, (normal_glyphs + overlay_glyphs) * GLYPH_WORDS))
-    const normal_rects = pack_rects(rect_words, draws.rects ?? [])
-    const overlay_rects = pack_rects(rect_words, draws.overlay_rects ?? [], normal_rects)
-    device.queue.writeBuffer(rects, 0, rect_words.subarray(0, (normal_rects + overlay_rects) * RECT_WORDS))
-    const icon_count = pack_icons(icon_words, image_words, draws.icons)
-    if (icon_count > 0) {
-      device.queue.writeBuffer(icons, 0, icon_words.subarray(0, icon_count * ICON_WORDS))
-      device.queue.writeBuffer(images, 0, image_words.subarray(0, IMAGE_CAPACITY))
-    }
-    return icon_count
+    const normal_glyphs = pack_glyphs(glyph_words, draws.glyphs ?? EMPTY_LIST)
+    pack_glyphs(glyph_words, draws.overlay_glyphs ?? EMPTY_LIST, normal_glyphs)
+    device.queue.writeBuffer(glyphs, 0, glyph_words)
+    const normal_rects = pack_rects(rect_words, draws.rects ?? EMPTY_LIST)
+    pack_rects(rect_words, draws.overlay_rects ?? EMPTY_LIST, normal_rects)
+    device.queue.writeBuffer(rects, 0, rect_words)
+    upload_icons(draws.icons ?? EMPTY_LIST)
   }
 
+  // Slot reuse is gated by the server's idle fence, so the GPU queue never needs
+  // a blocking wait on the JS thread.
   const render = async (model) => {
     const slot = await controller.begin()
     upload(model)
@@ -232,18 +250,11 @@ const build_surface = async ({ width, height, palette }) => {
     pass.dispatchWorkgroups(Math.ceil((size.width * size.height) / WORKGROUP))
     pass.end()
     device.queue.submit([encoder.finish()])
-    const done = await device.queue.onSubmittedWorkDone().catch(the_error)
-    if (done instanceof Error) {
-      console.error(`dominux bar: wgpu submit failed: ${done.message}`)
-      return false
-    }
     return true
   }
 
   const export_target = async (slot) => {
     if (exported[slot] !== null) return exported[slot]
-    const done = await device.queue.onSubmittedWorkDone().catch(the_error)
-    if (done instanceof Error) return done
     const result = await Promise.resolve().then(() => targets[slot].texture.exportDmabuf()).catch(the_error)
     if (result instanceof Error) return result
     exported[slot] = {
@@ -259,15 +270,15 @@ const build_surface = async ({ width, height, palette }) => {
 
   const resize = (nextWidth, nextHeight) => {
     if (nextWidth === size.width && nextHeight === size.height) return null
-    for (let slot = 0; slot < 2; slot++) {
+    for (let slot = 0; slot < BAR_RING; slot++) {
       targets[slot].texture.destroy()
       if (exported[slot] !== null) close_fd(exported[slot].fd)
       exported[slot] = null
     }
     size.width = nextWidth
     size.height = nextHeight
-    for (let slot = 0; slot < 2; slot++) targets[slot] = create_target(device, nextWidth, nextHeight)
-    for (let slot = 0; slot < 2; slot++) bindGroups[slot] = bind_group(slot)
+    for (let slot = 0; slot < BAR_RING; slot++) targets[slot] = create_target(device, nextWidth, nextHeight)
+    for (let slot = 0; slot < BAR_RING; slot++) bindGroups[slot] = bind_group(slot)
     return null
   }
 
@@ -287,7 +298,7 @@ const build_surface = async ({ width, height, palette }) => {
     },
     backend: 'wgpu',
     destroy() {
-      for (let slot = 0; slot < 2; slot++) {
+      for (let slot = 0; slot < BAR_RING; slot++) {
         targets[slot].texture.destroy()
         if (exported[slot] !== null) close_fd(exported[slot].fd)
         exported[slot] = null

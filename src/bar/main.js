@@ -4,7 +4,9 @@
 
 import { onSignal, SIG } from 'rt:os'
 import { env } from 'rt:io'
-import { config_path, load_config, normalize_config, sample_config, scaled_geometry } from './config.js'
+import {
+  config_path, frame_interval_ms, load_config, normalize_config, sample_config, scaled_geometry,
+} from './config.js'
 import { display_path, read_display } from '../display.js'
 import { create_bar } from './index.js'
 import { create_shader_surface, probe_shader } from './gpu.js'
@@ -13,6 +15,7 @@ import { create_typeface } from './typeface.js'
 import { create_dock } from '../tray/dock.js'
 import { create_host } from '../tray/host.js'
 import { create_popup } from '../tray/popup.js'
+import { create_audio } from '../tray/audio/index.js'
 import { create_bt } from '../tray/bt/index.js'
 import { create_energy } from '../tray/energy/index.js'
 import { create_net } from '../tray/net/index.js'
@@ -27,7 +30,7 @@ import { create_presenter } from './present.js'
 const SENSOR_MS = 250
 const RECONNECT_MS = 3000
 const RECONNECT_MAX_MS = 60000
-const MIN_INTERVAL = 10
+const IDLE_MS = 8
 const DEFAULT_BACKGROUND = '#12121d'
 const BUTTON_PRESS = 4
 const MOTION_NOTIFY = 6
@@ -47,7 +50,7 @@ const toggle_element = (host, id, x, window_y) => {
   return Promise.resolve(action).catch(the_error)
 }
 
-const create_providers = () => [create_net(), create_bt(), create_energy()]
+const create_providers = () => [create_net(), create_bt(), create_energy(), create_audio()]
 
 const STATUS_TONES = Object.freeze({ Active: 'text', NeedsAttention: 'warn', Passive: 'dim' })
 const ICON_GLYPH = '󰐃'
@@ -64,8 +67,8 @@ const icons_of = (items) =>
 
 const menu_proxy = ({ registry, sni_menus, watcher_of }) => ({
   menu: (id) => registry.menu(id) ?? sni_menus.get(String(id)) ?? null,
-  act: async (id, action) => {
-    if (registry.has(id)) return registry.act(id, action)
+  act: async (id, action, fields = null) => {
+    if (registry.has(id)) return registry.act(id, action, fields)
     sni_menus.delete(String(id))
     const watcher = watcher_of()
     return watcher === null ? false : watcher.select(id, action)
@@ -117,7 +120,10 @@ const parse = (argv) => {
 const resolve_socket = (options) =>
   options.socket ?? socket_of(options.display) ?? socket_of(env('DISPLAY')) ?? '/tmp/.X11-unix/X1'
 
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+const pacing_ms = (throttled, drew, frame_ms, since) => {
+  if (throttled) return Math.max(1, Math.ceil(frame_ms - since))
+  return drew ? 0 : IDLE_MS
+}
 
 // A bar without i3 silently loses its workspaces; the reason must be visible.
 const connect = async (socket) => {
@@ -246,10 +252,15 @@ export const run = async (argv = []) => {
   }
   if (notifications !== null) await notifications.start().catch(the_error)
   console.error(`dominux bar: ${bar.backend} ${config.position} ${surface.width}x${surface.height} on ${socket}`)
-  const interval = Math.max(MIN_INTERVAL, Math.floor(1000 / Math.max(1, config.fps)))
+  const frame_ms = frame_interval_ms(config.fps)
+  const done_sensors = () => {
+    sensors_busy = false
+  }
   const stop = onSignal(SIG.SIGTERM)
   const interrupt = onSignal(SIG.SIGINT)
   let last_sensors = 0
+  let sensors_busy = false
+  let last_present = 0
   let failed = false
   let i3 = await connect(env('I3SOCK'))
   let retry_ms = RECONNECT_MS
@@ -259,9 +270,13 @@ export const run = async (argv = []) => {
   const dock = await open_dock({ surface, config, bar })
   while (stop.value === 0 && interrupt.value === 0) {
     const now = Date.now()
-    if (now - last_sensors >= SENSOR_MS) {
-      await bar.update()
+    if (now - last_sensors >= SENSOR_MS && !sensors_busy) {
+      if (watcher !== null) bar.set_icons(icons_of(watcher.items()))
+      // Sensors and the tray registry talk to sysfs and D-Bus; awaiting them
+      // here would stall the frame clock for the duration of the slowest read.
+      sensors_busy = true
       last_sensors = now
+      bar.update().then(done_sensors, done_sensors)
     }
     if (i3 === null && now >= next_i3) {
       i3 = await connect(env('I3SOCK'))
@@ -292,21 +307,26 @@ export const run = async (argv = []) => {
     }
     if (online) await bus.pump().catch(the_error)
     if (notifications !== null) await notifications.pump(now).catch(the_error)
-    if (watcher !== null) bar.set_icons(icons_of(watcher.items()))
     if (host !== null) {
       const message = await host.poll()
       if (message !== null) trace('page', { ...message, host_seq: host.seq, handle: host.has_handle })
     }
     if (host !== null) bar.set_active(host.open_id ?? '')
     if (dock !== null) await dock.place(bar.dock_rect())
-    await bar.frame(now / 1000)
-    const shown = await presenter.present().catch(the_error)
-    if (shown instanceof Error) {
-      console.error(`dominux bar: present failed: ${shown.message}`)
-      failed = true
-      break
+    const ready = frame_ms === 0 || last_present === 0 || now - last_present >= frame_ms
+    const throttled = !ready
+    const drew = throttled ? false : await bar.frame(now / 1000)
+    if (drew) {
+      const shown = await presenter.present().catch(the_error)
+      if (shown instanceof Error) {
+        console.error(`dominux bar: present failed: ${shown.message}`)
+        failed = true
+        break
+      }
+      last_present = Date.now()
     }
-    await sleep(interval)
+    const wait = pacing_ms(throttled, drew, frame_ms, now - last_present)
+    if (wait > 0) await surface.wait(wait)
   }
   if (i3 !== null) i3.close()
   if (watcher !== null) await watcher.stop().catch(the_error)

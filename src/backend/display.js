@@ -23,6 +23,7 @@ import {
 } from './drm.js'
 import { create_vulkan, create_scanout_image } from './vulkan.js'
 import { create_renderer } from './vk/renderer.js'
+import { flush_renderer, settle, settle_ready } from './vk/submit.js'
 import { open_input } from './evdev.js'
 import { load_shim } from './shim.js'
 import { open_nested } from './nested.js'
@@ -37,8 +38,9 @@ import {
   reap_pixmap_fbs,
   sync_direct_content,
 } from './direct.js'
-import { record_vblank, refresh_of_mode, period_of } from './vblank.js'
+import { current_msc, record_vblank, refresh_of_mode, period_of } from './vblank.js'
 import { present_lead } from '../server/present.js'
+import { trace } from '../server/trace.js'
 
 const EINVAL = 22
 // No deadline means "sleep until an fd is ready": an idle desktop must not
@@ -46,6 +48,7 @@ const EINVAL = 22
 // an infinite request at its own safety interval.
 const NO_DEADLINE = Infinity
 const FLIP_WAIT_FRAMES = 4
+const PRIME_POLL_MS = 1
 const FALLBACK_REFRESH = 60
 const the_error = (error) => error
 
@@ -338,10 +341,57 @@ const flip_plane = async (target, fbId) => {
 // already latched its framebuffer, and a panel holding a self-refresh frame,
 // keep showing the old pixels until KMS commits. Flipping the composed buffer
 // is that commit, and its completion is the real vblank anchor on this path.
-const commit_prime = async (target, index) => {
-  const backend = target.backend
-  const flushed = await backend.renderer.flush({ wait: true }).catch(the_error)
+//
+// `compose_and_present` already submitted the frame; this only joins its fence
+// (flushing when a late cursor/copy op appeared). One submit, one fence wait,
+// and the flip still cannot overtake the composition.
+const wait_rendered = (renderer) =>
+  renderer.ops.length > 0 ? flush_renderer(renderer, { wait: true }) : settle(renderer)
+
+// Mirrors the renderer's exclusive queue so the wait lands behind any flush
+// already in flight instead of racing its submit.
+const serialized = (renderer, task) => {
+  const run = renderer.serial.then(task, task)
+  renderer.serial = run.then(() => undefined, () => undefined)
+  return run
+}
+
+export const wait_renderer = (renderer) => serialized(renderer, () => wait_rendered(renderer))
+
+// A driver without vkGetFenceStatus cannot be asked, so it falls back to the
+// bounded wait rather than leaving the frame pending forever.
+const prime_settle = async (renderer) => {
+  const settled = await settle_ready(renderer).catch(the_error)
+  if (!(settled instanceof Error)) return settled
+  await settle(renderer)
+  return true
+}
+
+// The composed frame is already submitted; this joins its fence without
+// stopping the isolate. Late cursor/copy ops become the second and last batch
+// of the frame once the first submission has completed.
+const prime_ready_body = async (renderer) => {
+  if (renderer.pending === true && (await prime_settle(renderer)) !== true) return false
+  if (renderer.ops.length === 0) return true
+  const flushed = await flush_renderer(renderer, { wait: false })
   if (flushed instanceof Error) return flushed
+  return prime_settle(renderer)
+}
+
+const prime_ready = (renderer) => serialized(renderer, () => prime_ready_body(renderer))
+
+const prime_stale = (backend) =>
+  Date.now() - (backend.primeAwaitAt ?? 0) > frame_period(backend) * FLIP_WAIT_FRAMES
+
+const defer_prime = (backend, index, first) => {
+  backend.primeAwait = { index, first }
+  backend.primeAwaitAt = Date.now()
+  trace('prime/wait', () => ({ index, first }))
+  return null
+}
+
+const flip_prime = async (target, index) => {
+  const backend = target.backend
   const flipped = await flip_plane(target, backend.exportFbs[index]).catch(the_error)
   if (flipped instanceof Error) return flipped
   backend.scanoutFb = backend.exportFbs[index]
@@ -350,6 +400,7 @@ const commit_prime = async (target, index) => {
   if (flipped === true) {
     backend.flipPending = true
     backend.primeFlipTo = index
+    trace('flip', () => ({ index }))
     return null
   }
   backend.primeFront = index
@@ -357,18 +408,54 @@ const commit_prime = async (target, index) => {
   return null
 }
 
+const commit_prime = async (target, index) => {
+  const backend = target.backend
+  const ready = await prime_ready(backend.renderer).catch(the_error)
+  if (ready instanceof Error) return ready
+  return ready === true ? flip_prime(target, index) : defer_prime(backend, index, false)
+}
+
+// The GPU finishes between ticks; the flip is issued on the first tick that
+// observes the fence. The bounded wait is only for a driver that never signals.
+const flush_prime_await = async (target) => {
+  const backend = target.backend
+  const awaiting = backend.primeAwait
+  if (awaiting === null || awaiting === undefined) return null
+  let ready = await prime_ready(backend.renderer).catch(the_error)
+  if (ready instanceof Error) return ready
+  if (ready !== true && prime_stale(backend) === true) {
+    const waited = await wait_renderer(backend.renderer).catch(the_error)
+    if (waited instanceof Error) return waited
+    ready = true
+  }
+  if (ready !== true) return null
+  backend.primeAwait = null
+  if (awaiting.first === true) return commit_first(target, awaiting.index)
+  return flip_prime(target, awaiting.index)
+}
+
+const commit_first = async (target, index) => {
+  const backend = target.backend
+  const committed = await commit_plane(target, backend.exportFbs[index]).catch(the_error)
+  if (committed instanceof Error) return committed
+  backend.kms.fbId = backend.exportFbs[index]
+  backend.primeFront = index
+  backend.modeSet = true
+  backend.scanoutFb = backend.kms.fbId
+  backend.cursorAt = pointer_of(target)
+  const now = Date.now() * 1000
+  target.flipDone?.(target, index, current_msc(target, now), now)
+  return null
+}
+
 const present_prime = async (target) => {
   const backend = target.backend
   const index = backend.primeBack
+  if (backend.primeAwait !== null && backend.primeAwait !== undefined) return null
   if (backend.modeSet !== true) {
-    const committed = await commit_plane(target, backend.exportFbs[index]).catch(the_error)
-    if (committed instanceof Error) return committed
-    backend.kms.fbId = backend.exportFbs[index]
-    backend.primeFront = index
-    backend.modeSet = true
-    backend.scanoutFb = backend.kms.fbId
-    backend.cursorAt = pointer_of(target)
-    return null
+    const ready = await prime_ready(backend.renderer).catch(the_error)
+    if (ready instanceof Error) return ready
+    return ready === true ? commit_first(target, index) : defer_prime(backend, index, true)
   }
   if (backend.flipPending === true) {
     backend.primeStaged = index
@@ -396,8 +483,10 @@ const settle_prime_flip = (backend) => {
 
 const complete_flip = (target, flip) => {
   const backend = target.backend
+  const index = backend.exportImages === null || backend.exportImages === undefined ? null : backend.primeFlipTo ?? null
+  const ust = flip_ust(backend, flip)
   target.frame = flip.frame
-  record_vblank(target, flip.frame, flip_ust(backend, flip))
+  record_vblank(target, flip.frame, ust)
   tick_sync(target, flip.frame)
   if (backend.flipIndex !== null && backend.flipIndex !== undefined) {
     backend.frontIndex = backend.flipIndex
@@ -409,6 +498,8 @@ const complete_flip = (target, flip) => {
   backend.nextFrameAt = Date.now()
   backend.flipCount = (backend.flipCount ?? 0) + 1
   reap_pixmap_fbs(backend)
+  trace('flipdone', () => ({ index, msc: flip.frame }))
+  target.flipDone?.(target, index, flip.frame, ust)
 }
 
 const unmapped = async (shim, backend) => {
@@ -457,10 +548,15 @@ const present_kms = async (target) => {
     return backend.flipPending === true ? null : commit_staged(target)
   }
   if (backend.directPending === true) return null
-  if (backend.exportImages !== null && backend.exportImages !== undefined && free_export(backend) === null) return null
+  if (backend.primeAwait !== null && backend.primeAwait !== undefined) return null
+  if (backend.exportImages !== null && backend.exportImages !== undefined && free_export(backend) === null) {
+    trace('kms/wait', () => ({ reason: 'no free export', front: backend.primeFront, flip: backend.primeFlipTo, staged: backend.primeStaged }))
+    return null
+  }
   const damage = take_screen_damage(target)
   const first = backend.modeSet !== true
   const stale = backend.direct !== null && direct_still_valid(target, backend.direct) !== true
+  trace('kms/damage', () => ({ count: damage.length, first, stale, flipPending: backend.flipPending, directPending: backend.directPending }))
   if (!first && !stale && damage.length === 0) return null
   const leaving = backend.direct !== null && (stale || damage.length > 0)
   const rects = first || leaving ? [{ x: 0, y: 0, width: target.screen.width, height: target.screen.height }] : damage
@@ -495,6 +591,9 @@ const kms_timeout = (target, now) => {
   const cap = (value) => Math.min(value, presents, sync)
   let value
   if ((backend.residualDamage?.length ?? 0) > 0) value = cap(0)
+  else if (backend.primeAwait !== null && backend.primeAwait !== undefined) {
+    value = cap(PRIME_POLL_MS)
+  }
   else if (backend.directPending === true || backend.flipPending === true) {
     // The DRM fd wakes the poll when the flip completes; this timer only exists
     // to run the stale-flip check, and must never be zero or the loop spins.
@@ -585,6 +684,7 @@ export const open_display = async (config = {}, state) => {
         flips += 1
       }
       await flush_direct_queue(target)
+      await flush_prime_await(target)
       tick_sync(target)
       await input.drain(target)
       await target.backend.syncCursor?.()
@@ -650,6 +750,8 @@ export const open_display = async (config = {}, state) => {
     direct: null,
     directQueued: null,
     directPending: false,
+    primeAwait: null,
+    primeAwaitAt: 0,
     monoOffset: 0,
     pixmapFbs: new Set(),
     presentDirect: (target, window, pixmap) => present_direct(target, window, pixmap),

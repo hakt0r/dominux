@@ -47,6 +47,7 @@ const fake_native = () => {
 
 const kinds = (native) => native.calls.map((call) => call[0])
 const last_call = (native) => native.calls[native.calls.length - 1]
+const open_call = (native) => native.calls.find((call) => call[0] === 'open')
 
 const open_popup = (native) =>
   create_popup({ native }).open({ document: '<html>a</html>', x: 10, y: 24, width: 320, height: 200 })
@@ -184,7 +185,7 @@ const host_fixture = (options = {}) => {
 test('host renders the provider menu at the clicked coordinates', async () => {
   const { native, host } = host_fixture()
   assert.equal(await host.open('net', 40, 24), 'net')
-  const [opened] = native.calls
+  const opened = open_call(native)
   assert.equal(opened[0], 'open')
   assert.ok(opened[1].includes('<title>Network</title>'))
   assert.equal(opened[2], 40)
@@ -194,16 +195,47 @@ test('host renders the provider menu at the clicked coordinates', async () => {
   assert.equal(host.open_id, 'net')
 })
 
+test('a fresh open prefetches the same document before the window is mapped', async () => {
+  const { native, host } = host_fixture()
+  await host.open('net', 40, 24)
+  const opened = open_call(native)
+  const before = native.calls
+    .slice(0, native.calls.indexOf(opened))
+    .reverse()
+    .find((call) => call[0] === 'prefetch')
+  assert.ok(before !== undefined)
+  assert.equal(before[1], opened[1])
+  assert.equal(before[2], opened[4])
+})
+
+test('a resident re-render does not prefetch while the window is open', async () => {
+  const { native, host } = host_fixture()
+  await host.open('net', 40, 24)
+  const before = kinds(native).filter((kind) => kind === 'prefetch').length
+  await host.open('bt', 60, 24)
+  assert.equal(kinds(native).filter((kind) => kind === 'prefetch').length, before)
+})
+
+test('closing prefetches the shown document for the next open', async () => {
+  const { native, host } = host_fixture()
+  await host.open('net', 40, 24)
+  native.calls.length = 0
+  await host.close()
+  const prefetched = native.calls.find((call) => call[0] === 'prefetch')
+  assert.ok(prefetched !== undefined)
+  assert.ok(prefetched[1].includes('<title>Network</title>'))
+})
+
 test('host clamps x to the screen width it is told', async () => {
   const { native, host } = host_fixture({ anchor: { height: 24, width: 500 } })
   await host.open('net', 400, 24)
-  assert.equal(native.calls[0][2], 160)
+  assert.equal(open_call(native)[2], 160)
 })
 
 test('host drops below the anchor when y is above it', async () => {
   const { native, host } = host_fixture({ anchor: { height: 28 } })
   await host.open('net', 0, 0)
-  assert.equal(native.calls[0][3], 28)
+  assert.equal(open_call(native)[3], 28)
 })
 
 test('reopening the same provider updates in place without a second window', async () => {
@@ -255,7 +287,7 @@ test('the close button action dismisses like a dismiss message', async () => {
 test('a size message keeps the geometry the window was opened at', async () => {
   const { native, host } = host_fixture()
   await host.open('net', 40, 24)
-  const opened = native.calls[0]
+  const opened = open_call(native)
   native.inbox.push('{"type":"size","width":320,"height":180}')
   await host.poll()
   assert.deepEqual(last_call(native), ['move', 40, 24, opened[4], opened[5]])
@@ -345,7 +377,18 @@ const fake_frames = () => {
 const with_frames = (native) => {
   native.frame = async () => 48
   const frames = fake_frames()
-  return { native, frames, popup: create_popup({ native, frames }) }
+  const order = []
+  const deliver = frames.deliver
+  frames.deliver = async (...args) => {
+    order.push('present')
+    await deliver(...args)
+    return true
+  }
+  native.show = async () => {
+    order.push('show')
+    return 0
+  }
+  return { native, frames, order, popup: create_popup({ native, frames }) }
 }
 
 test('a frame message is presented through the GPU path and still reaches the host', async () => {
@@ -358,6 +401,15 @@ test('a frame message is presented through the GPU path and still reaches the ho
   assert.equal(message.type, 'frame')
   assert.equal(frames.seen.length, 1)
   assert.equal(frames.seen[0].window, 42)
+})
+
+test('a frame is presented before the window is asked to map', async () => {
+  const { native, order, popup } = with_frames(fake_native())
+  const handle = await popup.open({ document: 'a', x: 0, y: 24, width: 300, height: 100 })
+  await handle.move({ x: 0, y: 24, width: 4, height: 3 })
+  native.inbox.push('{"type":"frame","seq":3,"window":42,"width":4,"height":3,"stride":16,"depth":32}')
+  await handle.poll()
+  assert.deepEqual(order, ['present', 'show'])
 })
 
 test('a frame laid out at another size never reaches the screen', async () => {

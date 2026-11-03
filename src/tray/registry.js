@@ -24,10 +24,16 @@ export const create_registry = (providers = []) => {
       const results = await Promise.all(list.map((provider) => provider.refresh(now).catch(the_error)))
       return results.filter((result) => result instanceof Error).length
     },
-    async act(id, action) {
+    async refresh_one(id, now = Date.now()) {
       const provider = by_id.get(String(id))
       if (provider === undefined) return false
-      return provider.act(action)
+      await provider.refresh(now, true).catch(the_error)
+      return true
+    },
+    async act(id, action, fields = null) {
+      const provider = by_id.get(String(id))
+      if (provider === undefined) return false
+      return provider.act(action, fields)
     },
   })
 }

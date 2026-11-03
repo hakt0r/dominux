@@ -1,5 +1,6 @@
-// present-fence — the client fence page and the dma-buf writer fence the copy
-// path must clear before it reads pixels the client may still be rendering.
+// present-fence — the client fence page and the dma-buf writer fence the present
+// path must clear before it samples or copies pixels the client may still be
+// rendering.
 
 import { load_shim } from '../backend/shim.js'
 
@@ -78,8 +79,26 @@ export const wait_sync_file = async (shim, buffer_fd, timeout_us) => {
   return signalled
 }
 
+// The implicit dma-buf fence is a sync file, not a Vulkan semaphore: ask whether
+// it has signalled without sleeping on it, so a slow GPU never stalls the
+// isolate. A descriptor without an implicit fence exports as already readable.
+export const dmabuf_ready = async (shim, fd) => {
+  if (!(fd >= 0)) return true
+  const sync_fd = await export_sync_file(shim, fd)
+  if (!(sync_fd >= 0)) return true
+  const ready = await poll_sync_file(shim, sync_fd, 0)
+  await Promise.resolve(shim.close(sync_fd)).catch(the_error)
+  return ready
+}
+
 export const wait_dmabuf_read = async (state, pixmap, timeout_us) => {
   if (pixmap === null || pixmap === undefined || !(pixmap.fd >= 0)) return false
   const shim = await shim_of(state)
   return shim === null ? false : wait_sync_file(shim, pixmap.fd, timeout_us)
+}
+
+export const pixmap_ready = async (state, pixmap) => {
+  if (pixmap === null || pixmap === undefined || !(pixmap.fd >= 0)) return true
+  const shim = await shim_of(state)
+  return shim === null ? true : dmabuf_ready(shim, pixmap.fd)
 }

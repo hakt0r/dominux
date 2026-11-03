@@ -18,6 +18,8 @@ import { drawable_image, image_for_pixmap } from '../server/drawables.js'
 import { refresh_of_mode } from './vblank.js'
 import { with_pin } from './pixmap.js'
 import { load_shim } from './shim.js'
+import { detach } from '../server/present-source.js'
+import { trace } from '../server/trace.js'
 
 const EINVAL = 22
 const BYTES_PER_PIXEL = 4
@@ -84,11 +86,11 @@ const create_pixmap_fb = async (state, backend, pixmap) => {
   if (handle instanceof Error) return handle
   const fbId = await add_fb2(
     backend.drmFd,
-    { handle, pitch: pixmap_stride(pixmap) },
+    { handle, pitch: pixmap_stride(pixmap), offset: pixmap.offsets?.[0] ?? 0 },
     pixmap.width,
     pixmap.height,
     DRM_FORMAT_XRGB8888,
-    DRM_FORMAT_MOD_LINEAR,
+    pixmap.modifier ?? DRM_FORMAT_MOD_LINEAR,
   )
   const entry = { fbId, handle, width: pixmap.width, height: pixmap.height, retired: false, destroyed: false }
   pixmap.directFb = entry
@@ -135,6 +137,9 @@ const apply_direct_flip = async (target, entry, window, pixmap) => {
   if (entry.retired === true) return false
   const flipped = await direct_flip(target, entry).catch(the_error)
   if (flipped !== true) return false
+  trace('direct', () => ({ window: window.id, pixmap: pixmap.id, modifier: String(pixmap.modifier ?? 0n) }))
+  const source = detach(window)
+  if (source !== null) target.presentSourceGone?.(target, source)
   backend.direct = { fbId: entry.fbId, entry, window: window.id, windowRecord: window, pixmap: pixmap.id, pixmapRecord: pixmap }
   mark_direct_flip(backend, entry)
   if (backend.directLogged !== true) {
@@ -147,6 +152,8 @@ const apply_direct_flip = async (target, entry, window, pixmap) => {
 export const present_direct = async (target, window, pixmap) => {
   const backend = target.backend
   if (backend === null || backend === undefined || backend.modeSet !== true) return false
+  if (backend.primeAwait !== null && backend.primeAwait !== undefined) return false
+  if (backend.primeStaged !== null && backend.primeStaged !== undefined) return false
   if (direct_scanout_eligible(target, window, pixmap) !== true) return false
   const entry = await ensure_pixmap_fb(target, backend, pixmap).catch(the_error)
   if (entry instanceof Error || entry === undefined) {
@@ -173,6 +180,8 @@ export const flush_direct_queue = async (target) => {
   const backend = target.backend
   const queued = backend.directQueued ?? null
   if (queued === null || backend.directPending === true || backend.flipPending === true) return null
+  if (backend.primeAwait !== null && backend.primeAwait !== undefined) return null
+  if (backend.primeStaged !== null && backend.primeStaged !== undefined) return null
   backend.directQueued = null
   await apply_direct_flip(target, queued.entry, queued.window, queued.pixmap)
   return null
@@ -192,6 +201,7 @@ export const sync_direct_content = async (target, direct) => {
   const height = Math.min(image.height, window.height, destination.height)
   if (!(width > 0) || !(height > 0)) return null
   const box = { x: 0, y: 0, width, height }
+  window.painted = true
   renderer.queue({ kind: 'copy', target: destination, image, src: box, dst: box, op: 'src' })
   return null
 }

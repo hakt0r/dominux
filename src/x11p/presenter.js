@@ -1,7 +1,7 @@
 // The presentation path shared by the bar and the tray popup. Each slot of a
-// two-texture ring is exported once as a dma-buf and imported by the X server
-// with DRI3; a frame is sent with Present.Pixmap. A slot may be written again
-// only after the idle fence the server triggers when it stops sampling it.
+// ring is exported once as a dma-buf and imported by the X server with DRI3; a
+// frame is sent with Present.Pixmap. A slot may be written again only after the
+// idle fence the server triggers when it stops sampling it.
 
 import { dri3, present as present_wire } from 'rt:x11'
 import { env } from 'rt:io'
@@ -9,21 +9,26 @@ import { query_extension, query_extension_reply, request, u32 } from 'rt:x11/wir
 
 const DRI3_NAME = 'DRI3'
 const PRESENT_NAME = 'PRESENT'
-const RING = 2
 const PIXMAP_FIRST = 4
-const FENCE_FIRST = PIXMAP_FIRST + RING
 const FREE_PIXMAP = 54
 const PAGE = 4096
 const PROT_RW = 3
 const MAP_SHARED = 1
 const FENCE_BYTES = 8
-const IDLE_POLL_MS = 1
-const IDLE_LIMIT_MS = 1000
-const OPTIONS = present_wire.PRESENT_OPTION.Async | present_wire.PRESENT_OPTION.Copy
+const IDLE_POLL_MS = 4
+const IDLE_LIMIT_MS = 500
+const FENCE_ZERO = new Uint8Array(FENCE_BYTES)
 const the_error = (error) => error
 const tracing = env('DOMINUX_BAR_TRACE') === '1'
 const sleep_ms = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 let generations = 0
+
+export const RING_DEFAULT = 2
+
+export const present_options = (copy) =>
+  copy ? present_wire.PRESENT_OPTION.Async | present_wire.PRESENT_OPTION.Copy : present_wire.PRESENT_OPTION.Async
+
+export const reusable = (slot, value) => slot.presented !== true || value === null || value > 0n
 
 const extension_major = async (connection, name) => {
   const reply = await connection.roundtrip(query_extension(name))
@@ -58,29 +63,33 @@ const fence_value = async (state, slot) => {
 const consumed = async (state, slot) => {
   if (slot.presented !== true) return true
   const value = await fence_value(state, slot)
-  if (value === null) return true
-  if (value > 0n && slot.signalled !== true) {
+  if (value !== null && value > 0n && slot.signalled !== true) {
     slot.signalled = true
     if (tracing) console.error(`dominux presenter: slot ${slot.index} idle fence signalled`)
   }
-  return value > 0n
+  return reusable(slot, value)
 }
 
 const wait_idle = async (state, slot) => {
-  const deadline = Date.now() + IDLE_LIMIT_MS
-  while (!(await consumed(state, slot))) {
-    if (Date.now() >= deadline) {
-      if (tracing) console.error(`dominux presenter: slot ${slot.index} idle fence timed out`)
+  if (await consumed(state, slot)) return null
+  const started = Date.now()
+  const deadline = started + IDLE_LIMIT_MS
+  while (Date.now() < deadline) {
+    await sleep_ms(IDLE_POLL_MS)
+    if (await consumed(state, slot)) {
+      if (tracing && Date.now() - started > 6) {
+        console.error(`dominux presenter: slot ${slot.index} waited ${Date.now() - started}ms`)
+      }
       return null
     }
-    await sleep_ms(IDLE_POLL_MS)
   }
+  if (tracing) console.error(`dominux presenter: slot ${slot.index} idle fence timed out`)
   return null
 }
 
 const begin = async (state) => {
   const slot = slot_of(state, state.next)
-  state.next = (state.next + 1) % RING
+  state.next = (state.next + 1) % state.ring
   await wait_idle(state, slot)
   state.pending = slot.index
   return slot.index
@@ -107,7 +116,7 @@ const open_fence = async (state, slot) => {
 
 const reset_fence = async (state, slot) => {
   if (slot.fence === null || state.shim === null) return null
-  return state.shim.write_bytes(slot.fence.pointer, new Uint8Array(FENCE_BYTES)).catch(the_error)
+  return state.shim.write_bytes(slot.fence.pointer, FENCE_ZERO).catch(the_error)
 }
 
 const release_slot = async (state, slot) => {
@@ -161,7 +170,7 @@ const present_frame = async (state) => {
     window: state.window,
     pixmap: slot.pixmap,
     serial: state.serial,
-    options: OPTIONS,
+    options: state.options,
     yOffset: exported.top ?? 0,
     idleFence: fence === null ? 0 : fence.id,
   })
@@ -182,8 +191,11 @@ const close_slots = async (state) => {
   return null
 }
 
-export const create_presenter = async ({ connection, window, depth = 24, surface }) => {
+export const create_presenter = async ({
+  connection, window, depth = 24, surface, ring = RING_DEFAULT, copy = true,
+}) => {
   const majors = await negotiate(connection)
+  const slots_count = Math.max(1, Math.floor(ring))
   const state = {
     connection,
     window,
@@ -193,20 +205,26 @@ export const create_presenter = async ({ connection, window, depth = 24, surface
     id_base: connection.id_base,
     shim: connection.shim ?? null,
     surface,
+    ring: slots_count,
     slots: [],
     next: 0,
     pending: 0,
     serial: 0,
     verify: surface.width > 0 ? false : true,
     pixmap_first: PIXMAP_FIRST,
-    fence_first: FENCE_FIRST + RING * generations,
+    fence_first: PIXMAP_FIRST + slots_count + slots_count * generations,
+    options: present_options(copy),
   }
   generations += 1
   if (surface.width > 0) await bind_slot(state, slot_of(state, 0))
   // The first import raises any DRI3 error asynchronously; a roundtrip here
   // turns it into a failure the caller can report instead of a blank window.
   await connection.roundtrip(query_extension(PRESENT_NAME))
-  const ring = { begin: () => begin(state), present: () => present_frame(state), close: () => close_slots(state) }
-  if (typeof surface.bind_ring === 'function') surface.bind_ring({ begin: ring.begin })
-  return ring
+  const slots = {
+    begin: () => begin(state),
+    present: () => present_frame(state),
+    close: () => close_slots(state),
+  }
+  if (typeof surface.bind_ring === 'function') surface.bind_ring({ begin: slots.begin })
+  return slots
 }

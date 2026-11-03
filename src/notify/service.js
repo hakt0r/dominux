@@ -144,7 +144,7 @@ export const create_notifications = ({
     return state.started
   }
 
-  const dispatch_message = async (message) => {
+  const dispatch_message = (message) => {
     const top = model.top()
     if (top === null) return null
     if (message.type === 'dismiss' || message.action === DISMISS_ACTION) {
@@ -162,7 +162,7 @@ export const create_notifications = ({
     if (handle === null) return
     const message = await handle.poll().catch(the_error)
     if (message === null || message instanceof Error) return
-    await dispatch_message(message).catch(the_error)
+    await Promise.resolve(dispatch_message(message)).catch(the_error)
   }
 
   const popup_instance = async () => {
@@ -203,13 +203,25 @@ export const create_notifications = ({
     if (handle !== null) await handle.close().catch(the_error)
   }
 
+  const usable = () => state.handle !== null && state.handle.closed !== true
+
+  const prefetch = async (popup, document, box) => {
+    if (typeof popup.prefetch !== 'function') return
+    await Promise.resolve().then(() => popup.prefetch(document, box.width, box.height)).catch(noop)
+  }
+
   const place = async (popup, top, document, box) => {
-    if (state.handle !== null && state.top_id === top.id) {
+    if (usable()) {
       const updated = await state.handle.update(document).catch(the_error)
       const moved = await state.handle.move(box).catch(the_error)
-      return updated !== false && moved !== false && !(updated instanceof Error) && !(moved instanceof Error)
+      const stayed = updated !== false && moved !== false && !(updated instanceof Error) && !(moved instanceof Error)
+      if (stayed) {
+        state.top_id = top.id
+        return true
+      }
     }
     await close_handle()
+    await prefetch(popup, document, box)
     const handle = await popup.open({ document, ...box }).catch(the_error)
     if (handle === null || handle === undefined || handle instanceof Error) return false
     state.handle = handle

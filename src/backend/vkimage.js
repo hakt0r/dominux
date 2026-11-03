@@ -11,6 +11,10 @@ export const IMAGE_TILING_DRM_MODIFIER = 1000158000
 export const USAGE_TRANSFER_SRC = 0x1
 export const USAGE_TRANSFER_DST = 0x2
 export const USAGE_SAMPLED = 0x4
+export const USAGE_COLOR_ATTACHMENT = 0x10
+// The export image is KMS-scanned, so it must stay linear and dma-buf
+// exportable; rendering directly into it also requires COLOR_ATTACHMENT.
+export const SCANOUT_USAGE = USAGE_TRANSFER_SRC | USAGE_TRANSFER_DST | USAGE_COLOR_ATTACHMENT
 export const LAYOUT_UNDEFINED = 0
 export const LAYOUT_TRANSFER_SRC = 6
 export const LAYOUT_TRANSFER_DST = 7
@@ -104,7 +108,7 @@ export const owned_image = async (ctx, info) => {
   return { ...image, memory, width: info.width, height: info.height, format: info.format, layout: LAYOUT_UNDEFINED, context: ctx }
 }
 
-export const import_dmabuf = async (surface, fd, width, height, stride, format) => {
+export const import_dmabuf = async (surface, fd, width, height, stride, format, modifierValue = 0n, offset = 0n) => {
   const ctx = surface
   const vkFormat = format_of(format)
   if (vkFormat === null) return new Error(`dominux: no VkFormat for DRM format 0x${Number(format).toString(16)}`)
@@ -112,9 +116,9 @@ export const import_dmabuf = async (surface, fd, width, height, stride, format) 
   if (missing !== null) return missing
   const shim = await load_shim()
   const layout = await shim.alloc(V.SUBRESOURCE_LAYOUT.size)
-  await V.write_subresource_layout(layout, { offset: 0n, bytes: BigInt(stride * height), rowPitch: BigInt(stride) })
+  await V.write_subresource_layout(layout, { offset, bytes: BigInt(stride * height), rowPitch: BigInt(stride) })
   const modifier = await shim.alloc(V.DRM_MODIFIER_EXPLICIT.size)
-  await V.write_drm_modifier_explicit(modifier, { modifier: 0n, planeCount: 1, layouts: layout })
+  await V.write_drm_modifier_explicit(modifier, { modifier: modifierValue, planeCount: 1, layouts: layout })
   const external = await shim.alloc(V.EXTERNAL_MEMORY_IMAGE_CREATE.size)
   await V.write_external_memory_image_create(external, { handleTypes: HANDLE_TYPE_DMA_BUF, pNext: modifier })
   const image = await create_image(ctx, shim, {
@@ -176,7 +180,7 @@ export const create_scanout_image = async (surface, width, height, format) => {
   await V.write_external_memory_image_create(external, { handleTypes: HANDLE_TYPE_DMA_BUF, pNext: null })
   const image = await create_image(ctx, shim, {
     width, height, format: vkFormat, tiling: IMAGE_TILING_LINEAR,
-    usage: USAGE_TRANSFER_SRC | USAGE_TRANSFER_DST,
+    usage: SCANOUT_USAGE,
     pNext: external, initialLayout: LAYOUT_UNDEFINED,
   })
   if (image instanceof Error) return image

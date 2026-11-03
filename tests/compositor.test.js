@@ -5,6 +5,7 @@ import { renderer_of, copy } from '../src/server/render_ops.js'
 import { drawable_image, window_background } from '../src/server/drawables.js'
 import { compose } from '../src/backend/compositor.js'
 import { create_state } from '../src/server/state.js'
+import { change_property } from 'rt:x11/server/properties.js'
 
 const headless_state = () => {
   const state = create_state({ width: 16, height: 8 })
@@ -174,4 +175,107 @@ await test('the root clears to its background pixel when no wallpaper is set', a
   const pixels = await scanout(state, renderer, 16, 8)
   assert.deepEqual([...pixels.subarray(0, 4)], [0x00, 0x15, 0x00, 0xff], 'the solid background pixel is used')
   assert.deepEqual([...pixels.subarray((7 * 16 + 15) * 4, (7 * 16 + 15) * 4 + 4)], [0x00, 0x15, 0x00, 0xff], 'the whole screen is the backdrop')
+})
+
+const overlaps = (left, right) =>
+  left.x < right.x + right.width && right.x < left.x + left.width &&
+  left.y < right.y + right.height && right.y < left.y + left.height
+
+const draws_of = (state) => renderer_of(state).ops.filter((op) => op.target === state.backend.scanoutImage)
+
+const shown = (state, draws, record) => draws.find((op) => op.image === drawable_image(state, record))
+
+await test('an opaque fullscreen window keeps the wallpaper from being blitted', () => {
+  const state = headless_state()
+  state.resources.get(state.screen.root).attributes.backgroundPixel = 0x00ffffff
+  const child = attach_child(state, 0x400010, 16, 8)
+  const renderer = renderer_of(state)
+  upload(renderer, drawable_image(state, child), 16, 8)
+  renderer.ops.length = 0
+  assert.equal(compose(state), true, 'compose accepts the software backend')
+  const draws = draws_of(state)
+  const wallpaper = state.backend.wallpaper.image
+  assert.equal(draws.some((op) => op.image === wallpaper), false, 'the covered wallpaper is not drawn')
+  const content = shown(state, draws, child)
+  assert.equal(content?.op, 'src', 'opaque content replaces the destination instead of blending')
+  assert.equal(content?.opaque, true, 'the shader forces depth-24 alpha')
+})
+
+await test('an opaque window only hides the wallpaper pixels it covers', () => {
+  const state = headless_state()
+  const child = attach_child(state, 0x400011, 8, 4, { x: 4, y: 1 })
+  const renderer = renderer_of(state)
+  upload(renderer, drawable_image(state, child), 8, 4)
+  renderer.ops.length = 0
+  assert.equal(compose(state), true, 'compose accepts the software backend')
+  const box = { x: 4, y: 1, width: 8, height: 4 }
+  const wallpaper = state.backend.wallpaper.image
+  const blits = draws_of(state).filter((op) => op.image === wallpaper)
+  assert.ok(blits.length > 0, 'the visible wallpaper is still blitted')
+  assert.equal(blits.some((op) => overlaps(op.clip, box)), false, 'no wallpaper texel under the window')
+})
+
+await test('a translucent window never culls what is beneath it', () => {
+  const state = headless_state()
+  const child = attach_child(state, 0x400012, 8, 4, { x: 4, y: 1, depth: 32 })
+  const renderer = renderer_of(state)
+  upload(renderer, drawable_image(state, child), 8, 4)
+  renderer.ops.length = 0
+  assert.equal(compose(state), true, 'compose accepts the software backend')
+  const box = { x: 4, y: 1, width: 8, height: 4 }
+  const wallpaper = state.backend.wallpaper.image
+  const blits = draws_of(state).filter((op) => op.image === wallpaper)
+  assert.equal(shown(state, draws_of(state), child)?.op, 'over', 'translucent content blends')
+  assert.equal(blits.some((op) => overlaps(op.clip, box)), true, 'the wallpaper still shows through')
+})
+
+await test('a window hidden under an opaque window is not drawn', () => {
+  const state = headless_state()
+  const bottom = attach_child(state, 0x400013, 16, 8)
+  const top = attach_child(state, 0x400014, 16, 8)
+  const renderer = renderer_of(state)
+  upload(renderer, drawable_image(state, bottom), 16, 8)
+  upload(renderer, drawable_image(state, top), 16, 8)
+  renderer.ops.length = 0
+  assert.equal(compose(state), true, 'compose accepts the software backend')
+  const draws = draws_of(state)
+  assert.equal(shown(state, draws, bottom), undefined, 'the covered window draws nothing')
+  assert.equal(shown(state, draws, top)?.op, 'src', 'the covering window is drawn')
+})
+
+await test('a border that peeks out from under an opaque window still draws', async () => {
+  const state = headless_state()
+  const bottom = attach_child(state, 0x400015, 8, 4, { x: 4, y: 2 })
+  bottom.borderWidth = 1
+  const top = attach_child(state, 0x400016, 8, 4, { x: 5, y: 3 })
+  const renderer = renderer_of(state)
+  upload(renderer, drawable_image(state, bottom), 8, 4)
+  upload(renderer, drawable_image(state, top), 8, 4)
+  renderer.ops.length = 0
+  assert.equal(compose(state), true, 'compose accepts the software backend')
+  const draws = draws_of(state)
+  assert.equal(shown(state, draws, bottom), undefined, 'the covered content draws nothing')
+  assert.ok(draws.some((op) => op.kind === 'fill'), 'the border ring is still drawn')
+})
+
+const declare_opaque = (state, window) => {
+  const data = new Uint8Array(16)
+  const view = new DataView(data.buffer)
+  view.setUint32(8, window.width, true)
+  view.setUint32(12, window.height, true)
+  change_property(state, window, state.atoms.intern('_NET_WM_OPAQUE_REGION'), 6, 32, data, 0)
+}
+
+await test('a declared-opaque depth-32 window replaces the destination and culls the wallpaper', () => {
+  const state = headless_state()
+  state.resources.get(state.screen.root).attributes.backgroundPixel = 0x00ffffff
+  const child = attach_child(state, 0x400017, 16, 8, { depth: 32 })
+  const renderer = renderer_of(state)
+  upload(renderer, drawable_image(state, child), 16, 8)
+  declare_opaque(state, child)
+  renderer.ops.length = 0
+  assert.equal(compose(state), true, 'compose accepts the software backend')
+  const draws = draws_of(state)
+  assert.equal(shown(state, draws, child)?.op, 'src', 'opaque content replaces the destination instead of blending')
+  assert.equal(draws.some((op) => op.image === state.backend.wallpaper.image), false, 'the covered wallpaper is culled')
 })

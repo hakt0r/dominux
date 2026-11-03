@@ -13,6 +13,7 @@ import { load_shim } from '../backend/shim.js'
 import { open_wayland } from '../wayland/index.js'
 import { repeat_key, sync_pointer_cursor } from './input.js'
 import { release_client_grabs } from 'rt:x11/server/grabs.js'
+import { trace_refresh } from './trace.js'
 
 const POLLIN = 1
 const POLLOUT = 4
@@ -26,6 +27,32 @@ const IDLE_WAIT_MS = 60000
 // enough to notice a live scale change. Four wake-ups a second are free.
 const SCALE_WAIT_MS = 250
 const YIELD_MS = 250
+// One client may already send 3 ms per tick; the tick as a whole must not. Every
+// client still gets one 64 KiB slice first, so nobody starves behind a big reply.
+const TICK_FLUSH_MS = 6
+
+export const PHASE = Object.freeze({
+  poll: 0,
+  accept: 1,
+  read: 2,
+  wayland_dispatch: 3,
+  drain: 4,
+  repeat: 5,
+  scale: 6,
+  present: 7,
+  wayland_present: 8,
+  damage: 9,
+  pump: 10,
+  clients: 11,
+  reap: 12,
+  readback: 13,
+})
+
+const PHASE_NAMES = Object.freeze([
+  'poll.wait', 'clients.accept', 'clients.read', 'wayland.dispatch', 'display.drain',
+  'input.repeat', 'scale.check', 'display.present', 'wayland.present', 'damage.flush',
+  'flush.pump', 'flush.client', 'reap', 'flush.readback',
+])
 
 const noop = () => {}
 const no_wayland = () => null
@@ -46,23 +73,59 @@ export const tick_error_reporter = (log) => {
   }
 }
 
-export const guard_tick = (report, work) => Promise.resolve().then(work).catch(report)
-
 // A tick that takes longer than a handful of frames starves input and the
 // pointer, so it is worth a log line naming the phase that ate the time.
 const SLOW_TICK_MS = 120
 
-const timed_phase = async (timings, name, work) => {
-  const started = Date.now()
-  const result = await work()
-  timings.push([name, Date.now() - started])
-  return result
+const format_timings = (times) => {
+  const timings = []
+  for (let slot = 0; slot < times.length; slot++) {
+    if (times[slot] <= 0) continue
+    timings.push([PHASE_NAMES[slot], Math.round(times[slot] * 10) / 10])
+  }
+  return timings
 }
 
-const woken_of = (entries, ready) =>
-  entries
-    .map((entry) => [entry.label, ready.get(entry.key ?? entry.fd) ?? 0])
-    .filter(([, revents]) => revents !== 0)
+export const woken_of = (entries, count, ready) => {
+  const woken = []
+  for (let index = 0; index < count; index++) {
+    const entry = entries[index]
+    const events = ready.get(entry.key ?? entry.fd) ?? 0
+    if (events !== 0) woken.push([entry.label, events])
+  }
+  return woken
+}
+
+const entry_at = (entries, index, fd, events, key, label) => {
+  const entry = entries[index] ?? (entries[index] = { fd: 0, events: 0, key: null, label: '' })
+  entry.fd = fd
+  entry.events = events
+  entry.key = key
+  entry.label = label
+  return index + 1
+}
+
+// Poll entries are rewritten in place every tick: one object per descriptor,
+// not one per descriptor per tick. The pool is never longer than the high-water
+// mark of live descriptors.
+export const fill_entries = (entries, listeners, state, display, wayland) => {
+  let count = 0
+  for (const listener of listeners) count = entry_at(entries, count, listener.fd, POLLIN, listener, 'listen')
+  for (const client of state.clients) {
+    const events = POLLIN | (client.pending.length > 0 ? POLLOUT : 0)
+    count = entry_at(entries, count, client.fd, events, client, 'client')
+  }
+  for (const entry of display.poll_fds ?? []) {
+    count = entry_at(entries, count, entry.fd, POLLIN, entry, entry.kind ?? 'display')
+  }
+  if (wayland !== null) count = entry_at(entries, count, wayland.fd, POLLIN, 'wayland', 'wayland')
+  return count
+}
+
+export const clear_entries = (entries, count) => {
+  for (let index = count; index < entries.length; index++) entries[index].key = null
+  return null
+}
 
 const outer_box = (state, window) => {
   const origin = absolute_position(state, window)
@@ -153,22 +216,22 @@ const prepare_listeners = async (config, log, shim) => {
   return { listeners, lock, unixPath }
 }
 
-const write_pollfds = async (shim, block, entries) => {
-  const bytes = new Uint8Array(entries.length * 8)
-  const view = new DataView(bytes.buffer)
-  entries.forEach((entry, index) => {
+const write_pollfds = async (shim, block, bytes, view, entries, count) => {
+  for (let index = 0; index < count; index++) {
+    const entry = entries[index]
     view.setInt32(index * 8, entry.fd, true)
     view.setInt16(index * 8 + 4, entry.events, true)
     view.setInt16(index * 8 + 6, 0, true)
-  })
+  }
   await shim.write_bytes(block, bytes)
-  return bytes.length
+  return count * 8
 }
 
-const read_revents = async (shim, block, count) => {
+const read_revents = async (shim, block, count, revents) => {
   const bytes = await shim.read_bytes(block, count * 8)
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
-  return Array.from({ length: count }, (_, index) => view.getInt16(index * 8 + 6, true))
+  for (let index = 0; index < count; index++) revents[index] = view.getInt16(index * 8 + 6, true)
+  return revents
 }
 
 const peer_address = async (shim, fd) => {
@@ -278,6 +341,8 @@ const take_ready = (client) => {
 
 const over_budget = (deadline, sent) => sent >= FLUSH_BUDGET_BYTES || Date.now() >= deadline
 
+const slice_budget = (until) => Math.min(Date.now() + FLUSH_BUDGET_MS, until)
+
 const send_output = async (shim, client, buffer, output, sent) => {
   const slice = output.bytes.subarray(sent, sent + READ_CHUNK)
   await shim.write_bytes(buffer, slice)
@@ -289,15 +354,17 @@ const send_output = async (shim, client, buffer, output, sent) => {
 
 // A large reply (a full-screen GetImage is ~20 MB) must not drain in one tick:
 // each 64 KiB slice costs a copy and a syscall, so the write is capped by bytes
-// and time and the remainder waits for the next POLLOUT.
-const write_output = async (shim, client, buffer, output) => {
-  const deadline = Date.now() + FLUSH_BUDGET_MS
+// and time and the remainder waits for the next POLLOUT. One slice is always
+// sent, even past the tick budget, so no client waits behind another's reply.
+const write_output = async (shim, client, buffer, output, until = Infinity) => {
+  if (output.bytes.length === 0) return 0
+  const deadline = slice_budget(until)
   let sent = 0
-  while (sent < output.bytes.length && !over_budget(deadline, sent)) {
+  do {
     const written = await send_output(shim, client, buffer, output, sent)
     if (written <= 0) break
     sent += written
-  }
+  } while (sent < output.bytes.length && !over_budget(deadline, sent))
   return sent
 }
 
@@ -312,13 +379,13 @@ const settle_output = async (client, output, sent, shim, log) => {
   await stall_check(client, output, sent, shim, log)
 }
 
-export const flush_client = async (state, shim, client, buffer, log) => {
+export const flush_client = async (state, shim, client, buffer, log, until = Infinity) => {
   const output = take_ready(client)
   if (output === null) {
     client.stalledSince = 0
     return
   }
-  const sent = await write_output(shim, client, buffer, output)
+  const sent = await write_output(shim, client, buffer, output, until)
   await settle_output(client, output, sent, shim, log)
 }
 
@@ -368,6 +435,34 @@ const repeat_timeout = (state, now) => {
 
 const yield_engine = () => new Promise((resolve) => setTimeout(resolve, 0))
 
+const readback_pending = (state) => (state.pendingReadbacks?.length ?? 0) > 0
+
+// A present becomes damage when its deadline is pumped. Running that before the
+// compositor turns it into a frame in the same tick, inside the half period
+// `present_lead` reserves; after the composer it waited a whole tick and usually
+// a whole vblank. Readbacks keep a late slot: they must read the frame the
+// composer builds this tick, not the previous one.
+export const build_phases = (state, display, wayland) => {
+  const pump_phase = () => state.flushReadbacks?.(state)
+  const early_pump = () => readback_pending(state) ? null : pump_phase()
+  const late_readback = () => readback_pending(state) ? pump_phase() : null
+  const phases = []
+  if (wayland !== null) phases.push({ slot: PHASE.wayland_dispatch, run: () => wayland.dispatch(state) })
+  phases.push(
+    { slot: PHASE.drain, run: () => display.drain(state) },
+    { slot: PHASE.repeat, run: () => pump_repeat(state, Date.now()) },
+    { slot: PHASE.scale, run: () => state.scaleTick?.(state) },
+    { slot: PHASE.pump, run: early_pump },
+    { slot: PHASE.present, run: () => display.present(state) },
+  )
+  if (wayland !== null) phases.push({ slot: PHASE.wayland_present, run: () => wayland.present?.() })
+  phases.push(
+    { slot: PHASE.damage, run: () => state.damageFlush?.(state) },
+    { slot: PHASE.readback, run: late_readback },
+  )
+  return phases
+}
+
 export const serve = async (state, display, config) => {
   const log = create_log(config.logLevel)
   const report_tick_error = tick_error_reporter(log)
@@ -382,80 +477,106 @@ export const serve = async (state, display, config) => {
   const interrupt = onSignal(SIG.SIGINT)
   state.running = true
 
-  const poll_once = async (entries, timeout) => {
-    if (entries.length > poll_capacity) {
+  const poll_entries = []
+  const revents = []
+  const ready = new Map()
+  const phase_ms = new Float64Array(PHASE_NAMES.length)
+  let poll_bytes = new Uint8Array(poll_capacity * 8)
+  let poll_view = new DataView(poll_bytes.buffer)
+
+  const poll_once = async (entries, count, timeout) => {
+    if (count > poll_capacity) {
       await shim.free(poll_block)
-      poll_capacity = Math.max(entries.length * 2, 64)
+      poll_capacity = Math.max(count * 2, 64)
       poll_block = await shim.alloc(poll_capacity * 8)
+      poll_bytes = new Uint8Array(poll_capacity * 8)
+      poll_view = new DataView(poll_bytes.buffer)
     }
-    const count = await write_pollfds(shim, poll_block, entries)
+    await write_pollfds(shim, poll_block, poll_bytes, poll_view, entries, count)
     expectBlock(timeout)
-    const ready = await shim.poll(poll_block, entries.length, timeout)
-    if (ready <= 0) return new Map()
-    const revents = await read_revents(shim, poll_block, entries.length)
-    const by_fd = new Map()
-    entries.forEach((entry, index) => by_fd.set(entry.key ?? entry.fd, revents[index]))
-    return by_fd
+    const signalled = await shim.poll(poll_block, count, timeout)
+    ready.clear()
+    if (signalled <= 0) return ready
+    if (revents.length < count) revents.length = count
+    await read_revents(shim, poll_block, count, revents)
+    for (let index = 0; index < count; index++) {
+      const entry = entries[index]
+      ready.set(entry.key ?? entry.fd, revents[index])
+    }
+    return ready
   }
+
+  // Phase closures and the timing array are built once: a tick then does no
+  // bookkeeping allocation at all, and only a slow tick formats the breakdown.
+  const phases = build_phases(state, display, wayland)
 
   try {
     let lastYield = Date.now()
     while (state.running && stop.value === 0 && interrupt.value === 0) {
+      trace_refresh()
       const tickStart = Date.now()
-      const timings = []
-      const entries = listeners.map((listener) => ({ fd: listener.fd, events: POLLIN, key: listener, label: 'listen' }))
-      for (const client of state.clients) {
-        entries.push({ fd: client.fd, events: POLLIN | (client.pending.length > 0 ? POLLOUT : 0), key: client, label: 'client' })
-      }
-      for (const entry of display.poll_fds ?? []) entries.push({ fd: entry.fd, events: POLLIN, key: entry, label: entry.kind ?? 'display' })
-      if (wayland !== null) entries.push({ fd: wayland.fd, events: POLLIN, key: 'wayland', label: 'wayland' })
-      const now = Date.now()
+      phase_ms.fill(0)
+      const count = fill_entries(poll_entries, listeners, state, display, wayland)
+      clear_entries(poll_entries, count)
       const scale_wait = state.scaleTick === undefined ? IDLE_WAIT_MS : SCALE_WAIT_MS
-      const timeout = Math.min(poll_timeout_of(display, state, now), repeat_timeout(state, now), scale_wait)
-      const ready = await timed_phase(timings, 'poll.wait', () => poll_once(entries, timeout))
+      const timeout = Math.min(poll_timeout_of(display, state, tickStart), repeat_timeout(state, tickStart), scale_wait)
+      const wait_started = Date.now()
+      await poll_once(poll_entries, count, timeout)
+      phase_ms[PHASE.poll] = Date.now() - wait_started
       const busy = ready.size > 0
-      const woken = woken_of(entries, ready)
 
-      await timed_phase(timings, 'clients.accept', async () => {
-        for (const listener of listeners) {
-          if (((ready.get(listener) ?? 0) & POLLIN) !== 0) await accept_all(state, shim, listener, log)
-        }
-      })
-
-      await timed_phase(timings, 'clients.read', async () => {
-        for (const client of [...state.clients]) {
-          const revents = ready.get(client) ?? 0
-          if (revents === 0) continue
-          if ((revents & POLLIN) !== 0) {
-            const drained = await maybe_read(state, shim, client, buffer, fd_block)
-            if (drained === 0) client.closed = true
-          }
-          if ((revents & (POLLERR | POLLHUP)) !== 0) client.closed = true
-        }
-      })
-
-      if (wayland !== null) await guard_tick(report_tick_error, () => timed_phase(timings, 'wayland.dispatch', () => wayland.dispatch(state)))
-      await guard_tick(report_tick_error, () => timed_phase(timings, 'display.drain', () => display.drain(state)))
-      await guard_tick(report_tick_error, () => pump_repeat(state, Date.now()))
-      await guard_tick(report_tick_error, () => timed_phase(timings, 'scale.check', () => state.scaleTick?.()))
-      await guard_tick(report_tick_error, () => timed_phase(timings, 'display.present', () => display.present(state)))
-      if (wayland !== null) await guard_tick(report_tick_error, () => timed_phase(timings, 'wayland.present', () => wayland.present?.()))
-      await guard_tick(report_tick_error, () => timed_phase(timings, 'damage.flush', () => state.damageFlush?.(state)))
-      await guard_tick(report_tick_error, () => timed_phase(timings, 'flush.pump', () => state.flushReadbacks?.(state)))
-
-      for (const client of state.clients) {
-        if (!client.closed) await timed_phase(timings, 'flush.client', () => flush_client(state, shim, client, buffer, log))
+      let started = Date.now()
+      for (const listener of listeners) {
+        if (((ready.get(listener) ?? 0) & POLLIN) !== 0) await accept_all(state, shim, listener, log)
       }
-      await timed_phase(timings, 'reap', () => reap(state, shim, log))
+      phase_ms[PHASE.accept] = Date.now() - started
 
-      const waited = timings.find(([name]) => name === 'poll.wait')?.[1] ?? 0
+      started = Date.now()
+      for (const client of state.clients) {
+        const events = ready.get(client) ?? 0
+        if (events === 0) continue
+        if ((events & POLLIN) !== 0) {
+          const drained = await maybe_read(state, shim, client, buffer, fd_block)
+          if (drained === 0) client.closed = true
+        }
+        if ((events & (POLLERR | POLLHUP)) !== 0) client.closed = true
+      }
+      phase_ms[PHASE.read] = Date.now() - started
+
+      for (const phase of phases) {
+        started = Date.now()
+        try {
+          await phase.run()
+        } catch (error) {
+          report_tick_error(error)
+        }
+        phase_ms[phase.slot] = Date.now() - started
+      }
+
+      started = Date.now()
+      const flush_until = started + TICK_FLUSH_MS
+      for (const client of state.clients) {
+        if (!client.closed) await flush_client(state, shim, client, buffer, log, flush_until)
+      }
+      phase_ms[PHASE.clients] = Date.now() - started
+
+      started = Date.now()
+      await reap(state, shim, log)
+      phase_ms[PHASE.reap] = Date.now() - started
+
+      const waited = phase_ms[PHASE.poll]
       const ms = Date.now() - tickStart
       const work = ms - waited
       // Time spent parked until a client sends something is the client's, not
       // the server's. A tick is slow when the work after the wake is, or when
       // the wake itself ran past the timeout it declared.
       if (work >= SLOW_TICK_MS || waited > timeout + SLOW_TICK_MS) {
-        log.warn('loop', 'slow tick', { ms, wait: waited, work, timeout, clients: state.clients.length, presents: state.presents?.length ?? 0, busy, woken, timings })
+        log.warn('loop', 'slow tick', {
+          ms, wait: waited, work, timeout, clients: state.clients.length,
+          presents: state.presents?.length ?? 0, busy,
+          woken: woken_of(poll_entries, count, ready),
+          timings: format_timings(phase_ms),
+        })
       }
 
       if (busy && Date.now() - lastYield >= YIELD_MS) {

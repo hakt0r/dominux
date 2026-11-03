@@ -5,7 +5,7 @@ const THEME_KEYS = Object.freeze(['bg', 'panel', 'border', 'accent', 'text', 'di
 const POSITIONS = Object.freeze(['top', 'bottom'])
 export const DEFAULT_CONFIG = Object.freeze({
   height: 24,
-  fps: 20,
+  fps: 0,
   scale: null,
   width: 0,
   position: 'top',
@@ -19,7 +19,7 @@ export const DEFAULT_CONFIG = Object.freeze({
 const HEX = /^#[0-9a-f]{6}$/i
 const LIMITS = Object.freeze({
   height: [8, 128],
-  fps: [1, 120],
+  fps: [0, 240],
   scale: [1, 8],
   width: [0, 16384],
   dock_width: [0, 512],
@@ -59,6 +59,8 @@ export const normalize_config = (raw = {}, overrides = {}) => {
     theme: theme_of(raw),
   }
 }
+
+export const frame_interval_ms = (fps) => (fps > 0 ? 1000 / fps : 0)
 
 export const scaled_geometry = (config, milli = 1000) => {
   const ratio = clamp_milli(milli) / 1000

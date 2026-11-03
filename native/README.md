@@ -18,6 +18,35 @@ headers so the JS struct offsets can be checked against the real ABI.
 
 Everything here is glue: protocol, KMS policy and Vulkan live in `../src`.
 
+## PipeWire client
+
+`pw.c`, `pw_load.c`, `pw_registry.c`, `pw_params.c`, `pw_action.c` and
+`pw_json.c` are linked into `libdominux.so.1`. They add the `dxpw_*` ABI; they
+do **not** add a link-time dependency on PipeWire.
+
+- `make` compiles them only when `pkg-config --cflags libpipewire-0.3`
+  succeeds, so a build host without the headers produces a shim without audio
+  and every other symbol still links.
+- `pw_load.c` resolves the fourteen non-inline PipeWire entry points through
+  `dlopen("libpipewire-0.3.so.0")`. A host without the runtime library loads
+  the shim normally and `dxpw_open()` returns `-1` with a reason; the tray
+  element degrades to dim.
+- A dedicated `pw_thread_loop` owns the graph connection. Registry globals,
+  node `Props`, device `Profile`/`Route` params and the `default` metadata
+  object are subscribed to; JS never polls the daemon.
+- `dxpw_snapshot()` writes one JSON document into a fixed internal buffer when
+  the state version changed, and returns `0` when it did not. JS reads it
+  through `dxpw_buffer()`. Defaults, devices, profiles, ports, volume, mute and
+  stream properties are all in that document.
+- Writes are `dxpw_set_default(name, source)`, `dxpw_set_volume(id, milli)`
+  (linear amplitude × 1000), `dxpw_set_mute`, `dxpw_set_profile` and
+  `dxpw_set_port`. The cubic percentage the UI shows is computed in
+  `../src/tray/audio/scale.js`, not here.
+- `dxpw_open()` does two core syncs so the first snapshot already contains the
+  registry and its info. A core error marks the connection dead; the next
+  `dxpw_open()` tears the old thread loop down and reconnects. The provider
+  calls `dxpw_reconcile()` every 30 s.
+
 ## Wayland host
 
 `libdominux-wl.so.1` (built from `wayland.c`, `protocol/wl_bind.c` and the

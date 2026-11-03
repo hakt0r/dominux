@@ -143,7 +143,7 @@ const image_pixel = (op, x, y) => {
   const u = (x + 0.5 - dst.x) / (dst.width || 1)
   const v = (y + 0.5 - dst.y) / (dst.height || 1)
   const texel = fetch(op.image, src.x + u * src.width, src.y + v * src.height, linear)
-  if (op.image.opaque === true) texel.a = FULL
+  if (op.image.opaque === true || op.opaque === true) texel.a = FULL
   if (op.mask === undefined || op.mask === null) return texel
   const maskSrc = op.maskSrc ?? { x: 0, y: 0, width: op.mask.width, height: op.mask.height }
   const covered = coverage(op.mask, maskSrc.x + u * maskSrc.width, maskSrc.y + v * maskSrc.height, linear)

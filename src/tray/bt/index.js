@@ -1,153 +1,242 @@
-// index — the Bluetooth tray provider: a dim/off/on/count bar element and a
-// menu that reads BlueZ state and dispatches bluetoothctl actions.
+// index — the Bluetooth tray provider. BlueZ state arrives over the system bus;
+// this file owns the connection, the pairing agent, the dialog and the actions.
 
-import { create_provider, item, menu, section } from '../provider.js'
-import { SCAN_SECONDS, system_runner } from './commands.js'
-import { NO_STATE, apply, read_state } from './state.js'
+import { env } from 'rt:io'
+import { connect as connect_bus } from '../../dbus/bus.js'
+import { create_agent } from './agent.js'
+import { create_backend } from './backend.js'
+import { create_pairer } from './pairing.js'
+import { ICON_GLYPH, element_of, menu_of } from './menu.js'
 
-const ICON = '󰂯'
-const INTERVAL = 8000
-const WIDTH = 320
-const LOW_BATTERY = 20
-const FALLBACK_GLYPH = '󰂯'
+const TITLE = 'Bluetooth'
+const INTERVAL = 1000
+const PROMPT_WAIT_MS = 2000
+const RECONNECT_MS = 5000
+const SYSTEM_BUS = 'unix:path=/var/run/dbus/system_bus_socket'
+const DEVICE_ACTION = /^device:([0-9a-f:]{17}):(connect|disconnect|pair|trust|remove|rename)$/i
+const PAIR_INTENT = /^device:pair:([0-9a-f:]{17})$/i
+const the_error = (error) => error
 
-const GLYPHS = Object.freeze({
-  'audio-headset': '󰋋',
-  'audio-card': '󰓃',
-  'input-keyboard': '󰌌',
-  'input-mouse': '󰍽',
-  phone: '󰏲',
-  computer: '󰟀',
+const pause = (ms) => new Promise((resolve) => {
+  setTimeout(resolve, ms)
 })
 
-const element = (text, tone, title) => ({ text, tone, title })
-
-export const create_bt = ({ runner = system_runner, interval = INTERVAL } = {}) => {
-  let state = NO_STATE
-
-  return create_provider({
-    id: 'bt',
-    title: 'Bluetooth',
-    icon: ICON,
-    interval,
-    async update() {
-      state = await read_state(runner)
-    },
-    element: () => element_of(state),
-    menu: () => menu_of(state),
-    async act(action) {
-      const next = await apply(runner, action)
-      if (next !== null) state = next
-    },
-  })
+const named = (name, detail) => {
+  const error = new Error(detail || name)
+  error.name = name
+  return error
 }
 
-const element_of = (state) => {
-  if (!state.tool) return element('󰂲', 'dim', 'Bluetooth: bluetoothctl not found')
-  if (state.controller === null) return element('󰂲', 'dim', 'Bluetooth: no adapter')
-  const alias = state.controller.alias
-  if (!state.controller.powered) return element('󰂲', 'dim', `Bluetooth off · ${alias}`)
-  const count = state.connected.length
-  if (count === 0) return element('󰂯', 'warn', `Bluetooth on · no devices · ${alias}`)
-  return element(`󰂱 ${count}`, 'good', `Bluetooth · ${count} connected · ${alias}`)
-}
+const address_of = (match) => match[1].toUpperCase()
 
-const menu_of = (state) =>
-  menu({
-    title: 'Bluetooth',
-    subtitle: subtitle_of(state),
-    icon: ICON,
-    footer: 'bluetoothctl',
-    width: WIDTH,
-    sections: sections_of(state),
-  })
+const system_bus = () => connect_bus({ address: env('DBUS_SYSTEM_BUS_ADDRESS') || SYSTEM_BUS })
 
-const subtitle_of = (state) => {
-  if (!state.tool) return 'bluetoothctl not found'
-  if (state.controller === null) return 'no adapter'
-  return `${state.controller.alias} · ${state.controller.address}`
-}
+export const create_bt = (options = {}) => {
+  const interval = options.interval ?? INTERVAL
+  const prompt_wait_ms = options.prompt_wait_ms ?? PROMPT_WAIT_MS
+  const connect = options.connect ?? system_bus
+  const clock = options.now ?? Date.now
+  let bus = options.bus ?? null
+  let backend = null
+  let agent = null
+  let pairer = null
+  let dialog = null
+  let started = false
+  let starting = null
+  let last_error = ''
+  let last_refresh = -Infinity
+  let reconnect_at = 0
 
-const sections_of = (state) => {
-  if (!state.tool) return [missing_section('bluetoothctl not found', 'install the bluez package', 'warn')]
-  if (state.controller === null) return [missing_section('No Bluetooth adapter', 'no controller found', 'dim')]
-  return active_sections(state)
-}
-
-const active_sections = (state) => {
-  const rows = [toggle_section(state)]
-  if (state.error !== '') rows.push(error_section(state.error))
-  if (state.connected.length > 0) rows.push(connected_section(state.connected))
-  if (state.paired.length > 0) rows.push(section('Paired', state.paired.map(paired_row)))
-  rows.push(scan_section(state.controller))
-  return rows
-}
-
-const toggle_section = (state) =>
-  section('', [
-    item({
-      kind: 'toggle',
-      action: state.controller.powered ? 'power:off' : 'power:on',
-      label: 'Bluetooth',
-      detail: state.controller.powered ? 'on' : 'off',
-      checked: state.controller.powered,
-    }),
-  ])
-
-const error_section = (error) =>
-  section('', [item({ kind: 'label', action: '', label: error, detail: 'last action failed', tone: 'bad' })])
-
-const connected_section = (devices) => {
-  const meter = battery_meter(devices[0])
-  const rows = meter === null ? devices.map(connected_row) : [meter, ...devices.map(connected_row)]
-  return section('Connected', rows)
-}
-
-const battery_meter = (device) => {
-  if (device.battery === null) return null
-  return {
-    kind: 'meter',
-    label: 'Battery',
-    detail: device.name,
-    value: device.battery / 100,
-    trailing: `${device.battery}%`,
-    tone: battery_tone(device.battery),
+  const on_prompt = (prompt) => {
+    if (prompt === null) {
+      if (dialog !== null && dialog.source === 'agent') dialog = null
+      return
+    }
+    dialog = { ...prompt, source: 'agent' }
+    if (pairer !== null) pairer.prompted(prompt)
   }
+
+  const register_agent = async () => {
+    if (agent !== null) return true
+    agent = create_agent({ bus, on_prompt })
+    return agent.register()
+  }
+
+  const begin = async (now) => {
+    if (bus === null) {
+      const link = await Promise.resolve().then(connect).catch(the_error)
+      if (link instanceof Error) {
+        last_error = `BlueZ unavailable: ${link.message}`
+        reconnect_at = now + RECONNECT_MS
+        return link
+      }
+      bus = link
+    }
+    if (backend === null) {
+      backend = create_backend({ bus, now: clock })
+      pairer = create_pairer({ backend, now: clock })
+    }
+    const ready = await backend.start()
+    if (ready instanceof Error) {
+      last_error = ready.message
+      reconnect_at = now + RECONNECT_MS
+      return ready
+    }
+    started = true
+    last_error = ''
+    const registered = await register_agent()
+    if (registered instanceof Error) last_error = `agent: ${registered.name}: ${registered.message}`
+    return true
+  }
+
+  const ensure = async (now) => {
+    if (started) return backend
+    if (now < reconnect_at) return backend
+    if (starting !== null) return starting
+    starting = begin(now).catch(the_error)
+    const result = await starting
+    starting = null
+    return result
+  }
+
+  const progress_of = (address) => {
+    const job = pairer === null ? null : pairer.status(address)
+    if (job === null) return ''
+    if (job.state === 'failed') return `failed: ${job.error}`
+    return job.state
+  }
+
+  const state = () => ({
+    available: started,
+    adapter: backend === null ? null : backend.adapter(),
+    devices: backend === null ? [] : backend.devices(),
+    dialog,
+    error: last_error,
+    best: backend === null ? null : backend.best_known(),
+    progress: progress_of,
+  })
+
+  const pair_intent = async (address) => {
+    if (pairer === null) return named('org.bluez.Error.DoesNotExist', 'no Bluetooth backend')
+    const job = pairer.start(address)
+    if (job instanceof Error) return job
+    await Promise.race([job.first.promise, pause(prompt_wait_ms)])
+    return undefined
+  }
+
+  const dismiss = async () => {
+    const rejected = agent !== null && agent.reject('Cancelled')
+    if (!rejected) dialog = null
+    if (backend !== null && backend.adapter()?.discovering === true) return backend.stop_discovery()
+    return undefined
+  }
+
+  const submit_pair = async (fields) => {
+    if (agent === null) return named('org.bluez.Error.Failed', 'no pairing agent')
+    const name = dialog === null ? 'pin' : dialog.name
+    const value = fields[name] ?? Object.values(fields)[0] ?? ''
+    return agent.answer(value) ? undefined : named('org.bluez.Error.Rejected', 'invalid response')
+  }
+
+  const submit_rename = async (fields) => {
+    if (dialog === null || dialog.source !== 'ui') return undefined
+    const alias = String(fields.alias ?? '').trim()
+    if (alias === '') return undefined
+    const address = dialog.address
+    dialog = null
+    return backend.set_alias(address, alias)
+  }
+
+  const open_rename = (address) => {
+    const device = backend.device(address)
+    if (device === null) return named('org.bluez.Error.DoesNotExist', `unknown device ${address}`)
+    dialog = {
+      kind: 'input',
+      name: 'alias',
+      label: 'Rename device',
+      detail: device.name,
+      value: device.alias,
+      submit: true,
+      submit_label: 'Rename',
+      action: 'bt:rename-submit',
+      address: device.address,
+      source: 'ui',
+    }
+    return undefined
+  }
+
+  const connect_best = () => {
+    const best = backend.best_known()
+    return best === null ? named('org.bluez.Error.DoesNotExist', 'no known device') : pair_intent(best.address)
+  }
+
+  const device_action = async (verb, address) => {
+    if (verb === 'connect' || verb === 'pair') return pair_intent(address)
+    if (verb === 'rename') return open_rename(address)
+    if (verb === 'trust') {
+      const device = backend.device(address)
+      if (device === null) return named('org.bluez.Error.DoesNotExist', `unknown device ${address}`)
+      return backend.set_trusted(address, !device.trusted)
+    }
+    if (verb === 'remove') {
+      pairer.forget(address)
+      return backend.remove_device(address)
+    }
+    pairer.forget(address)
+    return backend.disconnect(address)
+  }
+
+  const apply = async (text, fields) => {
+    if (text === 'nav:back') return dismiss()
+    if (text === 'bt:pair-submit') return submit_pair(fields)
+    if (text === 'bt:rename-submit') return submit_rename(fields)
+    if (text === 'bt:dialog-close') {
+      dialog = null
+      return undefined
+    }
+    if (text === 'power:on') return backend.power(true, { pairable: true })
+    if (text === 'power:off') return backend.power(false)
+    if (text === 'discoverable:on') return backend.set_discoverable(true)
+    if (text === 'discoverable:off') return backend.set_discoverable(false)
+    if (text === 'scan:start') return backend.start_discovery()
+    if (text === 'scan:stop') return backend.stop_discovery()
+    if (text === 'connect:best') return connect_best()
+    if (text === 'connect:all') return Promise.all(backend.devices()
+      .filter((device) => device.paired && !device.connected)
+      .map((device) => pair_intent(device.address)))
+    const intent = text.match(PAIR_INTENT)
+    if (intent !== null) return pair_intent(address_of(intent))
+    const match = text.match(DEVICE_ACTION)
+    return match === null ? null : device_action(match[2], address_of(match))
+  }
+
+  const act = async (action, fields = {}) => {
+    await ensure(clock())
+    if (backend === null) return false
+    const result = await apply(String(action ?? ''), fields ?? {})
+    if (result !== null && result !== undefined) {
+      last_error = result instanceof Error ? `${result.name}: ${result.message}` : ''
+    }
+    return result !== null
+  }
+
+  return Object.freeze({
+    id: 'bt',
+    title: TITLE,
+    icon: ICON_GLYPH,
+    interval,
+    async refresh(now = Date.now()) {
+      if (now - last_refresh < interval) return
+      last_refresh = now
+      await ensure(now)
+      if (bus !== null) await Promise.resolve().then(() => bus.pump()).catch(the_error)
+      if (backend !== null) {
+        backend.tick(now)
+        pairer.tick(now)
+      }
+    },
+    element: () => element_of(state()),
+    menu: () => menu_of(state()),
+    act,
+  })
 }
-
-const connected_row = (device) =>
-  item({
-    action: `device:${device.address}:disconnect`,
-    label: device.name,
-    detail: detail_of(device),
-    icon: glyph_of(device.icon),
-    trailing: device.battery === null ? '' : `${device.battery}%`,
-    tone: battery_tone(device.battery),
-  })
-
-const paired_row = (device) =>
-  item({
-    action: `device:${device.address}:connect`,
-    label: device.name,
-    detail: detail_of(device),
-    icon: glyph_of(device.icon),
-  })
-
-const scan_section = (controller) =>
-  section('', [
-    item({
-      action: 'scan:start',
-      label: 'Scan for devices',
-      detail: controller.discovering ? 'scanning' : `${SCAN_SECONDS} seconds`,
-      icon: '󰗧',
-      disabled: controller.discovering,
-    }),
-  ])
-
-const missing_section = (label, detail, tone) => section('Bluetooth', [item({ kind: 'label', label, detail, tone })])
-
-const detail_of = (device) => (device.icon === '' ? device.address : device.icon)
-
-const glyph_of = (icon) => GLYPHS[icon] ?? FALLBACK_GLYPH
-
-const battery_tone = (battery) => (battery !== null && battery < LOW_BATTERY ? 'warn' : 'text')

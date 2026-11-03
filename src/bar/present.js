@@ -1,4 +1,7 @@
-// The bar's presentation path lives in `x11p/presenter.js` so the tray popup
-// shares it instead of duplicating the DRI3 sequence.
+import { create_presenter as create_shared_presenter, present_options } from '../x11p/presenter.js'
 
-export { create_presenter } from '../x11p/presenter.js'
+export const BAR_RING = 4
+export const BAR_PRESENT_OPTIONS = present_options(false)
+
+export const create_presenter = (options) =>
+  create_shared_presenter({ ...options, ring: BAR_RING, copy: false })

@@ -5,6 +5,7 @@
 
 import { load_shim } from '../backend/shim.js'
 import { create_frame_pipe } from './frames.js'
+import { mark, now } from './timing.js'
 
 export const POLL_CAPACITY = 8192
 const UNMATCHED_LIMIT = 3
@@ -49,17 +50,6 @@ const shim_once = () => {
 }
 
 const shim_of = () => shim_once().then(({ shim }) => shim)
-
-const sleep_ms = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
-
-// The Show job runs on the GTK thread; the final Present must not outrun it.
-const wait_mapped = async (native) => {
-  for (let attempt = 0; attempt < 24; attempt++) {
-    if (await settle(() => native.alive()) === true) return true
-    await sleep_ms(4)
-  }
-  return false
-}
 
 const shim_native = {
   async open(document, x, y, width, height) {
@@ -115,6 +105,7 @@ export const create_popup = ({ native = shim_native, frames = create_frame_pipe(
   let geometry_of = null
   let expected = null
   let unmatched = 0
+  let opened_at = 0
 
   const settled = (message) =>
     expected !== null && message.width === expected.width && message.height === expected.height
@@ -127,12 +118,14 @@ export const create_popup = ({ native = shim_native, frames = create_frame_pipe(
   const present = async (message) => {
     if (!settled(message) && ++unmatched < UNMATCHED_LIMIT) return null
     unmatched = 0
+    mark('frame', `${message.width}x${message.height} seq=${message.seq} +${(now() - opened_at).toFixed(2)}ms`)
     const outcome = await frames.deliver(message, geometry_of).catch(the_error)
     if (outcome instanceof Error) {
       console.error(`dominux popup: frame present failed: ${outcome.message}`)
     } else if (outcome !== null) {
+      mark('present', `+${(now() - opened_at).toFixed(2)}ms`)
       await settle(() => native.show())
-      await wait_mapped(native)
+      mark('mapped', `+${(now() - opened_at).toFixed(2)}ms`)
     }
     return outcome
   }
@@ -199,6 +192,7 @@ export const create_popup = ({ native = shim_native, frames = create_frame_pipe(
   const open = async ({ document, x, y, width, height }) => {
     expected = { width, height }
     unmatched = 0
+    opened_at = now()
     if (current !== null) await current.close()
     if (typeof native.frame === 'function') {
       // A resident popup re-announces the frame it was showing; the first frame
@@ -208,6 +202,7 @@ export const create_popup = ({ native = shim_native, frames = create_frame_pipe(
     }
     const code = await settle(() => native.open(document, x, y, width, height))
     if (code === null || Number(code) < 0) return null
+    mark('open', `+${(now() - opened_at).toFixed(2)}ms`)
     current = make_handle()
     return current
   }

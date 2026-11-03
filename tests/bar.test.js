@@ -208,7 +208,7 @@ await test('the bar config clamps values and layers the CLI over the file', () =
     { height: 32 },
   )
   assert.equal(config.height, 32, 'the CLI wins over the file')
-  assert.equal(config.fps, 1)
+  assert.equal(config.fps, 0, 'fps 0 means the panel rate')
   assert.equal(config.position, 'bottom')
   assert.deepEqual(config.theme, { accent: '#00ff00' })
   assert.equal(normalize_config({ position: 'left' }).position, 'top')

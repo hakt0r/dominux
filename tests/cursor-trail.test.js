@@ -90,8 +90,8 @@ await test('a cursor image or hotspot change repaints the sprite it replaced', a
   assert.deepEqual(inked(state), ['4,4', '5,4', '4,5', '5,5'], 'the first sprite is painted')
   sprite(state, 3, 1, 2, 0)
   const damage = await frame(state)
-  assert.deepEqual(damage, [{ x: 4, y: 4, width: 2, height: 2 }, { x: 2, y: 4, width: 3, height: 1 }],
-    'the old box and the new one are both dirty')
+  assert.deepEqual(damage, [{ x: 2, y: 4, width: 2, height: 1 }, { x: 4, y: 4, width: 2, height: 2 }],
+    'the old and new boxes are dirty once each, without overlap')
   assert.deepEqual(inked(state), ['2,4', '3,4', '4,4'], 'the replaced sprite is gone')
 })
 

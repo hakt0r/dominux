@@ -51,12 +51,14 @@ export const run_warm = async ({
     current.reset()
     const frame = painter.paint(current.view())
     trace('painted')
-    await surface.present(frame, { map: true })
+    const presented = await surface.present(frame, { map: true })
     trace('presented')
+    if (presented === false) return false
     await surface.grab()
     trace('grabbed')
     shown = true
     trace('mapped')
+    return true
   }
 
   const hide = async () => {

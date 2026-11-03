@@ -69,7 +69,24 @@ const meter_html = (entry) => {
 
 const trailing_html = (entry) => (entry.trailing === '' ? '' : `<span class="tr">${escape_html(entry.trailing)}</span>`)
 
+const FIELD_KINDS = Object.freeze(['input', 'secret', 'select'])
+
+const control_html = (entry) => {
+  if (entry.kind === 'select') {
+    const options = entry.options
+      .map((option) => `<option value="${escape_html(option.value)}"${option.checked ? ' selected' : ''}>${escape_html(option.label)}</option>`)
+      .join('')
+    return `<select data-field="${escape_html(entry.name)}">${options}</select>`
+  }
+  const type = entry.kind === 'secret' ? 'password' : 'text'
+  return `<input type="${type}" data-field="${escape_html(entry.name)}" value="${escape_html(entry.value)}" autocomplete="off" spellcheck="false">`
+}
+
+const field_html = (entry) =>
+  `<label class="field"><span class="fl">${escape_html(entry.label)}</span>${control_html(entry)}${entry.detail === '' ? '' : `<span class="fd">${escape_html(entry.detail)}</span>`}</label>`
+
 const item_html = (entry) => {
+  if (FIELD_KINDS.includes(entry.kind)) return field_html(entry)
   const classes = ['row', `kind-${entry.kind}`, `tone-${entry.tone}`]
   if (entry.checked === true) classes.push('is-on')
   if (entry.disabled) classes.push('is-off')
@@ -89,8 +106,11 @@ const item_html = (entry) => {
   })}>${inner}</button>`
 }
 
-const section_html = (entry) =>
-  `<section>${entry.title === '' ? '' : `<h2>${escape_html(entry.title)}</h2>`}${entry.items.map(item_html).join('')}</section>`
+const section_html = (entry) => {
+  const fields = entry.items.some((item) => FIELD_KINDS.includes(item.kind)) ? ' data-fields' : ''
+  const title = entry.title === '' ? '' : `<h2>${escape_html(entry.title)}</h2>`
+  return `<section${fields}>${title}${entry.items.map(item_html).join('')}</section>`
+}
 
 const header_html = (model) =>
   `<header>${icon_html(model.icon)}${text_html(model.title, model.subtitle)}<button type="button" class="close" data-action="__dismiss" aria-label="Close">✕</button></header>`
@@ -150,6 +170,12 @@ button.row:focus-visible{box-shadow:inset 0 0 0 1px var(--accent)}
 .mk.switch i{position:absolute;top:2px;left:2px;width:9px;height:9px;border-radius:50%;background:var(--dim);transition:transform 120ms,background 120ms}
 .mk.switch[data-on="true"]{background:rgba(34,211,238,.22);border-color:var(--accent)}
 .mk.switch[data-on="true"] i{transform:translateX(11px);background:var(--accent)}
+section[data-fields]{gap:6px;padding:6px 8px}
+.field{display:flex;flex-direction:column;gap:3px}
+.fl{font-size:10px;letter-spacing:.1em;text-transform:uppercase;color:var(--dim)}
+.field input,.field select{width:100%;height:30px;padding:0 8px;border:1px solid var(--border);border-radius:6px;background:rgba(255,255,255,.05);color:var(--text);font:inherit}
+.field input:focus,.field select:focus{border-color:var(--accent);outline:none}
+.fd{color:var(--dim);font-size:10.5px}
 footer{display:flex;justify-content:space-between;gap:8px;padding:5px 10px;border-top:1px solid var(--border);color:var(--dim);font-size:10.5px;flex:none}
 .hint{letter-spacing:.08em;text-transform:uppercase}
 `
@@ -161,14 +187,27 @@ const send = (message) => {
   if (bridge) bridge.postMessage(body)
   else if (window.dominux_send) window.dominux_send(body)
 }
+const fields_of = (row) => {
+  const scope = typeof row.closest === 'function' ? row.closest('section[data-fields]') : null
+  const fields = {}
+  if (scope === null) return fields
+  for (const field of scope.querySelectorAll('[data-field]')) fields[field.dataset.field] = field.value
+  return fields
+}
+const activate = (row) => send({ type: 'action', action: row.dataset.action, fields: fields_of(row) })
 document.addEventListener('click', (event) => {
   const row = event.target.closest('[data-action]')
   if (row === null) return
   event.preventDefault()
-  send({ type: 'action', action: row.dataset.action })
+  activate(row)
 })
 document.addEventListener('keydown', (event) => {
-  if (event.key === 'Escape') send({ type: 'dismiss' })
+  if (event.key === 'Escape') { send({ type: 'dismiss' }); return }
+  if (event.key !== 'Enter') return
+  const field = event.target.closest('[data-field]')
+  const section = field === null ? null : field.closest('section[data-fields]')
+  const button = section === null ? null : section.querySelector('[data-action]')
+  if (button !== null) { event.preventDefault(); activate(button) }
 })
 const hover = (row) => {
   for (const entry of document.querySelectorAll('.row.hover')) entry.classList.remove('hover')
@@ -181,7 +220,7 @@ window.__dominux_hit = (x, y, kind) => {
   const row = element === null ? null : element.closest('[data-action]')
   if (kind === 'move') hover(row)
   else if (row === null) send({ type: 'dismiss' })
-  else send({ type: 'action', action: row.dataset.action })
+  else activate(row)
 }
 window.__dominux_scroll = (delta) => {
   const main = document.querySelector('main')

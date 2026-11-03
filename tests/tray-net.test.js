@@ -1,230 +1,394 @@
-// net — the NetworkManager provider driven entirely through a fake nmcli.
-// No system service runs here: every test feeds terse output in and asserts the
-// parsed records, the bar element, the menu model and the exact argv issued.
+// net — the NetworkManager provider over a fake D-Bus. No daemon, no shell:
+// every fixture is a property map the way `GetAll` and `GetSettings` deliver it.
 
 import { test, assert } from 'test:runner'
 import { create_net } from '../src/tray/net/index.js'
-import { parse_address, parse_devices, parse_wifi, split_terse } from '../src/tray/net/parse.js'
+import { access_point_of, active_connection_of, parse_profile, read_snapshot } from '../src/tray/net/read.js'
+import { decode_ssid, security_of } from '../src/tray/net/security.js'
+import { build_wifi_settings, build_wired_settings, patch_autoconnect } from '../src/tray/net/settings.js'
+import { describe, element_of, visible_access_points } from '../src/tray/net/status.js'
+import { active_state_name, band_of, device_state_name, type_name } from '../src/tray/net/types.js'
 
-const DEVICES_ARGV = ['nmcli', '-t', '-f', 'DEVICE,TYPE,STATE,CONNECTION', 'device', 'status']
-const WIFI_ARGV = ['nmcli', '-t', '-f', 'IN-USE,SSID,SIGNAL,SECURITY,FREQ', 'device', 'wifi', 'list']
-const IP_ARGV = (device) => ['nmcli', '-t', '-f', 'IP4.ADDRESS', 'device', 'show', device]
+const NM = '/org/freedesktop/NetworkManager'
+const SETTINGS = `${NM}/Settings`
+const device = (n) => `${NM}/Devices/${n}`
+const ap = (n) => `${NM}/AccessPoints/${n}`
+const active = (n) => `${NM}/ActiveConnection/${n}`
+const profile = (n) => `${NM}/Settings/${n}`
+const ip4 = (n) => `${NM}/IP4Config/${n}`
+const WIRELESS = 'org.freedesktop.NetworkManager.Device.Wireless'
 
-const k = (...argv) => argv.join('\u0000')
-const reply = (stdout = '', code = 0, stderr = '') => ({ code, stdout, stderr })
-const missing = reply('', 1, 'NetworkManager is not running')
+const bytes = (value) => new TextEncoder().encode(value)
+const variant = (signature, value) => ({ signature, value })
+const section_of = (values) =>
+  new Map(values.map(([key, value, signature = 's']) => [key, variant(signature, value)]))
+const ssid_setting = (value) => new Map([['ssid', variant('ay', bytes(value))]])
 
-const fake = (routes) => {
-  const calls = []
-  const runner = (argv) => {
-    calls.push(argv)
-    const route = routes[k(...argv)] ?? routes.all ?? missing
-    const value = typeof route === 'function' ? route(argv) : route
-    return Promise.resolve(value)
-  }
-  return { runner, calls }
-}
+const manager = (overrides = {}) =>
+  new Map([
+    ['Devices', [device(1)]],
+    ['ActiveConnections', [active(1)]],
+    ['PrimaryConnection', active(1)],
+    ['WirelessEnabled', true],
+    ['Connectivity', 4],
+    ['State', 70],
+    ...Object.entries(overrides),
+  ])
+
+const wifi_device = (overrides = {}) =>
+  new Map([
+    ['Interface', 'wlan0'],
+    ['DeviceType', 2],
+    ['State', 100],
+    ['ActiveConnection', active(1)],
+    ['Ip4Config', ip4(1)],
+    ['InterfaceFlags', 0x10000],
+    ...Object.entries(overrides),
+  ])
+
+const wired_device = (overrides = {}) =>
+  new Map([
+    ['Interface', 'eth0'],
+    ['DeviceType', 1],
+    ['State', 100],
+    ['ActiveConnection', active(1)],
+    ['Ip4Config', ip4(1)],
+    ['InterfaceFlags', 0x10000],
+    ...Object.entries(overrides),
+  ])
+
+const wireless = (overrides = {}) =>
+  new Map([
+    ['AccessPoints', [ap(1), ap(2)]],
+    ['ActiveAccessPoint', ap(1)],
+    ['LastScan', 1_700_000_000_000],
+    ...Object.entries(overrides),
+  ])
+
+const access_point = (overrides = {}) =>
+  new Map([
+    ['Ssid', bytes('Home')],
+    ['Strength', 72],
+    ['Frequency', 5180],
+    ['Flags', 0],
+    ['WpaFlags', 0],
+    ['RsnFlags', 0x100],
+    ...Object.entries(overrides),
+  ])
+
+const active_connection = (overrides = {}) =>
+  new Map([
+    ['Connection', profile(1)],
+    ['Id', 'Home'],
+    ['Uuid', 'uuid-home'],
+    ['Type', '802-11-wireless'],
+    ['Devices', [device(1)]],
+    ['State', 2],
+    ['Default', true],
+    ['Ip4Config', ip4(1)],
+    ...Object.entries(overrides),
+  ])
+
+const address = (value = '192.168.1.42', prefix = 24) =>
+  new Map([
+    ['AddressData', [new Map([['address', variant('s', value)], ['prefix', variant('u', prefix)]])]],
+  ])
+
+const raw_profile = (name, ssid, key_mgmt = 'wpa-psk', autoconnect = true) =>
+  new Map([
+    ['connection', section_of([
+      ['id', name],
+      ['uuid', `uuid-${name.toLowerCase()}`],
+      ['type', '802-11-wireless'],
+      ['autoconnect', autoconnect, 'b'],
+    ])],
+    ['802-11-wireless', ssid_setting(ssid)],
+    ['802-11-wireless-security', section_of([['key-mgmt', key_mgmt]])],
+  ])
+
+const fake_bus = ({ properties, settings = new Map(), calls = [] }) => ({
+  calls,
+  connected: true,
+  async get_all_properties(options) {
+    calls.push({ kind: 'get_all', ...options })
+    const value = properties.get(`${options.path}|${options.interface}`) ?? properties.get(options.path)
+    return value === undefined ? new Error(`missing ${options.path}`) : value
+  },
+  async call(request) {
+    calls.push({ kind: 'call', ...request })
+    if (request.member === 'ListConnections') return [[...settings.keys()]]
+    if (request.member === 'GetSettings') return [settings.get(request.path)]
+    return new Error(`unexpected ${request.member}`)
+  },
+  on(rule, handler) {
+    calls.push({ kind: 'on', rule })
+    return () => {}
+  },
+})
+
+const wifi_fixture = () =>
+  fake_bus({
+    properties: new Map([
+      [NM, manager()],
+      [device(1), wifi_device()],
+      [`${device(1)}|${WIRELESS}`, wireless()],
+      [ip4(1), address()],
+      [ap(1), access_point()],
+      [ap(2), access_point({ Ssid: bytes('Neighbour'), Strength: 40, Frequency: 2437 })],
+      [active(1), active_connection()],
+    ]),
+    settings: new Map([[profile(1), raw_profile('Home', 'Home')]]),
+  })
 
 const rows = (model) => model.sections.flatMap((entry) => entry.items)
+const by_action = (model, action) => rows(model).find((entry) => entry.action === action)
 
-const connected_wifi = () => ({
-  [k(...DEVICES_ARGV)]: reply('wlan0:wifi:connected:Home\\:Net\n'),
-  [k(...WIFI_ARGV)]: reply('*:Home\\:Net:72:WPA2:5180\n:Neighbour:40:WPA2:2437\n'),
-  [k(...IP_ARGV('wlan0'))]: reply('IP4.ADDRESS[1]:192.168.1.42/24\n'),
+await test('SSIDs decode from bytes and security comes from the real AP flags', () => {
+  assert.equal(decode_ssid(bytes('Café')), 'Café')
+  assert.equal(decode_ssid('string'), 'string')
+  assert.equal(decode_ssid(null), '')
+  assert.equal(security_of(0, 0, 0).label, 'open')
+  assert.equal(security_of(1, 0, 0).label, 'WEP')
+  assert.equal(security_of(0, 0x100, 0).label, 'WPA')
+  assert.equal(security_of(0, 0, 0x100).label, 'WPA2')
+  assert.equal(security_of(0, 0, 0x400).label, 'WPA3')
+  assert.equal(security_of(0, 0, 0x500).label, 'WPA2/WPA3')
+  assert.equal(security_of(0, 0, 0x200).label, 'WPA2-Enterprise')
+  assert.equal(security_of(0, 0, 0x2000).label, 'WPA3-Enterprise')
+  assert.equal(security_of(0, 0, 0x800).label, 'OWE')
 })
 
-const wired = () => ({
-  [k(...DEVICES_ARGV)]: reply('eth0:ethernet:connected:Wired\n'),
-  [k(...IP_ARGV('eth0'))]: reply('IP4.ADDRESS[1]:10.0.0.5/24\n'),
+await test('type, state and band maps name the wire values', () => {
+  assert.equal(type_name(2), 'wifi')
+  assert.equal(type_name(1), 'ethernet')
+  assert.equal(device_state_name(100), 'connected')
+  assert.equal(active_state_name(1), 'activating')
+  assert.equal(band_of(2437), '2.4 GHz')
+  assert.equal(band_of(5180), '5 GHz')
+  assert.equal(band_of(6135), '6 GHz')
+  assert.equal(band_of(0), '')
 })
 
-const open_wifi = () => ({
-  [k(...DEVICES_ARGV)]: reply('wlan0:wifi:connected:Cafe\n'),
-  [k(...WIFI_ARGV)]: reply('*:Cafe:30::2437\n'),
-  [k(...IP_ARGV('wlan0'))]: reply(''),
+await test('access points are built from flags and the active path', () => {
+  const point = access_point_of(ap(1), device(1), access_point(), true)
+  assert.equal(point.ssid, 'Home')
+  assert.equal(point.strength, 72)
+  assert.equal(point.band, '5 GHz')
+  assert.equal(point.security, 'WPA2')
+  assert.equal(point.security_kind, 'wpa2')
+  assert.equal(point.key_mgmt, 'wpa-psk')
+  assert.equal(point.active, true)
 })
 
-const provider_of = async (routes) => {
-  const { runner, calls } = fake(routes)
-  const provider = create_net({ runner })
+await test('active connections carry state, devices and the IP config path', () => {
+  const connection = active_connection_of(active(1), active_connection())
+  assert.equal(connection.id, 'Home')
+  assert.equal(connection.uuid, 'uuid-home')
+  assert.equal(connection.state_name, 'activated')
+  assert.deepEqual(connection.devices, [device(1)])
+  assert.equal(connection.ip4_config, ip4(1))
+})
+
+await test('a snapshot walks devices, APs, active connections and profiles', async () => {
+  const snapshot = await read_snapshot(wifi_fixture())
+  assert.equal(snapshot.available, true)
+  assert.equal(snapshot.wireless_enabled, true)
+  assert.equal(snapshot.devices.length, 1)
+  assert.equal(snapshot.devices[0].interface, 'wlan0')
+  assert.equal(snapshot.devices[0].ip, '192.168.1.42')
+  assert.equal(snapshot.access_points.length, 2)
+  assert.equal(snapshot.active_connections[0].ip, '192.168.1.42')
+  assert.equal(snapshot.primary_connection, active(1))
+  assert.equal(snapshot.profiles.length, 1)
+  assert.equal(snapshot.profiles[0].ssid, 'Home')
+  assert.equal(snapshot.profiles[0].key_mgmt, 'wpa-psk')
+})
+
+await test('the legacy Addresses tuple decodes in dotted order', async () => {
+  const bus = wifi_fixture()
+  bus.get_all_properties = async (options) =>
+    options.path === ip4(1)
+      ? new Map([['Addresses', [[0x0100007f, 24, 0]]]])
+      : wifi_fixture().get_all_properties(options)
+  const snapshot = await read_snapshot(bus)
+  assert.equal(snapshot.devices[0].ip, '127.0.0.1')
+})
+
+await test('profiles unwrap variant settings and map SSIDs', () => {
+  const parsed = parse_profile(profile(1), raw_profile('Home', 'Home', 'sae', false))
+  assert.equal(parsed.name, 'Home')
+  assert.equal(parsed.uuid, 'uuid-home')
+  assert.equal(parsed.ssid, 'Home')
+  assert.equal(parsed.key_mgmt, 'sae')
+  assert.equal(parsed.autoconnect, false)
+  assert.equal(parsed.is_wifi, true)
+})
+
+await test('settings builders emit complete variant dictionaries', () => {
+  const wifi = build_wifi_settings({
+    ssid: bytes('Home'),
+    name: 'Home',
+    uuid: 'uuid-home',
+    security: 'wpa2',
+    psk: 'secret',
+  })
+  assert.equal(wifi.get('connection').get('type').value, '802-11-wireless')
+  assert.equal(wifi.get('connection').get('uuid').value, 'uuid-home')
+  assert.equal(wifi.get('802-11-wireless').get('ssid').signature, 'ay')
+  assert.equal(wifi.get('802-11-wireless-security').get('key-mgmt').value, 'wpa-psk')
+  assert.equal(wifi.get('802-11-wireless-security').get('psk').value, 'secret')
+  assert.equal(wifi.get('ipv4').get('method').value, 'auto')
+
+  const sae = build_wifi_settings({ ssid: bytes('Home'), name: 'Home', uuid: 'u', security: 'wpa3', psk: 'secret' })
+  assert.equal(sae.get('802-11-wireless-security').get('key-mgmt').value, 'sae')
+  assert.equal(sae.get('802-11-wireless-security').get('pmf').value, 'required')
+
+  const wired = build_wired_settings({ id: 'Wired', uuid: 'u' })
+  assert.equal(wired.get('connection').get('type').value, '802-3-ethernet')
+
+  const patched = patch_autoconnect(wifi, false)
+  assert.equal(patched.get('connection').get('autoconnect').value, false)
+  assert.equal(wifi.get('connection').get('autoconnect').value, true)
+})
+
+await test('visible access points collapse duplicate SSIDs to the strongest or active', () => {
+  const state = {
+    access_points: [
+      { ssid: 'Home', strength: 50, active: false },
+      { ssid: 'Home', strength: 70, active: true },
+      { ssid: 'Cafe', strength: 30, active: false },
+      { ssid: '', strength: 90, active: false },
+    ],
+  }
+  const visible = visible_access_points(state)
+  assert.equal(visible.length, 2)
+  assert.equal(visible.find((entry) => entry.ssid === 'Home').strength, 70)
+})
+
+await test('a connected Wi-Fi network renders the bar element and the full menu', async () => {
+  const provider = create_net({ bus: wifi_fixture() })
   await provider.refresh(0)
-  return { provider, calls }
-}
 
-test('terse records survive escaped colons', () => {
-  assert.deepEqual(split_terse('a:b\\:c:d'), ['a', 'b:c', 'd'])
-  const [device] = parse_devices('wlan0:wifi:connected:Home\\:Net\n')
-  assert.equal(device.device, 'wlan0')
-  assert.equal(device.type, 'wifi')
-  assert.equal(device.state, 'connected')
-  assert.equal(device.connection, 'Home:Net')
-  const points = parse_wifi('*:Home\\:Net:72:WPA2:5180\n:Neighbour:40:WPA2:2437\n')
-  assert.equal(points.length, 2)
-  assert.equal(points[0].ssid, 'Home:Net')
-  assert.equal(points[0].in_use, true)
-  assert.equal(points[0].signal, 72)
-  assert.equal(points[0].band, '5 GHz')
-  assert.equal(points[1].in_use, false)
-  assert.equal(points[1].band, '2.4 GHz')
-  assert.equal(parse_address('IP4.ADDRESS[1]:192.168.1.42/24\n'), '192.168.1.42')
-})
-
-test('malformed lines are dropped, never thrown', () => {
-  assert.equal(parse_devices('wlan0:wifi:connected:Home\nthis-is-garbage\n:bad:\n:::\n').length, 1)
-  assert.equal(parse_wifi(':only:three\n*::50:WPA2\n').length, 0)
-  assert.equal(parse_address('garbage\nIP4.ADDRESS[1]:\n'), '')
-})
-
-test('connected wifi renders the signal and a full menu', async () => {
-  const { provider } = await provider_of(connected_wifi())
   const element = provider.element()
   assert.equal(element.text, '󰖩 72')
   assert.equal(element.tone, 'good')
-  assert.ok(element.title.includes('Home:Net'))
 
   const model = provider.menu()
   assert.equal(model.title, 'Network')
   assert.equal(model.icon, '󰖩')
+  assert.equal(model.footer, 'NetworkManager')
   assert.ok(model.subtitle.includes('Wi-Fi'))
-  assert.ok(model.subtitle.includes('Home:Net'))
-  assert.ok(model.subtitle.includes('72%'))
+  assert.ok(model.subtitle.includes('Home'))
   assert.ok(model.subtitle.includes('192.168.1.42'))
 
-  const wifi = model.sections.find((entry) => entry.title === 'Wi-Fi')
-  const active = wifi.items.find((entry) => entry.kind === 'radio' && entry.checked === true)
-  assert.equal(active.action, 'wifi:Home:Net')
-  assert.equal(active.label, 'Home:Net')
-  assert.equal(active.detail, 'WPA2 · 5 GHz')
-  assert.equal(active.trailing, '72%')
-  assert.equal(wifi.items.filter((entry) => entry.kind === 'radio').length, 2)
+  const home = by_action(model, 'wifi:connect:Home')
+  assert.equal(home.kind, 'radio')
+  assert.equal(home.checked, true)
+  assert.equal(home.detail, 'WPA2 · 5 GHz')
+  assert.equal(home.trailing, '72%')
+  assert.equal(by_action(model, 'wifi:connect:Neighbour').checked, false)
 
-  const toggle = wifi.items.find((entry) => entry.kind === 'toggle')
-  assert.equal(toggle.action, 'radio:off')
-  assert.equal(toggle.checked, true)
-  assert.ok(wifi.items.some((entry) => entry.action === 'rescan'))
-  assert.equal(wifi.items.find((entry) => entry.kind === 'meter').value, 0.72)
-  assert.ok(wifi.items.some((entry) => entry.action === 'disconnect'))
+  assert.equal(by_action(model, 'wifi:off').checked, true)
+  assert.equal(by_action(model, 'wifi:rescan').action, 'wifi:rescan')
+  assert.equal(by_action(model, 'wifi:disconnect').action, 'wifi:disconnect')
+  assert.equal(rows(model).find((entry) => entry.kind === 'meter').value, 0.72)
+
+  const saved = model.sections.find((entry) => entry.title === 'Saved networks')
+  assert.ok(saved.items.some((entry) => entry.action === 'wifi:profile:uuid-home'))
 })
 
-test('wired devices render eth and a devices section', async () => {
-  const { provider, calls } = await provider_of(wired())
+await test('access points sort active, then known, then strongest', async () => {
+  const bus = wifi_fixture()
+  const model = create_net({ bus })
+  await model.refresh(0)
+  const actions = rows(model.menu())
+    .filter((entry) => entry.action.startsWith('wifi:connect:'))
+    .map((entry) => entry.action)
+  assert.deepEqual(actions, ['wifi:connect:Home', 'wifi:connect:Neighbour'])
+})
+
+await test('a connected wired device renders eth and a wired section', async () => {
+  const bus = fake_bus({
+    properties: new Map([
+      [
+        NM,
+        manager({
+          Devices: [device(1)],
+          ActiveConnections: [active(1)],
+          PrimaryConnection: active(1),
+          WirelessEnabled: false,
+        }),
+      ],
+      [device(1), wired_device()],
+      [ip4(1), address('10.0.0.5')],
+      [active(1), active_connection({ Type: '802-3-ethernet', Id: 'Wired', Uuid: 'uuid-wired' })],
+    ]),
+  })
+  const provider = create_net({ bus })
+  await provider.refresh(0)
+
   assert.equal(provider.element().text, '󰈀')
   assert.equal(provider.element().tone, 'good')
-  assert.ok(!calls.some((argv) => k(...argv) === k(...WIFI_ARGV)), 'wired-only refresh must not list wifi')
+  assert.ok(provider.menu().subtitle.includes('Wired'))
+  assert.ok(provider.menu().subtitle.includes('10.0.0.5'))
 
-  const model = provider.menu()
-  assert.ok(model.subtitle.includes('Wired'))
-  assert.ok(model.subtitle.includes('10.0.0.5'))
-  const devices = model.sections.find((entry) => entry.title === 'Devices')
-  const row = devices.items.find((entry) => entry.action === 'device:eth0:down')
+  const wired = provider.menu().sections.find((entry) => entry.title === 'Wired')
+  const row = wired.items[0]
+  assert.equal(row.action, 'wired:disconnect')
   assert.equal(row.label, 'Wired')
-  assert.equal(row.detail, 'ethernet · connected')
+  assert.equal(row.detail, 'ethernet · connected · carrier')
   assert.equal(row.trailing, '10.0.0.5')
 })
 
-test('a missing NetworkManager degrades to a dim element and an explanation', async () => {
-  const { provider } = await provider_of({ all: missing })
-  const element = provider.element()
-  assert.equal(element.text, '󰖪')
-  assert.equal(element.tone, 'dim')
+await test('a missing NetworkManager degrades to a dim element and one explanation', async () => {
+  const bus = fake_bus({ properties: new Map() })
+  const provider = create_net({ bus })
+  await provider.refresh(0)
 
+  assert.equal(provider.element().text, '󰖪')
+  assert.equal(provider.element().tone, 'dim')
   const model = provider.menu()
-  const row = rows(model).find((entry) => entry.kind === 'label')
-  assert.equal(row.tone, 'bad')
-  assert.ok(row.label.includes('not running'))
   assert.equal(model.sections.length, 1)
+  const label = rows(model).find((entry) => entry.kind === 'label')
+  assert.equal(label.tone, 'bad')
+  assert.ok(label.label.includes('not running'))
 })
 
-test('an available backend with no uplink warns instead of throwing', async () => {
-  const { provider } = await provider_of({ [k(...DEVICES_ARGV)]: reply('') })
-  const element = provider.element()
-  assert.equal(element.text, '󰖪')
-  assert.equal(element.tone, 'warn')
-  const toggle = rows(provider.menu()).find((entry) => entry.kind === 'toggle')
-  assert.equal(toggle.action, 'radio:on')
-  assert.equal(toggle.checked, false)
-})
-
-test('radio and rescan actions issue exact argv', async () => {
-  const { provider, calls } = await provider_of({
-    ...connected_wifi(),
-    [k('nmcli', 'radio', 'wifi', 'on')]: reply(''),
-    [k('nmcli', 'radio', 'wifi', 'off')]: reply(''),
-    [k('nmcli', 'device', 'wifi', 'rescan')]: reply(''),
+await test('an available backend with no uplink warns and keeps the Wi-Fi toggle', async () => {
+  const bus = fake_bus({
+    properties: new Map([
+      [NM, manager({ Devices: [device(1)], ActiveConnections: [], PrimaryConnection: '/', WirelessEnabled: false })],
+      [device(1), wifi_device({ State: 30, ActiveConnection: '/', Ip4Config: '/' })],
+      [device(1), wifi_device({ State: 30, ActiveConnection: '/', Ip4Config: '/' })],
+    ]),
   })
-  calls.length = 0
-  await provider.act('radio:on')
-  assert.deepEqual(calls[0], ['nmcli', 'radio', 'wifi', 'on'])
-  assert.ok(calls.some((argv) => k(...argv) === k(...DEVICES_ARGV)), 'action must re-read status')
+  const provider = create_net({ bus })
+  await provider.refresh(0)
 
-  calls.length = 0
-  await provider.act('radio:off')
-  assert.deepEqual(calls[0], ['nmcli', 'radio', 'wifi', 'off'])
-
-  calls.length = 0
-  await provider.act('rescan')
-  assert.deepEqual(calls[0], ['nmcli', 'device', 'wifi', 'rescan'])
+  assert.equal(provider.element().text, '󰖪')
+  assert.equal(provider.element().tone, 'warn')
+  assert.equal(by_action(provider.menu(), 'wifi:on').checked, false)
+  assert.equal(by_action(provider.menu(), 'wifi:on').action, 'wifi:on')
 })
 
-test('a secured network reports password required without launching nmcli', async () => {
-  const { provider, calls } = await provider_of(connected_wifi())
-  calls.length = 0
-  await provider.act('wifi:Home:Net')
-  assert.ok(!calls.some((argv) => argv.includes('connect')), 'must not prompt nmcli for a key')
-  const row = rows(provider.menu()).find((entry) => entry.kind === 'label' && entry.tone === 'bad')
-  assert.equal(row.label, 'password required for Home:Net')
+await test('describe and element_of stay honest when the daemon is gone', () => {
+  const state = {
+    available: false,
+    error: 'service unknown',
+    devices: [],
+    access_points: [],
+    active_connections: [],
+    profiles: [],
+    primary_connection: null,
+  }
+  assert.equal(describe(state), 'service unknown')
+  assert.equal(element_of(state).tone, 'dim')
 })
 
-test('an open network connects with exact argv', async () => {
-  const { provider, calls } = await provider_of({
-    ...open_wifi(),
-    [k('nmcli', 'device', 'wifi', 'connect', 'Cafe')]: reply(''),
-  })
-  calls.length = 0
-  await provider.act('wifi:Cafe')
-  assert.deepEqual(calls[0], ['nmcli', 'device', 'wifi', 'connect', 'Cafe'])
-})
-
-test('a failing action surfaces as a bad label row', async () => {
-  const { provider } = await provider_of({
-    ...open_wifi(),
-    [k('nmcli', 'device', 'wifi', 'connect', 'Cafe')]: reply('', 1, 'Error: Failed to add/activate'),
-  })
-  await provider.act('wifi:Cafe')
-  const row = rows(provider.menu()).find((entry) => entry.kind === 'label' && entry.tone === 'bad')
-  assert.ok(row.label.includes('Failed to add/activate'))
-
-  await provider.refresh(999999)
-  const kept = rows(provider.menu()).find((entry) => entry.kind === 'label' && entry.tone === 'bad')
-  assert.equal(kept.label, row.label, 'a background refresh keeps the last action error visible')
-})
-
-test('device and disconnect actions target the right interface', async () => {
-  const { provider, calls } = await provider_of({
-    ...wired(),
-    [k('nmcli', 'device', 'disconnect', 'eth0')]: reply(''),
-    [k('nmcli', 'device', 'connect', 'eth0')]: reply(''),
-  })
-  calls.length = 0
-  await provider.act('device:eth0:down')
-  assert.deepEqual(calls[0], ['nmcli', 'device', 'disconnect', 'eth0'])
-  await provider.act('device:eth0:up')
-  assert.deepEqual(calls.find((argv) => argv[2] === 'connect'), ['nmcli', 'device', 'connect', 'eth0'])
-
-  const wifi = await provider_of({
-    ...connected_wifi(),
-    [k('nmcli', 'device', 'disconnect', 'wlan0')]: reply(''),
-  })
-  wifi.calls.length = 0
-  await wifi.provider.act('disconnect')
-  assert.deepEqual(wifi.calls[0], ['nmcli', 'device', 'disconnect', 'wlan0'])
-})
-
-test('an unknown action becomes a label row and never reaches nmcli', async () => {
-  const { provider, calls } = await provider_of(connected_wifi())
-  calls.length = 0
-  await provider.act('bogus:nonsense')
-  assert.ok(!calls.some((argv) => argv.some((part) => part.includes('nonsense'))))
-  const row = rows(provider.menu()).find((entry) => entry.kind === 'label' && entry.tone === 'bad')
-  assert.equal(row.label, 'unknown action: bogus:nonsense')
+await test('create_net keeps the tray contract and never reconciles faster than 30 s', () => {
+  const provider = create_net({ bus: wifi_fixture(), interval: 1000 })
+  assert.equal(provider.id, 'net')
+  assert.equal(provider.title, 'Network')
+  assert.equal(provider.icon, '󰖩')
+  assert.equal(provider.interval, 30000)
 })

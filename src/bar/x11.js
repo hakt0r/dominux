@@ -74,6 +74,7 @@ export const connect_surface = async ({ socket, title = 'dominux bar', width = 0
     connection,
     channel: connection.channel,
     pump: () => connection.pump(),
+    wait: (ms) => connection.wait(ms),
     close: () => connection.close(),
   }
 }

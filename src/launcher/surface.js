@@ -1,14 +1,13 @@
 // surface — the launcher's own X11 window. It owns one override-redirect
-// window, the keyboard grab and the PutImage loop; the toolbar-free path that
-// makes a keystroke cost a rectangle fill instead of a page render. Creating it
-// costs nothing the user sees, so a resident launcher keeps one ready and only
-// maps it when asked.
+// window, the keyboard grab and the DRI3/Present ring shared with the tray
+// popup; the toolbar-free path that makes a keystroke a texture upload instead
+// of a page render. Creating it costs nothing the user sees, so a resident
+// launcher keeps one ready, paints it hidden and only maps it when asked.
 
 import { connect } from 'rt:x11'
 import {
   change_window_attributes,
   concat,
-  create_gc,
   create_window,
   CW_OVERRIDE_REDIRECT,
   EVENT_MASK,
@@ -16,20 +15,19 @@ import {
   grab_keyboard,
   keyboard_mapping,
   map_window,
-  put_image,
-  request_length,
   select_input,
   ungrab_keyboard,
   unmap_window,
 } from 'rt:x11/wire.js'
 import { pixel_of } from '../bar/x11.js'
 import { load_shim } from '../backend/shim.js'
+import { create_frames } from '../x11p/frames.js'
 import { key_message } from './keymap.js'
 
-const HEADER_BYTES = 24
 const FIRST_KEYCODE = 8
 const KEYCODE_COUNT = 248
 const FALLBACK_BACKGROUND = '#12121d'
+const the_error = (error) => error
 
 export const open_surface = async ({
   socket,
@@ -38,26 +36,25 @@ export const open_surface = async ({
   title = 'dominux launcher',
   background = FALLBACK_BACKGROUND,
   visible = true,
+  shim = null,
+  connect_of = connect,
+  frames = null,
 }) => {
-  const shim = await load_shim()
-  const connection = await connect({ socket, shim })
+  const library = shim ?? await load_shim()
+  const connection = await connect_of({ socket, shim: library })
   const { screen } = connection
   const window = connection.id_base | 1
-  const gc = connection.id_base | 2
   const x = Math.max(0, Math.floor((screen.width - width) / 2))
   const y = Math.max(0, Math.floor((screen.height - height) / 3))
+  const canvas = frames ?? create_frames({ connection_of: async () => connection })
 
   await connection.send(concat([
     create_window({ window, parent: connection.root, x, y, width, height, background: pixel_of(background) }),
     change_window_attributes(window, CW_OVERRIDE_REDIRECT, [1]),
-    create_gc(gc, connection.root),
     select_input(window, EVENT_MASK.KEY_PRESS | EVENT_MASK.EXPOSURE),
     ...(visible ? [map_window(window)] : []),
   ]))
-
-  const row_bytes = width * 4
-  const budget = Math.max(row_bytes + 4, request_length(connection.max_request))
-  const rows = Math.max(1, Math.floor((budget - HEADER_BYTES) / row_bytes))
+  await canvas.warm().catch(the_error)
 
   let mapping = null
   const keymap = async () => {
@@ -67,27 +64,14 @@ export const open_surface = async ({
     return mapping
   }
 
-  const images = (frame) => {
-    const packets = []
-    for (let row = 0; row < height; row += rows) {
-      const count = Math.min(rows, height - row)
-      const from = row * row_bytes
-      packets.push(put_image({
-        drawable: window,
-        gc,
-        width,
-        height: count,
-        dst_y: row,
-        depth: connection.depth,
-        bytes: frame.subarray(from, from + count * row_bytes),
-      }))
-    }
-    return packets
-  }
-
   const present = async (frame, options = {}) => {
+    const shown = await canvas
+      .present({ window, depth: connection.depth, width, height, stride: width * 4, bytes: frame, top: 0 })
+      .catch(the_error)
+    if (shown instanceof Error || shown === false) return false
     const tail = options.map === true ? [map_window(window)] : options.unmap === true ? [unmap_window(window)] : []
-    await connection.send(concat([...images(frame), ...tail]))
+    if (tail.length > 0) await connection.send(concat(tail))
+    return true
   }
 
   const pump = async () => {
@@ -117,7 +101,10 @@ export const open_surface = async ({
     ungrab: () => connection.send(ungrab_keyboard()),
     map: () => connection.send(map_window(window)),
     unmap: () => connection.send(unmap_window(window)),
-    close: () => connection.close(),
+    close: async () => {
+      await canvas.close().catch(the_error)
+      return connection.close()
+    },
     alive: () => connection.alive(),
   }
 }

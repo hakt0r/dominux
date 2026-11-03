@@ -1,238 +1,228 @@
-import { create_provider, item, menu, section } from '../provider.js'
-import {
-  RADIO_OFF,
-  RADIO_ON,
-  READ_DEVICES,
-  READ_WIFI,
-  RESCAN,
-  address_argv,
-  connect_argv,
-  device_argv,
-  disconnect_argv,
-  system_runner,
-} from './commands.js'
-import { parse_address, parse_devices, parse_wifi } from './parse.js'
-import {
-  access_point_detail,
-  active_of,
-  build_status,
-  describe,
-  element_of,
-  is_open,
-  missing_status,
-  signal_tone,
-  signal_glyph,
-  wifi_radio_on,
-  with_error,
-} from './status.js'
+import { env } from 'rt:io'
+import { connect } from '../../dbus/bus.js'
+import { create_provider } from '../provider.js'
+import { dispatch } from './actions.js'
+import { deactivate_connection } from './backend.js'
+import { build_menu } from './menu.js'
+import { read_snapshot } from './read.js'
+import { new_uuid } from './settings.js'
+import { apply_access_point, apply_active, apply_device, apply_manager, subscribe } from './signals.js'
+import { element_of, profile_by_uuid, unavailable } from './status.js'
+import { ACTIVATING } from './types.js'
 
 const ICON = '󰖩'
 const TITLE = 'Network'
-const DEFAULT_INTERVAL = 6000
-const WIFI_PREFIX = 'wifi:'
-const DEVICE_PREFIX = 'device:'
-const LOOPBACK = 'loopback'
-const WIFI = 'wifi'
-const CONNECTED = 'connected'
-const EMPTY_RESULT = Object.freeze({ code: 0, stdout: '', stderr: '' })
+const INTERVAL = 30_000
+const DEBOUNCE_MS = 150
+const ACTIVATION_TIMEOUT_MS = 30_000
+const PUMP_MS = 250
+const SYSTEM_BUS = 'unix:path=/run/dbus/system_bus_socket'
+const SYSTEM_BUS_FALLBACK = 'unix:path=/var/run/dbus/system_bus_socket'
+
 const the_error = (error) => error
+const noop = () => {}
 
-const failure = (error) => ({ code: null, stdout: '', stderr: String(error?.message ?? error ?? '') })
-
-const normalize = (result) => ({
-  code: result?.code ?? null,
-  stdout: String(result?.stdout ?? ''),
-  stderr: String(result?.stderr ?? ''),
-})
-
-const message_of = (result) => result.stderr.trim() || result.stdout.trim() || 'nmcli failed'
-
-const command_result = (result) => ({ ok: result.code === 0, error: result.code === 0 ? null : message_of(result) })
-
-const runner_of = (runner) => (argv) =>
-  Promise.resolve()
-    .then(() => runner(argv))
-    .then(normalize, failure)
-
-const read_ip = async (run, device) => {
-  const result = await run(address_argv(device))
-  return result.code === 0 ? parse_address(result.stdout) : ''
-}
-
-const read_status = async (run) => {
-  const devices_result = await run(READ_DEVICES)
-  if (devices_result.code !== 0) return missing_status(message_of(devices_result))
-  const devices = parse_devices(devices_result.stdout)
-  const has_wifi = devices.some((device) => device.type === WIFI)
-  const wifi_result = has_wifi ? await run(READ_WIFI) : EMPTY_RESULT
-  const access_points = wifi_result.code === 0 ? parse_wifi(wifi_result.stdout) : []
-  const active = active_of(devices)
-  const ip = active === null ? '' : await read_ip(run, active.device)
-  return build_status({ devices, access_points, ip })
-}
-
-const secured = (access_point) => access_point !== undefined && !is_open(access_point.security)
-
-const connect = async (run, status, ssid) => {
-  const access_point = status.access_points.find((entry) => entry.ssid === ssid)
-  if (access_point === undefined) return { ok: false, error: `unknown network: ${ssid}` }
-  // Launching nmcli for a secured network without a key would sit on an
-  // interactive prompt, so report it in the menu instead of blocking the bar.
-  if (secured(access_point)) return { ok: false, error: `password required for ${ssid}` }
-  return command_result(await run(connect_argv(ssid)))
-}
-
-const disconnect = async (run, status) =>
-  status.active === null
-    ? { ok: false, error: 'nothing connected' }
-    : command_result(await run(disconnect_argv(status.active.device)))
-
-const device_action = async (run, rest) => {
-  const [device, direction] = rest.split(':')
-  if (!device || (direction !== 'up' && direction !== 'down')) return { ok: false, error: `unknown action: ${DEVICE_PREFIX}${rest}` }
-  return command_result(await run(device_argv(device, direction === 'up')))
-}
-
-const apply = async (run, status, action) => {
-  if (action === 'radio:on') return command_result(await run(RADIO_ON))
-  if (action === 'radio:off') return command_result(await run(RADIO_OFF))
-  if (action === 'rescan') return command_result(await run(RESCAN))
-  if (action === 'disconnect') return disconnect(run, status)
-  if (action.startsWith(WIFI_PREFIX)) return connect(run, status, action.slice(WIFI_PREFIX.length))
-  if (action.startsWith(DEVICE_PREFIX)) return device_action(run, action.slice(DEVICE_PREFIX.length))
-  return { ok: false, error: `unknown action: ${action}` }
-}
-
-const access_point_items = (status) =>
-  status.access_points.map((access_point) =>
-    item({
-      kind: 'radio',
-      action: `${WIFI_PREFIX}${access_point.ssid}`,
-      label: access_point.ssid,
-      detail: access_point_detail(access_point),
-      icon: signal_glyph(access_point.signal),
-      trailing: `${access_point.signal}%`,
-      tone: signal_tone(access_point.signal),
-      checked: access_point.in_use,
-    }),
+const system_addresses = () =>
+  [env('DBUS_SYSTEM_BUS_ADDRESS'), SYSTEM_BUS, SYSTEM_BUS_FALLBACK].filter(
+    (address) => typeof address === 'string' && address !== '',
   )
 
-const radio_toggle = (status) => {
-  const on = wifi_radio_on(status)
-  return item({ kind: 'toggle', action: on ? 'radio:off' : 'radio:on', label: 'Wi-Fi', detail: on ? 'on' : 'off', icon: on ? '󰖩' : '󰖪', checked: on })
+const open_system_bus = async () => {
+  let failure = new Error('no system bus address')
+  for (const address of system_addresses()) {
+    const bus = await connect({ address }).catch(the_error)
+    if (!(bus instanceof Error)) return bus
+    failure = bus
+  }
+  return failure
 }
 
-const signal_meter = (status) =>
-  status.link !== WIFI || status.signal === null
-    ? []
-    : [item({ kind: 'meter', label: 'Signal', detail: `${status.signal}%`, value: status.signal / 100, tone: signal_tone(status.signal) })]
-
-const disconnect_item = (status) =>
-  status.active === null
-    ? []
-    : [item({ action: 'disconnect', label: 'Disconnect', detail: status.active.connection || status.active.device, icon: '󰖪', tone: 'warn' })]
-
-const wifi_section = (status) =>
-  section('Wi-Fi', [
-    ...access_point_items(status),
-    radio_toggle(status),
-    item({ action: 'rescan', label: 'Rescan networks', icon: '󰑐' }),
-    ...signal_meter(status),
-    ...disconnect_item(status),
-  ])
-
-const device_item = (status, device) => {
-  const up = device.state !== CONNECTED
-  return item({
-    action: `${DEVICE_PREFIX}${device.device}:${up ? 'up' : 'down'}`,
-    label: device.connection || device.device,
-    detail: `${device.type} · ${device.state}`,
-    icon: '󰈀',
-    trailing: device.state === CONNECTED ? status.ip : '',
-    tone: device.state === CONNECTED ? 'good' : 'dim',
-  })
-}
-
-const devices_section = (status) => {
-  const rows = status.devices
-    .filter((device) => device.type !== WIFI && device.type !== LOOPBACK)
-    .map((device) => device_item(status, device))
-  return rows.length === 0 ? null : section('Devices', rows)
-}
-
-const offline_section = (status) =>
-  section('NetworkManager', [
-    item({ kind: 'label', label: 'NetworkManager is not running', detail: status.error, tone: 'bad' }),
-  ])
-
-const error_section = (status) =>
-  status.error === null || status.error === '' ? null : section('', [item({ kind: 'label', label: status.error, tone: 'bad' })])
-
-const sections_of = (status) => {
-  if (!status.available) return [offline_section(status)]
-  const body = [wifi_section(status), devices_section(status)].filter((entry) => entry !== null)
-  const failure_row = error_section(status)
-  return failure_row === null ? body : [failure_row, ...body]
-}
-
-const menu_of = (status) =>
-  menu({
-    title: TITLE,
-    subtitle: describe(status),
-    icon: ICON,
-    footer: status.available ? 'nmcli' : 'NetworkManager',
-    width: 320,
-    sections: sections_of(status),
-  })
-
-export const create_net = ({ runner = system_runner, interval = DEFAULT_INTERVAL } = {}) => {
-  const run = runner_of(runner)
-  let state = missing_status()
-  let last_error = null
+export const create_net = ({
+  bus = null,
+  connect_bus = open_system_bus,
+  interval = INTERVAL,
+  debounce_ms = DEBOUNCE_MS,
+  activation_timeout = ACTIVATION_TIMEOUT_MS,
+  pump = bus === null,
+  now = Date.now,
+} = {}) => {
+  let state = unavailable()
+  let pending = null
+  let selected = null
+  let action_error = null
+  let activation = null
   let in_flight = null
+  let link = bus
+  let offs = []
+  let started = false
+  let timer = null
+  const seen = new Map()
 
-  const assign = (next) => {
-    state = with_error(next, last_error)
+  const failed = (error) => {
+    state = unavailable(String(error?.message ?? error))
   }
 
-  const assign_error = (error) => {
-    state = missing_status(String(error?.message ?? error))
+  const start = () => {
+    if (started || link === null) return
+    started = true
+    offs = subscribe(link, {
+      manager: on_manager,
+      device: on_device,
+      access_point: on_access_point,
+      active: on_active,
+      reconcile: schedule,
+    })
+    if (pump) pump_loop()
   }
 
-  const clear_flight = () => {
-    in_flight = null
+  const ensure = async () => {
+    if (link !== null && link.connected !== false) {
+      start()
+      return link
+    }
+    for (const off of offs) off()
+    link = null
+    started = false
+    offs = []
+    const opened = await connect_bus().catch(the_error)
+    if (opened instanceof Error) {
+      state = unavailable(opened.message)
+      return null
+    }
+    link = opened
+    start()
+    return link
+  }
+
+  const pump_loop = () => {
+    const tick = async () => {
+      if (link === null || link.connected === false) {
+        started = false
+        link = null
+        return
+      }
+      await link.pump({ timeout: PUMP_MS }).catch(noop)
+      if (link !== null) Promise.resolve().then(tick).catch(noop)
+    }
+    Promise.resolve().then(tick).catch(noop)
+  }
+
+  const schedule = () => {
+    if (timer !== null) return
+    timer = setTimeout(fire, debounce_ms)
+  }
+
+  const fire = () => {
+    timer = null
+    refresh_status().catch(noop)
+  }
+
+  const load = async () => {
+    const live = await ensure()
+    if (live === null) return
+    state = await read_snapshot(live)
+    reconcile_activation()
   }
 
   const refresh_status = () => {
     if (in_flight !== null) return in_flight
-    in_flight = read_status(run).then(assign, assign_error).finally(clear_flight)
+    in_flight = load().catch(failed).finally(() => {
+      in_flight = null
+    })
     return in_flight
   }
 
-  const reread = async () => {
-    if (in_flight !== null) await in_flight.catch(the_error)
-    return refresh_status()
+  const on_manager = (info) => {
+    if (apply_manager(state, info)) schedule()
   }
 
-  const act = async (action) => {
-    const outcome = await apply(run, state, action)
-    last_error = outcome.error
-    await reread()
-    return outcome.ok
+  const on_device = (info) => {
+    if (apply_device(state, info)) schedule()
   }
 
-  return create_provider({
+  const on_access_point = (info) => {
+    if (apply_access_point(state, info)) schedule()
+  }
+
+  const on_active = (info) => {
+    if (apply_active(state, info)) schedule()
+  }
+
+  const expired = (path, since, ssid) => {
+    if (now() - since < activation_timeout) return false
+    action_error = `connection timed out: ${ssid || path}`
+    if (link !== null) deactivate_connection(link, path).catch(noop)
+    return true
+  }
+
+  const check_tracked = (record, connections) => {
+    const live = connections.find((connection) => connection.path === record.path)
+    if (live !== undefined && live.state !== ACTIVATING) {
+      activation = null
+      seen.delete(record.path)
+      return
+    }
+    if (expired(record.path, record.since, record.ssid)) {
+      activation = null
+      seen.delete(record.path)
+    }
+  }
+
+  const track = (connection) => {
+    if (connection.state !== ACTIVATING) {
+      seen.delete(connection.path)
+      return
+    }
+    if (activation !== null && activation.path === connection.path) return
+    const since = seen.get(connection.path) ?? now()
+    seen.set(connection.path, since)
+    if (expired(connection.path, since, connection.id)) seen.delete(connection.path)
+  }
+
+  const reconcile_activation = () => {
+    const connections = state.active_connections ?? []
+    if (activation !== null) check_tracked(activation, connections)
+    for (const connection of connections) track(connection)
+  }
+
+  const apply_outcome = (outcome) => {
+    action_error = outcome.error === undefined ? null : outcome.error
+    if ('pending' in outcome) pending = outcome.pending
+    if ('selected' in outcome) selected = outcome.selected
+    if (outcome.activation !== undefined) activation = outcome.activation
+    if (outcome.refresh === true && outcome.error === undefined) pending = null
+  }
+
+  const act = async (action, fields = null) => {
+    if (action === 'nav:back') {
+      pending = null
+      selected = null
+      action_error = null
+      return
+    }
+    const live = await ensure()
+    if (live === null) return
+    const outcome = await dispatch({ bus: live, state, pending, action, fields, now: now() })
+    apply_outcome(outcome)
+    if (outcome.refresh === true) await refresh_status()
+  }
+
+  const provider = create_provider({
     id: 'net',
     title: TITLE,
     icon: ICON,
-    interval,
-    async update() {
-      await refresh_status()
-    },
+    interval: Math.max(INTERVAL, Number(interval) || INTERVAL),
+    update: refresh_status,
     element: () => element_of(state),
-    menu: () => menu_of(state),
-    async act(action) {
-      await act(action)
+    menu: () => build_menu({ state, pending, selected: profile_by_uuid(state, selected), action_error }),
+    act: (action) => act(action, null),
+  })
+
+  return Object.freeze({
+    ...provider,
+    async act(action, fields = null) {
+      await act(String(action), fields)
+      return true
     },
   })
 }

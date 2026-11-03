@@ -25,6 +25,7 @@ import { is_modifier } from 'rt:x11/server/keymap.js'
 import { set_cursor } from '../backend/cursor.js'
 import { apply_cursor } from 'rt:x11/server/core/cursor.js'
 import { absolute_position } from 'rt:x11/server/windows.js'
+import { trace } from './trace.js'
 
 const DEFAULT_REPEAT_DELAY = 660
 const DEFAULT_REPEAT_INTERVAL = 40
@@ -47,11 +48,11 @@ const wayland_focus = (state, window) => {
   if (after !== before && after !== null) wayland_modifiers(state)
 }
 
-const wayland_pointer = (state) => {
+const wayland_pointer = (state, window = null) => {
   const seat = wayland_seat(state)
   if (seat === null) return
   seat.pointer_at(state, state.input.pointer.x, state.input.pointer.y)
-  if (state.input.keyboard.focus === FOCUS.PointerRoot) wayland_focus(state, pointer_window(state))
+  if (state.input.keyboard.focus === FOCUS.PointerRoot) wayland_focus(state, window ?? pointer_window(state))
 }
 
 export const create_input = (screen) => ({
@@ -108,7 +109,8 @@ const deepest_at = (state, window, x, y) => {
   if (window === undefined || window === null) return null
   for (let i = window.children.length - 1; i >= 0; i--) {
     const child = state.resources.get(window.children[i])
-    if (child === undefined || !child.mapped || child.class === 2) continue
+    // InputOnly windows take part in pointer picking; they are only invisible.
+    if (child === undefined || !child.mapped) continue
     const left = child.x
     const top = child.y
     if (x < left || y < top || x >= left + child.width || y >= top + child.height) continue
@@ -265,8 +267,9 @@ const grab_cursor = (state) => {
   return grab === null ? 0 : grab.cursor
 }
 
-export const sync_pointer_cursor = (state) => {
-  const id = grab_cursor(state) || owned_cursor(state, pointer_window(state))
+export const sync_pointer_cursor = (state, window = pointer_window(state)) => {
+  const id = grab_cursor(state) || owned_cursor(state, window)
+  trace('cursor/sync', () => ({ id, previous: state.pointerCursor, window: window?.id ?? 0 }))
   if (state.pointerCursor === id) return
   state.pointerCursor = id
   if (id === 0) set_cursor(state, 'default')
@@ -296,10 +299,11 @@ const apply_motion = (state, x, y) => {
   state.input.pointer.x = clamp(x, 0, state.screen.width - 1)
   state.input.pointer.y = clamp(y, 0, state.screen.height - 1)
   const point = to_logical(state, x, y)
-  deliver_motion(state, pointer_window(state))
-  sync_pointer_cursor(state)
+  const window = pointer_window(state)
+  deliver_motion(state, window)
+  sync_pointer_cursor(state, window)
   xi_notify(state, { type: 'motion', x: point.x, y: point.y, deviceid: 2 })
-  wayland_pointer(state)
+  wayland_pointer(state, window)
 }
 
 const active_button_wins = (state, number, pressed, window) => {

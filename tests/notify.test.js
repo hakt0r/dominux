@@ -84,11 +84,17 @@ const fake_bus = (code = 1) => {
 
 const fake_popup = () => {
   const opens = []
+  const prefetched = []
   let current = null
   return {
     opens,
+    prefetched,
     get current() {
       return current
+    },
+    async prefetch(document, width, height) {
+      prefetched.push([document, width, height])
+      return true
     },
     async open(box) {
       if (current !== null) current.closed = true
@@ -315,7 +321,7 @@ test('a hostile summary is escaped, never injected as HTML', async () => {
   assert.ok(!popup.current.document.includes('<img src=x'))
 })
 
-test('the toast opens top-right and is replaced by a newer notification', async () => {
+test('the toast opens top-right and a newer notification reuses the window', async () => {
   const { bus, popup, service } = fixture({ display: { width: 1000, height: 800 } })
   await service.start()
   await send_notify(bus, { summary: 'one' })
@@ -327,15 +333,18 @@ test('the toast opens top-right and is replaced by a newer notification', async 
   assert.equal(first.width, TOAST_WIDTH)
   assert.ok(first.height > 0)
   assert.ok(first.document.includes('one'))
+  assert.equal(popup.prefetched.length, 1)
+  assert.equal(popup.prefetched[0][0], first.document)
 
   await send_notify(bus, { summary: 'two' })
   await service.pump(1000)
-  assert.equal(popup.opens.length, 2)
-  assert.equal(popup.opens[1].x, first.x)
-  assert.equal(popup.opens[1].y, 12)
-  assert.ok(popup.opens[1].document.includes('two'))
-  assert.ok(!popup.opens[1].document.includes('>one<'))
-  assert.equal(first.closed, true)
+  assert.equal(popup.opens.length, 1, 'the resident toast is updated, not reopened')
+  assert.equal(first.closed, false)
+  assert.equal(first.x, 1000 - TOAST_WIDTH - 12)
+  assert.equal(first.y, 12)
+  assert.ok(first.document.includes('two'))
+  assert.ok(!first.document.includes('>one<'))
+  assert.equal(popup.prefetched.length, 1, 'an update does not queue a hidden render')
 })
 
 test('pump expires by timeout and emits reason 1', async () => {

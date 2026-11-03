@@ -51,8 +51,9 @@ const destination = (layout) => {
 }
 
 export const transition = async (renderer, cmd, image, layout) => {
-  const ctx = renderer.ctx
   const old = image.layout ?? LAYOUT_UNDEFINED
+  if (old === layout) return
+  const ctx = renderer.ctx
   const [srcStage, srcAccess] = source_layout(old)
   const [dstStage, dstAccess] = destination(layout)
   await V.write_image_barrier(renderer.scratch.barrier, {
@@ -187,11 +188,33 @@ const record_self_copy = async (renderer, cmd, target, regions) => {
 const self_copy = (op, target) => op.kind === 'copy' && op.image !== undefined && op.image !== null &&
   op.image.handle === target.handle
 
-const begin_pass = async (renderer, cmd, target) => {
-  if (target.layout !== LAYOUT_COLOR_ATTACHMENT_OPTIMAL) await transition(renderer, cmd, target, LAYOUT_COLOR_ATTACHMENT_OPTIMAL)
+// LOAD/STORE only touch the render area and leave the rest of the attachment
+// alone, so a frame that changes two small rectangles never pays for the full
+// rotated buffer. The area is the extents of every scissor the pass will set.
+export const render_area_of = (ops, target) => {
+  const whole = { x: 0, y: 0, width: target.width, height: target.height }
+  let left = Infinity
+  let top = Infinity
+  let right = -Infinity
+  let bottom = -Infinity
+  for (const op of ops) {
+    if (self_copy(op, target)) continue
+    const box = clamp_box(op.clip ?? whole, target.width, target.height)
+    if (box === null) continue
+    left = Math.min(left, box.x)
+    top = Math.min(top, box.y)
+    right = Math.max(right, box.x + box.width)
+    bottom = Math.max(bottom, box.y + box.height)
+  }
+  if (!(right > left) || !(bottom > top)) return whole
+  return { x: left, y: top, width: right - left, height: bottom - top }
+}
+
+const begin_pass = async (renderer, cmd, target, area) => {
+  await transition(renderer, cmd, target, LAYOUT_COLOR_ATTACHMENT_OPTIMAL)
   await write_render_pass_begin(renderer.scratch.passBegin, {
-    renderPass: renderer.renderPass, framebuffer: target.framebuffer, width: target.width, height: target.height,
-    clearCount: 0, clearValues: null,
+    renderPass: renderer.renderPass, framebuffer: target.framebuffer,
+    x: area.x, y: area.y, width: area.width, height: area.height, clearCount: 0, clearValues: null,
   })
   const begin = await entry(renderer.ctx, 'vkCmdBeginRenderPass', 'void(i64, ptr, i32)')
   await begin(cmd, renderer.scratch.passBegin, 0)
@@ -223,6 +246,7 @@ const prepare = async (renderer, cmd, target, ops) => {
 export const record_group = async (renderer, cmd, target, ops, cleanup) => {
   await prepare(renderer, cmd, target, ops)
   await ensure_framebuffer(renderer, target)
+  const area = render_area_of(ops, target)
   let open = false
   for (const op of ops) {
     if (self_copy(op, target)) {
@@ -243,7 +267,7 @@ export const record_group = async (renderer, cmd, target, ops, cleanup) => {
       source = await detach(renderer, cmd, target, op)
     }
     if (!open) {
-      await begin_pass(renderer, cmd, target)
+      await begin_pass(renderer, cmd, target, area)
       open = true
     }
     const item = source.kind === 'clear'

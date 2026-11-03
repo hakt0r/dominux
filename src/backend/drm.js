@@ -252,7 +252,7 @@ export const add_fb2 = async (fd, dumb, width, height, pixelFormat = DRM_FORMAT_
     pixelFormat,
     handles: [dumb.handle],
     pitches: [dumb.pitch],
-    offsets: [0],
+    offsets: [dumb.offset ?? 0],
     modifiers: [modifier],
   })
   const rc = await shim.ioctl(fd, IOCTL.ADDFB2, ptr)

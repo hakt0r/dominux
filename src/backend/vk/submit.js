@@ -19,6 +19,8 @@ import { create_descriptor_pool } from './pipeline.js'
 import { settle_images, free_image } from './images.js'
 
 const FENCE_TIMEOUT = 5000000000n
+const VK_SUCCESS = 0
+const VK_NOT_READY = 1
 const the_error = (error) => error
 
 const write_handle = async (renderer, scratch, value) => {
@@ -31,6 +33,12 @@ const wait_fence = async (renderer) => {
   const ctx = renderer.ctx
   const wait = await entry(ctx, 'vkWaitForFences', 'i32(i64, i32, ptr, i32, i64)')
   check(await wait(ctx.device, 1, renderer.scratch.fences, 1, FENCE_TIMEOUT), 'vkWaitForFences')
+}
+
+const fence_status = async (renderer) => {
+  const ctx = renderer.ctx
+  const status = await entry(ctx, 'vkGetFenceStatus', 'i32(i64, i64)')
+  return status(ctx.device, renderer.fence)
 }
 
 const clamp_region = (box, width, height) => {
@@ -100,6 +108,22 @@ export const settle = async (renderer) => {
   renderer.pending = false
 }
 
+// The hot path asks the fence instead of sleeping on it: a non-ready fence
+// leaves the frame pending and the caller retries on the next loop tick.
+export const settle_ready = async (renderer) => {
+  if (!renderer.pending) return true
+  const status = await fence_status(renderer)
+  if (status === VK_NOT_READY) return false
+  if (status !== VK_SUCCESS) {
+    await settle(renderer)
+    return true
+  }
+  for (const buffer of renderer.pendingBuffers) await free_buffer(renderer, buffer)
+  renderer.pendingBuffers = []
+  renderer.pending = false
+  return true
+}
+
 const begin = async (renderer) => {
   const ctx = renderer.ctx
   await V.write_command_buffer_begin(renderer.scratch.begin)
@@ -117,7 +141,14 @@ const end = async (renderer) => {
   check(await finish(renderer.commandBuffer), 'vkEndCommandBuffer')
 }
 
-const reset_pool = async (renderer) => {
+// Sets outlive a flush: their bindings name a view and the layout it will be in
+// at draw time, both stable across frames. Resetting the pool every flush threw
+// that away and re-wrote every draw's descriptors; the pool is only reset (and
+// the cache dropped) once it has accumulated this many distinct sets.
+const SET_CACHE_LIMIT = 1024
+
+export const reset_pool = async (renderer) => {
+  if (renderer.setCache.size < SET_CACHE_LIMIT) return
   const ctx = renderer.ctx
   const reset = await entry(ctx, 'vkResetDescriptorPool', 'i32(i64, i64, i32)')
   check(await reset(ctx.device, renderer.descriptorPool, 0), 'vkResetDescriptorPool')

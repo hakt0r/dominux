@@ -232,13 +232,27 @@ if (shim !== null) {
     is_error(output, ERROR.Implementation)
   })
 
-  await test('GetSupportedModifiers reports no modifier tranches', async () => {
+  await test('GetSupportedModifiers reports the plane modifier set', async () => {
     const { state, client } = open()
-    const body = [...u32(state.screen.root), 24, 32, 0, 0]
+    state.hooks.ext.dri3.modifiers = () => [0n, 0x0100000000000002n]
+    const body = [...u32(state.screen.root), ...u32(0x34325258), 1, 0, 0, 0]
+    const output = await deliver(state, client, packet(state, DRI3.GetSupportedModifiers, body))
+    const reply = view(output.bytes)
+    assert.equal(output.bytes[0], 1, 'GetSupportedModifiers replies')
+    assert.equal(reply.getUint32(8, true), 2, 'two screen modifiers')
+    assert.equal(reply.getUint32(12, true), 0, 'linear, low half')
+    assert.equal(reply.getUint32(16, true), 0, 'linear, high half')
+    assert.equal(reply.getUint32(20, true), 2, 'the tiled modifier, low half')
+    assert.equal(reply.getUint32(24, true), 0x01000000, 'the tiled modifier, high half')
+    assert.equal(reply.getUint32(28, true), 2, 'the same set is reported as window modifiers')
+  })
+
+  await test('GetSupportedModifiers is empty without a plane', async () => {
+    const { state, client } = open()
+    const body = [...u32(state.screen.root), ...u32(0x34325258), 1, 0, 0, 0]
     const output = await deliver(state, client, packet(state, DRI3.GetSupportedModifiers, body))
     assert.equal(output.bytes[0], 1, 'GetSupportedModifiers replies')
-    assert.equal(view(output.bytes).getUint32(8, true), 0, 'no window modifiers')
-    assert.equal(view(output.bytes).getUint32(12, true), 0, 'no screen modifiers')
-    assert.equal(output.bytes.length, 32)
+    assert.equal(view(output.bytes).getUint32(8, true), 0, 'no modifiers')
+    assert.equal(view(output.bytes).getUint32(12, true), 0, 'no window modifiers')
   })
 }

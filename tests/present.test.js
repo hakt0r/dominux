@@ -2,8 +2,9 @@
 
 import { test, assert } from 'test:runner'
 import { PRESENT } from 'rt:x11/server/protocol/present.js'
+import { writer } from 'rt:x11/server/protocol/writer.js'
 import { DRI3 } from 'rt:x11/server/protocol/dri3.js'
-import { CORE, ERROR } from 'rt:x11/server/protocol/opcodes.js'
+import { CORE, ERROR, EVENT } from 'rt:x11/server/protocol/opcodes.js'
 import { create_state } from '../src/server/state.js'
 import { install_extensions } from '../src/server/extensions.js'
 import { create_client, receive, take_output } from '../src/server/connection.js'
@@ -11,6 +12,7 @@ import { install_software } from '../src/backend/vk/software.js'
 import { free_resource } from 'rt:x11/server/resources.js'
 import { load_shim } from '../src/backend/shim.js'
 import { current_msc } from '../src/backend/vblank.js'
+import { sweep_present_tables } from '../src/server/present.js'
 import { request, setup_request, u16, u32, i16 } from './wire.js'
 
 const MASK_CONFIGURE = 1
@@ -101,6 +103,30 @@ const complete_at = (bytes, offset) => {
     ust: data.getUint32(offset + 24, true) + data.getUint32(offset + 28, true) * 0x100000000,
     msc: data.getUint32(offset + 32, true) + data.getUint32(offset + 36, true) * 0x100000000,
   }
+}
+
+const split = (value) => [value >>> 0, Math.floor(value / 0x100000000)]
+
+const legacy_packet = (sequence, major, evtype, body) => {
+  const w = writer({ little: true, size: 64 })
+  w.u8(EVENT.GenericEvent).u8(major).u16(sequence)
+  const length_at = w.length
+  w.u32(0)
+  w.u16(evtype)
+  body(w)
+  w.align()
+  w.patch_u32(length_at, w.length / 4 - 8)
+  return w.finish()
+}
+
+const legacy_complete = (packet, offset, eid, window, serial) => {
+  const data = view(packet)
+  const ust = split(data.getUint32(offset + 24, true) + data.getUint32(offset + 28, true) * 0x100000000)
+  const msc = split(data.getUint32(offset + 32, true) + data.getUint32(offset + 36, true) * 0x100000000)
+  return legacy_packet(data.getUint16(offset + 2, true), data.getUint8(offset + 1), 1, (w) => {
+    w.u8(0).u8(0).u32(eid).u32(window).u32(serial)
+    w.u32(ust[0]).u32(ust[1]).u32(msc[0]).u32(msc[1])
+  })
 }
 
 const present_synced_body = (window, pixmap, serial, xOffset = 0, yOffset = 0) => [
@@ -199,6 +225,23 @@ if (shim !== null) {
     const stored = window.image.pixels
     assert.deepEqual([...stored.subarray(0, 4)], [1, 2, 3, 255], 'top-left pixel is copied, alpha forced opaque')
     assert.deepEqual([...stored.subarray(20, 24)], [13, 14, 15, 255], 'bottom-right pixel is copied')
+    free_resource(state, pixmap)
+  })
+
+  await test('the shared encoder emits the same bytes as the per-event writer', async () => {
+    const { state, client } = open()
+    const window = add_window(state, client, client.base | 0x180, 4, 4)
+    const pixmap = client.base | 0x181
+    const eid = client.base | 0x182
+    await select_input(state, client, eid, window.id, MASK_ALL)
+    await import_pixmap(state, client, shim, pixmap, window.id, new Uint8Array(16), 2, 2)
+    const output = await present(state, client, present_body(window.id, pixmap, 41))
+    const complete = legacy_complete(output.bytes, 0, eid, window.id, 41)
+    const idle = legacy_packet(view(output.bytes).getUint16(42, true), major(state, 'PRESENT'), 2, (w) => {
+      w.pad(2).u32(eid).u32(window.id).u32(41).u32(pixmap).u32(0)
+    })
+    assert.deepEqual([...output.bytes.subarray(0, 40)], [...complete], 'CompleteNotify is byte-identical')
+    assert.deepEqual([...output.bytes.subarray(40)], [...idle], 'IdleNotify is byte-identical')
     free_resource(state, pixmap)
   })
 
@@ -307,6 +350,36 @@ if (shim !== null) {
     await import_pixmap(state, client, shim, pixmap, window.id, Uint8Array.from([9, 8, 7, 6]), 1, 1)
     assert.equal(await present(state, client, present_body(window.id, pixmap, 1)), null)
     assert.deepEqual([...window.image.pixels.subarray(0, 4)], [9, 8, 7, 255], 'the copy still happens')
+    free_resource(state, pixmap)
+  })
+
+  await test('destroyed windows leave no pacing marks or selections behind', async () => {
+    const { state, client } = open()
+    const window = add_window(state, client, client.base | 0x150, 2, 2)
+    const pixmap = client.base | 0x151
+    const eid = client.base | 0x152
+    await select_input(state, client, eid, window.id, MASK_ALL)
+    await import_pixmap(state, client, shim, pixmap, window.id, new Uint8Array(16), 2, 2)
+    await present(state, client, present_body(window.id, pixmap, 1))
+    assert.equal(state.presentMarks.size, 1, 'the window has a pacing mark')
+    assert.equal(state.presentSelections.size, 1, 'the window has a selection')
+    state.resources.delete(window.id)
+    free_resource(state, pixmap)
+    sweep_present_tables(state, Date.now() + 2000)
+    assert.equal(state.presentMarks.size, 0, 'the pacing mark died with the window')
+    assert.equal(state.presentSelections.size, 0, 'the selection died with the window')
+  })
+
+  await test('repeated presents on one window do not grow the tables', async () => {
+    const { state, client } = open()
+    const window = add_window(state, client, client.base | 0x153, 2, 2)
+    const pixmap = client.base | 0x154
+    const eid = client.base | 0x155
+    await select_input(state, client, eid, window.id, MASK_ALL)
+    await import_pixmap(state, client, shim, pixmap, window.id, new Uint8Array(16), 2, 2)
+    for (let serial = 1; serial <= 30; serial++) await present(state, client, present_body(window.id, pixmap, serial))
+    assert.equal(state.presentMarks.size, 1, 'one mark per presenting window')
+    assert.equal(state.presentSelections.size, 1, 'one selection per client event id')
     free_resource(state, pixmap)
   })
 

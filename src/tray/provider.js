@@ -2,11 +2,12 @@
 // piece of system state (network, bluetooth, energy) and turns it into a bar
 // element plus a menu model. It never touches X11 or the webview directly.
 
-const KINDS = Object.freeze(['action', 'radio', 'toggle', 'meter', 'label'])
+const KINDS = Object.freeze(['action', 'radio', 'toggle', 'meter', 'label', 'input', 'secret', 'select'])
 const TONES = Object.freeze(['accent', 'text', 'dim', 'violet', 'good', 'warn', 'bad'])
 const ID_SHAPE = /^[a-z][a-z0-9-]*$/
 const DEFAULT_INTERVAL = 5000
 const MIN_INTERVAL = 250
+const EMPTY_OPTIONS = Object.freeze([])
 
 const text_of = (value) => String(value ?? '').trim()
 const tone_of = (value) => (TONES.includes(value) ? value : 'text')
@@ -17,17 +18,31 @@ const clamp_unit = (value) => {
 const optional_unit = (value) => (value === null || value === undefined ? null : clamp_unit(value))
 const optional_flag = (value) => (value === null || value === undefined ? null : value === true)
 
+const options_of = (raw) =>
+  Array.isArray(raw)
+    ? Object.freeze(raw.map((option) => Object.freeze({
+      value: text_of(option?.value),
+      label: text_of(option?.label ?? option?.value),
+      checked: option?.checked === true,
+    })))
+    : EMPTY_OPTIONS
+
+const FIELD_KINDS = Object.freeze(['input', 'secret', 'select'])
+const value_of = (raw) => (FIELD_KINDS.includes(raw.kind) ? text_of(raw.value) : optional_unit(raw.value))
+
 export const normalize_item = (raw = {}) =>
   Object.freeze({
     kind: KINDS.includes(raw.kind) ? raw.kind : 'action',
     action: text_of(raw.action),
+    name: text_of(raw.name),
     label: text_of(raw.label),
     detail: text_of(raw.detail),
     icon: text_of(raw.icon),
     trailing: text_of(raw.trailing),
+    value: value_of(raw),
+    options: options_of(raw.options),
     tone: tone_of(raw.tone),
     checked: optional_flag(raw.checked),
-    value: optional_unit(raw.value),
     disabled: raw.disabled === true,
   })
 
@@ -83,9 +98,9 @@ export const create_provider = (spec = {}) => {
     title: text_of(spec.title ?? id),
     icon: text_of(spec.icon),
     interval,
-    async refresh(now = Date.now()) {
+    async refresh(now = Date.now(), force = false) {
       if (update === null) return
-      if (updated_at !== null && now - updated_at < interval) return
+      if (!force && updated_at !== null && now - updated_at < interval) return
       updated_at = now
       await update({ now })
     },
@@ -95,9 +110,9 @@ export const create_provider = (spec = {}) => {
     menu() {
       return menu_of()
     },
-    async act(action) {
+    async act(action, fields = null) {
       if (act === null) return false
-      await act(String(action))
+      await act(String(action), fields)
       return true
     },
   })

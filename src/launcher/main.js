@@ -157,8 +157,8 @@ export const run_surface = async ({
   sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
 } = {}) => {
   let open = true
-  const draw = async () => {
-    await surface.present(painter.paint(command.view()))
+  const draw = async (options = {}) => {
+    await surface.present(painter.paint(command.view()), options)
   }
   const shutdown = () => {
     open = false
@@ -175,7 +175,7 @@ export const run_surface = async ({
     await perform(outcome.effect)
   }
 
-  await draw()
+  await draw({ map: true })
   while (open && !should_stop()) {
     const messages = await surface.pump()
     if (messages.length === 0) {

@@ -91,6 +91,18 @@ test('a content size message cannot exceed the screen clamp', async () => {
   assert.equal(moved.x, 2880 - 680)
 })
 
+test('a menu switch keeps the full-height window geometry fixed', async () => {
+  const popup = fake_popup()
+  const host = host_on(popup, 2000, { width: 2880, height: 1800 })
+  await host.open('net', 90, 24)
+  await host.open('bt', 90, 24)
+  popup.inbox.push({ type: 'size', seq: host.seq, width: 560, height: 240 })
+  await host.poll()
+  const moved = kind_calls(popup, 'move')[0][1]
+  assert.equal(moved.width, 680)
+  assert.equal(moved.height, Math.round(1800 * 0.75))
+})
+
 test('a size report from a replaced document is ignored', async () => {
   const popup = fake_popup()
   const host = host_on(popup, 2000, { width: 2880, height: 1800 })
@@ -172,36 +184,49 @@ test('the opened document is prefetched at the opened size', async () => {
   const host = host_of(popup, 2000)
   await host.open('net', 40, 24)
   const opened = kind_calls(popup, 'open')[0][1]
-  const prefetched = kind_calls(popup, 'prefetch')
-  assert.equal(prefetched.length, 1)
-  assert.deepEqual(prefetched[0], ['prefetch', opened.document, opened.width, opened.height])
+  const prefetched = kind_calls(popup, 'prefetch').find(([, document]) => document === opened.document)
+  assert.ok(prefetched !== undefined)
+  assert.deepEqual(prefetched, ['prefetch', opened.document, opened.width, opened.height])
 })
 
-test('an action re-render prefetches at the same opened size', async () => {
+const without_seq = (document) => document.replace(/window\.__dominux_seq=\d+/, 'window.__dominux_seq=0')
+
+test('warming a menu renders the document the next open reuses', async () => {
+  const popup = fake_popup()
+  const host = host_of(popup, 2000)
+  await host.warm('bt')
+  const warmed = kind_calls(popup, 'prefetch').find(([, document]) => document.includes('<title>Bluetooth</title>'))
+  assert.ok(warmed !== undefined)
+  await host.open('bt', 40, 24)
+  const opened = kind_calls(popup, 'open')[0][1]
+  assert.equal(without_seq(warmed[1]), without_seq(opened.document))
+  assert.equal(warmed[2], opened.width)
+  assert.equal(warmed[3], opened.height)
+})
+
+test('an action re-render updates in place without prefetching again', async () => {
   const popup = fake_popup()
   const host = host_of(popup)
   await host.open('net', 40, 24)
-  const opened = kind_calls(popup, 'open')[0][1]
+  const before = kind_calls(popup, 'prefetch').length
   popup.inbox.push({ type: 'action', action: 'toggle' })
   await host.poll()
-  const updated = kind_calls(popup, 'update')[0][1]
-  const prefetched = kind_calls(popup, 'prefetch')
-  assert.equal(prefetched.length, 2)
-  assert.deepEqual(prefetched[1], ['prefetch', updated, opened.width, opened.height])
+  assert.ok(kind_calls(popup, 'update').length >= 1)
+  assert.equal(kind_calls(popup, 'prefetch').length, before)
 })
 
 test('switching to a different id reloads the resident window in place', async () => {
   const popup = fake_popup()
   const host = host_of(popup, 2000)
   await host.open('net', 40, 24)
+  const before = kind_calls(popup, 'prefetch').length
   await host.open('bt', 40, 24)
   assert.equal(kind_calls(popup, 'open').length, 1, 'the window is not reopened')
   assert.equal(kind_calls(popup, 'close').length, 0, 'the window is never unmapped')
+  assert.equal(kind_calls(popup, 'prefetch').length, before, 'a switch does not queue a hidden load')
   const updated = kind_calls(popup, 'update')[0][1]
-  const prefetched = kind_calls(popup, 'prefetch')
-  assert.equal(prefetched.length, 2)
+  assert.ok(updated.includes('<title>Bluetooth</title>'))
   assert.equal(host.open_id, 'bt')
-  assert.deepEqual(prefetched[1], ['prefetch', updated, 680, menu_height(bt_model(), 2000)])
 })
 
 test('a popup without prefetch still opens', async () => {

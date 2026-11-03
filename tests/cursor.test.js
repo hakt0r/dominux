@@ -111,6 +111,21 @@ await test('the I-beam glyph is a beam with serifs, not a block', () => {
   assert.equal(alpha_at(pixels, 9, 12), 0, 'the gap beside the stem stays transparent')
 })
 
+// A one-colour I-beam vanished over a terminal whose background matched it. The
+// sprite needs a white core and its own dark rim to stay visible either way.
+await test('the built-in glyph cursors carry a contrasting rim', () => {
+  const state = headless()
+  set_cursor(state, 'text')
+  const pixels = state.cursorPixels
+  const core = pixels[(12 * CURSOR_WIDTH + 11) * 4]
+  const rim = pixels[(12 * CURSOR_WIDTH + 10) * 4]
+  assert.equal(core, 255, 'the stem is white')
+  assert.equal(alpha_at(pixels, 11, 12), 255, 'the core is opaque')
+  assert.equal(rim, 0, 'the pixel beside the stem is the dark rim')
+  assert.equal(alpha_at(pixels, 10, 12), 255, 'the rim is opaque, not a hole')
+  assert.notEqual(core, rim, 'core and rim keep their contrast')
+})
+
 await test('a pixmap cursor keeps its hotspot, mask and colours', async () => {
   const state = headless()
   const pixmap = { type: 'pixmap', id: 0x510001, width: 2, height: 2, depth: 8, attributes: {}, children: [] }

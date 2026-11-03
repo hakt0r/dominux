@@ -5,6 +5,11 @@ WL_CFLAGS ?= -std=c99 -O2 -fPIC -Wall -Wextra -Werror -I.
 LIB = libdominux.so
 SONAME = libdominux.so.1
 
+PW_OBJECTS = pw.o pw_load.o pw_registry.o pw_params.o pw_action.o pw_json.o
+PW_CFLAGS := $(shell pkg-config --cflags libpipewire-0.3 2>/dev/null)
+PW_LIBS := $(shell pkg-config --libs libpipewire-0.3 2>/dev/null)
+PW_BASE := $(filter-out -shared,$(CFLAGS)) -pthread
+
 WL_LIB = libdominux-wl.so
 WL_SONAME = libdominux-wl.so.1
 WL_OBJECTS = wayland.o protocol/wl_bind.o protocol/xdg-shell-protocol.o \
@@ -28,10 +33,15 @@ endif
 
 .PHONY: all layout clean
 
+ifneq ($(strip $(PW_LIBS)),)
+PW_DEPS = $(PW_OBJECTS)
+PW_LINK = $(PW_OBJECTS) -pthread -ldl
+endif
+
 all: $(LIB) $(SONAME) $(WL_LIB) $(WL_SONAME)
 
-$(LIB): dominux_shim.c dominux_shim.h
-	$(CC) $(CFLAGS) $(POPUP_DEFS) $(POPUP_CFLAGS) -o $@ dominux_shim.c $(POPUP_LIBS)
+$(LIB): dominux_shim.c dominux_shim.h $(PW_DEPS)
+	$(CC) $(CFLAGS) $(POPUP_DEFS) $(POPUP_CFLAGS) -o $@ dominux_shim.c $(PW_LINK) $(POPUP_LIBS)
 
 $(SONAME): $(LIB)
 	ln -sf $(LIB) $@
@@ -41,6 +51,24 @@ $(WL_LIB): $(WL_OBJECTS)
 
 $(WL_SONAME): $(WL_LIB)
 	ln -sf $(WL_LIB) $@
+
+pw.o: pw.c pw.h
+	$(CC) $(PW_BASE) $(PW_CFLAGS) -c -o $@ pw.c
+
+pw_load.o: pw_load.c pw.h
+	$(CC) $(PW_BASE) $(PW_CFLAGS) -c -o $@ pw_load.c
+
+pw_registry.o: pw_registry.c pw.h
+	$(CC) $(PW_BASE) $(PW_CFLAGS) -c -o $@ pw_registry.c
+
+pw_params.o: pw_params.c pw.h
+	$(CC) $(PW_BASE) $(PW_CFLAGS) -c -o $@ pw_params.c
+
+pw_action.o: pw_action.c pw.h
+	$(CC) $(PW_BASE) $(PW_CFLAGS) -c -o $@ pw_action.c
+
+pw_json.o: pw_json.c pw.h
+	$(CC) $(PW_BASE) $(PW_CFLAGS) -c -o $@ pw_json.c
 
 wayland.o: wayland.c wayland.h protocol/wl_bind.h protocol/xdg-shell-server-protocol.h \
 	protocol/fractional-scale-v1-server-protocol.h protocol/linux-dmabuf-unstable-v1-server-protocol.h \
@@ -100,4 +128,4 @@ layout:
 	./layout.bin
 
 clean:
-	rm -f $(LIB) $(SONAME) $(WL_LIB) $(WL_SONAME) $(WL_OBJECTS) layout.bin
+	rm -f $(LIB) $(SONAME) $(WL_LIB) $(WL_SONAME) $(PW_OBJECTS) $(WL_OBJECTS) layout.bin

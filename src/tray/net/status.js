@@ -1,69 +1,82 @@
-const WIFI = 'wifi'
-const LOOPBACK = 'loopback'
-const UNAVAILABLE = 'unavailable'
-const CONNECTED = 'connected'
-const WIRED_TYPES = new Set(['ethernet', '802-3-ethernet'])
-const OPEN_SECURITY = new Set(['', '--'])
-const OFFLINE_TEXT = '󰖪'
-const WIFI_TEXT = '󰖩'
-const WIRED_TEXT = '󰈀'
-const SIGNAL_GLYPHS = Object.freeze(['󰤯', '󰤟', '󰤢', '󰤥', '󰤨'])
-const DEFAULT_MISSING = 'NetworkManager not running'
+import { key_mgmt_label } from './security.js'
+import { ACTIVATED, ACTIVATING, DEACTIVATED, ETHERNET, WIFI } from './types.js'
+
 const GOOD_SIGNAL = 60
 const WARN_SIGNAL = 30
+const WIFI_TEXT = '󰖩'
+const WIRED_TEXT = '󰈀'
+const OFFLINE_TEXT = '󰖪'
+const SIGNAL_GLYPHS = Object.freeze(['󰤯', '󰤟', '󰤢', '󰤥', '󰤨'])
 
-const join = (...parts) => parts.filter((part) => part !== '' && part !== null && part !== undefined).join(' · ')
-const is_wifi = (device) => device.type === WIFI
-const is_uplink = (device) => device.state === CONNECTED && device.type !== LOOPBACK
+export const join = (...parts) =>
+  parts.filter((part) => part !== '' && part !== null && part !== undefined).join(' · ')
 
-const link_of = (type) => {
-  if (type === WIFI) return 'wifi'
-  if (WIRED_TYPES.has(type)) return 'wired'
-  return 'other'
-}
-
-export const active_of = (devices) =>
-  devices.find((device) => is_wifi(device) && is_uplink(device)) ?? devices.find(is_uplink) ?? null
-
-const active_access_point = (access_points) => access_points.find((entry) => entry.in_use) ?? null
-
-export const build_status = ({ devices = [], access_points = [], ip = '', error = null } = {}) => {
-  const active = active_of(devices)
-  const access_point = active !== null && is_wifi(active) ? active_access_point(access_points) : null
-  return {
-    available: true,
-    devices,
-    access_points,
-    active,
-    link: active === null ? 'none' : link_of(active.type),
-    ssid: access_point?.ssid ?? '',
-    signal: access_point?.signal ?? null,
-    security: access_point?.security ?? '',
-    band: access_point?.band ?? '',
-    ip,
-    error,
-  }
-}
-
-export const missing_status = (error = DEFAULT_MISSING) => ({
+export const unavailable = (error = 'NetworkManager is not running') => ({
   available: false,
+  error,
+  wireless_enabled: false,
+  connectivity: 0,
+  state: 0,
+  primary_connection: null,
   devices: [],
   access_points: [],
-  active: null,
-  link: 'none',
-  ssid: '',
-  signal: null,
-  security: '',
-  band: '',
-  ip: '',
-  error,
+  active_connections: [],
+  profiles: [],
 })
 
-export const with_error = (status, error) => (error === null || error === '' ? status : { ...status, error })
+export const is_wifi = (device) => device !== null && device !== undefined && device.type === WIFI
+export const wifi_devices = (state) => state.devices.filter((device) => device.type === WIFI)
+export const wired_devices = (state) => state.devices.filter((device) => device.type === ETHERNET)
 
-export const is_open = (security) => OPEN_SECURITY.has(security)
+export const active_connection = (state) => {
+  const connections = state.active_connections ?? []
+  const primary = connections.find((connection) => connection.path === state.primary_connection)
+  if (primary !== undefined && primary.state !== DEACTIVATED) return primary
+  const activated = connections.find((connection) => connection.state === ACTIVATED)
+  return activated ?? connections.find((connection) => connection.state === ACTIVATING) ?? null
+}
 
-export const wifi_radio_on = (status) => status.devices.some((device) => is_wifi(device) && device.state !== UNAVAILABLE)
+export const device_of_active = (state, connection) => {
+  if (connection === null) return null
+  return state.devices.find((device) => connection.devices.includes(device.path)) ?? null
+}
+
+export const active_connection_for_device = (state, device) =>
+  state.active_connections.find((connection) => connection.path === device.active_connection) ??
+  state.active_connections.find((connection) => connection.devices.includes(device.path)) ??
+  null
+
+export const access_point_of_active = (state, device) => {
+  if (!is_wifi(device)) return null
+  const path = device.wireless?.active_access_point
+  return state.access_points.find((ap) => ap.path === path) ??
+    state.access_points.find((ap) => ap.active && ap.device_path === device.path) ??
+    null
+}
+
+const prefers = (next, current) =>
+  (next.active && !current.active) || (next.active === current.active && next.strength > current.strength)
+
+export const visible_access_points = (state) => {
+  const groups = new Map()
+  for (const ap of state.access_points) {
+    if (ap.ssid === '') continue
+    const current = groups.get(ap.ssid)
+    if (current === undefined || prefers(ap, current)) groups.set(ap.ssid, ap)
+  }
+  return [...groups.values()]
+}
+
+export const best_access_point = (state, ssid) =>
+  state.access_points
+    .filter((ap) => ap.ssid === ssid)
+    .reduce((best, ap) => (best === null || prefers(ap, best) ? ap : best), null)
+
+export const profile_for = (state, ssid) =>
+  state.profiles.find((profile) => profile.is_wifi && profile.ssid === ssid) ?? null
+
+export const profile_by_uuid = (state, uuid) =>
+  uuid === null || uuid === undefined ? null : state.profiles.find((profile) => profile.uuid === uuid) ?? null
 
 export const signal_tone = (signal) => {
   if (signal === null) return 'dim'
@@ -72,28 +85,32 @@ export const signal_tone = (signal) => {
   return 'bad'
 }
 
-export const access_point_detail = (access_point) =>
-  join(is_open(access_point.security) ? 'open' : access_point.security, access_point.band)
-
-const connection_name = (status) => status.ssid || status.active.connection || status.active.device
-
-const wifi_line = (status) =>
-  join('Wi-Fi', connection_name(status), status.signal === null ? '' : `${status.signal}%`, status.ip)
-
-const wired_line = (status) => join('Wired', status.active.connection || status.active.device, status.ip)
-
-export const describe = (status) => {
-  if (!status.available) return status.error
-  if (status.active === null) return 'No connection'
-  return status.link === 'wifi' ? wifi_line(status) : wired_line(status)
-}
-
 export const signal_glyph = (signal) =>
   signal === null ? SIGNAL_GLYPHS[0] : SIGNAL_GLYPHS[Math.min(SIGNAL_GLYPHS.length - 1, Math.floor(signal / 25))]
 
-export const element_of = (status) => {
-  if (!status.available) return { text: OFFLINE_TEXT, tone: 'dim', title: describe(status) }
-  if (status.active === null) return { text: OFFLINE_TEXT, tone: 'warn', title: describe(status) }
-  if (status.link === 'wifi') return { text: `${WIFI_TEXT} ${status.signal ?? 0}`, tone: 'good', title: describe(status) }
-  return { text: WIRED_TEXT, tone: 'good', title: describe(status) }
+export const access_point_detail = (ap) => join(ap.security === 'open' ? 'open' : ap.security, ap.band)
+export const profile_detail = (profile) =>
+  join(key_mgmt_label(profile.key_mgmt), profile.autoconnect ? 'auto-connect' : 'manual')
+
+export const describe = (state) => {
+  if (!state.available) return state.error
+  const connection = active_connection(state)
+  if (connection === null) return 'No connection'
+  const device = device_of_active(state, connection)
+  const ap = access_point_of_active(state, device)
+  const ip = connection.ip || device?.ip || ''
+  if (is_wifi(device)) return join('Wi-Fi', ap?.ssid || connection.id, ap === null ? '' : `${ap.strength}%`, ip)
+  return join('Wired', connection.id || device?.interface || '', ip)
+}
+
+export const element_of = (state) => {
+  if (!state.available) return { text: OFFLINE_TEXT, tone: 'dim', title: describe(state) }
+  const connection = active_connection(state)
+  if (connection === null) return { text: OFFLINE_TEXT, tone: 'warn', title: describe(state) }
+  const device = device_of_active(state, connection)
+  if (is_wifi(device)) {
+    const signal = access_point_of_active(state, device)?.strength ?? 0
+    return { text: `${WIFI_TEXT} ${signal}`, tone: 'good', title: describe(state) }
+  }
+  return { text: WIRED_TEXT, tone: 'good', title: describe(state) }
 }

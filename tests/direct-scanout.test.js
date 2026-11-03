@@ -4,6 +4,8 @@
 import { test, assert } from 'test:runner'
 import { create_state } from '../src/server/state.js'
 import { direct_scanout_eligible, software_cursor_visible } from '../src/backend/scanout.js'
+import { present_direct } from '../src/backend/direct.js'
+import { change_property } from 'rt:x11/server/properties.js'
 
 const WIDTH = 16
 const HEIGHT = 8
@@ -127,15 +129,37 @@ await test('an unmapped child is harmless', () => {
   assert.equal(direct_scanout_eligible(state, window, pixmap_for()), true, 'hidden children draw nothing')
 })
 
+const declare_opaque = (state, window, x, y, width, height) => {
+  const atom = state.atoms.intern('_NET_WM_OPAQUE_REGION')
+  const data = new Uint8Array(16)
+  const view = new DataView(data.buffer)
+  view.setUint32(0, x, true)
+  view.setUint32(4, y, true)
+  view.setUint32(8, width, true)
+  view.setUint32(12, height, true)
+  change_property(state, window, atom, 6, 32, data, 0)
+}
+
+await test('an opaque depth-32 fullscreen window is scanned out directly', () => {
+  const state = state_for()
+  const window = fullscreen(state, { depth: 32 })
+  const pixmap = pixmap_for({ depth: 32 })
+  assert.equal(direct_scanout_eligible(state, window, pixmap), false, 'alpha semantics are unknown yet')
+  declare_opaque(state, window, 0, 0, WIDTH, HEIGHT)
+  assert.equal(direct_scanout_eligible(state, window, pixmap), true, 'the whole window is declared opaque')
+  declare_opaque(state, window, 0, 0, WIDTH - 1, HEIGHT)
+  assert.equal(direct_scanout_eligible(state, window, pixmap), false, 'a partial region still needs composition')
+})
+
 await test('the pixmap must match the window and the scanout format', () => {
   const state = state_for()
   const window = fullscreen(state)
   assert.equal(direct_scanout_eligible(state, window, pixmap_for({ width: WIDTH - 1 })), false, 'size mismatch')
-  assert.equal(direct_scanout_eligible(state, window, pixmap_for({ depth: 32 })), false, '32-bit depth is composed')
+  assert.equal(direct_scanout_eligible(state, window, pixmap_for({ depth: 32 })), false, '32-bit depth without an opaque region is composed')
   assert.equal(direct_scanout_eligible(state, window, pixmap_for({ bpp: 16 })), false, 'bpp must be 32')
   assert.equal(direct_scanout_eligible(state, window, pixmap_for({ stride: 4 })), false, 'short stride')
   assert.equal(direct_scanout_eligible(state, window, pixmap_for({ fd: -1 })), false, 'no dma-buf fd')
-  assert.equal(direct_scanout_eligible(state, window, pixmap_for({ offsets: [4] })), false, 'a plane offset is not linear scanout')
+  assert.equal(direct_scanout_eligible(state, window, pixmap_for({ offsets: [4] })), true, 'a plane offset is carried by the framebuffer')
   assert.equal(direct_scanout_eligible(state, window, null), false, 'no pixmap')
 })
 
@@ -200,6 +224,51 @@ await test('a WM frame with a sibling above loses eligibility', () => {
   const client = add_window(state, 0x400011, { parent: frame.id })
   add_window(state, 0x400012, { parent: frame.id })
   assert.equal(direct_scanout_eligible(state, client, pixmap_for()), false, 'the sibling may overlap the client')
+})
+
+await test('an opaque fullscreen child inherits its top-level declaration', () => {
+  const state = state_for()
+  const toplevel = fullscreen(state, { depth: 32 })
+  const child = add_window(state, 0x400011, { parent: toplevel.id, depth: 32 })
+  declare_opaque(state, toplevel, 0, 0, WIDTH, HEIGHT)
+  assert.equal(direct_scanout_eligible(state, child, pixmap_for({ depth: 32 })), true,
+    'the client declared the whole displayed surface opaque')
+})
+
+await test('a partial top-level declaration does not cover the child', () => {
+  const state = state_for()
+  const toplevel = fullscreen(state, { depth: 32 })
+  const child = add_window(state, 0x400011, { parent: toplevel.id, depth: 32 })
+  declare_opaque(state, toplevel, 0, 0, WIDTH - 1, HEIGHT)
+  assert.equal(direct_scanout_eligible(state, child, pixmap_for({ depth: 32 })), false,
+    'the alpha channel is still unknown')
+})
+
+await test('the reject reason is reported once per window and guard', () => {
+  const state = state_for()
+  const window = fullscreen(state, { depth: 32 })
+  const lines = []
+  const original = console.log
+  console.log = (...args) => lines.push(args.join(' '))
+  try {
+    direct_scanout_eligible(state, window, pixmap_for({ depth: 32 }))
+    direct_scanout_eligible(state, window, pixmap_for({ depth: 32 }))
+  } finally {
+    console.log = original
+  }
+  assert.equal(lines.filter((line) => line.includes('scanout:reject alpha')).length, 1,
+    'the repeating present is not logged at the panel rate')
+})
+
+await test('direct stays off while a composed frame owns the CRTC', async () => {
+  const state = state_for()
+  state.backend.modeSet = true
+  state.backend.primeAwait = { index: 0, first: false }
+  const window = fullscreen(state)
+  assert.equal(await present_direct(state, window, pixmap_for()), false, 'the render fence is still pending')
+  state.backend.primeAwait = null
+  state.backend.primeStaged = 1
+  assert.equal(await present_direct(state, window, pixmap_for()), false, 'a prepared frame must flip first')
 })
 
 await test('an unmapped client is never scannable', () => {

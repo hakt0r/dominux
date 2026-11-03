@@ -52,7 +52,7 @@ const element_of = (element) => ({
   title: String(element.title ?? ''),
 })
 
-const normalize_icon = (entry) => ({
+export const normalize_icon = (entry) => ({
   key: String(entry.key ?? ''),
   icon: entry.icon ?? null,
   glyph: String(entry.glyph ?? ''),

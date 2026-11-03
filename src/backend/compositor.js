@@ -2,15 +2,27 @@
 // Only damaged rectangles are touched; the root wallpaper lives in its own
 // cached layer so a tiled background is rasterised once, not once per frame.
 
-import { intersect_rect } from 'rt:x11/server/regions.js'
+import { intersect_rect, subtract_rect } from 'rt:x11/server/regions.js'
 import { absolute_position, root_window } from 'rt:x11/server/windows.js'
+import { tracing } from 'rt:io'
 import { drawable_image, tile_pixmap } from '../server/drawables.js'
+import { source_image, source_token } from '../server/present-source.js'
+import { trace } from '../server/trace.js'
+import { coalesce_rects } from '../server/damage-frame.js'
 import { fill, image as paint_image, renderer_of, to_color } from '../server/render_ops.js'
+import { hash_export_rect } from './vk/hash.js'
+import { window_opaque } from './scanout.js'
 
 const INPUT_ONLY = 2
+const MAX_CLIP_RECTS = 8
+const HASH_SIZE = 32
 const the_error = (error) => error
+const the_null = () => null
 
 const to_physical = (state, rect) => state.view?.active === true ? state.view.rect(rect) : rect
+
+const physical_rects = (state, rects) =>
+  state.view?.active === true ? rects.map((box) => state.view.rect(box)) : rects
 
 const box_of = (state, window) => {
   const origin = absolute_position(state, window)
@@ -35,7 +47,9 @@ const border_pixmap = (state, window) => {
   return pixmap
 }
 
-const draw_border_tiles = (state, pixmap, image, edge, clip) => {
+const clip_rects = (clip) => Array.isArray(clip) ? clip : [clip]
+
+const draw_border_tiles = (state, destination, pixmap, image, edge, clip) => {
   const tileWidth = pixmap.width
   const tileHeight = pixmap.height
   if (!(tileWidth > 0) || !(tileHeight > 0)) return
@@ -47,12 +61,12 @@ const draw_border_tiles = (state, pixmap, image, edge, clip) => {
   for (let row = 0; row < rows; row++) {
     for (let column = 0; column < columns; column++) {
       const dst = { x: edge.x + column * tileWidth, y: edge.y + row * tileHeight, width: tileWidth, height: tileHeight }
-      paint_image(state, state.backend.scanoutImage, image, src, to_physical(state, dst), 'src', { clip: physicalClip })
+      paint_image(state, destination, image, src, to_physical(state, dst), 'src', { clip: physicalClip })
     }
   }
 }
 
-const draw_border = (state, window, box, clip) => {
+const draw_border = (state, destination, window, box, clip) => {
   const width = window.borderWidth
   if (width <= 0) return
   const pixmap = border_pixmap(state, window)
@@ -64,14 +78,83 @@ const draw_border = (state, window, box, clip) => {
     { x: box.x - width, y: box.y, width, height: box.height },
     { x: box.x + box.width, y: box.y, width, height: box.height },
   ]
-  const physicalClip = to_physical(state, clip)
-  for (const edge of edges) {
-    if (image === null) fill(state, state.backend.scanoutImage, to_physical(state, edge), pixel, 'src', physicalClip)
-    else draw_border_tiles(state, pixmap, image, edge, clip)
+  for (const area of clip_rects(clip)) {
+    for (const edge of edges) {
+      const part = intersect_rect(edge, area)
+      if (part === null) continue
+      if (image === null) fill(state, destination, to_physical(state, part), pixel, 'src', to_physical(state, part))
+      else draw_border_tiles(state, destination, pixmap, image, edge, part)
+    }
   }
 }
 
-const draw_window = (state, window, parentClip) => {
+// Every layer is drawn once per damage rect with its scissor clipped to what
+// no opaque layer above it already covers; a fully covered layer draws nothing.
+const cut = (rects, box) => rects.flatMap((part) => subtract_rect(part, box))
+
+const uncovered = (rects, occluders) => {
+  let visible = rects
+  for (const box of occluders) {
+    if (visible.length === 0 || visible.length >= MAX_CLIP_RECTS) return visible
+    visible = cut(visible, box)
+  }
+  return visible
+}
+
+const occluders_above = (occluders, rank) => {
+  const boxes = []
+  for (let index = occluders.length - 1; index >= 0; index--) {
+    if (occluders[index].rank <= rank) break
+    boxes.push(occluders[index].box)
+  }
+  return boxes
+}
+
+const is_opaque = (state, window, image) => image.opaque === true || window_opaque(state, window)
+
+const occluder_box = (state, window) => {
+  const origin = absolute_position(state, window)
+  return { x: origin.x, y: origin.y, width: window.width, height: window.height }
+}
+
+// A presented source is drawn in place of the window image, so a window with
+// only a source is never "painted" in the drawable sense: when that source is
+// dropped it must fall back to the background, not to an unfilled image.
+const content_image = (state, window) => {
+  const source = source_image(window)
+  if (source !== null) return source
+  return window.painted === true ? drawable_image(state, window) : null
+}
+
+const occluders_of = (state, order) => {
+  const occluders = []
+  order.forEach((window, rank) => {
+    const image = content_image(state, window)
+    if (image !== null && is_opaque(state, window, image)) occluders.push({ rank, box: occluder_box(state, window) })
+  })
+  return occluders
+}
+
+const scene_windows = (state) => {
+  const order = []
+  const visit = (window) => {
+    if (window === null || window === undefined) return
+    if (window.mapped !== true || window.class === INPUT_ONLY) return
+    if (!(window.width > 0) || !(window.height > 0)) return
+    order.push(window)
+    for (const child of window.children) visit(state.resources.get(child))
+  }
+  const root = root_window(state)
+  if (root !== null && root !== undefined) for (const child of root.children) visit(state.resources.get(child))
+  return order
+}
+
+const scene_of = (state) => {
+  const order = scene_windows(state)
+  return { rank: new Map(order.map((window, index) => [window, index])), occluders: occluders_of(state, order) }
+}
+
+const draw_window = (state, destination, window, parentClip, scene) => {
   if (window === null || window === undefined) return
   if (window.mapped !== true || window.class === INPUT_ONLY) return
   if (!(window.width > 0) || !(window.height > 0)) return
@@ -80,27 +163,31 @@ const draw_window = (state, window, parentClip) => {
   if (clip === null) return
   const content = intersect_rect(box, clip)
   if (content === null) return
-  draw_border(state, window, box, clip)
+  const visible = uncovered([clip], occluders_above(scene.occluders, scene.rank.get(window) ?? -1))
+  if (visible.length > 0) draw_content(state, destination, window, box, visible)
+  for (const child of window.children) draw_window(state, destination, state.resources.get(child), content, scene)
+}
+
+const draw_content = (state, destination, window, box, visible) => {
+  draw_border(state, destination, window, box, visible)
   const physicalBox = to_physical(state, box)
-  const physicalContent = to_physical(state, content)
-  if (window.painted === true) {
-    const image = drawable_image(state, window)
-    if (image === null) {
-      if (window.attributes.backgroundNone !== true) {
-        fill(state, state.backend.scanoutImage, physicalBox, window.attributes.backgroundPixel, 'src', physicalContent)
-      }
-    } else {
-      paint_image(state, state.backend.scanoutImage, image, { x: 0, y: 0, width: window.width, height: window.height },
-        physicalBox, 'over', { clip: physicalContent })
+  const physicalClip = physical_rects(state, visible)
+  const image = content_image(state, window)
+  if (image === null) {
+    if (window.painted === true && window.attributes.backgroundNone !== true) {
+      fill(state, destination, physicalBox, window.attributes.backgroundPixel, 'src', physicalClip)
     }
+    return
   }
-  for (const child of window.children) draw_window(state, state.resources.get(child), content)
+  const opaque = is_opaque(state, window, image)
+  paint_image(state, destination, image, { x: 0, y: 0, width: window.width, height: window.height },
+    physicalBox, opaque ? 'src' : 'over', { clip: physicalClip, opaque })
 }
 
 export const cursor_in_backend = (state) =>
   state.backend?.cursorInHardware === true || state.backend?.cursorProxied === true
 
-const draw_cursor = (state, clip) => {
+const draw_cursor = (state, destination, clip) => {
   if (cursor_in_backend(state)) return
   const cursor = state.cursorImage
   if (cursor === null || cursor === undefined || state.cursorVisible === false) return
@@ -114,7 +201,7 @@ const draw_cursor = (state, clip) => {
   const opts = state.cursorMask === null || state.cursorMask === undefined
     ? { clip: physicalClip }
     : { clip: physicalClip, mask: state.cursorMask, maskSrc: { x: 0, y: 0, width, height } }
-  paint_image(state, state.backend.scanoutImage, cursor, { x: 0, y: 0, width, height }, { x, y, width, height }, 'over', opts)
+  paint_image(state, destination, cursor, { x: 0, y: 0, width, height }, { x, y, width, height }, 'over', opts)
 }
 
 const wallpaper_pixmap = (state, root) => {
@@ -150,25 +237,29 @@ const ensure_wallpaper = (state, root, screen) => {
   return image
 }
 
-const paint_rect = (state, wallpaper, box) => {
-  const physical = to_physical(state, box)
-  paint_image(state, state.backend.scanoutImage, wallpaper, physical, physical, 'src', { clip: physical })
+const paint_rect = (state, destination, wallpaper, box, occluders) => {
+  for (const area of uncovered([box], occluders)) {
+    const physical = to_physical(state, area)
+    paint_image(state, destination, wallpaper, physical, physical, 'src', { clip: physical })
+  }
 }
 
-const compose_rects = (state, rects) => {
+const compose_rects = (state, rects, destination = null) => {
   const backend = state.backend
   if (backend === null || backend === undefined) return false
   const renderer = renderer_of(state)
-  const scanout = backend.scanoutImage
+  const target = destination ?? backend.scanoutImage
   const root = root_window(state)
-  if (renderer === null || scanout === null || scanout === undefined || root === null || root === undefined) return false
+  if (renderer === null || target === null || target === undefined || root === null || root === undefined) return false
   const screen = { x: 0, y: 0, width: state.screen.width, height: state.screen.height }
   const wallpaper = ensure_wallpaper(state, root, screen)
   if (wallpaper === null) return false
+  const scene = scene_of(state)
+  const below = scene.occluders.map((occluder) => occluder.box)
   for (const box of rects) {
-    paint_rect(state, wallpaper, box)
-    for (const child of root.children) draw_window(state, state.resources.get(child), box)
-    draw_cursor(state, box)
+    paint_rect(state, target, wallpaper, box, below)
+    for (const child of root.children) draw_window(state, target, state.resources.get(child), box, scene)
+    draw_cursor(state, target, box)
   }
   return true
 }
@@ -179,8 +270,8 @@ const logical_screen = (state) => state.view?.active === true
 
 export const compose = (state) => compose_rects(state, [logical_screen(state)])
 
-export const compose_damage = (state, rects) =>
-  rects.length === 0 ? false : compose_rects(state, rects)
+export const compose_damage = (state, rects, destination = null) =>
+  rects.length === 0 ? false : compose_rects(state, rects, destination)
 
 // A composed frame can only land in a buffer the CRTC is not showing, is not
 // about to show, and does not already hold a prepared frame. Three exports make
@@ -210,22 +301,87 @@ const record_missed = (backend, index, rects) => {
   if (lists === null || lists === undefined) return
   for (let other = 0; other < lists.length; other++) {
     if (other === index) lists[other] = []
-    else lists[other] = [...lists[other], ...rects]
+    else lists[other] = coalesce_rects([...lists[other], ...rects])
   }
 }
 
+// A retained source is the client's live buffer, not a copy: it is sampled at
+// compose time, so whichever export buffer composes next sees the newest frame.
+// Damage propagation alone cannot repair a buffer that composed an older frame
+// while the source moved on, so every buffer also re-samples any window whose
+// source — or whose opaque/`src` decision, which marks no damage — changed
+// since that buffer last composed it.
+const source_boxes = (state, backend, index) => {
+  const tables = backend.primeSources ?? (backend.primeSources = [])
+  const image = backend.exportImages[index]
+  if (tables[index] === undefined || tables[index].image !== image) {
+    tables[index] = { image, seen: new Map(), shade: new Map() }
+  }
+  const table = tables[index]
+  const boxes = []
+  const updates = []
+  for (const window of scene_windows(state)) {
+    const token = source_token(window)
+    if (token === null) {
+      if (!table.seen.has(window.id)) continue
+      boxes.push(box_of(state, window))
+      updates.push([window.id, null, false])
+      continue
+    }
+    const shade = window_opaque(state, window)
+    if (table.seen.get(window.id) === token && table.shade.get(window.id) === shade) continue
+    boxes.push(box_of(state, window))
+    updates.push([window.id, token, shade])
+  }
+  const apply = () => {
+    for (const [id, token, shade] of updates) {
+      if (token === null) {
+        table.seen.delete(id)
+        table.shade.delete(id)
+        continue
+      }
+      table.seen.set(id, token)
+      table.shade.set(id, shade)
+    }
+  }
+  return { boxes, apply }
+}
+
+const hash_rect = (state) => ({
+  x: Math.max(0, (state.screen.width >> 1) - (HASH_SIZE >> 1)),
+  y: Math.max(0, (state.screen.height >> 1) - (HASH_SIZE >> 1)),
+  width: HASH_SIZE,
+  height: HASH_SIZE,
+})
+
+const trace_hash = async (backend, state, index) => {
+  const digest = await hash_export_rect(backend.exportImages[index], hash_rect(state)).catch(the_null)
+  if (digest !== null) trace('compose-hash', { index, rect: digest.rect, h: digest.h })
+  return null
+}
+
 export const compose_and_present = async (state, rects) => {
-  if (!compose_damage(state, rects)) return new Error('dominux: composition is unavailable')
-  const renderer = renderer_of(state)
   const backend = state.backend
+  const renderer = renderer_of(state)
+  const bounds = { x: 0, y: 0, width: state.screen.width, height: state.screen.height }
+  const current = coalesce_rects(rects, bounds)
   const index = free_export(backend)
   if (index !== null) backend.primeBack = index
   const target = index === null ? null : backend.exportImages[index]
   const missed = index === null ? [] : missed_for(backend, index)
-  if (target !== null) renderer.transfer(backend.scanoutImage, target, [...missed, ...rects])
+  const sources = index === null ? { boxes: [], apply: the_null } : source_boxes(state, backend, index)
+  const base = target === null ? current : coalesce_rects([...missed, ...current], bounds)
+  const damage = sources.boxes.length === 0 ? base : coalesce_rects([...base, ...sources.boxes], bounds)
+  if (index !== null && tracing() === true) await trace_hash(backend, state, index)
+  if (!compose_damage(state, damage, target)) {
+    return new Error('dominux: composition is unavailable')
+  }
+  if (index !== null) record_missed(backend, index, current)
+  state.frameComposed?.(state, index)
+  trace('compose', { index, rects: damage.length })
   const flushed = await Promise.resolve(renderer.flush({ wait: false })).catch(the_error)
   if (flushed instanceof Error) return flushed
-  if (index !== null) record_missed(backend, index, rects)
+  if (index !== null) sources.apply()
   const present = state.backend.presentScanout
   return typeof present === 'function' ? present(state, rects) : null
 }

@@ -14,29 +14,45 @@ import {
   DESCRIPTOR_COMBINED_IMAGE_SAMPLER,
 } from './consts.js'
 
+const DEFAULT_SRC_SIZE = Object.freeze([1, 1])
+const DEFAULT_MASK_SRC = Object.freeze([0, 0, 1, 1])
+
 export const set_viewport = async (renderer, cmd, target) => {
   await write_viewport(renderer.scratch.viewport, { x: 0, y: 0, width: target.width, height: target.height })
   const viewport = await entry(renderer.ctx, 'vkCmdSetViewport', 'void(i64, i32, i32, ptr)')
   await viewport(cmd, 0, 1, renderer.scratch.viewport)
 }
 
-const clipped = (box, width, height) => {
-  const left = Math.max(0, Math.trunc(box.x))
-  const top = Math.max(0, Math.trunc(box.y))
-  const right = Math.min(width, Math.trunc(box.x + box.width))
-  const bottom = Math.min(height, Math.trunc(box.y + box.height))
-  return { x: left, y: top, width: Math.max(0, right - left), height: Math.max(0, bottom - top) }
+const scissor_scratch = (renderer) => {
+  if (renderer.scissorState !== undefined) return renderer.scissorState
+  renderer.scissorState = { x: 0, y: 0, width: 0, height: 0 }
+  return renderer.scissorState
 }
 
+// The dynamic scissor changes once per clipped draw. A box object and a fresh
+// last-value object per change is pure garbage, so both live on the renderer;
+// begin() clears lastScissor and the scratch is rewritten in place.
 export const set_scissor = async (renderer, cmd, target, clip) => {
-  const box = clip ?? { x: 0, y: 0, width: target.width, height: target.height }
-  const { x, y, width, height } = clipped(box, target.width, target.height)
-  const previous = renderer.lastScissor
-  if (previous === undefined || previous.x !== x || previous.y !== y ||
-      previous.width !== width || previous.height !== height) {
-    await write_rect2d(renderer.scratch.scissor, { x, y, width, height })
+  const x = clip?.x ?? 0
+  const y = clip?.y ?? 0
+  const box_width = clip?.width ?? target.width
+  const box_height = clip?.height ?? target.height
+  const left = Math.max(0, Math.trunc(x))
+  const top = Math.max(0, Math.trunc(y))
+  const right = Math.min(target.width, Math.trunc(x + box_width))
+  const bottom = Math.min(target.height, Math.trunc(y + box_height))
+  const width = Math.max(0, right - left)
+  const height = Math.max(0, bottom - top)
+  const scratch = scissor_scratch(renderer)
+  if (renderer.lastScissor !== scratch || scratch.x !== left || scratch.y !== top ||
+      scratch.width !== width || scratch.height !== height) {
+    scratch.x = left
+    scratch.y = top
+    scratch.width = width
+    scratch.height = height
+    await write_rect2d(renderer.scratch.scissor, scratch)
     await renderer.fn.scissor(cmd, 0, 1, renderer.scratch.scissor)
-    renderer.lastScissor = { x, y, width, height }
+    renderer.lastScissor = scratch
   }
   return width > 0 && height > 0
 }
@@ -50,24 +66,34 @@ const push_scratch = (renderer) => {
   return scratch
 }
 
-export const push_constants = async (renderer, cmd, values) => {
+const put4 = (view, offset, values) => {
+  view.setFloat32(offset, values[0], true)
+  view.setFloat32(offset + 4, values[1], true)
+  view.setFloat32(offset + 8, values[2], true)
+  view.setFloat32(offset + 12, values[3], true)
+}
+
+const put2 = (view, offset, values) => {
+  view.setFloat32(offset, values[0], true)
+  view.setFloat32(offset + 4, values[1], true)
+}
+
+export const push_constants = async (renderer, cmd, values, mode = values.mode ?? 0) => {
   const scratch = push_scratch(renderer)
-  const bytes = scratch.pushBytes
   const view = scratch.pushView
-  const floats = [...values.dst, ...values.src, ...values.color, ...values.target]
-  floats.forEach((value, index) => view.setFloat32(index * 4, value, true))
-  const srcSize = values.srcSize ?? [1, 1]
-  view.setFloat32(64, srcSize[0], true)
-  view.setFloat32(68, srcSize[1], true)
-  view.setUint32(72, values.mode ?? 0, true)
+  put4(view, 0, values.dst)
+  put4(view, 16, values.src)
+  put4(view, 32, values.color)
+  put4(view, 48, values.target)
+  put2(view, 64, values.srcSize ?? DEFAULT_SRC_SIZE)
+  view.setUint32(72, mode, true)
   view.setUint32(76, values.linear ?? 0, true)
-  const maskSrc = values.maskSrc ?? [0, 0, 1, 1]
-  maskSrc.forEach((value, index) => view.setFloat32(80 + index * 4, value, true))
-  const maskSize = values.maskSize ?? [1, 1]
-  view.setFloat32(96, maskSize[0], true)
-  view.setFloat32(100, maskSize[1], true)
-  await renderer.shim.write_bytes(scratch.push, bytes)
-  await renderer.fn.pushConstants(cmd, renderer.pipelineLayout, STAGE_VERTEX_FRAGMENT, 0, PUSH_CONSTANT_SIZE, scratch.push)
+  put4(view, 80, values.maskSrc ?? DEFAULT_MASK_SRC)
+  put2(view, 96, values.maskSize ?? DEFAULT_SRC_SIZE)
+  await renderer.shim.write_bytes(scratch.push, scratch.pushBytes)
+  await renderer.fn.pushConstants(
+    cmd, renderer.pipelineLayout, STAGE_VERTEX_FRAGMENT, 0, PUSH_CONSTANT_SIZE, scratch.push,
+  )
 }
 
 export const allocate_set = async (renderer, texture, mask, filter) => {
@@ -99,11 +125,20 @@ export const allocate_set = async (renderer, texture, mask, filter) => {
   return set
 }
 
+const bind_scratch = (renderer) => {
+  const scratch = renderer.scratch
+  if (scratch.bindBytes === undefined) {
+    scratch.bindBytes = new Uint8Array(8)
+    scratch.bindView = new DataView(scratch.bindBytes.buffer)
+  }
+  return scratch
+}
+
 export const bind_set = async (renderer, cmd, set) => {
   if (renderer.boundSet === set) return
-  const bytes = new Uint8Array(8)
-  new DataView(bytes.buffer).setBigUint64(0, set, true)
-  await renderer.shim.write_bytes(renderer.scratch.handles, bytes)
+  const scratch = bind_scratch(renderer)
+  scratch.bindView.setBigUint64(0, set, true)
+  await renderer.shim.write_bytes(renderer.scratch.handles, scratch.bindBytes)
   await renderer.fn.bindSet(cmd, 0, renderer.pipelineLayout, 0, 1, renderer.scratch.handles, 0, NULL)
   renderer.boundSet = set
 }

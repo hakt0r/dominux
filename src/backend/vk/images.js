@@ -126,6 +126,7 @@ export const free_image = async (renderer, image) => {
   const outcome = await (image.ready ?? image)
   if (outcome instanceof Error) return
   const ctx = renderer.ctx
+  renderer.setCache.clear()
   await destroy(ctx, 'vkDestroyImageView', 'void(i64, i64, ptr)', image.view)
   await destroy(ctx, 'vkDestroyFramebuffer', 'void(i64, i64, ptr)', image.framebuffer)
   renderer.views.delete(image.handle)

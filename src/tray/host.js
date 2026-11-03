@@ -5,10 +5,12 @@
 import { env } from 'rt:io'
 import { menu_document, menu_metrics } from './kit.js'
 import { create_popup } from './popup.js'
+import { mark } from './timing.js'
 
 const DISMISS = '__dismiss'
 const MAX_HEIGHT_FRACTION = 0.75
 const POPUP_WIDTH = 340
+const FIELD_KINDS = Object.freeze(['input', 'secret', 'select'])
 
 const the_error = (error) => error
 const tracing = env('DOMINUX_BAR_TRACE') === '1'
@@ -16,7 +18,13 @@ const trace = (...args) => { if (tracing) console.error('dominux host:', ...args
 const noop = () => {}
 
 const row_count = (model) =>
-  model.sections.reduce((count, section) => count + section.items.length + (section.title === '' ? 0 : 1), 0)
+  model.sections.reduce(
+    (count, section) =>
+      count +
+      (section.title === '' ? 0 : 1) +
+      section.items.reduce((rows, entry) => rows + (FIELD_KINDS.includes(entry.kind) ? 2 : 1), 0),
+    0,
+  )
 
 export const menu_height = (model, milli = 1000) => {
   const metrics = menu_metrics(milli)
@@ -29,7 +37,7 @@ export const menu_height = (model, milli = 1000) => {
 }
 
 export const create_host = ({ registry, theme = {}, popup = create_popup(), anchor = { height: 24 }, milli = 1000, screen = null }) => {
-  const state = { id: null, x: 0, y: 0, width: 0, height: 0, handle: null, seq: 0, pending: null }
+  const state = { id: null, x: 0, y: 0, width: 0, height: 0, handle: null, seq: 0, pending: null, warm: null }
   const metrics = menu_metrics(milli)
   const screen_width = Number(screen?.width) || Number(anchor.width) || 0
   const screen_limit = Number(screen?.height) > 0 ? Math.round(Number(screen.height) * MAX_HEIGHT_FRACTION) : Infinity
@@ -60,8 +68,7 @@ export const create_host = ({ registry, theme = {}, popup = create_popup(), anch
 
   const top_of = (y) => Math.round(Math.max(Number(y) || 0, Number(anchor.height) || 0))
 
-  const close = async () => {
-    const handle = state.handle
+  const forget = () => {
     state.id = null
     state.handle = null
     state.pending = null
@@ -69,7 +76,20 @@ export const create_host = ({ registry, theme = {}, popup = create_popup(), anch
     state.y = 0
     state.width = 0
     state.height = 0
+  }
+
+  const shutdown = async () => {
+    const handle = state.handle
+    forget()
     if (handle !== null) await handle.close().catch(noop)
+  }
+
+  // The last document is rendered hidden again after a close, so the next open
+  // of the same menu is a map of an already-accepted frame.
+  const close = async () => {
+    const warm = state.warm
+    await shutdown()
+    if (warm !== null) await prefetch(warm.document, warm.width, warm.height)
   }
 
   // Applied between the GPU upload and the Present request, so the window never
@@ -82,6 +102,7 @@ export const create_host = ({ registry, theme = {}, popup = create_popup(), anch
   }
 
   const place = async (id, x, y) => {
+    if (typeof registry.refresh_one === 'function') await registry.refresh_one(id).catch(noop)
     const model = registry.menu(id)
     if (model === null) {
       await close()
@@ -92,13 +113,15 @@ export const create_host = ({ registry, theme = {}, popup = create_popup(), anch
     const height = window_height() ?? fit_height(menu_height(model, milli))
     const left = clamp_x(x, width)
     const top = top_of(y)
+    mark('document', `${id} ${width}x${height}`)
     // A resident window reloads in place: it keeps showing the previous menu
     // until the new snapshot is ready, so switching never unmaps anything.
     const written = state.handle === null ? false : await state.handle.update(document)
     if (written) {
       state.pending = { x: left, y: top, width, height }
     } else {
-      await close()
+      await shutdown()
+      await prefetch(document, width, height)
       const handle = await popup.open({ document, x: left, y: top, width, height })
       if (handle === null) return null
       state.handle = handle
@@ -108,11 +131,12 @@ export const create_host = ({ registry, theme = {}, popup = create_popup(), anch
     state.y = top
     state.width = width
     state.height = height
-    await prefetch(document, width, height)
+    state.warm = { document, width, height }
     return state.id
   }
 
   const open = async (id, x, y) => {
+    mark('click', String(id))
     const result = await place(id, x, y).catch(the_error)
     return result instanceof Error ? null : result
   }
@@ -125,14 +149,13 @@ export const create_host = ({ registry, theme = {}, popup = create_popup(), anch
     }
     const document = document_of(model, POPUP_WIDTH)
     const written = await state.handle.update(document)
-    if (written) await prefetch(document, state.width, state.height)
     return written ? id : null
   }
 
-  const act = async (action) => {
+  const act = async (action, fields = null) => {
     const id = state.id
     if (id === null) return null
-    await registry.act(id, String(action)).catch(the_error)
+    await registry.act(id, String(action), fields).catch(the_error)
     return rerender(id)
   }
 
@@ -154,7 +177,7 @@ export const create_host = ({ registry, theme = {}, popup = create_popup(), anch
   const dispatch = (message) => {
     switch (message.type) {
       case 'action':
-        return message.action === DISMISS ? close() : act(message.action)
+        return message.action === DISMISS ? close() : act(message.action, message.fields)
       case 'dismiss':
         return close()
       case 'size':
@@ -174,6 +197,24 @@ export const create_host = ({ registry, theme = {}, popup = create_popup(), anch
 
   if (typeof popup.set_geometry === 'function') popup.set_geometry(apply_pending)
 
+  // Renders one menu while the window is hidden. The bar can call this on
+  // hover; on its own it warms the first registered menu and the WebKit view.
+  const warm = async (id) => {
+    const model = id === null ? null : registry.menu(id)
+    if (id !== null && model === null) return false
+    const width = Math.round(POPUP_WIDTH * metrics.ratio)
+    const height = window_height() ?? fit_height(model === null ? 200 : menu_height(model, milli))
+    const empty = '<!doctype html><html><body></body></html>'
+    const document = model === null ? empty : menu_document(model, theme, 0, POPUP_WIDTH)
+    return prefetch(document, width, height)
+  }
+
+  const warm_first = () => {
+    const first = Array.isArray(registry.list) ? registry.list[0] : null
+    return warm(first === null || first === undefined ? null : first.id)
+  }
+  Promise.resolve().then(warm_first).catch(noop)
+
   return {
     get open_id() {
       return state.id
@@ -185,6 +226,7 @@ export const create_host = ({ registry, theme = {}, popup = create_popup(), anch
       return state.handle !== null
     },
     open,
+    warm,
     poll,
     close,
   }

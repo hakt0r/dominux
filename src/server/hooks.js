@@ -28,6 +28,8 @@ import {
 } from './input.js'
 import { notify_configure, notify_msc, present, queue_present, select_input } from './present.js'
 import { cursor_from_pixmaps, hide_cursor, set_cursor, show_cursor } from '../backend/cursor.js'
+
+const dri3_modifiers = (state) => state.backend?.planeModifiers ?? []
 import { own_compositor_selection } from './compositor-selection.js'
 import { ensure_atlas, glyph_rect, release_glyph, upload_glyph } from '../backend/glyphs.js'
 import { load_shim } from '../backend/shim.js'
@@ -94,7 +96,7 @@ export const create_hooks = (overrides = {}) => ({
   },
   cursor: { cursor_from_pixmaps, hide_cursor, set_cursor, show_cursor },
   ext: {
-    dri3: { free_gpu: free_gpu_image, load_shim, read_gpu },
+    dri3: { free_gpu: free_gpu_image, load_shim, modifiers: dri3_modifiers, read_gpu },
     glyphs: { ensure_atlas, glyph_rect, release_glyph, upload_glyph },
     input: {
       button,
