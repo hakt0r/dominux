@@ -90,16 +90,20 @@ jump, and the resize recreates the image, which blanks the frame.
    painted its own (transparent) background on every expose, which erased the
    padded frame.
 
-**Fixed in 0.7.15.** The popup is one resident, never-resized window, opened at
-a fixed 75% of the screen height; the page paints a content-sized card and
-leaves the rest transparent, so a click below the card is a click outside it
-and dismisses. GTK's `draw` is claimed on the window as well as the drawing
-area, so nothing repaints over the presented frame, and a window whose
-background is `None` is no longer filled by `ClearArea`.
+**Fixed in 0.7.15 / 0.7.16.** The popup is one resident window with one fixed
+geometry (340 logical wide, 75% of the screen tall) that is never resized or
+unmapped while a menu is open. The document is told the same width, so the card
+fills it exactly and the rest of the viewport is transparent; a click below the
+card is a click outside it and dismisses. GTK's `draw` is claimed on the window
+as well as the drawing area, so nothing repaints over the presented frame, a
+window whose background is `None` is no longer filled by `ClearArea`, and a
+snapshot with no opaque pixel is dropped and re-asked for instead of presented.
 
-A sub-frame blip can still be observed on the very first open of a session by
-sampling the root with `XGetImage` at ~20 Hz (see `CLI.md`); it is one
-composite where the window's image has no content yet. Tracked as #10.
+Measured with `XGetImage` root sampling at ~20 Hz across open → switch → switch
+→ close: no frame in which the menu region returns to the wallpaper.
+
+The very first open after a session start can still show one ~90 ms blip;
+tracked as #10.
 
 ---
 
