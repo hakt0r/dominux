@@ -245,6 +245,8 @@ const pump_repeat = (state, now) => {
 
 const CLIENT_OUTPUT_LIMIT = 32 * 1024 * 1024
 const CLIENT_STALL_MS = 10000
+const FLUSH_BUDGET_BYTES = 1024 * 1024
+const FLUSH_BUDGET_MS = 3
 
 // A client that stops reading must not pin the server's memory or its grabs: keep
 // the unsent bytes, and close the connection once it is clearly not coming back.
@@ -267,26 +269,57 @@ const stall_check = async (client, output, sent, shim, log) => {
   log.warn('client', 'output stalled, closing', { id: client.id, pending: output.bytes.length, ms: waited })
 }
 
-const flush_client = async (state, shim, client, buffer, log) => {
-  const output = take_output(client)
+const take_ready = (client) => {
+  if (client.pending.length > 0 && client.out.length === 0 && client.outFds.length === 0) {
+    return { bytes: client.pending, fds: [] }
+  }
+  return take_output(client)
+}
+
+const over_budget = (deadline, sent) => sent >= FLUSH_BUDGET_BYTES || Date.now() >= deadline
+
+const send_output = async (shim, client, buffer, output, sent) => {
+  const slice = output.bytes.subarray(sent, sent + READ_CHUNK)
+  await shim.write_bytes(buffer, slice)
+  if (output.fds.length > 0 && sent === 0) {
+    return shim.send_fds(client.fd, buffer, slice.length, await fd_block_of(shim, output.fds), output.fds.length)
+  }
+  return shim.send(client.fd, buffer, slice.length)
+}
+
+// A large reply (a full-screen GetImage is ~20 MB) must not drain in one tick:
+// each 64 KiB slice costs a copy and a syscall, so the write is capped by bytes
+// and time and the remainder waits for the next POLLOUT.
+const write_output = async (shim, client, buffer, output) => {
+  const deadline = Date.now() + FLUSH_BUDGET_MS
+  let sent = 0
+  while (sent < output.bytes.length && !over_budget(deadline, sent)) {
+    const written = await send_output(shim, client, buffer, output, sent)
+    if (written <= 0) break
+    sent += written
+  }
+  return sent
+}
+
+const settle_output = async (client, output, sent, shim, log) => {
+  if (sent > 0) {
+    await close_fds(shim, output.fds)
+    client.outFds = []
+  } else {
+    client.outFds = output.fds
+  }
+  keep_remainder(client, output.bytes, sent)
+  await stall_check(client, output, sent, shim, log)
+}
+
+export const flush_client = async (state, shim, client, buffer, log) => {
+  const output = take_ready(client)
   if (output === null) {
     client.stalledSince = 0
     return
   }
-  let sent = 0
-  while (sent < output.bytes.length) {
-    const slice = output.bytes.subarray(sent, sent + READ_CHUNK)
-    await shim.write_bytes(buffer, slice)
-    const written = output.fds.length > 0 && sent === 0
-      ? await shim.send_fds(client.fd, buffer, slice.length, await fd_block_of(shim, output.fds), output.fds.length)
-      : await shim.send(client.fd, buffer, slice.length)
-    if (written <= 0) break
-    sent += written
-  }
-  if (sent > 0) await close_fds(shim, output.fds)
-  else client.outFds = output.fds
-  if (sent < output.bytes.length) keep_remainder(client, output.bytes, sent)
-  await stall_check(client, output, sent, shim, log)
+  const sent = await write_output(shim, client, buffer, output)
+  await settle_output(client, output, sent, shim, log)
 }
 
 const fd_block_cache = { block: null }
