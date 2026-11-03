@@ -8,7 +8,7 @@ import { install_extensions } from '../src/server/extensions.js'
 import { create_client, receive, take_output } from '../src/server/connection.js'
 import { free_resource } from 'rt:x11/server/resources.js'
 import { drawable_image } from '../src/server/drawables.js'
-import { renderer_of } from '../src/server/render_ops.js'
+import { fill, flush_readbacks, renderer_of } from '../src/server/render_ops.js'
 import { load_shim } from '../src/backend/shim.js'
 import { request, setup_request, u16, u32, i16 } from './wire.js'
 
@@ -37,6 +37,7 @@ const packet = (state, minor, body) => request(major(state), minor, body)
 const deliver = async (state, client, frame, fds = []) => {
   receive(state, client, frame, fds)
   await settle()
+  await flush_readbacks(state)
   return take_output(client)
 }
 
@@ -433,4 +434,82 @@ await test('Detach of an unknown shmseg is BadSeg', async () => {
   const noSuch = (client.base | 0x1b0) >>> 0
   const output = await deliver(state, client, packet(state, MIT_SHM.Detach, detach_body(noSuch)))
   is_error(output, bad_seg(state) + MIT_SHM_ERROR.BadSeg)
+})
+
+const reply_field = (bytes, offset, size) => {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  return size === 4 ? view.getUint32(offset, true) : view.getUint16(offset, true)
+}
+
+const seeded = async (width, height, source) => {
+  const opened = open()
+  const shmid = await shim.shm_new(4096)
+  const shmseg = opened.client.base | 0x1c0
+  const drawable = opened.client.base | 0x1c1
+  await write_segment(shim, shmid, 0, source)
+  await deliver(opened.state, opened.client, packet(opened.state, MIT_SHM.Attach, attach_body(shmseg, shmid)))
+  add_drawable(opened.state, opened.client, drawable, width, height)
+  await deliver(opened.state, opened.client, packet(opened.state, MIT_SHM.PutImage, put_body(drawable, width, height, shmseg, 0)))
+  return { ...opened, shmid, shmseg, drawable }
+}
+
+await test('ShmGetImage answers ZPIXMAP with a header-only reply and masked BGRA', async () => {
+  const { state, client, shmid, shmseg, drawable } = await seeded(2, 1, new Uint8Array([0x10, 0x20, 0x30, 0xff, 0x40, 0x50, 0x60, 0xff]))
+  const reply = await deliver(state, client, packet(state, MIT_SHM.GetImage, get_body(drawable, 2, 1, shmseg, 512)))
+  assert.equal(reply.bytes[0], 1, 'the packet is a reply')
+  assert.equal(reply.bytes[1], 24, 'byte 1 carries the drawable depth')
+  assert.equal(reply_field(reply.bytes, 4, 4), 0, 'the pixels travel through the segment, not the wire')
+  assert.equal(reply_field(reply.bytes, 8, 4), 0x21, 'the visual comes from the drawable')
+  assert.deepEqual([...(await read_segment(shim, shmid, 512, 8))], [0x10, 0x20, 0x30, 0x00, 0x40, 0x50, 0x60, 0x00],
+    'depth 24 keeps BGR and drops the alpha byte')
+  await shim.shm_free(shmid)
+})
+
+await test('ShmGetImage keeps only the channels the plane mask names', async () => {
+  const { state, client, shmid, shmseg, drawable } = await seeded(1, 1, new Uint8Array([0x10, 0x20, 0x30, 0xff]))
+  const body = get_body(drawable, 1, 1, shmseg, 256)
+  body[12] = 0x00
+  body[13] = 0xff
+  body[14] = 0x00
+  body[15] = 0x00
+  const reply = await deliver(state, client, packet(state, MIT_SHM.GetImage, body))
+  assert.equal(reply.bytes[1], 24, 'ZPIXMAP still reports the drawable depth')
+  assert.deepEqual([...(await read_segment(shim, shmid, 256, 4))], [0x00, 0x20, 0x00, 0x00],
+    'planeMask 0x0000ff00 keeps the green byte only')
+  await shim.shm_free(shmid)
+})
+
+await test('ShmGetImage packs XYBITMAP rows on a 32-bit stride', async () => {
+  const source = new Uint8Array([1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+  const { state, client, shmid, shmseg, drawable } = await seeded(3, 2, source)
+  const reply = await deliver(state, client, packet(state, MIT_SHM.GetImage, get_body(drawable, 3, 2, shmseg, 128, 1)))
+  assert.equal(reply.bytes[1], 1, 'XYBITMAP reports a depth of one')
+  assert.equal(reply_field(reply.bytes, 4, 4), 0, 'the bits travel through the segment')
+  assert.deepEqual([...(await read_segment(shim, shmid, 128, 8))], [0x80, 0, 0, 0, 0, 0, 0, 0],
+    'bit 0x80 is the leftmost pixel and every row is padded to four bytes')
+  await shim.shm_free(shmid)
+})
+
+await test('ShmGetImage reads the composed frame, not the last scanout', async () => {
+  const { state, client } = open()
+  const shmid = await shim.shm_new(4096)
+  const shmseg = client.base | 0x1d0
+  const windowId = client.base | 0x1d1
+  const record = {
+    type: 'window', id: windowId, owner: client.id, width: 2, height: 2, depth: 24, visual: 0x21,
+    parent: state.screen.root, mapped: true, class: 1, x: 0, y: 0, borderWidth: 0, children: [],
+    attributes: { backgroundPixel: 0, borderPixel: 0 },
+  }
+  state.resources.set(windowId, record)
+  state.resources.get(state.screen.root).children.push(windowId)
+  await deliver(state, client, packet(state, MIT_SHM.Attach, attach_body(shmseg, shmid)))
+  const renderer = renderer_of(state)
+  fill(state, record, { x: 0, y: 0, width: 2, height: 2 }, 0x00ffffff, 'src')
+  const stale = await renderer.readback(state.backend.scanoutImage, { x: 0, y: 0, width: 1, height: 1 })
+  assert.deepEqual([...stale], [0, 0, 0, 0], 'a direct read of the scanout is still uncomposed')
+  const reply = await deliver(state, client, packet(state, MIT_SHM.GetImage, get_body(state.screen.root, 2, 2, shmseg, 0)))
+  assert.equal(reply.bytes[0], 1, 'the root is readable')
+  assert.deepEqual([...(await read_segment(shim, shmid, 0, 4))], [0xff, 0xff, 0xff, 0x00],
+    'the capture sees the window the compositor would show')
+  await shim.shm_free(shmid)
 })

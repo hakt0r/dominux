@@ -372,24 +372,39 @@ const compose_headless = async (state) => {
   if (renderer !== null) await Promise.resolve(renderer.flush({ wait: true })).catch(the_error)
 }
 
+const readback_of = async (state, renderer, entry) => {
+  const drawable = drawable_image(state, entry.drawable)
+  if (drawable === null) return null
+  const area = { x: entry.x, y: entry.y, width: entry.width, height: entry.height }
+  const pixels = await Promise.resolve(renderer.readback(drawable, area)).catch(the_error)
+  return pixels instanceof Error || pixels === null || pixels === undefined ? null : pixels
+}
+
+const send_reply = (entry, pixels) => {
+  const data = entry.format === 1 ? pack_bits(pixels, entry.width, entry.height) : pixels
+  entry.client.out.push(reply(entry.seq, entry.depth, (w) => {
+    w.u32(entry.drawable.visual ?? 0).pad(20).bytes(data)
+  }, { little: entry.client.little }))
+  return true
+}
+
+const invoke_sink = async (entry, pixels) =>
+  entry.sink === undefined ? send_reply(entry, pixels) : (await Promise.resolve(entry.sink(pixels)).catch(the_error)) === true
+
+const deliver_readback = async (state, renderer, entry) => {
+  const pixels = renderer === null ? null : await readback_of(state, renderer, entry)
+  const delivered = pixels === null ? false : await invoke_sink(entry, pixels)
+  if (entry.done !== undefined) entry.done(delivered)
+  return delivered
+}
+
 export const flush_readbacks = async (state) => {
   const pending = state.pendingReadbacks ?? []
   if (pending.length === 0) return 0
   state.pendingReadbacks = []
-  const renderer = renderer_of(state)
-  if (renderer === null) return 0
-  if (state.backend?.headless === true) await compose_headless(state).catch(report)
+  const renderer = renderer_of(state) ?? null
+  if (renderer !== null && state.backend?.headless === true) await compose_headless(state).catch(report)
   let sent = 0
-  for (const entry of pending) {
-    const drawable = drawable_image(state, entry.drawable)
-    if (drawable === null) continue
-    const pixels = await Promise.resolve(renderer.readback(drawable, { x: entry.x, y: entry.y, width: entry.width, height: entry.height })).catch(the_error)
-    if (pixels instanceof Error || pixels === null || pixels === undefined) continue
-    const data = entry.format === 1 ? pack_bits(pixels, entry.width, entry.height) : pixels
-    entry.client.out.push(reply(entry.seq, entry.depth, (w) => {
-      w.u32(entry.drawable.visual ?? 0).pad(20).bytes(data)
-    }, { little: entry.client.little }))
-    sent += 1
-  }
+  for (const entry of pending) sent += (await deliver_readback(state, renderer, entry)) === true ? 1 : 0
   return sent
 }
