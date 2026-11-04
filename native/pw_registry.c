@@ -277,6 +277,8 @@ static int on_metadata_property(void *data, uint32_t subject, const char *key,
 	else if (strcmp(key, "default.audio.source") == 0) metadata_name(self->default_source, value);
 	dxpw_dirty(self);
 	pthread_mutex_unlock(&self->lock);
+	/* This runs on the PipeWire loop, so the meters can be retargeted here. */
+	dxpw_levels_retarget(self);
 	return 0;
 }
 

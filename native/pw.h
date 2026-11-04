@@ -80,6 +80,7 @@ typedef struct dxpw_level {
 	uint32_t channels;
 	int source;
 	int dead;
+	int synced;
 } dxpw_level;
 
 typedef struct dxpw_device {
@@ -208,6 +209,8 @@ int dxpw_levels(float *out, int capacity);
 
 void dxpw_levels_init(dxpw *self);
 void dxpw_levels_refresh(dxpw *self);
+/* Retarget the meters; the PipeWire thread loop must already be locked. */
+void dxpw_levels_retarget(dxpw *self);
 void dxpw_levels_shutdown(dxpw *self);
 
 void dxpw_dirty(dxpw *self);

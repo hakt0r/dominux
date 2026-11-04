@@ -344,6 +344,10 @@ const build_surface = async ({ width, height, palette }) => {
       return size.height
     },
     backend: 'wgpu',
+    // The tray popup exports its snapshots on the same device: a second
+    // VkDevice in one process stalled this GPU's queue behind the browser's
+    // first frame, freezing the bar's loop.
+    device,
     destroy() {
       for (let slot = 0; slot < BAR_RING; slot++) {
         targets[slot].texture.destroy()

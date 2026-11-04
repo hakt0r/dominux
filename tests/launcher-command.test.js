@@ -286,6 +286,19 @@ test('a form before an argument carries its fields into the run effect', () => {
   assert.deepEqual(result.effect.fields, { suffix: 'bak' })
 })
 
+test('run collection emits a browse effect instead of an exec callback', () => {
+  const objects = valid_objects([
+    { id: 'collection:fav', type: 'collection', label: 'Favourites', payload: { paths: ['/a', '/b'] } },
+  ])
+  const actions = valid_actions([{ id: 'collection-run', label: 'Run Collection', types: ['collection'] }])
+  const command = create_command({ objects, actions })
+  command.key({ type: 'next' })
+  const result = command.key({ type: 'run' })
+  assert.equal(result.changed, false)
+  assert.equal(result.effect.type, 'browse')
+  assert.equal(result.effect.object.id, 'collection:fav')
+})
+
 test('enter on a folder emits a browse effect instead of opening it', () => {
   const objects = valid_objects([
     { id: 'folder:/tmp/docs', type: 'folder', label: 'Docs', payload: { path: '/tmp/docs' } },

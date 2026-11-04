@@ -649,6 +649,10 @@ static int dx_snapshot_busy;
 static int dx_snapshot_dirty;
 static int dx_window_width;
 static int dx_window_height;
+/* The layout size of the offscreen WebView. A hidden WebView keeps the layout
+   it was last shown at, so this is what its snapshots will measure. */
+static int dx_view_width;
+static int dx_view_height;
 static char *dx_document_html;
 static int dx_document_width;
 static int dx_document_height;
@@ -694,6 +698,7 @@ static int dx_ensure_thread(void);
 static int dx_build_window(int width, int height);
 static int dx_make_offscreen(int width, int height);
 static void dx_rebuild_offscreen(int width, int height);
+static void dx_fit_offscreen(int width, int height);
 static int dx_try_argb(GtkWidget *window);
 static void dx_prefetch_window(const struct dx_job *job);
 static int dx_window_visible(void);
@@ -727,6 +732,7 @@ static gboolean dx_snapshot_idle(gpointer data);
 static void dx_on_snapshot(GObject *source, GAsyncResult *result, gpointer data);
 static void dx_surface_store(cairo_surface_t *surface, guint seq);
 static void dx_surface_clear(void);
+static int dx_surface_fits_window(cairo_surface_t *surface);
 static void dx_present_invalidate(void);
 static gboolean dx_on_draw(GtkWidget *widget, cairo_t *cr, gpointer data);
 static void dx_frame_capture(int force_full);
@@ -1121,7 +1127,29 @@ static int dx_make_offscreen(int width, int height)
     gtk_widget_show_all(offscreen);
     dx_offscreen = offscreen;
     dx_view = WEBKIT_WEB_VIEW(view);
+    dx_view_width = width;
+    dx_view_height = height;
     return 0;
+}
+
+static int dx_offscreen_fits(int width, int height)
+{
+    return dx_offscreen != NULL && dx_view_width == width && dx_view_height == height;
+}
+
+/* A hidden WebView never reflows to a new size request: it keeps the layout it
+   was last shown at and keeps handing back snapshots of that layout. Warming a
+   popup at a size the current view was not built for therefore has to rebuild
+   the view, or every snapshot is the old size and no frame can fit the window. */
+static void dx_fit_offscreen(int width, int height)
+{
+    if (dx_offscreen == NULL) {
+        dx_make_offscreen(width, height);
+        return;
+    }
+    if (dx_offscreen_fits(width, height))
+        return;
+    dx_rebuild_offscreen(width, height);
 }
 
 static void dx_rebuild_offscreen(int width, int height)
@@ -1246,7 +1274,13 @@ static void dx_show_window(const struct dx_job *job)
         height = dx_window_height;
     }
     dx_apply_geometry(job->x, job->y, width, height);
-    if (!fresh && dx_surface != NULL) {
+    /* Realised, not mapped: the client needs the popup's XID before a frame can
+       be announced, and the window must stay uncomposited until that Present
+       lands. Realising here lets the first snapshot be announced at once
+       instead of after the 250 ms show fallback. */
+    if (!gtk_widget_get_realized(dx_window))
+        gtk_widget_realize(dx_window);
+    if (!fresh && dx_surface != NULL && dx_surface_fits_window(dx_surface)) {
         if (dx_trace())
             g_printerr("dxpopup: OPEN resident %dx%d seq=%u\n", dx_window_width, dx_window_height, dx_surface_seq);
         dx_show_now();
@@ -1285,6 +1319,18 @@ static void dx_show_now(void)
        window must not be composited before that Present lands. */
     if (!gtk_widget_get_realized(dx_window))
         gtk_widget_realize(dx_window);
+    if (!dx_surface_fits_window(dx_surface)) {
+        /* The accepted snapshot belongs to another layout. Presenting it would
+           put a scaled or truncated frame on screen, so wait for one this
+           window can show instead. */
+        dx_pending_show = 1;
+        dx_show_ready = 0;
+        dx_accept_seq = 0;
+        dx_show_timer_arm();
+        if (!dx_snapshot_busy)
+            dx_request_snapshot();
+        return;
+    }
     /* A remapped window has no retained pixels below or above a partial band.
        A prefetch already captured this surface; copying it again would put a
        full-frame memcpy back on the click path. */
@@ -1336,8 +1382,14 @@ static void dx_prefetch_window(const struct dx_job *job)
     if (dx_window == NULL && dx_build_window(job->width, job->height) < 0)
         return;
     dx_apply_geometry(0, 0, job->width, job->height);
-    if (!dx_document_is(job->html, job->width, job->height))
+    if (!dx_document_is(job->html, job->width, job->height)) {
         dx_set_document(job->html, job->width, job->height);
+    } else if (!dx_offscreen_fits(job->width, job->height)) {
+        /* Same document, new window size: the rebuilt view starts empty, so the
+           document has to be loaded again to produce a snapshot of that size. */
+        dx_fit_offscreen(job->width, job->height);
+        dx_load_html(dx_document_html);
+    }
     gtk_widget_hide(dx_window);
 }
 
@@ -1392,6 +1444,7 @@ static void dx_set_document(const char *html, int width, int height)
 
     if (html == NULL)
         return;
+    dx_fit_offscreen(width, height);
     copy = strdup(html);
     if (copy != NULL) {
         free(dx_document_html);
@@ -1578,6 +1631,8 @@ static void dx_destroy_all(void)
     dx_snapshot_dirty = 0;
     dx_window_width = 0;
     dx_window_height = 0;
+    dx_view_width = 0;
+    dx_view_height = 0;
     dx_snapshot_seq += 1;
     dx_show_timer_stop();
     pthread_mutex_lock(&dx_lock);
@@ -2269,6 +2324,9 @@ static void dx_present_invalidate(void)
     dx_present_width = 0;
     dx_present_height = 0;
     dx_present_seq = 0;
+    /* A captured frame is only good for the layout it was cut from; announcing
+       it after a resize would present the wrong rows at the wrong offset. */
+    dx_frame_changed = 0;
 }
 
 /* Fits the accepted snapshot to the window once. A same-size ARGB snapshot is
@@ -2329,7 +2387,7 @@ static cairo_surface_t *dx_composite_frame(void)
    window keeps the rest. A size change or a remap forces the whole frame. */
 static void dx_frame_capture(int force_full)
 {
-    cairo_surface_t *frame = dx_composite_frame();
+    cairo_surface_t *frame;
     const unsigned char *data;
     unsigned char *copy;
     size_t band_bytes;
@@ -2340,7 +2398,7 @@ static void dx_frame_capture(int force_full)
     int bottom;
     int row;
 
-    dx_frame_changed = 0;
+    frame = dx_composite_frame();
     if (frame == NULL || !dx_surface_image(frame))
         return;
     cairo_surface_flush(frame);
@@ -2352,6 +2410,9 @@ static void dx_frame_capture(int force_full)
     height = cairo_image_surface_get_height(frame);
     if (width <= 0 || height <= 0 || stride <= 0)
         return;
+    /* Only clear the pending flag once there is a frame to cut from: a capture
+       that finds nothing must leave the last announced frame claimable. */
+    dx_frame_changed = 0;
     bottom = height;
     if (!force_full && dx_frame_last != NULL &&
         dx_frame_last_width == width && dx_frame_last_height == height &&

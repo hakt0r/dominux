@@ -47,14 +47,16 @@ void dxpw_levels_init(dxpw *self)
 	self->source_level.channels = DXPW_LEVEL_CHANNELS;
 }
 
+/* Called from the render loop at bar cadence: copy only. Retargeting takes the
+   PipeWire thread-loop lock, and the browser's first frame (or any slow graph
+   operation) makes that wait for seconds, which stalls the whole client. */
 int dxpw_levels(float *out, int capacity)
 {
 	dxpw *self = &dxpw_global;
 	int written = 0;
 	if (out == NULL || capacity < DXPW_LEVEL_VALUES) return 0;
 	if (!self->open || !dxpw_pw.streams) return 0;
-	dxpw_levels_refresh(self);
-	pthread_mutex_lock(&self->lock);
+	if (pthread_mutex_trylock(&self->lock) != 0) return 0;
 	if (self->level_seq > 0) {
 		out[0] = self->level_sink[0];
 		out[1] = self->level_sink[1];
@@ -78,6 +80,8 @@ void dxpw_levels_refresh(dxpw *self)
 	int source_wait;
 	int sink_stale;
 	int source_stale;
+	int sink_synced;
+	int source_synced;
 	if (!dxpw_pw.streams || self->loop == NULL || self->core == NULL) return;
 	pthread_mutex_lock(&self->lock);
 	snprintf(sink, sizeof(sink), "%s", self->default_sink);
@@ -85,17 +89,32 @@ void dxpw_levels_refresh(dxpw *self)
 	retry = self->level_retry;
 	sink_dead = self->sink_level.dead;
 	source_dead = self->source_level.dead;
+	sink_synced = self->sink_level.synced;
+	source_synced = self->source_level.synced;
 	pthread_mutex_unlock(&self->lock);
 	now = now_ms();
 	sink_wait = sink_dead && now < retry;
 	source_wait = source_dead && now < retry;
-	sink_stale = sink_wait ? 0 : sink_dead || strcmp(self->sink_level.target, sink) != 0;
-	source_stale = source_wait ? 0 : source_dead || strcmp(self->source_level.target, source) != 0;
+	sink_stale = sink_wait ? 0 : sink_dead || !sink_synced || strcmp(self->sink_level.target, sink) != 0;
+	source_stale = source_wait ? 0 : source_dead || !source_synced || strcmp(self->source_level.target, source) != 0;
 	if (!sink_stale && !source_stale) return;
 	pw_thread_loop_lock(self->loop);
 	if (sink_stale) sync_level(self, &self->sink_level, sink, sink_dead);
 	if (source_stale) sync_level(self, &self->source_level, source, source_dead);
 	pw_thread_loop_unlock(self->loop);
+}
+
+void dxpw_levels_retarget(dxpw *self)
+{
+	char sink[DXPW_TEXT];
+	char source[DXPW_TEXT];
+	if (!dxpw_pw.streams || self->core == NULL) return;
+	pthread_mutex_lock(&self->lock);
+	snprintf(sink, sizeof(sink), "%s", self->default_sink);
+	snprintf(source, sizeof(source), "%s", self->default_source);
+	pthread_mutex_unlock(&self->lock);
+	sync_level(self, &self->sink_level, sink, self->sink_level.dead);
+	sync_level(self, &self->source_level, source, self->source_level.dead);
 }
 
 void dxpw_levels_shutdown(dxpw *self)
@@ -116,9 +135,11 @@ static uint32_t now_ms(void)
 
 static void sync_level(dxpw *self, dxpw_level *level, const char *target, int force)
 {
-	if (!force && strcmp(level->target, target) == 0 && level->stream != NULL) return;
+	if (!force && level->synced && strcmp(level->target, target) == 0) return;
 	close_level(self, level);
 	if (target[0] != '\0') open_level(self, level, target);
+	dxpw_text(level->target, target);
+	level->synced = 1;
 }
 
 static void open_level(dxpw *self, dxpw_level *level, const char *target)
@@ -173,6 +194,7 @@ static void close_level(dxpw *self, dxpw_level *level)
 static void fail_level(dxpw *self, dxpw_level *level)
 {
 	level->target[0] = '\0';
+	level->synced = 0;
 	pthread_mutex_lock(&self->lock);
 	level->dead = 1;
 	self->level_retry = now_ms() + DXPW_LEVEL_RETRY_MS;

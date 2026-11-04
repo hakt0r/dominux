@@ -43,10 +43,13 @@ flags:
   --socket PATH    X11 unix socket path instead of a display number
   --height PX      strip height (default 24)
   --width PX       strip width (default: full screen)
+  --output NAME    run a single panel on this RANDR output
+  --no-supervise   run one panel instead of one per output
   --position EDGE  top or bottom (default top)
   --fps HZ         animation and redraw rate (default 20)
   --scale N        force the text scale
   --no-tray        hide the tray elements and the icon dock
+  --applets        keep the applet strip when the tray is disabled
   --dock-width PX  pixels reserved for docked icons (default 96, 0 disables)
   --no-sni         do not host StatusNotifierItems
   --no-notify      do not own org.freedesktop.Notifications

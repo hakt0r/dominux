@@ -204,6 +204,8 @@ int dxpw_reconcile(void)
 		}
 	}
 	pthread_mutex_unlock(&self->lock);
+	/* The loop is already held; this is the safe place to retry a dead meter. */
+	dxpw_levels_retarget(self);
 	pw_thread_loop_unlock(self->loop);
 	return 0;
 }

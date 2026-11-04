@@ -22,6 +22,7 @@ const IDLE_LIMIT_MS = 500
 const FENCE_ZERO = new Uint8Array(FENCE_BYTES)
 const the_error = (error) => error
 const tracing = env('DOMINUX_BAR_TRACE') === '1'
+const trace = (label) => { if (tracing) console.error(`dominux present: ${label}`) }
 const sleep_ms = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 let generations = 0
 
@@ -40,10 +41,15 @@ const extension_major = async (connection, name) => {
 }
 
 const negotiate = async (connection) => {
+  trace('negotiate dri3')
   const dri3_major = await extension_major(connection, DRI3_NAME)
+  trace('negotiate present')
   const present_major = await extension_major(connection, PRESENT_NAME)
+  trace('negotiate dri3 version')
   await connection.roundtrip(dri3.query_version(dri3_major))
+  trace('negotiate dri3 open')
   await connection.roundtrip(dri3.open(dri3_major, connection.root))
+  trace('negotiate present version')
   await connection.roundtrip(present_wire.query_version(present_major))
   return { dri3: dri3_major, present: present_major }
 }
@@ -196,7 +202,9 @@ const close_slots = async (state) => {
 export const create_presenter = async ({
   connection, window, depth = 24, surface, ring = RING_DEFAULT, copy = true,
 }) => {
+  trace(`create window=${window} depth=${depth}`)
   const majors = await negotiate(connection)
+  trace('negotiated')
   const slots_count = Math.max(1, Math.floor(ring))
   const state = {
     connection,
@@ -221,7 +229,9 @@ export const create_presenter = async ({
   if (surface.width > 0) await bind_slot(state, slot_of(state, 0))
   // The first import raises any DRI3 error asynchronously; a roundtrip here
   // turns it into a failure the caller can report instead of a blank window.
+  trace('verify roundtrip')
   await connection.roundtrip(query_extension(PRESENT_NAME))
+  trace('verified')
   const slots = {
     begin: () => begin(state),
     present: () => present_frame(state),

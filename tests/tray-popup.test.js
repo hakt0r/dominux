@@ -421,6 +421,18 @@ test('a frame laid out at another size never reaches the screen', async () => {
   assert.equal(frames.seen.length, 0)
 })
 
+test('a toast opened after the host warmed a taller menu presents its own frame', async () => {
+  const { native, frames, order, popup } = with_frames(fake_native())
+  await popup.prefetch('<html>menu</html>', 340, 1598)
+  const handle = await popup.open({ document: '<html>toast</html>', x: 3400, y: 0, width: 320, height: 79 })
+  native.inbox.push('{"type":"frame","seq":2,"window":42,"width":340,"height":1598,"stride":1360,"depth":32}')
+  native.inbox.push('{"type":"frame","seq":3,"window":42,"width":320,"height":79,"stride":1280,"depth":32}')
+  await handle.poll()
+  await handle.poll()
+  assert.deepEqual(frames.seen.map((frame) => [frame.width, frame.height]), [[320, 79]])
+  assert.deepEqual(order, ['present', 'show'])
+})
+
 test('a poll fails quietly but loudly when the frame cannot be presented', async () => {
   const { native, frames, popup } = with_frames(fake_native())
   frames.deliver = async () => new Error('dri3/present unavailable')

@@ -100,7 +100,8 @@ const shim_native = {
   },
 }
 
-export const create_popup = ({ native = shim_native, frames = create_frame_pipe({ native, shim_of }) } = {}) => {
+export const create_popup = ({ native = shim_native, device = null, frames = null } = {}) => {
+  const pipe = frames ?? create_frame_pipe({ native, shim_of, device })
   let current = null
   let geometry_of = null
   let expected = null
@@ -119,7 +120,9 @@ export const create_popup = ({ native = shim_native, frames = create_frame_pipe(
     if (!settled(message) && ++unmatched < UNMATCHED_LIMIT) return null
     unmatched = 0
     mark('frame', `${message.width}x${message.height} seq=${message.seq} +${(now() - opened_at).toFixed(2)}ms`)
-    const outcome = await frames.deliver(message, geometry_of).catch(the_error)
+    mark('frame-deliver', `${message.width}x${message.height}`)
+    const outcome = await pipe.deliver(message, geometry_of).catch(the_error)
+    mark('frame-delivered')
     if (outcome instanceof Error) {
       console.error(`dominux popup: frame present failed: ${outcome.message}`)
     } else if (outcome !== null) {
@@ -169,6 +172,7 @@ export const create_popup = ({ native = shim_native, frames = create_frame_pipe(
         if (closed) return null
         const text = await settle(() => native.poll())
         if (typeof text !== 'string') return null
+        mark('poll-reply', text.slice(0, 60))
         const message = parse_message(text)
         if (message !== null && message.type === 'frame') await present(message)
         return message
@@ -197,8 +201,8 @@ export const create_popup = ({ native = shim_native, frames = create_frame_pipe(
     if (typeof native.frame === 'function') {
       // A resident popup re-announces the frame it was showing; the first frame
       // of a fresh open must be presented again even at the same sequence.
-      frames.reset()
-      frames.warm()
+      pipe.reset()
+      pipe.warm()
     }
     const code = await settle(() => native.open(document, x, y, width, height))
     if (code === null || Number(code) < 0) return null

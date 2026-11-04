@@ -5,6 +5,9 @@
 
 import { connect, socket_of } from 'rt:x11'
 import { env } from 'rt:io'
+
+const tracing = env('DOMINUX_BAR_TRACE') === '1'
+const trace = (label) => { if (tracing) console.error(`dominux frames: ${label}`) }
 import { load_shim } from '../backend/shim.js'
 import { create_presenter } from './presenter.js'
 
@@ -34,7 +37,7 @@ const close_fd = (connection, fd) => {
   return connection.shim.close(fd).catch(the_error)
 }
 
-export const create_frames = ({ connection_of = open_connection } = {}) => {
+export const create_frames = ({ connection_of = open_connection, device = null } = {}) => {
   const state = {
     connection: null,
     device: null,
@@ -67,9 +70,13 @@ export const create_frames = ({ connection_of = open_connection } = {}) => {
 
   const device_of = async () => {
     if (state.device !== null) return state.device
-    const device = await request_device()
-    if (!(device instanceof Error)) state.device = device
-    return device
+    if (device !== null && device !== undefined) {
+      state.device = device
+      return device
+    }
+    const created = await request_device()
+    if (!(created instanceof Error)) state.device = created
+    return created
   }
 
   const connection = async () => {
@@ -106,9 +113,12 @@ export const create_frames = ({ connection_of = open_connection } = {}) => {
     if (state.exported[slot] !== null) return state.exported[slot]
     const texture = state.textures[slot]
     if (texture === null) return new Error('the frame was presented before it was uploaded')
+    trace(`export ${slot} wait`)
     const done = await state.device.queue.onSubmittedWorkDone().catch(the_error)
     if (done instanceof Error) return done
+    trace(`export ${slot} dmabuf`)
     const result = await Promise.resolve().then(() => texture.exportDmabuf()).catch(the_error)
+    trace(`export ${slot} done`)
     if (result instanceof Error) return result
     const dims = state.dims[slot]
     state.exported[slot] = {
@@ -156,12 +166,17 @@ export const create_frames = ({ connection_of = open_connection } = {}) => {
   }
 
   const present = async (frame, before = null) => {
+    trace('presenter')
     const presenter = await presenter_of(frame.window, frame.depth)
     if (presenter instanceof Error) return presenter
+    trace('upload')
     const uploaded = await upload(frame)
     if (uploaded instanceof Error) return uploaded
     if (typeof before === 'function') await before(frame)
-    return presenter.present().catch(the_error)
+    trace('present')
+    const shown = await presenter.present().catch(the_error)
+    trace('presented')
+    return shown
   }
 
   const close = async () => {

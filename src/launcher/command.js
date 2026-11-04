@@ -181,6 +181,9 @@ export const create_command = ({ objects = EMPTY, actions = EMPTY, usage = null,
   }
 
   const start_action = (object, action) => {
+    // A collection is its contents: `Run Collection` descends into it instead of
+    // handing an exec a callback the launcher never has.
+    if (action.id === 'collection-run') return { changed: false, effect: Object.freeze({ type: 'browse', object }) }
     if (has_fields(action)) return act(() => open_form(object, action))
     if (action.indirect !== null) return act(() => move_to(2, { object, action }))
     return complete(object, action, null)

@@ -1,5 +1,7 @@
+import { expect_block } from 'rt:os'
 import { rgb } from './theme.js'
 import { connect } from 'rt:x11'
+import { strut_edges, strut_values } from './outputs.js'
 import {
   change_property_string,
   change_property_u32,
@@ -30,28 +32,35 @@ export const pixel_of = (value) => {
   return ((red << 16) | (green << 8) | blue) >>> 0
 }
 
-const strut_values = (width, height, position) =>
-  position === 'bottom'
-    ? [0, 0, 0, height, 0, 0, 0, 0, 0, 0, 0, width - 1]
-    : [0, 0, height, 0, 0, 0, 0, 0, 0, width - 1, 0, 0]
-
-const strut_edges = (height, position) =>
-  position === 'bottom' ? [0, 0, 0, height] : [0, 0, height, 0]
-
-export const connect_surface = async ({ socket, title = 'dominux bar', width = 0, height = 24, position = 'top', background = '#12121d' }) => {
+export const connect_surface = async ({
+  socket,
+  title = 'dominux bar',
+  x = 0,
+  y = null,
+  width = 0,
+  height = 24,
+  position = 'top',
+  background = '#12121d',
+}) => {
   const shim = await load_shim()
   const connection = await connect({ socket, shim })
   const { screen } = connection
-  const surface_width = width > 0 ? Math.min(width, screen.width) : screen.width
+  const available_width = Math.max(1, screen.width - x)
+  const surface_width = width > 0 ? Math.min(width, available_width) : available_width
   const surface_height = Math.max(1, height)
   const atoms = await connection.intern_atoms(ATOM_NAMES)
   const window = connection.id_base | 1
-  const origin_y = position === 'bottom' ? Math.max(0, screen.height - surface_height) : 0
+  const fallback_y = position === 'bottom' ? Math.max(0, screen.height - surface_height) : 0
+  const origin_y = y === null || y === undefined ? fallback_y : y
+  const geometry = { x, y: origin_y, width: surface_width, height: surface_height }
 
   await connection.send(concat([
-    create_window({ window, parent: connection.root, y: origin_y, width: surface_width, height: surface_height, background: pixel_of(background) }),
+    create_window({
+      window, parent: connection.root, x, y: origin_y,
+      width: surface_width, height: surface_height, background: pixel_of(background),
+    }),
     change_property_u32(window, atoms['_NET_WM_WINDOW_TYPE'], atoms.ATOM, [atoms['_NET_WM_WINDOW_TYPE_DOCK']]),
-    change_property_u32(window, atoms['_NET_WM_STRUT_PARTIAL'], atoms.CARDINAL, strut_values(surface_width, surface_height, position)),
+    change_property_u32(window, atoms['_NET_WM_STRUT_PARTIAL'], atoms.CARDINAL, strut_values(geometry, position)),
     change_property_u32(window, atoms['_NET_WM_STRUT'], atoms.CARDINAL, strut_edges(surface_height, position)),
     change_property_string(window, atoms['_NET_WM_NAME'], atoms.UTF8_STRING, title),
     change_property_string(window, atoms.WM_NAME, atoms.STRING, title),
@@ -61,6 +70,8 @@ export const connect_surface = async ({ socket, title = 'dominux bar', width = 0
   await connection.roundtrip(get_input_focus())
 
   return {
+    x,
+    y: origin_y,
     width: surface_width,
     height: surface_height,
     screen_width: screen.width,
@@ -74,7 +85,12 @@ export const connect_surface = async ({ socket, title = 'dominux bar', width = 0
     connection,
     channel: connection.channel,
     pump: () => connection.pump(),
-    wait: (ms) => connection.wait(ms),
+    // The X channel parks in a synchronous poll; declare it or the runtime's
+    // watchdog reports every idle frame as a stalled loop.
+    wait: (ms) => {
+      expect_block(ms + 5)
+      return connection.wait(ms)
+    },
     close: () => connection.close(),
   }
 }

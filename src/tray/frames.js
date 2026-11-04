@@ -3,8 +3,11 @@
 // metadata read-back and the "one upload per snapshot" rule, and hands the
 // pixels to the shared GPU presenter.
 
+import { env } from 'rt:io'
 import { create_frames } from '../x11p/frames.js'
 
+const tracing = env('DOMINUX_BAR_TRACE') === '1'
+const trace = (label) => { if (tracing) console.error(`dominux pipe: ${label}`) }
 const META_BYTES = 28
 const the_error = (error) => error
 
@@ -31,7 +34,8 @@ const frame_of = (meta, bytes) => {
   return { ...meta, bytes }
 }
 
-export const create_frame_pipe = ({ native, shim_of, frames = create_frames() }) => {
+export const create_frame_pipe = ({ native, shim_of, frames = null, device = null }) => {
+  const target = frames ?? create_frames({ device })
   const state = { block: null, capacity: 0, meta: null, seq: -1 }
 
   const block_of = async (shim, bytes) => {
@@ -43,28 +47,35 @@ export const create_frame_pipe = ({ native, shim_of, frames = create_frames() })
   }
 
   const read = async (message) => {
+    trace('read shim')
     const shim = await shim_of()
     const wanted = Number(message.stride) * Number(message.height)
     if (!(wanted > 0)) return new Error('the popup reported a frame without pixels')
+    trace(`read block ${wanted}`)
     const block = await block_of(shim, wanted)
     if (state.meta === null) state.meta = await shim.alloc(META_BYTES)
+    trace('read frame')
     const count = Number(await native.frame(block, state.capacity, state.meta))
+    trace(`read frame ${count}`)
     if (!(count > 0)) return new Error('the popup has no frame to copy')
     const meta = read_meta(await shim.read_bytes(state.meta, META_BYTES))
-    return frame_of({ ...meta, window: Number(message.window) }, await shim.read_bytes(block, count))
+    trace('read meta')
+    const bytes = await shim.read_bytes(block, count)
+    trace('read bytes')
+    return frame_of({ ...meta, window: Number(message.window) }, bytes)
   }
 
   const deliver = async (message, before = null) => {
     const frame = await read(message).catch(the_error)
     if (frame instanceof Error) return frame
     if (frame.seq === state.seq) return null
-    const shown = await frames.present(frame, before)
+    const shown = await target.present(frame, before)
     if (!(shown instanceof Error)) state.seq = frame.seq
     return shown
   }
 
   return {
-    warm: () => frames.warm(),
+    warm: () => target.warm(),
     deliver,
     reset: () => (state.seq = -1),
   }
