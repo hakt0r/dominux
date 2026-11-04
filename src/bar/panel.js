@@ -2,7 +2,7 @@
 // XEmbed dock, org.freedesktop.Notifications and the SNI watcher; every other
 // panel draws the strip only, so exactly one process can hold those names.
 
-import { onSignal, SIG } from 'rt:os'
+import { exit, onSignal, SIG } from 'rt:os'
 import { env, stat } from 'rt:io'
 import { frame_interval_ms } from './config.js'
 import { create_bar } from './index.js'
@@ -291,6 +291,7 @@ export const create_panel = async ({
   let retry_ms = RECONNECT_MS
   let next_i3 = Date.now() + retry_ms
   let last_parent = 0
+  let orphaned = false
 
   await bar.update()
   const dock = owns_dock ? await open_dock({ surface, config, bar }) : null
@@ -301,7 +302,10 @@ export const create_panel = async ({
       last_parent = now
       const alive = await stat(`/proc/${parent_pid}`).catch(the_null)
       trace('lease', { parent_pid, alive: alive !== null })
-      if (alive === null) break
+      if (alive === null) {
+        orphaned = true
+        break
+      }
     }
     if (now - last_sensors >= SENSOR_MS && !sensors_busy) {
       if (watcher !== null) bar.set_icons(icons_of(watcher.items()))
@@ -379,5 +383,7 @@ export const create_panel = async ({
   if (dock !== null) await dock.release()
   await presenter.close().catch(the_error)
   await surface.close()
+  // WebKit's GTK thread can outlive the module; an orphan must not linger.
+  if (orphaned) exit(0)
   return failed ? 1 : 0
 }
