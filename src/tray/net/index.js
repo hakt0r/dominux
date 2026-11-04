@@ -50,6 +50,9 @@ export const create_net = ({
   let pending = null
   let selected = null
   let expanded = null
+  let context = null
+  let edit = null
+  let details = null
   let action_error = null
   let activation = null
   let in_flight = null
@@ -190,6 +193,7 @@ export const create_net = ({
     action_error = outcome.error === undefined ? null : outcome.error
     if ('pending' in outcome) pending = outcome.pending
     if ('selected' in outcome) selected = outcome.selected
+    if ('edit' in outcome) edit = outcome.edit
     if (outcome.activation !== undefined) activation = outcome.activation
     if (outcome.refresh === true && outcome.error === undefined) pending = null
   }
@@ -200,6 +204,9 @@ export const create_net = ({
       pending = null
       selected = null
       expanded = null
+      context = null
+      edit = null
+      details = null
       action_error = null
       return
     }
@@ -208,11 +215,34 @@ export const create_net = ({
       expanded = expanded === expand[1] ? null : expand[1]
       return
     }
+    const ctx = /^net:context:(.+)$/.exec(text)
+    if (ctx !== null) {
+      context = context === ctx[1] ? null : ctx[1]
+      return
+    }
+    const info = /^net:details:(.+)$/.exec(text)
+    if (info !== null) {
+      details = details === info[1] ? null : info[1]
+      context = null
+      return
+    }
+    const editing = /^wifi:edit:(.+)$/.exec(text)
+    if (editing !== null) {
+      edit = { uuid: editing[1], draft: null }
+      context = null
+      details = null
+      action_error = null
+      return
+    }
     const live = await ensure()
     if (live === null) return
     const outcome = await dispatch({ bus: live, state, pending, action: text, fields, now: now() })
     apply_outcome(outcome)
-    if (outcome.error === undefined) expanded = null
+    if (outcome.error === undefined) {
+      expanded = null
+      context = null
+      details = null
+    }
     if (outcome.refresh === true) await refresh_status()
   }
 
@@ -223,7 +253,17 @@ export const create_net = ({
     interval: Math.max(INTERVAL, Number(interval) || INTERVAL),
     update: refresh_status,
     element: () => element_of(state),
-    menu: () => build_menu({ state, pending, selected: profile_by_uuid(state, selected), action_error, expanded }),
+    menu: () =>
+      build_menu({
+        state,
+        pending,
+        selected: profile_by_uuid(state, selected),
+        action_error,
+        expanded,
+        context,
+        edit,
+        details,
+      }),
     act: (action) => act(action, null),
   })
 

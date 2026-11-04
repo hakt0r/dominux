@@ -47,7 +47,8 @@ export const create_bt = (options = {}) => {
   let last_error = ''
   let last_refresh = -Infinity
   let reconnect_at = 0
-  let expanded = ''
+  let context = ''
+  let known_open = false
 
   const on_prompt = (prompt) => {
     if (prompt === null) {
@@ -115,12 +116,13 @@ export const create_bt = (options = {}) => {
     dialog,
     error: last_error,
     best: backend === null ? null : backend.best_known(),
-    expanded,
+    context,
+    known_open,
     progress: progress_of,
   })
 
   const pair_intent = async (address) => {
-    expanded = ''
+    context = ''
     if (pairer === null) return named('org.bluez.Error.DoesNotExist', 'no Bluetooth backend')
     const job = pairer.start(address)
     if (job instanceof Error) return job
@@ -129,7 +131,7 @@ export const create_bt = (options = {}) => {
   }
 
   const dismiss = async () => {
-    expanded = ''
+    context = ''
     const rejected = agent !== null && agent.reject('Cancelled')
     if (!rejected) dialog = null
     if (backend !== null && backend.adapter()?.discovering === true) return backend.stop_discovery()
@@ -199,14 +201,18 @@ export const create_bt = (options = {}) => {
       dialog = null
       return undefined
     }
-    if (text === 'bt:collapse') {
-      expanded = ''
+    if (text === 'bt:back') {
+      context = ''
+      return undefined
+    }
+    if (text === 'bt:known') {
+      known_open = !known_open
       return undefined
     }
     const more = text.match(MORE_ACTION)
     if (more !== null) {
       const address = address_of(more)
-      expanded = expanded === address ? '' : address
+      context = context === address ? '' : address
       return undefined
     }
     if (text === 'power:on') return backend.power(true, { pairable: true })
@@ -222,7 +228,6 @@ export const create_bt = (options = {}) => {
     const intent = text.match(PAIR_INTENT)
     if (intent !== null) return pair_intent(address_of(intent))
     const match = text.match(DEVICE_ACTION)
-    if (match !== null) expanded = ''
     return match === null ? null : device_action(match[2], address_of(match))
   }
 
@@ -249,7 +254,7 @@ export const create_bt = (options = {}) => {
       if (backend !== null) {
         backend.tick(now)
         pairer.tick(now)
-        if (expanded !== '' && backend.device(expanded) === null) expanded = ''
+        if (context !== '' && backend.device(context) === null) context = ''
       }
     },
     element: () => element_of(state()),

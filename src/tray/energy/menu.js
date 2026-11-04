@@ -1,19 +1,18 @@
 import { item, menu, section } from '../provider.js'
 import { amps_text, celsius_text, energy_text, label_of, percent_text, volts_text, watts_text } from './format.js'
-import {
-  CHARGING_STATES,
-  battery_tone,
-  external_power,
-  is_battery,
-  state_label,
-  state_name,
-  time_text,
-} from './model.js'
+import { INHIBIT } from './logind.js'
+import { CHARGING_STATES, battery_tone, external_power, state_label, time_text } from './model.js'
 
 const TITLE = 'Energy'
 const ICON = '󰁹'
 const WIDTH = 360
 const PERCENT_SCALE = 100
+const MAX_INHIBITORS = 3
+const MAX_EXPANDED_ROWS = 5
+
+export const POWER_ACTION = 'energy:power'
+export const DETAILS_ACTION = 'energy:details'
+export const BACK = 'nav:back'
 
 const DIALOG_VERBS = Object.freeze({
   suspend: 'Suspend',
@@ -26,14 +25,17 @@ const POWER_ROWS = Object.freeze([
   ['suspend', 'Suspend', '󰒲'],
   ['hibernate', 'Hibernate', '󰤄'],
   ['reboot', 'Reboot', '󰜉'],
-  ['poweroff', 'Power Off', '󰐥'],
+  ['poweroff', 'Power off', '󰐥'],
 ])
 
-const POLICY_ROWS = Object.freeze([
-  ['lid', 'Lid switch'],
-  ['lid_external', 'Lid switch (AC)'],
-  ['power_key', 'Power key'],
-])
+const joined = (parts) => parts.filter((part) => part !== '').join(' · ')
+
+const source_word = (state) => {
+  const external = external_power(state.battery, state.on_battery)
+  if (external === true) return 'AC'
+  if (external === false) return 'battery'
+  return ''
+}
 
 const source_summary = (state) => {
   const external = external_power(null, state.on_battery)
@@ -45,9 +47,7 @@ const source_summary = (state) => {
 const summary_of = (state) => {
   const battery = state.battery
   if (battery === null) return source_summary(state)
-  return [percent_text(battery.percent), state_label(battery.state), time_text(battery)]
-    .filter((part) => part !== '')
-    .join(' · ')
+  return joined([percent_text(battery.percent), state_label(battery.state), time_text(battery)])
 }
 
 const footer_of = (state) => {
@@ -72,67 +72,40 @@ export const element_of = (state) => {
   return { text: '󰂃 --', tone: 'dim', title }
 }
 
-const meter_of = (battery) =>
+const battery_detail = (state) =>
+  joined([state_label(state.battery.state), source_word(state), watts_text(state.battery.rate_w)])
+
+const missing_battery = (state) =>
   item({
+    kind: 'label',
+    label: 'Battery',
+    detail: state.sources.upower ? 'no battery detected' : 'UPower unavailable',
+    tone: state.sources.upower ? 'dim' : 'bad',
+  })
+
+const battery_item = (state) => {
+  const battery = state.battery
+  if (battery === null) return missing_battery(state)
+  return item({
     kind: 'meter',
-    label: 'Charge',
-    detail: state_label(battery.state),
+    label: 'Battery',
+    detail: battery_detail(state),
     icon: CHARGING_STATES.includes(battery.state) ? '󰂄' : '󰁹',
     trailing: percent_text(battery.percent),
     value: (battery.percent ?? 0) / PERCENT_SCALE,
     tone: battery_tone(battery),
   })
-
-const rate_row = (battery) => {
-  const text = watts_text(battery.rate_w)
-  return text === '' ? null : item({ label: 'Rate', trailing: text, detail: state_label(battery.state) })
 }
 
-const time_row = (battery) => {
-  const text = time_text(battery)
-  return text === '' ? null : item({ label: 'Time', trailing: text })
-}
+const health_text = (battery) =>
+  joined([
+    percent_text(battery.health ?? battery.capacity),
+    battery.wear === null ? '' : `${percent_text(battery.wear)} wear`,
+    battery.cycles === null ? '' : `${battery.cycles} cycles`,
+  ])
 
-const source_row = (state) => {
-  const external = external_power(state.battery, state.on_battery)
-  return external === null ? null : item({ label: 'Power source', trailing: external ? 'AC' : 'Battery' })
-}
-
-const charge_section = (state) => {
-  const battery = state.battery
-  if (battery === null) {
-    const label = state.sources.upower ? 'No battery detected' : 'UPower unavailable'
-    return section('Charge', [item({ kind: 'label', label, tone: state.sources.upower ? 'dim' : 'bad' })])
-  }
-  const rows = [meter_of(battery), rate_row(battery), time_row(battery), source_row(state)]
-  return section('Charge', rows.filter((row) => row !== null))
-}
-
-const metric = (label, text) => (text === '' ? null : item({ label, trailing: text }))
-
-const threshold_row = (battery) =>
-  battery.threshold === null
-    ? null
-    : item({ label: 'Charge limit', trailing: percent_text(battery.threshold), detail: 'read-only' })
-
-const details_row = () => item({ action: 'battery:details', label: 'Battery details', icon: '󰋽' })
-
-const health_rows = (battery) =>
-  [
-    metric('Capacity', percent_text(battery.capacity)),
-    metric('Health', percent_text(battery.health)),
-    metric('Wear', percent_text(battery.wear)),
-    metric('Cycles', battery.cycles === null ? '' : String(battery.cycles)),
-    metric('Design', energy_text(battery.energy_full_design)),
-    metric('Full', energy_text(battery.energy_full)),
-    metric('Voltage', volts_text(battery.voltage)),
-    metric('Current', amps_text(battery.current)),
-    metric('Temperature', celsius_text(battery.temperature)),
-    threshold_row(battery),
-    details_row(),
-  ].filter((row) => row !== null)
-
-const health_section = (state) => (state.battery === null ? null : section('Health', health_rows(state.battery)))
+const health_item = (battery) =>
+  item({ kind: 'label', label: 'Health', detail: health_text(battery) || 'unknown' })
 
 const profile_row = (profiles, profile) =>
   item({
@@ -155,18 +128,20 @@ const profile_rows = (profiles) => {
 
 const power_section = (profiles) => section('Power', profile_rows(profiles))
 
-const inhibit_row = (state) => {
+const inhibit_item = (state) => {
   const running = state.inhibit_fd !== null
   return item({
     kind: 'toggle',
     action: running ? 'sleep:inhibit:off' : 'sleep:inhibit:on',
     label: 'Sleep inhibit',
-    detail: running ? 'sleep · dominux power panel' : 'allowing sleep',
+    detail: running ? `${INHIBIT.who} · ${INHIBIT.why}` : '',
     icon: running ? '󰅶' : '󰈈',
     checked: running,
     disabled: !state.logind.available,
   })
 }
+
+const back_item = () => item({ action: BACK, label: 'Back', icon: '󰁍', tone: 'dim' })
 
 const power_row = (logind, action, label, icon) => {
   const raw = logind.can[action] ?? 'na'
@@ -180,80 +155,85 @@ const power_row = (logind, action, label, icon) => {
   })
 }
 
-const power_rows = (logind) => POWER_ROWS.map(([action, label, icon]) => power_row(logind, action, label, icon))
+const power_expansion = (logind) =>
+  [...POWER_ROWS.map(([action, label, icon]) => power_row(logind, action, label, icon)), back_item()]
 
-const policy_row = (policy, key, label) =>
-  policy[key] ? item({ kind: 'label', label, trailing: policy[key] }) : null
+const power_trigger = () =>
+  item({ action: POWER_ACTION, more: POWER_ACTION, label: 'Sleep & power', icon: '󰒲' })
 
-const policy_rows = (policy) =>
-  POLICY_ROWS.map(([key, label]) => policy_row(policy, key, label)).filter((row) => row !== null)
+const details_trigger = () =>
+  item({ action: DETAILS_ACTION, more: DETAILS_ACTION, label: 'Battery details', icon: '󰋽' })
 
-const sleep_section = (state) =>
-  section('Sleep', [inhibit_row(state), ...power_rows(state.logind), ...policy_rows(state.logind.policy)])
+const metric = (label, text) => (text === '' ? null : item({ kind: 'label', label, trailing: text }))
 
-const inhibitor_row = (inhibitor) =>
-  item({
-    label: inhibitor.who || inhibitor.what,
-    detail: [inhibitor.what, inhibitor.why, inhibitor.mode].filter((part) => part !== '').join(' · '),
-    trailing: inhibitor.pid === 0 ? '' : `pid ${inhibitor.pid}`,
-  })
+const capacity_text = (battery) => {
+  const design = energy_text(battery.energy_full_design)
+  const full = energy_text(battery.energy_full)
+  return design === '' && full === '' ? '' : `${design || '--'} / ${full || '--'}`
+}
 
-const inhibitors_section = (inhibitors) =>
-  inhibitors.length === 0 ? null : section('Inhibitors', inhibitors.map(inhibitor_row))
+const detail_metrics = (battery) => {
+  if (battery === null) return []
+  return [
+    metric('Design / full', capacity_text(battery)),
+    metric('Voltage', volts_text(battery.voltage)),
+    metric('Current', amps_text(battery.current)),
+    metric('Temperature', celsius_text(battery.temperature)),
+  ].filter((row) => row !== null)
+}
 
-const device_row = (device) =>
-  item({
-    kind: 'label',
-    label: device.model || device.path,
-    detail: state_label(state_name(device.state)),
-    trailing: percent_text(device.percentage),
-  })
+const inhibitor_item = (inhibitor) =>
+  item({ kind: 'label', label: inhibitor.who || inhibitor.what, detail: inhibitor.why || inhibitor.what, tone: 'warn' })
 
-const details_section = (state) => {
-  const battery = state.battery
-  const summary = battery === null
-    ? []
-    : [
-        metric('Model', battery.model),
-        metric('Native path', battery.native_path),
-        metric('Rechargeable', battery.rechargeable ? 'yes' : 'no'),
-        metric('Warning level', String(battery.warning_level)),
-        metric('Batteries', String(battery.count)),
-      ]
-  const devices = state.devices.filter(is_battery).map(device_row)
-  const rows = [...summary, ...devices, item({ action: 'nav:back', label: 'Back', icon: '󰅖' })]
-  return section('Battery details', rows.filter((row) => row !== null))
+const inhibitor_rows = (inhibitors) => inhibitors.slice(0, MAX_INHIBITORS).map(inhibitor_item)
+
+const details_expansion = (state) => {
+  const inhibitors = inhibitor_rows(state.inhibitors)
+  const room = Math.max(0, MAX_EXPANDED_ROWS - inhibitors.length - 1)
+  return [...detail_metrics(state.battery).slice(0, room), ...inhibitors, back_item()]
+}
+
+const tail_sections = (state) => {
+  if (state.expanded === 'power') {
+    return [
+      section('', [inhibit_item(state), power_trigger()]),
+      section('', power_expansion(state.logind)),
+      section('', [details_trigger()]),
+    ]
+  }
+  if (state.expanded === 'details') {
+    return [
+      section('', [inhibit_item(state), power_trigger(), details_trigger()]),
+      section('', details_expansion(state)),
+    ]
+  }
+  return [section('', [inhibit_item(state), power_trigger(), details_trigger()])]
 }
 
 const error_section = (message) => section('', [item({ kind: 'label', label: message, tone: 'bad' })])
 
-const confirm_label = (verb) =>
-  item({ kind: 'label', label: `${verb} now?`, detail: 'This ends the current session.', tone: 'warn' })
-
 const confirm_sections = (state) => {
   const verb = DIALOG_VERBS[state.pending] ?? state.pending
   return [
-    section('', [confirm_label(verb)]),
+    section('', [
+      item({ kind: 'label', label: `${verb} now?`, detail: 'This ends the current session.', tone: 'warn' }),
+    ]),
     section('', [
       item({ action: `power:confirm:${state.pending}`, label: verb, icon: '󰗼', tone: 'warn' }),
-      item({ action: 'nav:back', label: 'Cancel', icon: '󰅖' }),
+      item({ action: BACK, label: 'Cancel', icon: '󰅖' }),
     ]),
   ]
 }
 
 const sections_of = (state) => {
-  if (state.view === 'confirm' && state.pending !== '') return confirm_sections(state)
-  const rows = []
-  if (state.failure !== '') rows.push(error_section(state.failure))
-  rows.push(charge_section(state))
-  const health = health_section(state)
-  if (health !== null) rows.push(health)
-  rows.push(power_section(state.profiles))
-  rows.push(sleep_section(state))
-  const inhibitors = inhibitors_section(state.inhibitors)
-  if (inhibitors !== null) rows.push(inhibitors)
-  if (state.view === 'details') rows.push(details_section(state))
-  return rows
+  if (state.pending !== '') return confirm_sections(state)
+  const health = state.battery === null ? [] : [health_item(state.battery)]
+  return [
+    ...(state.failure === '' ? [] : [error_section(state.failure)]),
+    section('', [battery_item(state), ...health]),
+    power_section(state.profiles),
+    ...tail_sections(state),
+  ]
 }
 
 export const menu_of = (state) =>

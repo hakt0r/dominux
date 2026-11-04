@@ -39,6 +39,7 @@ export const normalize_item = (raw = {}) =>
     detail: text_of(raw.detail),
     icon: text_of(raw.icon),
     trailing: text_of(raw.trailing),
+    more: text_of(raw.more),
     value: value_of(raw),
     options: options_of(raw.options),
     tone: tone_of(raw.tone),

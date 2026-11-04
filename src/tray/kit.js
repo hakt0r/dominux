@@ -69,6 +69,11 @@ const meter_html = (entry) => {
 
 const trailing_html = (entry) => (entry.trailing === '' ? '' : `<span class="tr">${escape_html(entry.trailing)}</span>`)
 
+const more_html = (entry) =>
+  entry.more === ''
+    ? ''
+    : `<button type="button" class="more" data-action="${escape_html(entry.more)}" aria-label="Actions">⋯</button>`
+
 const FIELD_KINDS = Object.freeze(['input', 'secret', 'select'])
 
 const control_html = (entry) => {
@@ -96,9 +101,13 @@ const item_html = (entry) => {
     meter_html(entry),
     trailing_html(entry),
     marker_html(entry),
+    more_html(entry),
   ].join('')
   if (entry.kind === 'label' || entry.kind === 'meter' || entry.action === '') {
-    return `<div class="${classes.join(' ')}">${inner}</div>`
+    return `<div class="${classes.join(' ')}"${entry.action === '' ? '' : ` data-action="${escape_html(entry.action)}"`}>${inner}</div>`
+  }
+  if (entry.more !== '') {
+    return `<div class="${classes.join(' ')}" role="button" tabindex="0" data-action="${escape_html(entry.action)}">${inner}</div>`
   }
   return `<button type="button" class="${classes.join(' ')}" data-action="${escape_html(entry.action)}"${attributes({
     disabled: entry.disabled,
@@ -159,6 +168,8 @@ button.row:focus-visible{box-shadow:inset 0 0 0 1px var(--accent)}
 .lb{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .dt{color:var(--dim);font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .tr{color:var(--dim);font-size:11px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.more{flex:none;width:22px;height:20px;border:0;border-radius:5px;background:transparent;color:var(--dim);font:inherit;cursor:pointer}
+.more:hover{background:rgba(255,255,255,.09);color:var(--text)}
 .tone-good .tr{color:var(--good)}.tone-warn .tr{color:var(--warn)}.tone-bad .tr{color:var(--bad)}
 .track{width:52px;height:4px;border-radius:2px;background:rgba(255,255,255,.09);overflow:hidden;flex:none}
 .track i{display:block;height:100%;background:var(--accent);border-radius:2px}

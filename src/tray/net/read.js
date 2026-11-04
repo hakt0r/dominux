@@ -1,8 +1,10 @@
+import { address_text, compact, family_of } from './address.js'
 import {
   ACTIVE_IFACE,
   AP_IFACE,
   DEVICE_IFACE,
   IP4_IFACE,
+  IP6_IFACE,
   NM_IFACE,
   NM_PATH,
   ROOT,
@@ -38,14 +40,22 @@ const assemble = ({ manager, devices, active, addresses, profiles, access_points
   available: true,
   error: null,
   wireless_enabled: prop(manager, 'WirelessEnabled') === true,
+  wwan_enabled: prop(manager, 'WwanEnabled') === true,
+  wwan_supported: prop(manager, 'WwanEnabled') !== undefined,
   connectivity: number(prop(manager, 'Connectivity')),
   state: number(prop(manager, 'State')),
   primary_connection: valid_path(prop(manager, 'PrimaryConnection')),
-  devices: devices.map((device) => ({ ...device, ip: addresses.get(device.ip4_config) ?? '' })),
+  devices: devices.map((device) => with_address(device, addresses)),
   access_points,
-  active_connections: active.map((connection) => ({ ...connection, ip: addresses.get(connection.ip4_config) ?? '' })),
+  active_connections: active.map((connection) => with_address(connection, addresses)),
   profiles,
 })
+
+const with_address = (entry, addresses) => {
+  const ip4 = addresses.ip4.get(entry.ip4_config) ?? ''
+  const ip6 = addresses.ip6.get(entry.ip6_config) ?? ''
+  return { ...entry, ip4, ip6, ip: compact(ip4, ip6) }
+}
 
 const read_devices = async (bus, paths) => {
   const rows = await Promise.all(paths.map((path) => read_device(bus, path)))
@@ -73,6 +83,7 @@ const device_of = (path, properties, type) => {
     state_name: device_state_name(state),
     active_connection: valid_path(prop(properties, 'ActiveConnection')),
     ip4_config: valid_path(prop(properties, 'Ip4Config')),
+    ip6_config: valid_path(prop(properties, 'Ip6Config')),
     carrier: carrier_of(properties),
   }
 }
@@ -152,37 +163,28 @@ export const active_connection_of = (path, properties) => {
     state_name: active_state_name(state),
     default: prop(properties, 'Default') === true,
     ip4_config: valid_path(prop(properties, 'Ip4Config')),
+    ip6_config: valid_path(prop(properties, 'Ip6Config')),
   }
 }
 
-const read_addresses = async (bus, devices, active) => {
-  const paths = unique([
-    ...devices.map((device) => device.ip4_config),
-    ...active.map((connection) => connection.ip4_config),
-  ])
-  const rows = await Promise.all(paths.map(async (path) => [path, await read_address(bus, path)]))
+const read_addresses = async (bus, devices, active) => ({
+  ip4: await read_family(bus, address_paths(devices, active, 'ip4_config'), 'ipv4'),
+  ip6: await read_family(bus, address_paths(devices, active, 'ip6_config'), 'ipv6'),
+})
+
+const address_paths = (devices, active, key) =>
+  unique([...devices.map((device) => device[key]), ...active.map((connection) => connection[key])])
+
+const read_family = async (bus, paths, family) => {
+  const rows = await Promise.all(paths.map(async (path) => [path, await read_address(bus, path, family)]))
   return new Map(rows)
 }
 
 const unique = (values) => [...new Set(values.filter((value) => value !== null && value !== undefined))]
 
-const read_address = async (bus, path) => {
-  const properties = await read_properties(bus, path, IP4_IFACE)
-  if (properties instanceof Error) return ''
-  const data = list(prop(properties, 'AddressData'))
-  if (data.length > 0) return address_text(data[0])
-  const legacy = list(prop(properties, 'Addresses'))
-  return legacy.length > 0 ? legacy_text(legacy[0]) : ''
-}
-
-const address_text = (entry) => text(unwrap(entry instanceof Map ? entry.get('address') : '')).split('/')[0]
-
-// NM's legacy aau carries a struct in_addr reinterpreted as a u32, so the low
-// byte is the first dotted octet; reading it high-to-low reverses the address.
-const legacy_text = (entry) => {
-  if (!Array.isArray(entry) || entry.length === 0) return ''
-  const value = number(entry[0])
-  return [value & 255, (value >>> 8) & 255, (value >>> 16) & 255, (value >>> 24) & 255].join('.')
+const read_address = async (bus, path, family) => {
+  const properties = await read_properties(bus, path, family === 'ipv6' ? IP6_IFACE : IP4_IFACE)
+  return properties instanceof Error ? '' : address_text(properties, family)
 }
 
 export const read_profiles = async (bus) => {
@@ -211,6 +213,8 @@ export const parse_profile = (path, raw) => {
     autoconnect: connection.get('autoconnect') !== false,
     ssid: decode_ssid(wireless.get('ssid')),
     key_mgmt: text(security.get('key-mgmt')),
+    ipv4: family_of(settings.get('ipv4') ?? new Map(), 'ipv4'),
+    ipv6: family_of(settings.get('ipv6') ?? new Map(), 'ipv6'),
     is_wifi: type === '802-11-wireless',
     is_wired: type === '802-3-ethernet' || type === 'ethernet',
   }

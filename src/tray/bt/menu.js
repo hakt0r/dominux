@@ -1,6 +1,5 @@
-// menu — one row per device, with that device's actions inline only while it is
-// expanded. The collapsed list is the answer to "what can I connect to", not a
-// management console.
+// menu — adapter toggles on top, then one row per visible device. Idle paired
+// devices fold behind a count row; scanning reveals only the strongest six.
 
 import { item, menu, section } from '../provider.js'
 import { TYPE_LABELS, battery_tone } from './device.js'
@@ -8,6 +7,7 @@ import { TYPE_LABELS, battery_tone } from './device.js'
 const ICON = '󰂯'
 const WIDTH = 320
 const SCAN_SECONDS = 30
+const DISCOVERED_LIMIT = 6
 
 const element = (text, tone, title) => ({ text, tone, title })
 
@@ -24,8 +24,7 @@ export const element_of = (state) => {
 const subtitle_of = (state) => {
   if (!state.available) return 'BlueZ unavailable'
   if (state.adapter === null) return 'no adapter'
-  const power = state.adapter.powered ? '' : ' · off'
-  return `${state.adapter.alias} · ${state.adapter.address}${power}`
+  return `${state.adapter.alias}${state.adapter.powered ? '' : ' · off'}`
 }
 
 const missing_section = (label, detail, tone) => section('Bluetooth', [item({ kind: 'label', label, detail, tone })])
@@ -59,6 +58,13 @@ const discoverable_row = (adapter) =>
     tone: 'dim',
   })
 
+const adapter_section = (state) =>
+  section('', [
+    power_row(state.adapter),
+    scan_row(state.adapter),
+    ...(state.adapter.discoverable ? [discoverable_row(state.adapter)] : []),
+  ])
+
 const short_detail = (state, device) => {
   const progress = state.progress(device.address)
   if (progress !== '') return progress
@@ -69,7 +75,7 @@ const short_detail = (state, device) => {
 }
 
 const primary_action = (device) => {
-  if (device.connected) return `bt:more:${device.address}`
+  if (device.connected) return `device:${device.address}:disconnect`
   return device.paired ? `device:${device.address}:connect` : `device:pair:${device.address}`
 }
 
@@ -77,6 +83,7 @@ const device_row = (state, device) => {
   const progress = state.progress(device.address)
   return item({
     action: primary_action(device),
+    more: `bt:more:${device.address}`,
     label: device.name,
     detail: short_detail(state, device),
     icon: device.glyph,
@@ -86,40 +93,54 @@ const device_row = (state, device) => {
   })
 }
 
+const is_active = (state, device) => device.connected || state.progress(device.address) !== ''
+
+const active_devices = (state) => state.devices.filter((device) => is_active(state, device))
+
+const known_devices = (state) =>
+  state.devices.filter((device) => !is_active(state, device) && device.paired)
+
+const discovered_devices = (state) =>
+  state.adapter.discovering
+    ? state.devices.filter((device) => !is_active(state, device) && !device.paired).slice(0, DISCOVERED_LIMIT)
+    : []
+
+const known_row = (count) =>
+  item({ action: 'bt:known', label: `Known devices (${count})`, icon: '󰒓', tone: 'dim' })
+
+const empty_row = () => item({ kind: 'label', label: 'No devices', detail: 'scan to discover', tone: 'dim' })
+
+const devices_section = (state) => {
+  const known = known_devices(state)
+  const rows = [
+    ...active_devices(state).map((device) => device_row(state, device)),
+    ...discovered_devices(state).map((device) => device_row(state, device)),
+    ...(known.length === 0 ? [] : [known_row(known.length)]),
+    ...(state.known_open ? known.map((device) => device_row(state, device)) : []),
+  ]
+  return section('', rows.length === 0 ? [empty_row()] : rows)
+}
+
 const action_row = (action, label, icon, tone = 'text') =>
   item({ action, label, icon, tone })
 
-const expanded_rows = (device, connected) => [
-  item({ kind: 'toggle', action: `device:${device.address}:trust`, label: 'Trusted', checked: device.trusted }),
-  ...(device.paired ? [action_row(`device:${device.address}:rename`, 'Rename', '󰏫')] : []),
-  action_row(
-    `device:${device.address}:${connected ? 'disconnect' : 'connect'}`,
-    connected ? 'Disconnect' : 'Connect',
-    '󰂲',
-  ),
-  action_row(`device:${device.address}:remove`, 'Remove', '󰆴', 'bad'),
-  action_row('bt:collapse', 'Back', '󰁍', 'dim'),
-]
-
-const device_rows = (state, device) => {
-  const row = device_row(state, device)
-  if (state.expanded !== device.address) return [row]
-  return [row, ...expanded_rows(device, device.connected)]
-}
-
-const devices_section = (state) => {
-  if (state.devices.length === 0) {
-    return section('', [item({ kind: 'label', label: 'No devices', detail: 'scan to discover', tone: 'dim' })])
-  }
-  return section('Devices', state.devices.flatMap((device) => device_rows(state, device)))
-}
-
-const adapter_section = (state) =>
-  section('', [
-    power_row(state.adapter),
-    scan_row(state.adapter),
-    ...(state.adapter.discoverable ? [discoverable_row(state.adapter)] : []),
+const context_section = (state) => {
+  const device = state.devices.find((entry) => entry.address === state.context) ?? null
+  if (device === null) return null
+  const address = device.address
+  return section(device.name, [
+    action_row(
+      `device:${address}:${device.connected ? 'disconnect' : 'connect'}`,
+      device.connected ? 'Disconnect' : 'Connect',
+      device.connected ? '󰂲' : '󰂱',
+      device.connected ? 'warn' : 'accent',
+    ),
+    item({ kind: 'toggle', action: `device:${address}:trust`, label: 'Trusted', checked: device.trusted }),
+    action_row(`device:${address}:rename`, 'Rename', '󰏫'),
+    action_row(`device:${address}:remove`, 'Remove', '󰆴', 'bad'),
+    action_row('bt:back', 'Back', '󰁍', 'dim'),
   ])
+}
 
 const dialog_item = (dialog) => ({
   kind: dialog.kind === 'secret' ? 'secret' : 'input',
@@ -163,10 +184,11 @@ const sections_of = (state) => {
   }
   if (state.adapter === null) return [missing_section('No Bluetooth adapter', 'org.bluez has no Adapter1', 'dim')]
   return [
+    adapter_section(state),
     ...(state.error === '' ? [] : [section('', [error_row(state.error)])]),
     ...(state.adapter.powered ? [devices_section(state)] : []),
-    adapter_section(state),
-  ]
+    ...(state.adapter.powered && state.context !== '' ? [context_section(state)] : []),
+  ].filter((entry) => entry !== null)
 }
 
 export const menu_of = (state) => {

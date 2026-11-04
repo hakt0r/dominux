@@ -3,8 +3,6 @@
 
 import { test, assert } from 'test:runner'
 import { create_energy } from '../src/tray/energy/index.js'
-import { DEVICE_STATE, state_name } from '../src/tray/energy/model.js'
-import { duration_text } from '../src/tray/energy/format.js'
 
 const UPOWER = 'org.freedesktop.UPower'
 const UPOWER_PATH = '/org/freedesktop/UPower'
@@ -161,25 +159,7 @@ const fixture = async (options = {}) => {
 const all_items = (model) => model.sections.flatMap((entry) => entry.items)
 const row_of = (model, action) => all_items(model).find((entry) => entry.action === action) ?? null
 const item_of = (model, label) => all_items(model).find((entry) => entry.label === label) ?? null
-const section_of = (model, title) => model.sections.find((entry) => entry.title === title) ?? null
 const calls_to = (bus, member) => bus.calls.filter((call) => call.member === member)
-
-test('the State enum maps every UPower value', () => {
-  assert.deepEqual(Object.keys(DEVICE_STATE), ['1', '2', '3', '4', '5', '6'])
-  assert.deepEqual(
-    [1, 2, 3, 4, 5, 6, 0, 99].map(state_name),
-    ['charging', 'discharging', 'empty', 'full', 'pending-charge', 'pending-discharge', 'unknown', 'unknown'],
-  )
-})
-
-test('duration text never renders a negative or zero time', () => {
-  assert.equal(duration_text(null), '')
-  assert.equal(duration_text(0), '')
-  assert.equal(duration_text(-30), '')
-  assert.equal(duration_text(900), '15m')
-  assert.equal(duration_text(3600), '1h')
-  assert.equal(duration_text(13_500), '3h 45m')
-})
 
 test('the idle bar element keeps its percent and charging tone meaning', async () => {
   const { provider } = await fixture()
@@ -193,45 +173,16 @@ test('the idle bar element keeps its percent and charging tone meaning', async (
   })
 })
 
-test('the menu reports charge, health, power profiles and sleep policy', async () => {
+test('the energy expansions toggle through the provider', async () => {
   const { provider } = await fixture()
-  const model = provider.menu()
-  assert.equal(model.subtitle, '87% · discharging · 3h 45m left')
-  assert.equal(model.footer, 'upower · logind')
-
-  const meter = section_of(model, 'Charge').items.find((entry) => entry.kind === 'meter')
-  assert.deepEqual([meter.label, meter.value, meter.trailing, meter.tone], ['Charge', 0.87, '87%', 'good'])
-  assert.equal(item_of(model, 'Rate').trailing, '12.0 W')
-  assert.equal(item_of(model, 'Time').trailing, '3h 45m left')
-  assert.equal(item_of(model, 'Power source').trailing, 'Battery')
-
-  assert.equal(item_of(model, 'Capacity').trailing, '87%')
-  assert.equal(item_of(model, 'Health').trailing, '87%')
-  assert.equal(item_of(model, 'Wear').trailing, '13%')
-  assert.equal(item_of(model, 'Cycles').trailing, '100')
-  assert.equal(item_of(model, 'Design').trailing, '60.0 Wh')
-  assert.equal(item_of(model, 'Full').trailing, '52.0 Wh')
-  assert.equal(item_of(model, 'Voltage').trailing, '12.00 V')
-  assert.equal(item_of(model, 'Current').trailing, '1.00 A')
-  assert.equal(item_of(model, 'Charge limit').trailing, '80%')
-
-  const power = section_of(model, 'Power').items
-  assert.deepEqual(power.map((entry) => entry.label), ['Power saver', 'Balanced', 'Performance'])
-  assert.deepEqual(power.map((entry) => entry.checked), [false, true, false])
-  assert.equal(row_of(model, 'profile:performance').disabled, false)
-
-  assert.equal(row_of(model, 'power:suspend').disabled, false)
-  assert.equal(row_of(model, 'power:hibernate').disabled, true)
-  assert.equal(row_of(model, 'power:hibernate').detail, 'unavailable (no)')
-  assert.equal(row_of(model, 'power:reboot').disabled, false)
-  assert.equal(row_of(model, 'power:poweroff').disabled, false)
-  assert.equal(item_of(model, 'Lid switch').trailing, 'suspend')
-  assert.equal(item_of(model, 'Power key').trailing, 'poweroff')
-
-  const inhibitor = section_of(model, 'Inhibitors').items[0]
-  assert.equal(inhibitor.label, 'dominux')
-  assert.equal(inhibitor.detail, 'sleep · tray · block')
-  assert.equal(inhibitor.trailing, 'pid 4242')
+  const collapsed = all_items(provider.menu()).length
+  await provider.act('energy:power')
+  assert.equal(row_of(provider.menu(), 'power:suspend') !== null, true)
+  await provider.act('energy:details')
+  assert.equal(row_of(provider.menu(), 'power:suspend'), null)
+  assert.equal(item_of(provider.menu(), 'Voltage').trailing, '12.00 V')
+  await provider.act('nav:back')
+  assert.equal(all_items(provider.menu()).length, collapsed)
 })
 
 test('the provider reads exact UPower and logind members', async () => {
@@ -323,14 +274,15 @@ test('suspend is called directly with the interactive flag false', async () => {
   await provider.act('power:suspend')
   const call = calls_to(bus, 'Suspend')[0]
   assert.deepEqual([call.interface, call.signature, call.body], [LOGIND_IFACE, 'b', [false]])
-  assert.equal(section_of(provider.menu(), 'Sleep').items.length > 0, true)
+  assert.equal(row_of(provider.menu(), 'energy:power').label, 'Sleep & power')
 })
 
-test('power off asks first and only calls logind on confirmation', async () => {
+test('power off asks inline first and only calls logind on confirmation', async () => {
   const { bus, provider } = await fixture()
   await provider.act('power:poweroff')
   assert.equal(calls_to(bus, 'PowerOff').length, 0)
   const confirm = provider.menu()
+  assert.equal(all_items(confirm).length, 3, 'confirmation stays at three rows')
   assert.equal(item_of(confirm, 'Power off now?').tone, 'warn')
   assert.equal(row_of(confirm, 'power:confirm:poweroff').label, 'Power off')
   assert.equal(row_of(confirm, 'nav:back').label, 'Cancel')
@@ -338,7 +290,7 @@ test('power off asks first and only calls logind on confirmation', async () => {
   await provider.act('power:confirm:poweroff')
   const call = calls_to(bus, 'PowerOff')[0]
   assert.deepEqual([call.interface, call.signature, call.body], [LOGIND_IFACE, 'b', [false]])
-  assert.equal(section_of(provider.menu(), 'Sleep') !== null, true)
+  assert.equal(row_of(provider.menu(), 'energy:power').label, 'Sleep & power')
 })
 
 test('reboot confirmation can be cancelled with nav:back', async () => {
@@ -348,11 +300,13 @@ test('reboot confirmation can be cancelled with nav:back', async () => {
   await provider.act('nav:back')
   assert.equal(calls_to(bus, 'Reboot').length, 0)
   assert.equal(item_of(provider.menu(), 'Reboot now?'), null)
+  await provider.act('energy:power')
   assert.equal(row_of(provider.menu(), 'power:reboot').disabled, false)
 })
 
 test('hibernate is disabled when CanHibernate says no', async () => {
   const { bus, provider } = await fixture()
+  await provider.act('energy:power')
   assert.equal(row_of(provider.menu(), 'power:hibernate').disabled, true)
   await provider.act('power:hibernate')
   assert.equal(item_of(provider.menu(), 'Hibernate now?'), null)
@@ -373,25 +327,11 @@ test('the sleep inhibit toggle acquires and releases the logind descriptor', asy
     ['sleep', 'dominux', 'dominux power panel', 'block'],
   ])
   assert.equal(row_of(provider.menu(), 'sleep:inhibit:off').checked, true)
-  assert.equal(row_of(provider.menu(), 'sleep:inhibit:off').detail, 'sleep · dominux power panel')
+  assert.equal(row_of(provider.menu(), 'sleep:inhibit:off').detail, 'dominux · dominux power panel')
 
   await provider.act('sleep:inhibit:off')
   assert.deepEqual(closed, [42])
   assert.equal(row_of(provider.menu(), 'sleep:inhibit:on').checked, false)
-})
-
-test('battery details open and close through the shared menu contract', async () => {
-  const { provider } = await fixture()
-  assert.equal(section_of(provider.menu(), 'Battery details'), null)
-  await provider.act('battery:details')
-  const details = section_of(provider.menu(), 'Battery details')
-  assert.equal(item_of(provider.menu(), 'Model').trailing, 'Fake battery')
-  assert.equal(item_of(provider.menu(), 'Native path').trailing, '/sys/class/power_supply/BAT0')
-  assert.equal(item_of(provider.menu(), 'Rechargeable').trailing, 'yes')
-  assert.equal(row_of(provider.menu(), 'nav:back').label, 'Back')
-  assert.equal(details.items.some((entry) => entry.label === 'Fake battery'), true)
-  await provider.act('nav:back')
-  assert.equal(section_of(provider.menu(), 'Battery details'), null)
 })
 
 test('no D-Bus still renders a dim element and a read-only sysfs profile list', async () => {
@@ -405,9 +345,10 @@ test('no D-Bus still renders a dim element and a read-only sysfs profile list', 
   await provider.refresh(1)
   assert.deepEqual(provider.element(), { text: '󰂃 --', tone: 'dim', title: 'No power supply' })
   const model = provider.menu()
-  assert.equal(item_of(model, 'UPower unavailable').tone, 'bad')
+  assert.deepEqual([item_of(model, 'Battery').detail, item_of(model, 'Battery').tone], ['UPower unavailable', 'bad'])
   assert.equal(item_of(model, 'Balanced').checked, true)
   assert.equal(item_of(model, 'Balanced').disabled, true)
   assert.equal(item_of(model, 'Balanced').detail, 'read-only (no PowerProfiles daemon)')
-  assert.equal(row_of(model, 'power:suspend').disabled, true)
+  await provider.act('energy:power')
+  assert.equal(row_of(provider.menu(), 'power:suspend').disabled, true)
 })

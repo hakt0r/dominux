@@ -1,14 +1,13 @@
-import { normalize_item } from '../provider.js'
+import { connect_menu, details_menu, edit_menu } from './dialogs.js'
+import { FOOTER, ICON, TITLE, WIDTH, hide_row, item, menu, section } from './model.js'
 import { key_mgmt_label } from './security.js'
 import {
   access_point_detail,
   access_point_of_active,
   active_connection,
   active_connection_for_device,
-  describe,
   device_of_active,
   is_wifi,
-  join,
   profile_detail,
   signal_glyph,
   signal_tone,
@@ -18,72 +17,70 @@ import {
 } from './status.js'
 import { ACTIVATED } from './types.js'
 
-const ICON = '󰖩'
-const TITLE = 'Network'
-const FOOTER = 'NetworkManager'
-const WIDTH = 340
-const DIALOG_KINDS = new Set(['input', 'secret', 'select'])
-const the_text = (value) => String(value ?? '').trim()
-
-const option = (entry) => Object.freeze({ value: the_text(entry?.value), label: the_text(entry?.label) })
-
-const dialog_item = (raw) =>
-  Object.freeze({
-    kind: raw.kind,
-    action: '',
-    label: the_text(raw.label),
-    detail: the_text(raw.detail),
-    icon: '',
-    trailing: '',
-    tone: 'text',
-    checked: raw.checked === true ? true : null,
-    value: raw.value ?? '',
-    disabled: raw.disabled === true,
-    name: the_text(raw.name),
-    options: Object.freeze((Array.isArray(raw.options) ? raw.options : []).map(option)),
-    placeholder: the_text(raw.placeholder),
-  })
-
-const item = (raw) => (DIALOG_KINDS.has(raw.kind) ? dialog_item(raw) : normalize_item(raw))
-const section = (title, items = []) => Object.freeze({ title: the_text(title), items: Object.freeze(items) })
-
-const menu = (raw) =>
-  Object.freeze({
-    title: the_text(raw.title),
-    subtitle: the_text(raw.subtitle),
-    icon: the_text(raw.icon),
-    footer: the_text(raw.footer),
-    width: Math.max(220, Math.min(420, Number(raw.width) || 320)),
-    sections: Object.freeze(raw.sections.filter((entry) => entry !== null)),
-  })
-
-export const build_menu = ({ state, pending = null, selected = null, action_error = null, expanded = null }) => {
+export const build_menu = ({
+  state,
+  pending = null,
+  selected = null,
+  action_error = null,
+  expanded = null,
+  context = null,
+  edit = null,
+  details = null,
+}) => {
   const failure = error_section(action_error)
-  if (pending !== null) return dialog_menu(state, pending, failure)
+  if (pending !== null) return connect_menu(state, pending, failure, state.available ? null : offline_section(state))
+  if (edit !== null) return edit_menu(state, edit, failure)
+  if (details !== null) return details_menu(state, details, failure)
   const detail = selected === null ? null : profile_section(selected)
   return menu({
     title: TITLE,
-    subtitle: describe(state),
+    subtitle: subtitle_of(state),
     icon: ICON,
     footer: FOOTER,
     width: WIDTH,
-    sections: [failure, detail, ...sections_of(state, expanded)],
+    sections: [failure, detail, controls_section(state), ...sections_of(state, expanded, context)],
   })
 }
 
-const dialog_menu = (state, pending, failure) =>
-  menu({
-    title: TITLE,
-    subtitle: `Connect to ${pending.ssid}`,
-    icon: ICON,
-    footer: FOOTER,
-    width: WIDTH,
-    sections: [failure, dialog_section(pending), ...(state.available ? [] : [offline_section(state)])],
-  })
+const subtitle_of = (state) => {
+  if (!state.available) return 'NetworkManager not running'
+  if (active_connection(state) !== null) return 'connected'
+  return state.wireless_enabled ? 'not connected' : 'Wi-Fi off'
+}
 
-const sections_of = (state, expanded) => {
+const airplane_engaged = (state) => !state.wireless_enabled && (!state.wwan_supported || !state.wwan_enabled)
+
+const controls_section = (state) => {
+  if (!state.available) return null
+  const engaged = airplane_engaged(state)
+  return section('', [
+    item({
+      kind: 'toggle',
+      action: engaged ? 'net:airplane:off' : 'net:airplane:on',
+      label: 'Airplane mode',
+      icon: '󰀝',
+      checked: engaged,
+      tone: 'dim',
+    }),
+    wifi_toggle(state),
+  ])
+}
+
+const sections_of = (state, expanded, context) => {
   if (!state.available) return [offline_section(state)]
+  if (context !== null) {
+    return [target_is_active(state, context) ? null : connected_section(state), context_section(state, context)]
+  }
   return [connected_section(state), wifi_section(state, expanded), saved_section(state, expanded), wired_section(state)]
+}
+
+const target_is_active = (state, context) => {
+  const active = active_connection(state)
+  if (active === null) return false
+  const device = device_of_active(state, active)
+  const ap = access_point_of_active(state, device)
+  const profile = state.profiles.find((entry) => entry.is_wifi && entry.ssid === context) ?? null
+  return ap?.ssid === context || (profile !== null && active.uuid === profile.uuid)
 }
 
 const error_section = (error) =>
@@ -99,14 +96,14 @@ const connected_section = (state) => {
   if (connection === null) return null
   const device = device_of_active(state, connection)
   const ap = access_point_of_active(state, device)
-  const security = ap?.security ?? (is_wifi(device) ? '' : 'wired')
+  const address = connection.ip || device?.ip || ''
   return section('Connected', [
     item({
       kind: 'label',
       label: ap?.ssid || connection.id || device?.interface || 'Connected',
-      detail: join(device?.interface, security, connection.state_name),
+      detail: address,
       icon: is_wifi(device) ? '󰖩' : '󰈀',
-      trailing: connection.ip || device?.ip || '',
+      trailing: is_wifi(device) && ap !== null ? `${ap.strength}%` : '',
       tone: 'good',
     }),
   ])
@@ -119,20 +116,8 @@ const wifi_section = (state, expanded) => {
   const device = device_of_active(state, connection)
   const ap = access_point_of_active(state, device)
   const available = visible_access_points(state).length
-  if (expanded !== 'networks') {
-    return section('Wi-Fi', [
-      wifi_toggle(state),
-      item({
-        action: 'net:expand:networks',
-        label: 'Networks',
-        detail: `${available} available`,
-        icon: signal_glyph(ap === null ? 0 : ap.strength),
-        trailing: ap === null ? '' : `${ap.strength}%`,
-      }),
-    ])
-  }
-  return section('Wi-Fi', [
-    wifi_toggle(state),
+  if (expanded !== 'networks') return section('', [networks_row(ap, available)])
+  return section('Networks', [
     ...access_point_rows(state),
     rescan_row(state),
     ...signal_rows(device, ap),
@@ -141,14 +126,20 @@ const wifi_section = (state, expanded) => {
   ])
 }
 
-const hide_row = (label) => item({ action: 'nav:back', label, icon: '󰁍', tone: 'dim' })
+const networks_row = (ap, available) =>
+  item({
+    action: 'net:expand:networks',
+    label: 'Networks',
+    detail: `${available} available`,
+    icon: signal_glyph(ap === null ? 0 : ap.strength),
+    trailing: ap === null ? '' : `${ap.strength}%`,
+  })
 
 const wifi_toggle = (state) =>
   item({
     kind: 'toggle',
     action: state.wireless_enabled ? 'wifi:off' : 'wifi:on',
     label: 'Wi-Fi',
-    detail: state.wireless_enabled ? 'on' : 'off',
     icon: state.wireless_enabled ? '󰖩' : '󰖪',
     checked: state.wireless_enabled,
   })
@@ -164,6 +155,7 @@ const access_point_rows = (state) => {
       item({
         kind: 'radio',
         action: `wifi:connect:${ap.ssid}`,
+        more: `net:context:${ap.ssid}`,
         label: ap.ssid,
         detail: access_point_detail(ap),
         icon: signal_glyph(ap.strength),
@@ -186,7 +178,6 @@ const signal_rows = (device, ap) =>
         item({
           kind: 'meter',
           label: 'Signal',
-          detail: ap.ssid,
           value: ap.strength / 100,
           trailing: `${ap.strength}%`,
           tone: signal_tone(ap.strength),
@@ -196,7 +187,7 @@ const signal_rows = (device, ap) =>
 const disconnect_rows = (device) =>
   !is_wifi(device)
     ? []
-    : [item({ action: 'wifi:disconnect', label: 'Disconnect', detail: device.interface, icon: '󰖪', tone: 'warn' })]
+    : [item({ action: 'wifi:disconnect', label: 'Disconnect', icon: '󰖪', tone: 'warn' })]
 
 const saved_section = (state, expanded) => {
   const profiles = state.profiles.filter((profile) => profile.is_wifi)
@@ -212,6 +203,7 @@ const saved_section = (state, expanded) => {
 const profile_row = (profile) =>
   item({
     action: `wifi:profile:${profile.uuid}`,
+    more: profile.ssid === '' ? '' : `net:context:${profile.ssid}`,
     label: profile.name || profile.ssid || profile.uuid,
     detail: profile_detail(profile),
     icon: '󰒓',
@@ -222,6 +214,7 @@ const profile_section = (profile) =>
   section('Saved network', [
     item({ kind: 'label', label: profile.name || profile.ssid || profile.uuid, detail: profile.uuid, icon: '󰒓' }),
     item({ kind: 'label', label: 'Security', trailing: key_mgmt_label(profile.key_mgmt) }),
+    item({ action: `wifi:edit:${profile.uuid}`, label: 'Edit connection…', icon: '󰏫' }),
     item({
       kind: 'toggle',
       action: `wifi:autoconnect:${profile.uuid}:${profile.autoconnect ? 'off' : 'on'}`,
@@ -244,30 +237,47 @@ const wired_section = (state) => {
 const wired_row = (state, device) => {
   const connection = active_connection_for_device(state, device)
   const connected = connection !== null && connection.state === ACTIVATED
+  const address = connection?.ip || device.ip || ''
+  const detail = address !== '' ? address : connected ? 'connected' : device.carrier ? 'carrier' : 'no carrier'
   return item({
     action: connected ? 'wired:disconnect' : 'wired:connect',
     label: connection?.id || device.interface,
-    detail: join('ethernet', device.state_name, device.carrier ? 'carrier' : 'no carrier'),
+    detail,
     icon: '󰈀',
-    trailing: connection?.ip || device.ip || '',
     tone: connected ? 'good' : 'dim',
   })
 }
 
-const dialog_section = (pending) =>
-  section(`Connect to ${pending.ssid}`, [
-    item({ kind: 'label', label: pending.ssid, detail: join(pending.security, pending.band), icon: '󰖩' }),
-    item({ kind: 'secret', name: 'psk', label: 'Password', detail: join(pending.security, pending.ssid), value: '' }),
+const context_section = (state, context) => {
+  if (context === null) return null
+  const ap = visible_access_points(state).find((entry) => entry.ssid === context) ?? null
+  const profile = state.profiles.find((entry) => entry.is_wifi && entry.ssid === context) ?? null
+  if (ap === null && profile === null) return null
+  const active = active_connection(state)
+  const connected = ap?.active === true || (profile !== null && active?.uuid === profile.uuid)
+  return section(context, [
     item({
-      kind: 'select',
-      name: 'save',
-      label: 'Remember',
-      value: 'no',
-      options: [
-        { value: 'no', label: 'This session only' },
-        { value: 'yes', label: 'Save network' },
-      ],
+      action: connected ? 'wifi:disconnect' : connect_action(ap, profile, context),
+      label: connected ? 'Disconnect' : 'Connect',
+      icon: connected ? '󰖪' : '󰖩',
+      tone: connected ? 'warn' : 'accent',
     }),
-    item({ kind: 'action', action: 'wifi:connect', label: 'Connect', icon: '󰖩', tone: 'accent' }),
-    item({ kind: 'action', action: 'nav:back', label: 'Back', icon: '󰁍' }),
+    item({ action: details_action(profile, context), label: 'Details', icon: '󰋼' }),
+    ...(profile === null ? [] : profile_actions(profile)),
+    hide_row('Back'),
   ])
+}
+
+const profile_actions = (profile) => [
+  item({ action: `wifi:edit:${profile.uuid}`, label: 'Edit…', icon: '󰏫' }),
+  item({
+    kind: 'toggle',
+    action: `wifi:autoconnect:${profile.uuid}:${profile.autoconnect ? 'off' : 'on'}`,
+    label: 'Auto-connect',
+    checked: profile.autoconnect,
+  }),
+  item({ action: `wifi:forget:${profile.uuid}`, label: 'Forget', icon: '󰆴', tone: 'bad' }),
+]
+
+const connect_action = (ap, profile, ssid) => (ap === null ? `wifi:activate:${profile.uuid}` : `wifi:connect:${ssid}`)
+const details_action = (profile, ssid) => (profile === null ? `net:details:${ssid}` : `wifi:profile:${profile.uuid}`)

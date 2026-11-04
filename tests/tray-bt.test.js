@@ -179,6 +179,7 @@ const setup = async (options = {}) => {
 
 const flat = (model) => model.sections.flatMap((entry) => entry.items)
 const by_action = (model, action) => flat(model).find((entry) => entry.action === action)
+const by_more = (model, action) => flat(model).find((entry) => entry.more === action)
 const dialog_item = (model) =>
   model.sections[0].items.find((entry) => entry.kind === 'input' || entry.kind === 'secret')
 const sets = (bus) =>
@@ -200,36 +201,84 @@ await test('GetManagedObjects seeds the live adapter, devices, battery and glyph
   assert.equal(element.tone, 'good')
   const model = provider.menu()
   assert.equal(model.title, 'Bluetooth')
-  assert.ok(model.subtitle.includes('dominux'))
-  assert.ok(model.subtitle.includes('BC:76:70:1A:2B:3C'))
-  const headset = by_action(model, `bt:more:${HEADSET}`)
+  assert.equal(model.subtitle, 'dominux')
+  assert.deepEqual(model.sections[0].items.map((entry) => entry.label), ['Bluetooth', 'Scan'])
+  const headset = by_more(model, `bt:more:${HEADSET}`)
   assert.equal(headset.label, 'WH-1000XM4')
   assert.equal(headset.detail, 'headset · connected')
   assert.equal(headset.icon, '󰋋')
   assert.equal(headset.trailing, '90%')
-  const keyboard = by_action(model, `device:${KEYBOARD}:connect`)
+  assert.equal(headset.action, `device:${HEADSET}:disconnect`)
+  assert.equal(by_action(model, `device:${KEYBOARD}:connect`), undefined, 'idle known device is folded')
+  assert.equal(by_action(model, `device:pair:${MOUSE}`), undefined, 'discovery is hidden until scanning')
+  assert.equal(flat(model).filter((entry) => entry.kind === 'meter').length, 0, 'battery is not a row')
+})
+
+await test('three devices plus adapter controls stay within six rows', async () => {
+  const { provider } = await setup()
+  const rows = flat(provider.menu())
+  assert.ok(rows.length <= 6, `compact menu, got ${rows.length} rows`)
+  assert.equal(rows.filter((entry) => entry.label === 'WH-1000XM4').length, 1)
+  const labels = rows.map((entry) => entry.label).filter((label) => label !== '')
+  assert.equal(new Set(labels).size, labels.length, 'no duplicate row labels')
+  assert.ok(by_action(provider.menu(), 'bt:known') !== undefined, 'idle paired devices fold behind one row')
+  await provider.act('bt:known')
+  const known = flat(provider.menu())
+  const keyboard = by_action(provider.menu(), `device:${KEYBOARD}:connect`)
+  assert.equal(keyboard.label, 'Keyboard')
   assert.equal(keyboard.icon, '󰌌')
   assert.equal(keyboard.trailing, '15%')
   assert.equal(keyboard.tone, 'warn')
-  const mouse = by_action(model, `device:pair:${MOUSE}`)
-  assert.equal(mouse.icon, '󰍽')
-  assert.equal(mouse.detail, 'mouse · -55 dBm')
-  assert.equal(flat(model).filter((entry) => entry.kind === 'meter').length, 0, 'battery is not a row')
-
-await test('three devices are three rows, not three screens', async () => {
-  const { provider } = await setup()
-  const rows = flat(provider.menu())
-  const devices = rows.filter((entry) => [HEADSET, KEYBOARD, MOUSE].some((address) => entry.action?.includes(address)))
-  assert.equal(devices.length, 3, 'one row per device')
-  assert.equal(rows.filter((entry) => entry.label === 'WH-1000XM4').length, 1)
-  assert.ok(rows.length <= 6, `compact menu, got ${rows.length} rows`)
-  await provider.act(`bt:more:${HEADSET}`)
-  const expanded = flat(provider.menu())
-  assert.ok(expanded.length <= 11, `expanded adds at most five rows, got ${expanded.length}`)
-  assert.equal(expanded.filter((entry) => entry.action?.startsWith(`device:${HEADSET}:`)).length >= 3, true)
-  await provider.act('bt:collapse')
+  assert.ok(known.length <= 6, `expanded known list, got ${known.length} rows`)
+  assert.equal(known.filter((entry) => entry.label === 'Keyboard').length, 1)
+  const known_labels = known.map((entry) => entry.label).filter((label) => label !== '')
+  assert.equal(new Set(known_labels).size, known_labels.length, 'no duplicate row labels')
+  await provider.act('bt:known')
   assert.equal(flat(provider.menu()).length, rows.length)
 })
+
+await test('discoverable is a third top row only while the adapter is discoverable', async () => {
+  const { bus, provider } = await setup()
+  assert.equal(by_action(provider.menu(), 'discoverable:on'), undefined)
+  bus.signal('PropertiesChanged', [ADAPTER_IFACE, new Map([['Discoverable', v('b', true)]]), []])
+  const top = provider.menu().sections[0].items
+  assert.deepEqual(top.map((entry) => entry.label), ['Bluetooth', 'Scan', 'Discoverable'])
+  bus.signal('PropertiesChanged', [ADAPTER_IFACE, new Map([['Discoverable', v('b', false)]]), []])
+  assert.equal(by_action(provider.menu(), 'discoverable:off'), undefined)
+})
+
+await test('the ellipsis opens a five-row device context, not the primary action', async () => {
+  const { provider } = await setup()
+  const base = flat(provider.menu()).length
+  await provider.act(`bt:more:${HEADSET}`)
+  const model = provider.menu()
+  const context = model.sections.find((entry) => entry.title === 'WH-1000XM4')
+  assert.ok(context !== undefined, 'context names the device once, as its heading')
+  assert.deepEqual(context.items.map((entry) => entry.label), ['Disconnect', 'Trusted', 'Rename', 'Remove', 'Back'])
+  assert.equal(context.items.some((entry) => entry.label === 'WH-1000XM4'), false)
+  assert.equal(by_more(model, `bt:more:${HEADSET}`).action, `device:${HEADSET}:disconnect`)
+  assert.ok(flat(model).length <= base + 5)
+  await provider.act('bt:back')
+  assert.equal(flat(provider.menu()).length, base)
+})
+
+await test('scanning reveals only the six strongest unpaired devices, then folds them away', async () => {
+  const objects = managed()
+  for (const index of Array.from({ length: 8 }, (_, value) => value)) {
+    const hex = index.toString(16).padStart(2, '0').toUpperCase()
+    const address = `44:44:44:44:44:${hex}`
+    objects.set(`/org/bluez/hci0/dev_44_44_44_44_44_${hex}`, new Map([[
+      DEVICE_IFACE,
+      device_props({ address, name: `Extra ${index}`, icon: 'phone', rssi: -20 - index * 5 }),
+    ]]))
+  }
+  const { bus, provider } = await setup({ bus: create_bus({ objects }) })
+  bus.signal('PropertiesChanged', [ADAPTER_IFACE, new Map([['Discovering', v('b', true)]]), []])
+  const discovered = flat(provider.menu()).filter((entry) => entry.action?.startsWith('device:pair:'))
+  assert.equal(discovered.length, 6)
+  assert.deepEqual(discovered.map((entry) => entry.label), ['Extra 0', 'Extra 1', 'Extra 2', 'Extra 3', 'Extra 4', 'Extra 5'])
+  bus.signal('PropertiesChanged', [ADAPTER_IFACE, new Map([['Discovering', v('b', false)]]), []])
+  assert.equal(flat(provider.menu()).filter((entry) => entry.action?.startsWith('device:pair:')).length, 0)
 })
 
 await test('device_type derives a kind from icon, UUID or Class of Device', () => {
@@ -249,9 +298,13 @@ await test('InterfacesAdded, InterfacesRemoved and PropertiesChanged update the 
     DEVICE_IFACE, new Map([['Connected', v('b', true)], ['RSSI', v('n', -30)]]), [],
   ], MOUSE_PATH)
   assert.equal(provider.element().text, '󰂱 2')
-  assert.equal(by_action(provider.menu(), `bt:more:${MOUSE}`).detail, 'mouse · connected')
+  assert.equal(by_more(provider.menu(), `bt:more:${MOUSE}`).detail, 'mouse · connected')
   bus.signal('InterfacesAdded', [PHONE_PATH, new Map([[DEVICE_IFACE, phone_props()]])], '/', OBJECT_MANAGER)
+  assert.equal(by_action(provider.menu(), `device:pair:${PHONE}`), undefined, 'a new discovery waits for scanning')
+  bus.signal('PropertiesChanged', [ADAPTER_IFACE, new Map([['Discovering', v('b', true)]]), []])
   assert.equal(by_action(provider.menu(), `device:pair:${PHONE}`).icon, '󰏲')
+  await provider.act('bt:known')
+  assert.equal(by_action(provider.menu(), `device:${KEYBOARD}:connect`).icon, '󰌌')
   bus.signal('InterfacesRemoved', [KEYBOARD_PATH, [DEVICE_IFACE]], '/', OBJECT_MANAGER)
   assert.equal(by_action(provider.menu(), `device:${KEYBOARD}:connect`), undefined)
   assert.equal(provider.element().text, '󰂱 2')
@@ -323,7 +376,7 @@ await test('pair intent runs Pair, Trusted and Connect with a 25 s call timeout'
     `${DEVICE_IFACE}.Pair`, `${PROPERTIES}.Set:Trusted`, `${DEVICE_IFACE}.Connect`,
   ])
   assert.equal(bus.calls.find((request) => request.member === 'Pair').timeout, 25000)
-  assert.equal(by_action(provider.menu(), `bt:more:${MOUSE}`).detail, 'connected')
+  assert.equal(by_more(provider.menu(), `bt:more:${MOUSE}`).detail, 'connected')
 })
 
 await test('an already paired device connects without Pair or Trust changes', async () => {
@@ -354,7 +407,7 @@ await test('Connect retries once after ServicesResolved turns true', async () =>
   await advance(1)
   await settle()
   assert.equal(bus.calls.filter((request) => request.member === 'Connect').length, 2)
-  assert.equal(by_action(provider.menu(), `bt:more:${KEYBOARD}`).detail, 'connected')
+  assert.equal(by_more(provider.menu(), `bt:more:${KEYBOARD}`).detail, 'connected')
 })
 
 await test('the agent registers as KeyboardDisplay and serves RequestPinCode', async () => {

@@ -6,10 +6,18 @@ import {
   get_settings,
   request_scan,
   set_wireless_enabled,
+  set_wwan_enabled,
   update_settings,
 } from './backend.js'
 import { is_enterprise } from './security.js'
-import { build_wifi_settings, build_wired_settings, new_uuid, patch_autoconnect } from './settings.js'
+import {
+  build_wifi_settings,
+  build_wired_settings,
+  family_settings,
+  new_uuid,
+  patch_autoconnect,
+  patch_settings,
+} from './settings.js'
 import { active_connection, best_access_point, profile_for, wifi_devices, wired_devices } from './status.js'
 import { ACTIVATED, ETHERNET, WIFI } from './types.js'
 
@@ -24,6 +32,9 @@ const CONNECT = 'wifi:connect'
 const FORGET = 'wifi:forget:'
 const AUTOCONNECT = 'wifi:autoconnect:'
 const PROFILE = 'wifi:profile:'
+const ACTIVATE = 'wifi:activate:'
+const SAVE = 'wifi:save:'
+const AIRPLANE = 'net:airplane:'
 
 const failure = (error) => ({ error: String(error ?? 'network action failed') })
 const settled = (value) => (value instanceof Error ? failure(value.message) : { refresh: true })
@@ -43,9 +54,12 @@ export const dispatch = async (context) => {
   if (action === 'wifi:disconnect') return disconnect(context, WIFI)
   if (action === 'wired:disconnect') return disconnect(context, ETHERNET)
   if (action === 'wired:connect') return wired_connect(context)
+  if (action.startsWith(AIRPLANE)) return airplane(context, action.slice(AIRPLANE.length) === 'on')
   if (action.startsWith(FORGET)) return forget(context, action.slice(FORGET.length))
   if (action.startsWith(AUTOCONNECT)) return autoconnect(context, action.slice(AUTOCONNECT.length))
   if (action.startsWith(PROFILE)) return profile(context, action.slice(PROFILE.length))
+  if (action.startsWith(ACTIVATE)) return activate_profile(context, action.slice(ACTIVATE.length))
+  if (action.startsWith(SAVE)) return save(context, action.slice(SAVE.length))
   if (action === CONNECT) return connect(context, context.fields?.ssid ?? context.pending?.ssid)
   if (action.startsWith(`${CONNECT}:`)) return connect(context, action.slice(CONNECT.length + 1))
   return failure(`unknown action: ${action}`)
@@ -90,6 +104,15 @@ const wired_connect = async (context) => {
   return add(context, settings, device, null, false)
 }
 
+const airplane = async ({ bus, state }, engaged) => {
+  const results = await Promise.all([
+    set_wireless_enabled(bus, !engaged),
+    state.wwan_supported ? set_wwan_enabled(bus, !engaged) : Promise.resolve(undefined),
+  ])
+  const error = results.find((result) => result instanceof Error)
+  return error === undefined ? { refresh: true } : failure(error.message)
+}
+
 const forget = async ({ bus, state }, uuid) => {
   const profile = state.profiles.find((entry) => entry.uuid === uuid)
   if (profile === undefined) return failure(`unknown profile: ${uuid}`)
@@ -111,6 +134,61 @@ const autoconnect = async ({ bus, state }, rest) => {
 const profile = ({ state }, uuid) => {
   const found = state.profiles.find((entry) => entry.uuid === uuid)
   return found === undefined ? failure(`unknown profile: ${uuid}`) : { selected: found.uuid, pending: null }
+}
+
+const activate_profile = async (context, uuid) => {
+  const found = context.state.profiles.find((entry) => entry.uuid === uuid)
+  if (found === undefined) return failure(`unknown profile: ${uuid}`)
+  const device = wifi_devices(context.state)[0] ?? null
+  return device === null ? failure('no Wi-Fi device') : activate(context, found, device, null)
+}
+
+const save = async (context, uuid) => {
+  const found = context.state.profiles.find((entry) => entry.uuid === uuid)
+  if (found === undefined) return failure(`unknown profile: ${uuid}`)
+  const raw = await get_settings(context.bus, found.path)
+  if (raw instanceof Error) return failure(raw.message)
+  const fields = context.fields ?? {}
+  const ipv4 = family_settings('ipv4', family_input(fields, 'ipv4', found.ipv4))
+  const ipv6 = family_settings('ipv6', family_input(fields, 'ipv6', found.ipv6))
+  const missing = missing_address(ipv4, ipv6)
+  if (missing !== null) return { error: `${missing} address required`, edit: { uuid, draft: draft_of(fields, found) } }
+  const patch = patch_settings(raw, {
+    name: text(fields.name) || null,
+    autoconnect: boolean_field(fields.autoconnect),
+    ipv4,
+    ipv6,
+  })
+  const result = await update_settings(context.bus, found.path, patch)
+  return result instanceof Error ? failure(result.message) : { refresh: true, edit: null }
+}
+
+const family_input = (fields, family, current) => ({
+  method: text(fields[`${family}_method`]) || current.method,
+  address: text(fields[`${family}_address`]) || current.address,
+  gateway: text(fields[`${family}_gateway`]) || current.gateway,
+  dns: text(fields[`${family}_dns`]) || current.dns,
+})
+
+const missing_address = (ipv4, ipv6) => {
+  const missing = [['IPv4', ipv4], ['IPv6', ipv6]].find(
+    ([, section]) => section.get('method').value === 'manual' && !section.has('address-data'),
+  )
+  return missing === undefined ? null : missing[0]
+}
+
+const draft_of = (fields, profile) => ({
+  ipv4_method: text(fields.ipv4_method) || profile.ipv4.method,
+  ipv6_method: text(fields.ipv6_method) || profile.ipv6.method,
+})
+
+const TRUTH = new Set(['yes', 'true', 'on', '1'])
+const FALSY = new Set(['no', 'false', 'off', '0'])
+const boolean_field = (value) => {
+  const text_value = String(value ?? '').toLowerCase()
+  if (TRUTH.has(text_value)) return true
+  if (FALSY.has(text_value)) return false
+  return null
 }
 
 const connect = async (context, value) => {

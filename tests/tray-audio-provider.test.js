@@ -47,6 +47,7 @@ const SNAPSHOT = {
 
 const rows = (model) => model.sections.flatMap((entry) => entry.items)
 const row_of = (model, action) => rows(model).find((entry) => entry.action === action) ?? null
+const meter_of = (model, label) => rows(model).find((entry) => entry.kind === 'meter' && entry.label === label)
 const failure_of = (model) => rows(model).find((entry) => entry.kind === 'label' && entry.tone === 'bad') ?? null
 
 const backend_of = (options = {}) => {
@@ -136,7 +137,8 @@ test('switching the default sink calls set_default with the node name', async ()
   calls.length = 0
   await provider.act('audio:sink:61')
   assert.deepEqual(calls, [['default', 'hdmi', false]])
-  assert.equal(row_of(provider.menu(), 'audio:sink:61').checked, true)
+  assert.equal(meter_of(provider.menu(), 'Output').detail, 'HDMI')
+  assert.equal(row_of(provider.menu(), 'audio:mute').checked, true)
   assert.equal(called(calls, 'poll').length, 0)
 })
 
@@ -163,8 +165,9 @@ test('volume steps use the cubic scale, not raw linear addition', async () => {
   assert.equal(calls[0][0], 'volume')
   assert.equal(calls[0][1], 63)
   assert.ok(Math.abs(calls[0][2] - volume_of(46)) < 1e-9)
+  assert.equal(meter_of(provider.menu(), 'Output').value, 0.46)
+  await provider.act('audio:more-node:63')
   assert.equal(row_of(provider.menu(), 'audio:volume:5').kind, 'action')
-  assert.equal(rows(provider.menu()).find((entry) => entry.kind === 'meter').value, 0.46)
 
   calls.length = 0
   await provider.act('audio:volume-set:100')
@@ -189,10 +192,12 @@ test('per-stream mute and volume address the stream node', async () => {
   calls.length = 0
   await provider.act('audio:stream-mute:70')
   assert.deepEqual(calls, [['mute', 70, true]])
+  assert.equal(row_of(provider.menu(), 'audio:more:70').checked, false)
   calls.length = 0
   await provider.act('audio:stream-volume:70:-10')
   assert.equal(calls[0][0], 'volume')
   assert.ok(Math.abs(calls[0][2] - volume_of(40)) < 1e-9)
+  assert.equal(row_of(provider.menu(), 'audio:more:70').trailing, '40%')
   calls.length = 0
   await provider.act('audio:stream-volume-set:70:50')
   assert.equal(calls[0][2], 0.125)
@@ -203,12 +208,39 @@ test('profile and port actions target the device', async () => {
   calls.length = 0
   await provider.act('audio:profile:10:0')
   assert.deepEqual(calls, [['profile', 10, 0]])
+
+  await provider.act('audio:devices')
+  await provider.act('audio:more-device:63')
+  await provider.act('audio:device-profiles:63')
   assert.equal(row_of(provider.menu(), 'audio:profile:10:0').checked, true)
 
   calls.length = 0
   await provider.act('audio:port:10:0')
   assert.deepEqual(calls, [['port', 10, 0]])
   assert.equal(row_of(provider.menu(), 'audio:port:10:0'), null)
+})
+
+test('expansion actions move the menu without touching the backend', async () => {
+  const { provider, calls } = await provider_of()
+  calls.length = 0
+  await provider.act('audio:devices')
+  assert.equal(row_of(provider.menu(), 'audio:sink:63').kind, 'radio')
+  assert.equal(row_of(provider.menu(), 'audio:devices'), null)
+  await provider.act('audio:more-device:63')
+  assert.equal(row_of(provider.menu(), 'audio:device-profiles:63').label, 'Profiles…')
+  await provider.act('audio:device-profiles:63')
+  assert.equal(row_of(provider.menu(), 'audio:profile:10:2').checked, true)
+  await provider.act('audio:back')
+  assert.equal(row_of(provider.menu(), 'audio:device-ports:63').label, 'Ports…')
+  await provider.act('audio:back')
+  assert.equal(row_of(provider.menu(), 'audio:sink:63').kind, 'radio')
+  await provider.act('audio:collapse')
+  assert.equal(row_of(provider.menu(), 'audio:devices').label, 'Devices (3)')
+  await provider.act('audio:more:70')
+  assert.equal(row_of(provider.menu(), 'audio:stream-volume:70:-5').label, 'Volume -5%')
+  await provider.act('audio:collapse')
+  assert.equal(row_of(provider.menu(), 'audio:stream-volume:70:-5'), null)
+  assert.deepEqual(calls, [])
 })
 
 test('an unknown action and an unknown id become bad rows', async () => {

@@ -12,7 +12,7 @@ import {
 } from './logind.js'
 import { read_profiles, set_profile, watch_profiles } from './profiles.js'
 import { summarize } from './model.js'
-import { element_of, menu_of } from './menu.js'
+import { BACK, DETAILS_ACTION, POWER_ACTION, element_of, menu_of } from './menu.js'
 import { read_charge_threshold } from './sysfs.js'
 
 const DEFAULT_INTERVAL = 30_000
@@ -23,8 +23,7 @@ const POWER_PREFIX = 'power:'
 const CONFIRM_PREFIX = 'power:confirm:'
 const INHIBIT_ON = 'sleep:inhibit:on'
 const INHIBIT_OFF = 'sleep:inhibit:off'
-const DETAILS = 'battery:details'
-const BACK = 'nav:back'
+const LEGACY_DETAILS = 'battery:details'
 
 const the_error = (error) => error
 const no_close = () => null
@@ -40,7 +39,7 @@ const empty_state = () => ({
   logind: unavailable_logind(),
   inhibitors: [],
   sources: { upower: false, logind: false },
-  view: 'main',
+  expanded: '',
   pending: '',
   failure: '',
   inhibit_fd: null,
@@ -137,12 +136,13 @@ export const create_energy = (options = {}) => {
   }
 
   const go_back = () => {
-    set_state({ view: 'main', pending: '', failure: '' })
+    const confirming = state.pending !== ''
+    set_state(confirming ? { pending: '', failure: '' } : { expanded: '', failure: '' })
     return null
   }
 
-  const toggle_details = () => {
-    set_state({ view: state.view === 'details' ? 'main' : 'details', pending: '', failure: '' })
+  const toggle_expanded = (name) => {
+    set_state({ expanded: state.expanded === name ? '' : name, pending: '', failure: '' })
     return null
   }
 
@@ -168,26 +168,31 @@ export const create_energy = (options = {}) => {
     return null
   }
 
+  const ask_confirmation = (action) => {
+    set_state({ pending: action, failure: '' })
+    return null
+  }
+
+  const unavailable_power = (action, raw) => {
+    set_state({ pending: '', expanded: '' })
+    return new Error(`${action} is unavailable (${raw})`)
+  }
+
   const power_action = async (action, confirmed) => {
     if (!POWER_ACTIONS.includes(action)) return new Error(`unknown power action: ${action}`)
     const raw = state.logind.can[action] ?? 'na'
-    if (raw !== 'yes') {
-      set_state({ view: 'main', pending: '' })
-      return new Error(`${action} is unavailable (${raw})`)
-    }
-    if (!confirmed && CONFIRM_ACTIONS.includes(action)) {
-      set_state({ view: 'confirm', pending: action, failure: '' })
-      return null
-    }
+    if (raw !== 'yes') return unavailable_power(action, raw)
+    if (!confirmed && CONFIRM_ACTIONS.includes(action)) return ask_confirmation(action)
     if (bus === null) return new Error('logind unavailable')
     const outcome = await call_power(bus, action)
-    if (!(outcome instanceof Error)) set_state({ view: 'main', pending: '', failure: '' })
+    if (!(outcome instanceof Error)) set_state({ pending: '', expanded: '', failure: '' })
     return outcome
   }
 
   const perform = async (action) => {
     if (action === BACK) return go_back()
-    if (action === DETAILS) return toggle_details()
+    if (action === POWER_ACTION) return toggle_expanded('power')
+    if (action === DETAILS_ACTION || action === LEGACY_DETAILS) return toggle_expanded('details')
     if (action === INHIBIT_ON) return start_inhibit()
     if (action === INHIBIT_OFF) return stop_inhibit()
     if (action.startsWith(CONFIRM_PREFIX)) return power_action(action.slice(CONFIRM_PREFIX.length), true)
@@ -198,7 +203,7 @@ export const create_energy = (options = {}) => {
 
   const act = async (action) => {
     const outcome = await perform(String(action))
-    if (outcome instanceof Error) set_state({ failure: outcome.message })
+    if (outcome instanceof Error) set_state({ failure: outcome.message, pending: '', expanded: '' })
     await reload()
     return outcome
   }

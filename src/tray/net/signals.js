@@ -44,6 +44,11 @@ export const apply_manager = (state, info) => {
   const changed = changed_properties(info)
   const wireless = variant_value(changed, 'WirelessEnabled')
   if (typeof wireless === 'boolean') state.wireless_enabled = wireless
+  const wwan = variant_value(changed, 'WwanEnabled')
+  if (typeof wwan === 'boolean') {
+    state.wwan_enabled = wwan
+    state.wwan_supported = true
+  }
   if (changed.has('Connectivity')) state.connectivity = number(variant_value(changed, 'Connectivity'))
   if (changed.has('PrimaryConnection')) {
     state.primary_connection = valid_path(variant_value(changed, 'PrimaryConnection'))
@@ -67,8 +72,9 @@ export const apply_device = (state, info) => {
   }
   if (changed.has('ActiveConnection')) device.active_connection = valid_path(variant_value(changed, 'ActiveConnection'))
   if (changed.has('Ip4Config')) device.ip4_config = valid_path(variant_value(changed, 'Ip4Config'))
+  if (changed.has('Ip6Config')) device.ip6_config = valid_path(variant_value(changed, 'Ip6Config'))
   if (changed.has('AccessPoints') || changed.has('ActiveAccessPoint') || changed.has('LastScan')) return true
-  return changed.has('ActiveConnection') || changed.has('Ip4Config')
+  return changed.has('ActiveConnection') || changed.has('Ip4Config') || changed.has('Ip6Config')
 }
 
 export const apply_access_point = (state, info) => {
@@ -113,5 +119,6 @@ export const apply_active = (state, info) => {
   }
   if (changed.has('Default')) connection.default = variant_value(changed, 'Default') === true
   if (changed.has('Ip4Config')) connection.ip4_config = valid_path(variant_value(changed, 'Ip4Config'))
-  return changed.has('Ip4Config') || changed.has('State')
+  if (changed.has('Ip6Config')) connection.ip6_config = valid_path(variant_value(changed, 'Ip6Config'))
+  return changed.has('Ip4Config') || changed.has('Ip6Config') || changed.has('State')
 }

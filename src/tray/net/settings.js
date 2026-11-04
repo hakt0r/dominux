@@ -1,8 +1,13 @@
+import { parse_cidr } from './address.js'
+
 const WIFI = '802-11-wireless'
 const WIFI_SECURITY = '802-11-wireless-security'
 const WIRED = '802-3-ethernet'
 const AUTO4 = new Map([['method', { signature: 's', value: 'auto' }]])
 const AUTO6 = new Map([['method', { signature: 's', value: 'auto' }]])
+const IPV4_METHODS = new Set(['auto', 'manual', 'disabled'])
+const IPV6_METHODS = new Set(['auto', 'manual', 'disabled', 'ignore'])
+const DEFAULT_PREFIX = Object.freeze({ ipv4: 24, ipv6: 64 })
 
 const variant = (signature, value) => ({ signature, value })
 const setting = (rows) => new Map(rows.map(([key, signature, value]) => [key, variant(signature, value)]))
@@ -78,6 +83,52 @@ export const patch_autoconnect = (raw, enabled) => {
   const connection = new Map(outer.get('connection') instanceof Map ? outer.get('connection') : [])
   connection.set('autoconnect', variant('b', enabled))
   outer.set('connection', connection)
+  return outer
+}
+
+const address_data = (address) =>
+  new Map([
+    ['address', variant('s', address.address)],
+    ['prefix', variant('u', address.prefix)],
+  ])
+
+const dns_list = (value) => String(value ?? '').split(/[\s,]+/).filter((entry) => entry !== '')
+
+export const family_settings = (family, { method, address, gateway, dns } = {}) => {
+  const methods = family === 'ipv6' ? IPV6_METHODS : IPV4_METHODS
+  const selected = methods.has(method) ? method : 'auto'
+  const section = new Map([['method', variant('s', selected)]])
+  if (selected !== 'manual') return section
+  const parsed = parse_cidr(address, DEFAULT_PREFIX[family])
+  if (parsed !== null) section.set('address-data', variant('aa{sv}', [address_data(parsed)]))
+  const gateway_text = String(gateway ?? '').trim()
+  if (gateway_text !== '') section.set('gateway', variant('s', gateway_text))
+  const servers = dns_list(dns)
+  if (servers.length > 0) section.set('dns', variant('as', servers))
+  return section
+}
+
+const ADDRESS_KEYS = Object.freeze(['address-data', 'addresses', 'gateway', 'dns'])
+const method_of = (section) => section.get('method')?.value
+
+const merge_family = (raw, overlay) => {
+  const section = new Map(raw instanceof Map ? raw : [])
+  const next = method_of(overlay)
+  if (next !== undefined && next !== 'manual' && next !== method_of(section)) {
+    for (const key of ADDRESS_KEYS) section.delete(key)
+  }
+  for (const [key, value] of overlay) section.set(key, value)
+  return section
+}
+
+export const patch_settings = (raw, { name = null, autoconnect = null, ipv4 = null, ipv6 = null }) => {
+  const outer = new Map(raw instanceof Map ? raw : [])
+  const connection = new Map(outer.get('connection') instanceof Map ? outer.get('connection') : [])
+  if (name !== null) connection.set('id', variant('s', name))
+  if (autoconnect !== null) connection.set('autoconnect', variant('b', autoconnect))
+  outer.set('connection', connection)
+  if (ipv4 !== null) outer.set('ipv4', merge_family(outer.get('ipv4'), ipv4))
+  if (ipv6 !== null) outer.set('ipv6', merge_family(outer.get('ipv6'), ipv6))
   return outer
 }
 

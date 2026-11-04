@@ -16,6 +16,7 @@ const ap = (n) => `${NM}/AccessPoints/${n}`
 const active = (n) => `${NM}/ActiveConnection/${n}`
 const profile = (n) => `${NM}/Settings/${n}`
 const ip4 = (n) => `${NM}/IP4Config/${n}`
+const ip6 = (n) => `${NM}/IP6Config/${n}`
 const WIRELESS = 'org.freedesktop.NetworkManager.Device.Wireless'
 
 const bytes = (value) => new TextEncoder().encode(value)
@@ -277,9 +278,9 @@ await test('a connected Wi-Fi network renders the bar element and the full menu'
   assert.equal(model.title, 'Network')
   assert.equal(model.icon, '󰖩')
   assert.equal(model.footer, 'NetworkManager')
-  assert.ok(model.subtitle.includes('Wi-Fi'))
-  assert.ok(model.subtitle.includes('Home'))
-  assert.ok(model.subtitle.includes('192.168.1.42'))
+  assert.equal(model.subtitle, 'connected')
+  assert.equal(model.subtitle.includes('Home'), false, 'the SSID is not repeated in the subtitle')
+  assert.equal(model.subtitle.includes('192.168.1.42'), false, 'the address is not repeated in the subtitle')
 
   assert.equal(by_action(model, 'wifi:connect:Home'), undefined, 'the AP list is collapsed by default')
   assert.ok(by_action(model, 'net:expand:networks'))
@@ -336,15 +337,14 @@ await test('a connected wired device renders eth and a wired section', async () 
 
   assert.equal(provider.element().text, '󰈀')
   assert.equal(provider.element().tone, 'good')
-  assert.ok(provider.menu().subtitle.includes('Wired'))
-  assert.ok(provider.menu().subtitle.includes('10.0.0.5'))
+  assert.equal(provider.menu().subtitle, 'connected')
 
   const wired = provider.menu().sections.find((entry) => entry.title === 'Wired')
   const row = wired.items[0]
   assert.equal(row.action, 'wired:disconnect')
   assert.equal(row.label, 'Wired')
-  assert.equal(row.detail, 'ethernet · connected · carrier')
-  assert.equal(row.trailing, '10.0.0.5')
+  assert.equal(row.detail, '10.0.0.5', 'the row carries the address, not link type and state noise')
+  assert.equal(row.trailing, '')
 })
 
 await test('a missing NetworkManager degrades to a dim element and one explanation', async () => {
@@ -398,4 +398,67 @@ await test('create_net keeps the tray contract and never reconciles faster than 
   assert.equal(provider.title, 'Network')
   assert.equal(provider.icon, '󰖩')
   assert.equal(provider.interval, 30000)
+})
+
+const ipv6_address = (value) =>
+  new Map([['AddressData', [new Map([['address', variant('s', value)], ['prefix', variant('u', 64)]])]]])
+
+const dual_fixture = () =>
+  fake_bus({
+    properties: new Map([
+      [NM, manager()],
+      [device(1), wifi_device({ Ip6Config: ip6(1) })],
+      [`${device(1)}|${WIRELESS}`, wireless()],
+      [ip4(1), address()],
+      [ip6(1), ipv6_address('2a02:1234:5678::42')],
+      [ap(1), access_point()],
+      [ap(2), access_point({ Ssid: bytes('Neighbour'), Strength: 40, Frequency: 2437 })],
+      [active(1), active_connection({ Ip6Config: ip6(1) })],
+    ]),
+    settings: new Map([[profile(1), raw_profile('Home', 'Home')]]),
+  })
+
+await test('IPv4 and IPv6 are read from IP4Config and IP6Config', async () => {
+  const snapshot = await read_snapshot(dual_fixture())
+  assert.equal(snapshot.devices[0].ip4, '192.168.1.42/24')
+  assert.equal(snapshot.devices[0].ip6, '2a02:1234:5678::42/64')
+  assert.equal(snapshot.devices[0].ip, '192.168.1.42 · 2a02:1234:5678::42')
+
+  const provider = create_net({ bus: dual_fixture() })
+  await provider.refresh(0)
+  const row = rows(provider.menu()).find((entry) => entry.kind === 'label' && entry.label === 'Home')
+  assert.equal(row.detail, '192.168.1.42 · 2a02:1234:5678::42')
+})
+
+await test('the context menu owns per-network actions and adds at most five rows', async () => {
+  const provider = create_net({ bus: wifi_fixture() })
+  await provider.refresh(0)
+  const collapsed = rows(provider.menu())
+  assert.equal(collapsed.length, 5)
+  assert.equal(collapsed.some((entry) => entry.action.startsWith('wifi:connect:')), false)
+
+  await provider.act('net:context:Home')
+  const model = provider.menu()
+  assert.ok(by_action(model, 'wifi:disconnect'))
+  assert.ok(by_action(model, 'wifi:profile:uuid-home'))
+  assert.ok(by_action(model, 'wifi:edit:uuid-home'))
+  assert.ok(by_action(model, 'wifi:autoconnect:uuid-home:off'))
+  assert.ok(by_action(model, 'wifi:forget:uuid-home'))
+  assert.ok(by_action(model, 'nav:back'))
+  assert.equal(by_action(model, 'net:expand:networks'), undefined, 'the context replaces the collapsed lists')
+  assert.ok(rows(model).length - collapsed.length <= 5, `context adds ${rows(model).length - collapsed.length} rows`)
+})
+
+await test('a context menu exists for an unsaved neighbour too', async () => {
+  const provider = create_net({ bus: wifi_fixture() })
+  await provider.refresh(0)
+  await provider.act('net:context:Neighbour')
+  const model = provider.menu()
+  assert.ok(by_action(model, 'wifi:connect:Neighbour'))
+  assert.equal(by_action(model, 'wifi:edit:uuid-home'), undefined)
+  assert.equal(by_action(model, 'net:details:Neighbour').action, 'net:details:Neighbour')
+
+  await provider.act('net:details:Neighbour')
+  assert.equal(provider.menu().subtitle, 'Details')
+  assert.ok(by_action(provider.menu(), 'nav:back'))
 })

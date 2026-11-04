@@ -15,6 +15,8 @@ export const unavailable = (error = 'NetworkManager is not running') => ({
   available: false,
   error,
   wireless_enabled: false,
+  wwan_enabled: false,
+  wwan_supported: false,
   connectivity: 0,
   state: 0,
   primary_connection: null,

@@ -8,6 +8,7 @@ export const ACTIVE_IFACE = `${NM}.Connection.Active`
 export const SETTINGS_IFACE = `${NM}.Settings`
 export const SETTINGS_CONN_IFACE = `${NM}.Settings.Connection`
 export const IP4_IFACE = `${NM}.IP4Config`
+export const IP6_IFACE = `${NM}.IP6Config`
 export const PROPERTIES = 'org.freedesktop.DBus.Properties'
 export const SETTINGS_PATH = `${NM_PATH}/Settings`
 export const DEVICES_PREFIX = `${NM_PATH}/Devices`
@@ -29,19 +30,23 @@ export const read_properties = (bus, path, interface_name) =>
     .then(() => bus.get_all_properties({ destination: NM, path, interface: interface_name }))
     .catch(the_error)
 
-export const set_wireless_enabled = (bus, enabled) =>
+const set_manager_flag = (bus, name, enabled) =>
   Promise.resolve()
     .then(() =>
       bus.set_property({
         destination: NM,
         path: NM_PATH,
         interface: NM_IFACE,
-        name: 'WirelessEnabled',
+        name,
         signature: 'b',
         value: enabled,
       }),
     )
     .catch(the_error)
+
+export const set_wireless_enabled = (bus, enabled) => set_manager_flag(bus, 'WirelessEnabled', enabled)
+
+export const set_wwan_enabled = (bus, enabled) => set_manager_flag(bus, 'WwanEnabled', enabled)
 
 export const list_connections = (bus) =>
   invoke(bus, { path: SETTINGS_PATH, interface: SETTINGS_IFACE, member: 'ListConnections' }).then(first)
