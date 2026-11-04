@@ -5,7 +5,7 @@ import { test, assert } from 'test:runner'
 import { create_bar } from '../src/bar/index.js'
 import { frame_interval_ms, normalize_config } from '../src/bar/config.js'
 import { BAR_PRESENT_OPTIONS, BAR_RING } from '../src/bar/present.js'
-import { present_options, reusable, RING_DEFAULT } from '../src/x11p/presenter.js'
+import { PRESENT_NAME, present_options, reusable, RING_DEFAULT } from '../src/x11p/presenter.js'
 
 const ASYNC = 1
 const COPY = 2
@@ -32,6 +32,12 @@ const constant_bar = (surface) =>
     clock: () => Date.UTC(2026, 0, 1),
     sensors: { read: async () => ({ user: 'a', host: 'b', cpu: 0.2, memory: 0.3, net: 0.1 }) },
   })
+
+// Xorg matches extension names case-sensitively; `PRESENT` silently disabled
+// presentation on every real X server.
+await test('the presenter asks for the canonical Present extension name', () => {
+  assert.equal(PRESENT_NAME, 'Present')
+})
 
 await test('fps 0 and an absent fps both mean the panel rate', () => {
   assert.equal(normalize_config({}).fps, 0)

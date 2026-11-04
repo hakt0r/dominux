@@ -8,7 +8,9 @@ import { env } from 'rt:io'
 import { query_extension, query_extension_reply, request, u32 } from 'rt:x11/wire.js'
 
 const DRI3_NAME = 'DRI3'
-const PRESENT_NAME = 'PRESENT'
+// The protocol name is `Present`; Xorg matches it case-sensitively, and our own
+// server accepts both through the extension alias.
+export const PRESENT_NAME = 'Present'
 const PIXMAP_FIRST = 4
 const FREE_PIXMAP = 54
 const PAGE = 4096
