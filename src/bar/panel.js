@@ -300,6 +300,7 @@ export const create_panel = async ({
     if (parent_pid > 0 && now - last_parent >= 1000) {
       last_parent = now
       const alive = await stat(`/proc/${parent_pid}`).catch(the_null)
+      trace('lease', { parent_pid, alive: alive !== null })
       if (alive === null) break
     }
     if (now - last_sensors >= SENSOR_MS && !sensors_busy) {

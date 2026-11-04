@@ -4,7 +4,9 @@
 import { run as run_bar } from '../../src/bar/main.js'
 
 const FORWARDED = Object.freeze([
-  'display', 'socket', 'height', 'width', 'position', 'fps', 'scale', 'config', 'dockWidth', 'output',
+  ['display', '--display'], ['socket', '--socket'], ['height', '--height'], ['width', '--width'],
+  ['position', '--position'], ['fps', '--fps'], ['scale', '--scale'], ['config', '--config'],
+  ['dockWidth', '--dock-width'], ['output', '--output'], ['parentPid', '--parent-pid'],
 ])
 const SWITCHES = Object.freeze([
   { key: 'software', flag: '--software' },
@@ -19,8 +21,8 @@ const SWITCHES = Object.freeze([
 ])
 
 const forwarded_flags = (flags) => [
-  ...FORWARDED.filter((key) => flags[key] !== undefined && flags[key] !== true)
-    .flatMap((key) => [`--${key}`, String(flags[key])]),
+  ...FORWARDED.filter(([key]) => flags[key] !== undefined && flags[key] !== true)
+    .flatMap(([key, flag]) => [flag, String(flags[key])]),
   ...SWITCHES.filter((entry) => flags[entry.key] === true).map((entry) => entry.flag),
 ]
 
