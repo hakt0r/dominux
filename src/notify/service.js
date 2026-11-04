@@ -39,6 +39,7 @@ export const create_notifications = ({
   busy = () => false,
 } = {}) => {
   const ratio = clamp_milli(milli) / 1000
+  const origin = { x: Number(display.x) || 0, y: Number(display.y) || 0 }
   const logical_display = {
     width: Math.round((Number(display.width) || DEFAULT_DISPLAY.width) / ratio),
     height: Math.round((Number(display.height) || DEFAULT_DISPLAY.height) / ratio),
@@ -219,29 +220,28 @@ export const create_notifications = ({
   const render_key = (top) =>
     state.centre_open ? `centre:${centre.revision()}` : `toast:${top.id}:${token_of(top)}`
 
-  const toast_box = (top) => {
-    const width = toast_width(top)
-    const height = toast_height(top)
-    const at = toast_position(logical_display, width, TOP_INDEX)
-    return {
-      x: Math.round(at.x * ratio),
-      y: Math.round(at.y * ratio),
-      width: Math.round(width * ratio),
-      height: Math.round(height * ratio),
-    }
-  }
+  // Notifications belong to the panel's output, not the root: `origin` is that
+  // output's top-left in physical pixels.
+  const box_at = (at, width, height) => ({
+    x: origin.x + Math.round(at.x * ratio),
+    y: origin.y + Math.round(at.y * ratio),
+    width: Math.round(width * ratio),
+    height: Math.round(height * ratio),
+  })
 
-  const centre_box = (model) => {
-    const width = CENTRE_WIDTH
-    const height = Math.min(centre_height(model), Math.round(logical_display.height * MAX_MENU_FRACTION))
-    const at = toast_position(logical_display, width, TOP_INDEX)
-    return {
-      x: Math.round(at.x * ratio),
-      y: Math.round(at.y * ratio),
-      width: Math.round(width * ratio),
-      height: Math.round(height * ratio),
-    }
-  }
+  const toast_box = (top) =>
+    box_at(
+      toast_position(logical_display, toast_width(top), TOP_INDEX),
+      toast_width(top),
+      toast_height(top),
+    )
+
+  const centre_box = (model) =>
+    box_at(
+      toast_position(logical_display, CENTRE_WIDTH, TOP_INDEX),
+      CENTRE_WIDTH,
+      Math.min(centre_height(model), Math.round(logical_display.height * MAX_MENU_FRACTION)),
+    )
 
   const forget_handle = () => {
     state.handle = null

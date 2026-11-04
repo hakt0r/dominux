@@ -39,8 +39,14 @@ export const menu_height = (model, milli = 1000) => {
 export const create_host = ({ registry, theme = {}, popup = create_popup(), anchor = { height: 24 }, milli = 1000, screen = null }) => {
   const state = { id: null, x: 0, y: 0, width: 0, height: 0, handle: null, seq: 0, pending: null, warm: null }
   const metrics = menu_metrics(milli)
+  // `screen.width` is the right edge of the panel's output, so a menu is
+  // right-aligned to that display; `anchor.y` is the output's origin and
+  // `anchor.outputHeight` lets a bottom panel open its menus above itself.
   const screen_width = Number(screen?.width) || Number(anchor.width) || 0
   const screen_limit = Number(screen?.height) > 0 ? Math.round(Number(screen.height) * MAX_HEIGHT_FRACTION) : Infinity
+  const origin_y = Number(anchor.y) || 0
+  const output_height = Number(anchor.outputHeight) || 0
+  const position = anchor.position === 'bottom' ? 'bottom' : 'top'
   const fit_height = (height) => Math.max(1, Math.min(Math.round(height), screen_limit))
   const right_of = (width) => (screen_width > 0 ? Math.max(0, Math.round(screen_width - width)) : 0)
   // One window, one height: the page paints a menu of its own size and leaves
@@ -66,7 +72,13 @@ export const create_host = ({ registry, theme = {}, popup = create_popup(), anch
     return screen_width > 0 ? right_of(width) : left
   }
 
-  const top_of = (y) => Math.round(Math.max(Number(y) || 0, Number(anchor.height) || 0))
+  const top_of = (y, height) => {
+    const bar = Number(anchor.height) || 0
+    if (position === 'bottom' && output_height > 0) {
+      return Math.round(origin_y + Math.max(0, output_height - bar - height))
+    }
+    return Math.round(origin_y + Math.max(Number(y) || 0, bar))
+  }
 
   const forget = () => {
     state.id = null
@@ -112,7 +124,7 @@ export const create_host = ({ registry, theme = {}, popup = create_popup(), anch
     const width = Math.round(POPUP_WIDTH * metrics.ratio)
     const height = window_height() ?? fit_height(menu_height(model, milli))
     const left = clamp_x(x, width)
-    const top = top_of(y)
+    const top = top_of(y, height)
     mark('document', `${id} ${width}x${height}`)
     // A resident window reloads in place: it keeps showing the previous menu
     // until the new snapshot is ready, so switching never unmaps anything.

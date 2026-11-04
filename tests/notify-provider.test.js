@@ -10,6 +10,7 @@ import {
   create_notifications,
   toast_document,
 } from '../src/notify/index.js'
+import { TOAST_GAP, TOAST_WIDTH } from '../src/notify/kit.js'
 
 const flush = async () => {
   await Promise.resolve()
@@ -129,14 +130,14 @@ const fake_popup = () => {
   }
 }
 
-const fixture = ({ code = 1, clock = 1000, busy = () => false } = {}) => {
+const fixture = ({ code = 1, clock = 1000, busy = () => false, display = { width: 1000, height: 800 } } = {}) => {
   const bus = fake_bus(code)
   const popup = fake_popup()
   const state = { clock }
   const service = create_notifications({
     bus,
     open_popup: () => popup,
-    display: { width: 1000, height: 800 },
+    display,
     now: () => state.clock,
     busy,
   })
@@ -489,6 +490,17 @@ test('the centre document reuses the tray scroll and never the page scrollbar', 
   assert.ok(document.includes('<main>'))
   assert.ok(document.includes('Dismiss all') === false)
   assert.equal(service.summary().count, 0)
+})
+
+test('a toast is placed on its panel output, not on the root', async () => {
+  const display = { x: 1920, y: 0, width: 1680, height: 1050 }
+  const { bus, service, popup } = fixture({ display })
+  await service.start()
+  await send_notify(bus, { expire_timeout: 5000 })
+  await service.pump(1000)
+  const opened = popup.opens[0]
+  assert.equal(opened.x, display.x + display.width - TOAST_WIDTH - TOAST_GAP)
+  assert.equal(opened.y, display.y + TOAST_GAP)
 })
 
 test('the toast document is not rewritten as the clock advances', async () => {

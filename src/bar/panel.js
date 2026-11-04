@@ -183,6 +183,9 @@ export const create_panel = async ({
     await surface.close()
     return 1
   }
+  const rect = output === null
+    ? { x: 0, y: 0, width: surface.screen_width, height: surface.screen_height }
+    : { x: output.x, y: output.y, width: output.width, height: output.height }
   const strip = config.tray || applets
   const owns_dock = primary && config.tray
   const owns_notifications = primary && config.notifications
@@ -198,7 +201,7 @@ export const create_panel = async ({
       bus,
       open_popup: () => popup,
       theme: config.theme,
-      display: { width: surface.screen_width, height: surface.screen_height },
+      display: rect,
       milli,
       busy: () => host !== null && host.open_id !== null,
     })
@@ -257,8 +260,14 @@ export const create_panel = async ({
       registry: menu_proxy({ registry, sni_menus, watcher_of: () => watcher }),
       theme: config.theme,
       popup,
-      anchor: { width: surface.width, height: surface.height },
-      screen: { width: surface.screen_width, height: surface.screen_height },
+      anchor: {
+        width: surface.width,
+        height: surface.height,
+        y: rect.y,
+        outputHeight: rect.height,
+        position: config.position,
+      },
+      screen: { width: rect.x + rect.width, height: rect.height },
       milli,
     })
   }
