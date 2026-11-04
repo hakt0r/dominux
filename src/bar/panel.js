@@ -3,7 +3,7 @@
 // panel draws the strip only, so exactly one process can hold those names.
 
 import { onSignal, SIG } from 'rt:os'
-import { env } from 'rt:io'
+import { env, stat } from 'rt:io'
 import { frame_interval_ms } from './config.js'
 import { create_bar } from './index.js'
 import { create_shader_surface } from './gpu.js'
@@ -36,6 +36,7 @@ const MOTION_NOTIFY = 6
 const LEAVE_NOTIFY = 8
 
 const the_error = (error) => error
+const the_null = () => null
 
 const tracing = env('DOMINUX_BAR_TRACE') === '1'
 const trace = (label, value) => {
@@ -157,6 +158,7 @@ export const create_panel = async ({
   primary = true,
   milli = 1000,
   applets = false,
+  parent_pid = 0,
   dump_layout = false,
 }) => {
   const surface = await surface_of({ socket, config, output })
@@ -288,11 +290,18 @@ export const create_panel = async ({
   let i3 = await connect(env('I3SOCK'))
   let retry_ms = RECONNECT_MS
   let next_i3 = Date.now() + retry_ms
+  let last_parent = 0
 
   await bar.update()
   const dock = owns_dock ? await open_dock({ surface, config, bar }) : null
   while (stop.value === 0 && interrupt.value === 0) {
     const now = Date.now()
+    // A SIGKILLed supervisor cannot stop its children; the pid is the lease.
+    if (parent_pid > 0 && now - last_parent >= 1000) {
+      last_parent = now
+      const alive = await stat(`/proc/${parent_pid}`).catch(the_null)
+      if (alive === null) break
+    }
     if (now - last_sensors >= SENSOR_MS && !sensors_busy) {
       if (watcher !== null) bar.set_icons(icons_of(watcher.items()))
       // Sensors and the tray registry talk to sysfs and D-Bus; awaiting them

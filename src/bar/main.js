@@ -40,6 +40,7 @@ const parse = (argv) => {
     else if (arg === '--display' || arg === '-d') { options.display = value; index += 1 }
     else if (arg === '--socket') { options.socket = value; index += 1 }
     else if (arg === '--output') { if (value !== undefined) options.output = String(value); index += 1 }
+    else if (arg === '--parent-pid') { put('parentPid', value); index += 1 }
     else if (arg === '--height') { put('height', value); index += 1 }
     else if (arg === '--width') { put('width', value); index += 1 }
     else if (arg === '--fps') { put('fps', value); index += 1 }
@@ -66,7 +67,7 @@ const select_output = (outputs, name, root) => {
   return outputs[0] ?? root
 }
 
-const run_panel = ({ socket, config, output, milli, applets, dump_layout = false }) =>
+const run_panel = ({ socket, config, output, milli, applets, parent_pid = 0, dump_layout = false }) =>
   create_panel({
     socket,
     config,
@@ -74,6 +75,7 @@ const run_panel = ({ socket, config, output, milli, applets, dump_layout = false
     primary: output === null ? true : output.primary,
     milli,
     applets,
+    parent_pid,
     dump_layout,
   })
 
@@ -94,32 +96,33 @@ export const run = async (argv = []) => {
   const config = { ...base, ...scaled_geometry(base, milli) }
   const socket = resolve_socket(options)
   const applets = options.applets === true
+  const parent_pid = Number(options.parentPid) || 0
   const single = config.width > 0 || options.output !== undefined || flags.noSupervise || flags.dumpLayout
   const randr = await open_randr(socket)
   if (randr instanceof Error) {
-    return run_panel({ socket, config, output: null, milli, applets, dump_layout: flags.dumpLayout })
+    return run_panel({ socket, config, output: null, milli, applets, parent_pid, dump_layout: flags.dumpLayout })
   }
   const outputs = await read_randr_outputs(randr).catch(the_error)
   const root = fallback_output(randr.screen)
   if (outputs instanceof Error) {
     await close_randr(randr)
     console.error(`dominux bar: randr unavailable: ${outputs.message}`)
-    return run_panel({ socket, config, output: null, milli, applets, dump_layout: flags.dumpLayout })
+    return run_panel({ socket, config, output: null, milli, applets, parent_pid, dump_layout: flags.dumpLayout })
   }
   if (single) {
     await close_randr(randr)
     const output = select_output(outputs, options.output, root)
-    return run_panel({ socket, config, output, milli, applets, dump_layout: flags.dumpLayout })
+    return run_panel({ socket, config, output, milli, applets, parent_pid, dump_layout: flags.dumpLayout })
   }
   if (outputs.length <= 1) {
     await close_randr(randr)
-    return run_panel({ socket, config, output: outputs[0] ?? null, milli, applets })
+    return run_panel({ socket, config, output: outputs[0] ?? null, milli, applets, parent_pid })
   }
   const command = await self_argv()
   if (command === null) {
     console.error('dominux bar: cannot re-exec the panel command; running one panel')
     await close_randr(randr)
-    return run_panel({ socket, config, output: outputs[0], milli, applets })
+    return run_panel({ socket, config, output: outputs[0], milli, applets, parent_pid })
   }
   await close_randr(randr)
   return supervise({ socket, outputs, command })

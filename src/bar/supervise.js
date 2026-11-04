@@ -28,13 +28,22 @@ export const self_argv = async ({ read = readFile } = {}) => {
   const text = await read('/proc/self/cmdline', { encoding: 'utf8' }).catch(the_null)
   if (text === null) return null
   const parts = String(text).split('\0').filter((part) => part !== '')
-  return parts.length < 2 ? null : parts.slice(1)
+  return parts.length < 2 ? null : parts
 }
 
-export const panel_args = (command, output) => [
+/** The supervisor's pid; a child watches it and exits when it is gone. */
+export const self_pid = async ({ read = readFile } = {}) => {
+  const text = await read('/proc/self/status', { encoding: 'utf8' }).catch(the_null)
+  if (text === null) return 0
+  const match = /^Pid:\s+(\d+)/m.exec(String(text))
+  return match === null ? 0 : Number(match[1])
+}
+
+export const panel_args = (command, output, parent_pid = 0) => [
   ...command,
   '--output', output.name,
   '--no-supervise',
+  ...(parent_pid > 0 ? ['--parent-pid', String(parent_pid)] : []),
   ...(output.primary ? [] : SECONDARY_FLAGS),
 ]
 
@@ -46,8 +55,10 @@ export const same_output = (left, right) =>
   left.height === right.height &&
   left.primary === right.primary
 
+// args[0] is the binary the supervisor itself was launched as; using the real
+// path (not /proc/self/exe) keeps the child's comm and makes pkill usable.
 const spawn_panel = (args) =>
-  new Command(SELF_EXE, { args, stdin: 'null', stdout: 'inherit', stderr: 'inherit' }).spawn()
+  new Command(args[0] ?? SELF_EXE, { args: args.slice(1), stdin: 'null', stdout: 'inherit', stderr: 'inherit' }).spawn()
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
@@ -74,19 +85,19 @@ const stop_child = async (child) => {
 const holds = (panels, panel, alive) =>
   panel.stopping !== true && alive() && panels.get(panel.output.name) === panel
 
-const respawn = (panels, panel, command, spawn, alive) => {
+const respawn = (panels, panel, command, spawn, alive, parent_pid = 0) => {
   if (!holds(panels, panel, alive)) return null
-  spawn_child(spawn, panel_args(command, panel.output)).then((child) => {
+  spawn_child(spawn, panel_args(command, panel.output, parent_pid)).then((child) => {
     if (child instanceof Error) return null
     if (!holds(panels, panel, alive)) return signal_child(child, 'SIGTERM')
     panel.child = child
-    watch_exit(panels, panel, command, spawn, alive)
+    watch_exit(panels, panel, command, spawn, alive, parent_pid)
     return null
   })
   return null
 }
 
-const on_exit = (panels, panel, command, spawn, alive) => {
+const on_exit = (panels, panel, command, spawn, alive, parent_pid) => {
   if (!holds(panels, panel, alive)) return null
   panel.restarts += 1
   if (panel.restarts > MAX_RESTARTS) {
@@ -94,30 +105,30 @@ const on_exit = (panels, panel, command, spawn, alive) => {
     panels.delete(panel.output.name)
     return null
   }
-  setTimeout(() => respawn(panels, panel, command, spawn, alive), RESTART_MS * panel.restarts)
+  setTimeout(() => respawn(panels, panel, command, spawn, alive, parent_pid), RESTART_MS * panel.restarts)
   return null
 }
 
-const watch_exit = (panels, panel, command, spawn, alive) => {
-  const exited = () => on_exit(panels, panel, command, spawn, alive)
+const watch_exit = (panels, panel, command, spawn, alive, parent_pid) => {
+  const exited = () => on_exit(panels, panel, command, spawn, alive, parent_pid)
   Promise.resolve(panel.child.status).then(exited, exited)
   return null
 }
 
-const start_panel = async (panels, output, command, spawn, alive) => {
-  const child = await spawn_child(spawn, panel_args(command, output))
+const start_panel = async (panels, output, command, spawn, alive, parent_pid) => {
+  const child = await spawn_child(spawn, panel_args(command, output, parent_pid))
   if (child instanceof Error) {
     console.error(`dominux bar: cannot start panel ${output.name}: ${child.message}`)
     return null
   }
   const panel = { output, child, stopping: false, restarts: 0 }
   panels.set(output.name, panel)
-  watch_exit(panels, panel, command, spawn, alive)
+  watch_exit(panels, panel, command, spawn, alive, parent_pid)
   return panel
 }
 
 export const reconcile = async ({
-  panels, outputs, command, spawn = spawn_panel, alive = always, stagger_ms = 0,
+  panels, outputs, command, spawn = spawn_panel, alive = always, stagger_ms = 0, parent_pid = 0,
 }) => {
   const wanted = new Map(outputs.map((output) => [output.name, output]))
   const removed = []
@@ -132,7 +143,7 @@ export const reconcile = async ({
   const added = []
   for (const [index, output] of outputs.entries()) {
     if (panels.has(output.name)) continue
-    const started = await start_panel(panels, output, command, spawn, alive)
+    const started = await start_panel(panels, output, command, spawn, alive, parent_pid)
     if (started === null) continue
     added.push(output.name)
     // One GPU device and one presenter per panel: staggering the spawns keeps
@@ -206,13 +217,14 @@ export const supervise = async ({
     return null
   }
 
-  await reconcile({ panels, outputs, command, spawn, alive, stagger_ms: SPAWN_STAGGER_MS })
+  const parent_pid = await self_pid()
+  await reconcile({ panels, outputs, command, spawn, alive, stagger_ms: SPAWN_STAGGER_MS, parent_pid })
   while (alive()) {
     await pause(poll_ms, alive)
     if (!alive()) break
     const next = await refresh()
     if (next !== null) {
-      await reconcile({ panels, outputs: next, command, spawn, alive, stagger_ms: SPAWN_STAGGER_MS })
+      await reconcile({ panels, outputs: next, command, spawn, alive, stagger_ms: SPAWN_STAGGER_MS, parent_pid })
     }
   }
   await shutdown(panels)

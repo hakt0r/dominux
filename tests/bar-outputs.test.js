@@ -203,6 +203,14 @@ await test('strut values span only this output and use its edge', () => {
   assert.deepEqual(strut_edges(24, 'bottom'), [0, 0, 0, 24])
 })
 
+await test('a panel is spawned with the supervisor pid as its lease', () => {
+  const command = ['dominux', 'bar', '--position', 'top']
+  assert.deepEqual(panel_args(command, { ...laptop, primary: true }, 4242), [
+    'dominux', 'bar', '--position', 'top',
+    '--output', 'eDP-1', '--no-supervise', '--parent-pid', '4242',
+  ])
+})
+
 await test('only the primary panel is spawned with the tray roles', () => {
   const command = ['jsrex', 'run', 'dominux.js', 'bar', '--display', ':0']
   assert.deepEqual(panel_args(command, { ...laptop, primary: true }), [
