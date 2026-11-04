@@ -101,7 +101,7 @@ const socket_of = (display) => {
 
 const parse = (argv) => {
   const options = {}
-  const flags = { probe: false, dumpConfig: false, config: null }
+  const flags = { probe: false, dumpConfig: false, dumpLayout: false, config: null }
   const put = (key, value) => {
     if (value === undefined) return
     const parsed = Number(value)
@@ -112,6 +112,7 @@ const parse = (argv) => {
     const value = argv[index + 1]
     if (arg === '--probe') flags.probe = true
     else if (arg === '--dump-config') flags.dumpConfig = true
+    else if (arg === '--dump-layout') flags.dumpLayout = true
     else if (arg === '--config') { flags.config = value; index += 1 }
     else if (arg === '--display' || arg === '-d') { options.display = value; index += 1 }
     else if (arg === '--socket') { options.socket = value; index += 1 }
@@ -265,6 +266,12 @@ export const run = async (argv = []) => {
     on_element: open_element,
     on_icon: open_icon,
   })
+  if (flags.dumpLayout) {
+    console.log(JSON.stringify(bar.layout()))
+    await host?.close()
+    await surface.close()
+    return 0
+  }
   if (online && config.tray && config.sni) {
     watcher = create_watcher({ bus })
     await watcher.start().catch(the_error)
