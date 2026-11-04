@@ -5,6 +5,7 @@ import { test, assert } from 'test:runner'
 import { GENERIC_ACTIONS, actions_for_objects, desktop_actions } from '../src/launcher/actions.js'
 import { build_catalog, merge_objects } from '../src/launcher/catalog.js'
 import { applies, valid_objects } from '../src/launcher/model.js'
+import { actions_for } from '../src/launcher/results.js'
 
 const app = (raw = {}) =>
   valid_objects([
@@ -23,6 +24,28 @@ const app = (raw = {}) =>
       },
     },
   ])[0]
+
+const media_object = (kind, mime) =>
+  valid_objects([{
+    id: `media:/x/file.${kind}`,
+    type: 'media',
+    label: 'file',
+    payload: { path: `/x/file.${kind}`, mime, size: 1, media: kind },
+  }])[0]
+
+test('media verbs are chosen by the payload kind, not the object type', () => {
+  const actions = actions_for_objects([media_object('video', 'video/mp4')])
+  const ids = (kind, mime) => actions_for(media_object(kind, mime), '', actions).map((action) => action.id)
+  assert.ok(ids('video', 'video/mp4').includes('play'))
+  assert.ok(!ids('video', 'video/mp4').includes('view'))
+  assert.ok(!ids('video', 'video/mp4').includes('edit'))
+  assert.ok(ids('audio', 'audio/flac').includes('play'))
+  assert.ok(ids('image', 'image/png').includes('view'))
+  assert.ok(!ids('image', 'image/png').includes('play'))
+  assert.ok(ids('document', 'application/pdf').includes('view'))
+  assert.ok(ids('document', 'text/plain').includes('edit'))
+  assert.ok(!ids('document', 'application/pdf').includes('edit'))
+})
 
 test('the generic verbs cover the object types the catalog produces', () => {
   const ids = GENERIC_ACTIONS.map((action) => action.id)

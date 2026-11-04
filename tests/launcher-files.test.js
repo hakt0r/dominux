@@ -96,12 +96,12 @@ test('the files catalog adds the entry roots and typed file and folder objects',
     'folder:/home/u',
     'folder:/',
     'folder:/media',
-    'file:/media/a.jpg',
+    'media:/media/a.jpg',
     'folder:/media/films',
-    'file:/media/films/b.mp4',
+    'media:/media/films/b.mp4',
   ])
-  const photo = objects.find((object) => object.id === 'file:/media/a.jpg')
-  assert.equal(photo.type, 'file')
+  const photo = objects.find((object) => object.id === 'media:/media/a.jpg')
+  assert.equal(photo.type, 'media')
   assert.deepEqual(photo.payload, { path: '/media/a.jpg', mime: 'image/jpeg', size: 12, media: 'image' })
   const folder = objects.find((object) => object.id === 'folder:/media/films')
   assert.equal(folder.type, 'folder')

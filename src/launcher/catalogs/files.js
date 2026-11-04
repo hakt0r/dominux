@@ -40,6 +40,13 @@ const MEDIA = Object.freeze({
   zstd: 'archive', '7z': 'archive', rar: 'archive', lz4: 'archive',
 })
 
+const MEDIA_KINDS = new Set(['video', 'audio', 'image'])
+const KIND_WORDS = Object.freeze({
+  video: ['video', 'videos'],
+  audio: ['audio', 'music', 'sound'],
+  image: ['image', 'images', 'picture', 'pictures', 'photo'],
+})
+
 const the_null = () => null
 const as_stat = (path) => stat(path).catch(the_null)
 
@@ -115,15 +122,18 @@ const folder_object = (root) =>
     payload: Object.freeze({ path: root.path, mime: 'inode/directory', size: 0, media: 'other' }),
   })
 
+// A media file is a `media` object wherever it is found, so the files walk and
+// the media walk agree on one id and one record instead of listing it twice.
 const file_object = (entry) => {
   const folder = entry.kind === 'dir'
   const classified = folder ? { mime: 'inode/directory', media: 'other' } : classify(entry.path)
+  const type = folder ? 'folder' : MEDIA_KINDS.has(classified.media) ? 'media' : 'file'
   return create_object({
-    id: `${folder ? 'folder' : 'file'}:${entry.path}`,
-    type: folder ? 'folder' : 'file',
+    id: `${type}:${entry.path}`,
+    type,
     label: entry.name,
     detail: entry.path,
-    keywords: [classified.media],
+    keywords: [classified.media, ...(KIND_WORDS[classified.media] ?? [])],
     source: 'files',
     payload: Object.freeze({ path: entry.path, mime: classified.mime, size: Number(entry.size) || 0, media: classified.media }),
   })

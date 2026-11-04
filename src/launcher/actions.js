@@ -3,6 +3,12 @@
 
 import { create_action } from './model.js'
 
+const media_kind = (object) => String(object?.payload?.media ?? '')
+const playable = (object) => ['video', 'audio'].includes(media_kind(object))
+const viewable = (object) => ['image', 'document'].includes(media_kind(object))
+const EDITABLE = /^(?:text\/|application\/(?:msword|rtf|vnd\.ms-excel|vnd\.ms-powerpoint|vnd\.oasis\.opendocument\.(?:text|spreadsheet|presentation)))/
+const editable = (object) => EDITABLE.test(String(object?.payload?.mime ?? ''))
+
 const GENERIC = Object.freeze([
   { id: 'open', label: 'Open', types: ['application', 'file', 'folder', 'media'] },
   { id: 'open-with', label: 'Open With', types: ['file', 'media'], indirect: 'application' },
@@ -10,9 +16,9 @@ const GENERIC = Object.freeze([
   { id: 'run-in-terminal', label: 'Run in Terminal', types: ['command'] },
   { id: 'ssh', label: 'SSH', types: ['host'], indirect: 'command' },
   { id: 'reveal', label: 'Reveal', types: ['file', 'folder', 'media'] },
-  { id: 'play', label: 'Play', types: ['media'] },
-  { id: 'view', label: 'View', types: ['file', 'media'] },
-  { id: 'edit', label: 'Edit', types: ['file', 'media'] },
+  { id: 'play', label: 'Play', types: ['media'], when: playable },
+  { id: 'view', label: 'View', types: ['file', 'media'], when: viewable },
+  { id: 'edit', label: 'Edit', types: ['file', 'media'], when: editable },
   { id: 'copy', label: 'Copy', types: ['file', 'folder', 'media'], indirect: 'folder' },
   { id: 'move', label: 'Move', types: ['file', 'folder', 'media'], indirect: 'folder' },
   { id: 'rename', label: 'Rename', types: ['file', 'folder', 'media'], fields: [{ name: 'name', label: 'New name' }] },

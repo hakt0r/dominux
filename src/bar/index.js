@@ -105,6 +105,8 @@ export const create_bar = async ({
   }
   const hit_test = (x, y) => {
     const layout = layout_of()
+    const notify = layout.notify
+    if (notify !== null && x >= notify.x && x < notify.x + notify.width) return { kind: 'provider', id: 'notify' }
     for (const slot of layout.sni.slots) {
       if (x >= slot.x && x < slot.x + slot.size) return { kind: 'sni', id: slot.key }
     }

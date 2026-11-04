@@ -44,7 +44,10 @@ export const objects_for = (query, objects, options = {}) => {
 export const actions_for = (object, query, actions, options = {}) => {
   if (object === null) return EMPTY
   const applicable = actions.filter(
-    (action) => (action.object === null || action.object === object.id) && applies(action, object.type),
+    (action) =>
+      (action.object === null || action.object === object.id) &&
+      applies(action, object.type) &&
+      (action.when === null || action.when === undefined || action.when(object)),
   )
   const ranked = rank_actions(query, applicable, options)
   return String(query ?? '').trim() === '' ? default_first(ranked, object.type) : ranked

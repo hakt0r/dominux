@@ -5,7 +5,9 @@
 import { mkdir, readFile, writeFile } from 'rt:io'
 import { valid_objects } from './model.js'
 
-const CACHE_VERSION = 2
+// 3: media files carry the `media` type (and id) from the files walk, so an
+// older cache would shadow them with `file` records.
+const CACHE_VERSION = 3
 export const CACHE_TTL_MS = 15 * 60 * 1000
 const the_null = () => null
 const the_true = () => true

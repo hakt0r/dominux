@@ -87,6 +87,7 @@ export const create_action = (raw = {}) => {
     fields: fields_of(source.fields),
     object: text_of(source.object) || null,
     exec: text_of(source.exec) || null,
+    when: typeof source.when === 'function' ? source.when : null,
     run: typeof source.run === 'function' ? source.run : null,
   })
 }
