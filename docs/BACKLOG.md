@@ -401,3 +401,60 @@ the reply; the mapping reference is held until the flush settles it.
 wire payload), the plane mask, the XYBITMAP 32-bit row stride, and that a
 `ShmGetImage` of the root returns the composed window rather than the stale
 scanout.
+
+---
+
+## Findings from the 0.8 bar/launcher round
+
+Observed locally on Xorg `:0` (3840×2130 across two outputs, 96 dpi) while
+validating the new bar, which is a useful second server for the client-side
+paths. None of these are regressions from 0.8 except where noted.
+
+### A. The bar renders for the root width, i3 sizes it to one output
+
+**Symptom.** On a multi-output i3 layout the bar window is resized to the
+primary output's dock width (1920 or 1680) while the shader target stays at the
+root width (3840); everything right of the first output — the applet strip — is
+outside the window.
+
+**Evidence.** `xwininfo -root -tree` reports `dominux bar 1680x24+0+0` inside a
+`bottom dockarea HDMI-A-1` after the bar asked for `--width 3840`; the applet
+glyphs are drawn at x≈3785 in the dump.
+
+**Fix.** One bar per output (RANDR output geometry, not the root), or clamp the
+surface to the dock width the WM assigns. The user's single-output `host1` is not
+affected.
+
+### B. A cold WebKit popup blocks the bar's event loop on Xorg
+
+**Symptom.** The first menu or toast after a bar start freezes the frame loop
+for 10–30 s (sometimes indefinitely); `jsrex: main loop stalled …` repeats
+while the popup window exists but no frame presents.
+
+**Evidence.** `dominux timing: open +4.5ms` then no `frame`/`present` line; the
+watchdog repeats every 5 s. A later open of the same menu is instant.
+
+**Cause.** Suspected: the popup's second `navigator.gpu` device exports its
+first dma-buf on a driver where the export/wait does not complete, so the frame
+pipe never reaches `present`. The bar's own presenter (same code, first device)
+is fine. Not reproduced on `host1` yet — verify there before treating it as a
+regression.
+
+### C. `collection-run` has no UI route
+
+`src/launcher/exec.js` resolves `collection-run` through an `options.browse`
+callback that the launcher never passes; the UI browses a collection on Enter
+instead. Either drop the verb or wire the callback so the action pane works.
+
+### D. The first popup open is still cold
+
+`host.warm_first()` prefetches a document but the first *show* still pays
+WebKit's initialisation. On Xorg that is seconds; on the target it was one
+frame. If it reappears on `host1`, warm a real `open`+`close` at bar start.
+
+### E. Launcher row order for media
+
+The media catalog and the files walk now agree on `media:<path>` ids, but the
+merge order still decides which source record wins. A video is listed once
+(confirmed with `--print video`); keywords from the media walk (`music`,
+`pictures`) are carried in the files record too.
