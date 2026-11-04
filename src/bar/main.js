@@ -336,7 +336,10 @@ export const run = async (argv = []) => {
       if (event.type === LEAVE_NOTIFY) bar.hover(-1, -1)
       if (event.type === BUTTON_PRESS) {
         const hit = bar.click(event.x, event.y, event.detail)
-        trace('click', { x: event.x, y: event.y, button: event.detail, hit: hit?.id ?? null, kind: hit?.kind ?? null })
+        trace('click', {
+          x: event.x, y: event.y, button: event.detail, hit: hit?.id ?? null, kind: hit?.kind ?? null,
+          notify: bar.layout().notify, left_end: bar.layout().left_end,
+        })
         if (host !== null && hit?.kind !== 'provider' && hit?.kind !== 'sni') await host.close()
         if (centres() && hit?.id !== 'notify' && typeof notifications.hide_centre === 'function') await notifications.hide_centre()
       }
