@@ -129,7 +129,7 @@ const fake_popup = () => {
   }
 }
 
-const fixture = ({ code = 1, clock = 1000 } = {}) => {
+const fixture = ({ code = 1, clock = 1000, busy = () => false } = {}) => {
   const bus = fake_bus(code)
   const popup = fake_popup()
   const state = { clock }
@@ -138,6 +138,7 @@ const fixture = ({ code = 1, clock = 1000 } = {}) => {
     open_popup: () => popup,
     display: { width: 1000, height: 800 },
     now: () => state.clock,
+    busy,
   })
   return { bus, popup, service, state, provider: service.provider() }
 }
@@ -488,6 +489,105 @@ test('the centre document reuses the tray scroll and never the page scrollbar', 
   assert.ok(document.includes('<main>'))
   assert.ok(document.includes('Dismiss all') === false)
   assert.equal(service.summary().count, 0)
+})
+
+test('the toast document is not rewritten as the clock advances', async () => {
+  const { bus, service, popup, state } = fixture()
+  await service.start()
+  await send_notify(bus, { expire_timeout: 5000 })
+  await service.pump(1000)
+
+  const record = popup.current
+  assert.equal(popup.opens.length, 1)
+  assert.equal(record.updates.length, 0)
+
+  state.clock = 2000
+  await service.pump(2000)
+  state.clock = 3000
+  await service.pump(3000)
+  assert.equal(popup.opens.length, 1)
+  assert.equal(record.updates.length, 0)
+  assert.ok(record.document.includes('Hello'))
+})
+
+test('toggle_centre renders the centre in the same window and clears unread', async () => {
+  const { bus, service, popup } = fixture()
+  await service.start()
+  await send_notify(bus, { summary: 'Build finished', expire_timeout: -1 })
+  await service.pump(1000)
+  const record = popup.current
+  assert.equal(service.centre_open, false)
+
+  assert.equal(await service.toggle_centre(), true)
+  assert.equal(service.centre_open, true)
+  assert.equal(popup.opens.length, 1, 'the centre updates the toast window in place')
+  assert.ok(record.document.includes('<main>'))
+  assert.ok(record.document.includes('Build finished'))
+  assert.ok(record.document.includes('Dismiss all'))
+  assert.ok(!record.document.includes('class="toast"'))
+  assert.equal(service.summary().unread, 0)
+
+  assert.equal(await service.toggle_centre(), false)
+  assert.equal(service.centre_open, false)
+  assert.equal(record.closed, true)
+})
+
+test('busy suppresses the toast until the menu host releases the popup', async () => {
+  let busy = true
+  const { bus, service, popup } = fixture({ busy: () => busy })
+  await service.start()
+  await send_notify(bus, { expire_timeout: -1 })
+
+  await service.pump(1000)
+  assert.equal(popup.opens.length, 0)
+  assert.equal(service.summary().count, 1)
+
+  busy = false
+  await service.pump(1000)
+  assert.equal(popup.opens.length, 1)
+  assert.ok(popup.current.document.includes('Hello'))
+})
+
+test('a notification arriving while the centre is open updates the centre', async () => {
+  const { bus, service, popup } = fixture()
+  await service.start()
+  await send_notify(bus, { summary: 'First', expire_timeout: -1 })
+  await service.pump(1000)
+  await service.toggle_centre()
+
+  await send_notify(bus, { summary: 'Second', expire_timeout: -1 })
+  await service.pump(1000)
+  assert.equal(service.centre_open, true)
+  assert.equal(popup.opens.length, 1)
+  assert.ok(popup.current.document.includes('First'))
+  assert.ok(popup.current.document.includes('Second'))
+  assert.ok(!popup.current.document.includes('class="toast"'))
+})
+
+test('centre actions keep the centre open and re-render in place', async () => {
+  const { bus, service, popup } = fixture()
+  await service.start()
+  await send_notify(bus, { summary: 'One', expire_timeout: -1 })
+  await send_notify(bus, { summary: 'Two', expire_timeout: -1 })
+  await service.pump(1000)
+  await service.toggle_centre()
+
+  popup.current.inbox.push({ type: 'action', action: 'notify:dismiss:2' })
+  await service.pump(1000)
+  assert.equal(service.centre_open, true)
+  assert.equal(popup.current.closed, false)
+  assert.ok(!popup.current.document.includes('Two'))
+  assert.ok(popup.current.document.includes('One'))
+
+  popup.current.inbox.push({ type: 'action', action: 'notify:dismiss-all' })
+  await service.pump(1000)
+  assert.equal(service.centre_open, true)
+  assert.ok(popup.current.document.includes('No notifications'))
+
+  popup.current.inbox.push({ type: 'dismiss' })
+  await service.pump(1000)
+  assert.equal(service.centre_open, false)
+  assert.equal(popup.current.closed, true)
 })
 
 test('hostile text and prompt labels are escaped, never injected', async () => {

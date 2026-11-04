@@ -3,13 +3,13 @@
 // provider owns the state, this file only shapes it.
 
 import { item, menu, section } from '../tray/provider.js'
+import { CENTRE_WIDTH } from './kit.js'
 import { plain_text } from './model.js'
 
 export const BELL = '󰂚'
 export const TITLE = 'Notifications'
 export const MAX_CARDS = 5
 
-const WIDTH = 340
 const MAX_BODY_TEXT = 240
 const MAX_DETAIL = 120
 const SECONDS = 60
@@ -147,6 +147,6 @@ export const menu_of = (state) =>
     title: TITLE,
     subtitle: subtitle_of(state),
     icon: BELL,
-    width: WIDTH,
+    width: CENTRE_WIDTH,
     sections: sections_of(state),
   })

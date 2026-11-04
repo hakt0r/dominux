@@ -160,6 +160,7 @@ export const create_model = ({ default_timeout = DEFAULT_TIMEOUT, start_id = 1 }
   let seq = 0
   let unread = 0
   let newest = null
+  let revision = 0
 
   const allocate = () => {
     const id = next_id
@@ -198,6 +199,7 @@ export const create_model = ({ default_timeout = DEFAULT_TIMEOUT, start_id = 1 }
     else stack.splice(stack.indexOf(existing), 1, record)
     by_id.set(id, record)
     newest = record
+    revision += 1
     if (raw.silent !== true) {
       seq += 1
       unread += 1
@@ -211,6 +213,7 @@ export const create_model = ({ default_timeout = DEFAULT_TIMEOUT, start_id = 1 }
     by_id.delete(record.id)
     stack.splice(stack.indexOf(record), 1)
     if (newest === record) newest = stack[0] ?? null
+    revision += 1
     return [closed_event(record.id, Number(reason) || CLOSE_DISMISSED)]
   }
 
@@ -253,6 +256,9 @@ export const create_model = ({ default_timeout = DEFAULT_TIMEOUT, start_id = 1 }
     },
     get seq() {
       return seq
+    },
+    get revision() {
+      return revision
     },
     get unread() {
       return unread

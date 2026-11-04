@@ -219,13 +219,24 @@ export const run = async (argv = []) => {
   const online = !(bus instanceof Error)
   if (!online && config.tray) console.error(`dominux bar: dbus unavailable: ${bus.message}`)
   const notifications = online && config.notifications
-    ? create_notifications({ bus, open_popup: () => popup, theme: config.theme, display: { width: surface.screen_width, height: surface.screen_height }, milli })
+    ? create_notifications({
+      bus,
+      open_popup: () => popup,
+      theme: config.theme,
+      display: { width: surface.screen_width, height: surface.screen_height },
+      milli,
+      busy: () => host !== null && host.open_id !== null,
+    })
     : null
   const registry = config.tray ? create_registry(providers_of(config.tray, notifications)) : null
-  const open_element = (id, x, window_y) => {
-    if (id === 'notify' && notifications !== null && typeof notifications.mark_seen === 'function') {
-      Promise.resolve(notifications.mark_seen()).catch(the_error)
+  const centres = () => notifications !== null && notifications.centre_open === true
+  const open_element = async (id, x, window_y) => {
+    if (id === 'notify') {
+      if (host !== null && host.open_id !== null) await host.close()
+      if (notifications !== null && typeof notifications.toggle_centre === 'function') await notifications.toggle_centre()
+      return
     }
+    if (centres() && typeof notifications.hide_centre === 'function') await notifications.hide_centre()
     return toggle_element(host, id, x, window_y)
   }
   const open_icon = async (key, x, window_y, button) => {
@@ -320,6 +331,7 @@ export const run = async (argv = []) => {
         const hit = bar.click(event.x, event.y, event.detail)
         trace('click', { x: event.x, y: event.y, button: event.detail, hit: hit?.id ?? null, kind: hit?.kind ?? null })
         if (host !== null && hit?.kind !== 'provider' && hit?.kind !== 'sni') await host.close()
+        if (centres() && hit?.id !== 'notify' && typeof notifications.hide_centre === 'function') await notifications.hide_centre()
       }
       if (dock !== null) await dock.handle(event)
     }
@@ -333,7 +345,7 @@ export const run = async (argv = []) => {
       const message = await host.poll()
       if (message !== null) trace('page', { ...message, host_seq: host.seq, handle: host.has_handle })
     }
-    if (host !== null) bar.set_active(host.open_id ?? '')
+    bar.set_active(centres() ? 'notify' : host?.open_id ?? '')
     if (dock !== null) await dock.place(bar.dock_rect())
     const ready = frame_ms === 0 || last_present === 0 || now - last_present >= frame_ms
     const throttled = !ready

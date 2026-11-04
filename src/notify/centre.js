@@ -33,6 +33,14 @@ export const create_centre = ({ model, emit, now = Date.now }) => {
   let context = ''
   let selected = ''
   let failure = ''
+  let revision = 0
+
+  const bump = () => {
+    revision += 1
+    return revision
+  }
+
+  const revision_of = () => `${model.revision}:${revision}`
 
   const read = () => ({
     list: model.list(),
@@ -66,6 +74,7 @@ export const create_centre = ({ model, emit, now = Date.now }) => {
     settle(record, null)
     if (!record.local) emit(events)
     forget(record.id)
+    bump()
     return true
   }
 
@@ -76,6 +85,7 @@ export const create_centre = ({ model, emit, now = Date.now }) => {
     const events = model.close(record.id, CLOSE_DISMISSED)
     if (!record.local) emit(events)
     forget(record.id)
+    bump()
     if (resolve !== undefined) resolve(fields === null ? null : collect(fields, record.prompt))
     return null
   }
@@ -124,7 +134,10 @@ export const create_centre = ({ model, emit, now = Date.now }) => {
 
   const active = () => last_ask() ?? model.top()
 
-  const mark_seen = () => model.mark_seen()
+  const mark_seen = () => {
+    bump()
+    return model.mark_seen()
+  }
 
   const submit = (id, fields) => {
     const record = model.get(id)
@@ -200,6 +213,7 @@ export const create_centre = ({ model, emit, now = Date.now }) => {
     const text = String(action ?? '')
     const outcome = apply(text, fields ?? null)
     failure = outcome instanceof Error ? outcome.message : ''
+    bump()
     return outcome
   }
 
@@ -219,5 +233,7 @@ export const create_centre = ({ model, emit, now = Date.now }) => {
     active,
     close,
     invoke,
+    read,
+    revision: revision_of,
   })
 }

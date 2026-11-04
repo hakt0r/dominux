@@ -2,7 +2,7 @@
 // It only renders; every click, dismissal and resize travels back as a message.
 
 import { DEFAULT_THEME } from '../bar/theme.js'
-import { FONT_STACK, escape_html, menu_document } from '../tray/kit.js'
+import { FONT_STACK, escape_html, menu_document, menu_metrics } from '../tray/kit.js'
 
 export const TOAST_WIDTH = 320
 export const TOAST_GAP = 12
@@ -13,8 +13,22 @@ export const TOAST_SUMMARY = 18
 export const TOAST_LINE = 17
 export const TOAST_BUTTON = 30
 export const TOAST_FIELD = 46
+export const CENTRE_WIDTH = 340
 export const DEFAULT_ACTION = 'default'
 export const DISMISS_ACTION = '__dismiss'
+
+const FIELD_KINDS = Object.freeze(['input', 'secret', 'select'])
+
+const section_rows = (section) =>
+  (section.title === '' ? 0 : 1) +
+  section.items.reduce((count, entry) => count + (FIELD_KINDS.includes(entry.kind) ? 2 : 1), 0)
+
+export const centre_height = (model) => {
+  const metrics = menu_metrics(1000)
+  const rows = model.sections.reduce((count, section) => count + section_rows(section), 0)
+  const footer = model.footer === '' ? 0 : metrics.footer
+  return metrics.header + rows * metrics.row + model.sections.length * metrics.section_pad + footer
+}
 
 const BODY_COLUMNS = 40
 const MAX_LINES = 8
