@@ -30,7 +30,7 @@ usage: dominux [command] [flags]
   session        start the server, the window manager and the session apps
   bar            run the shader-style status strip on the X display
   display        show or set the live UI scale
-  launcher       search applications, commands and ssh hosts (--print QUERY)
+  launcher       search applications, commands, files and ssh hosts (--print QUERY, --reindex)
   dm             install or switch the systemd display manager
   bundle         list or install the host packages for a session profile
   install        install dominux and its systemd user units

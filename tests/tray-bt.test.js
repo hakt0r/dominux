@@ -197,7 +197,9 @@ await test('GetManagedObjects seeds the live adapter, devices, battery and glyph
     signature: '', body: [],
   })
   const element = provider.element()
-  assert.equal(element.text, '󰂱 1')
+  assert.equal(element.text, '󰂱')
+  assert.equal(element.badge, 1)
+  assert.equal(element.level, null)
   assert.equal(element.tone, 'good')
   const model = provider.menu()
   assert.equal(model.title, 'Bluetooth')
@@ -297,7 +299,8 @@ await test('InterfacesAdded, InterfacesRemoved and PropertiesChanged update the 
   bus.signal('PropertiesChanged', [
     DEVICE_IFACE, new Map([['Connected', v('b', true)], ['RSSI', v('n', -30)]]), [],
   ], MOUSE_PATH)
-  assert.equal(provider.element().text, '󰂱 2')
+  assert.equal(provider.element().text, '󰂱')
+  assert.equal(provider.element().badge, 2)
   assert.equal(by_more(provider.menu(), `bt:more:${MOUSE}`).detail, 'mouse · connected')
   bus.signal('InterfacesAdded', [PHONE_PATH, new Map([[DEVICE_IFACE, phone_props()]])], '/', OBJECT_MANAGER)
   assert.equal(by_action(provider.menu(), `device:pair:${PHONE}`), undefined, 'a new discovery waits for scanning')
@@ -307,7 +310,8 @@ await test('InterfacesAdded, InterfacesRemoved and PropertiesChanged update the 
   assert.equal(by_action(provider.menu(), `device:${KEYBOARD}:connect`).icon, '󰌌')
   bus.signal('InterfacesRemoved', [KEYBOARD_PATH, [DEVICE_IFACE]], '/', OBJECT_MANAGER)
   assert.equal(by_action(provider.menu(), `device:${KEYBOARD}:connect`), undefined)
-  assert.equal(provider.element().text, '󰂱 2')
+  assert.equal(provider.element().text, '󰂱')
+  assert.equal(provider.element().badge, 2)
 })
 
 await test('power, discoverable and scan use Adapter1 and Properties.Set exactly', async () => {

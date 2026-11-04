@@ -3,6 +3,7 @@
 import { test, assert } from 'test:runner'
 import {
   ANY,
+  TYPES,
   applies,
   create_action,
   create_object,
@@ -47,10 +48,15 @@ test('an action applies to its declared types or to everything', () => {
   assert.ok(applies(narrow, 'host'))
 })
 
-test('indirect types are validated and the wildcard survives', () => {
+test('indirect types are validated, deduped and the wildcard survives', () => {
   assert.equal(create_action({ id: 'a', indirect: 'application' }).indirect, 'application')
   assert.equal(create_action({ id: 'a', indirect: ANY }).indirect, ANY)
   assert.equal(create_action({ id: 'a', indirect: 'nope' }).indirect, 'file')
+  assert.deepEqual(create_action({ id: 'a', indirect: ['folder', 'application', 'folder'] }).indirect, [
+    'folder',
+    'application',
+  ])
+  assert.equal(create_action({ id: 'a', indirect: [] }).indirect, null)
   assert.equal(create_action({ id: 'a' }).indirect, null)
   assert.equal(create_action({ id: 'a', indirect: '' }).indirect, null)
 })
@@ -59,7 +65,33 @@ test('the default verb follows the type and falls back to open', () => {
   assert.equal(default_action('application'), 'open')
   assert.equal(default_action('command'), 'run')
   assert.equal(default_action('host'), 'ssh')
+  assert.equal(default_action('media'), 'play')
+  assert.equal(default_action('collection'), 'collection-run')
   assert.equal(default_action('nope'), 'open')
+})
+
+test('media and collection are first-class object types', () => {
+  assert.deepEqual(TYPES, ['application', 'command', 'file', 'folder', 'host', 'media', 'collection'])
+  assert.equal(create_object({ id: 'm', type: 'media' }).type, 'media')
+  assert.equal(create_object({ id: 'c', type: 'collection' }).type, 'collection')
+})
+
+test('action fields are normalised, deduped by name and frozen', () => {
+  const action = create_action({
+    id: 'rename',
+    fields: [
+      { name: 'name', label: 'New name' },
+      { name: '', label: 'broken' },
+      { name: 'secret', label: 'PIN', secret: true, value: '0000' },
+    ],
+  })
+  assert.deepEqual(action.fields, [
+    { name: 'name', label: 'New name', secret: false, value: null, default: null },
+    { name: 'secret', label: 'PIN', secret: true, value: '0000', default: '0000' },
+  ])
+  assert.ok(Object.isFrozen(action.fields))
+  assert.ok(Object.isFrozen(action.fields[0]))
+  assert.deepEqual(create_action({ id: 'a' }).fields, [])
 })
 
 test('actions are found by id and missing ids are null', () => {

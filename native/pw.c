@@ -58,6 +58,7 @@ static void release_threads(dxpw *self)
 {
 	uint32_t index;
 	if (self->loop == NULL) return;
+	dxpw_levels_shutdown(self);
 	if (self->started) pw_thread_loop_stop(self->loop);
 	for (index = 0; index < DXPW_MAX_NODES; index++) free(self->nodes[index]);
 	for (index = 0; index < DXPW_MAX_DEVICES; index++) free(self->devices[index]);
@@ -80,6 +81,7 @@ int dxpw_open(void)
 	}
 	memset(self, 0, sizeof(*self));
 	if (pthread_mutex_init(&self->lock, NULL) != 0) return -1;
+	dxpw_levels_init(self);
 	if (dxpw_pw_load() < 0) {
 		pthread_mutex_destroy(&self->lock);
 		return -1;
@@ -125,6 +127,7 @@ int dxpw_open(void)
 	}
 	self->open = 1;
 	pthread_mutex_unlock(&self->lock);
+	dxpw_levels_refresh(self);
 	return 0;
 
 fail_context:

@@ -47,6 +47,14 @@ static int audio_class(const char *klass)
 	return klass != NULL && (strncmp(klass, "Audio/", 6) == 0 || strstr(klass, "/Audio") != NULL);
 }
 
+/* The level meters are capture streams of our own; they must never show up as
+   app streams in the menu. */
+static int own_stream(const struct spa_dict *props)
+{
+	const char *name = spa_dict_lookup(props, PW_KEY_NODE_NAME);
+	return name != NULL && strncmp(name, DXPW_LEVEL_PREFIX, sizeof(DXPW_LEVEL_PREFIX) - 1) == 0;
+}
+
 static int find_slot(dxpw *self, uint32_t id)
 {
 	uint32_t index;
@@ -83,7 +91,7 @@ static void bind_node(dxpw *self, uint32_t id, const struct spa_dict *props)
 	dxpw_node *node;
 	uint32_t slot;
 	uint32_t ids[1] = { SPA_PARAM_Props };
-	if (!audio_class(klass) || find_slot(self, id) >= 0) return;
+	if (!audio_class(klass) || own_stream(props) || find_slot(self, id) >= 0) return;
 	for (slot = 0; slot < DXPW_MAX_NODES; slot++) {
 		if (self->nodes[slot] == NULL) break;
 	}

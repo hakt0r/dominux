@@ -19,6 +19,8 @@ export const run_warm = async ({
   perform,
   save,
   refresh = null,
+  reindex = refresh,
+  browse = null,
   rebuild = null,
   visible = false,
   now = Date.now,
@@ -31,8 +33,26 @@ export const run_warm = async ({
   let open = true
   let scanned = now()
   let rescaled = 0
+  let refreshing = false
+  let dirty = false
 
   const paint = (options) => surface.present(painter.paint(current.view()), options)
+
+  const adopt = (next) => {
+    if (next === null) return
+    current = next
+    dirty = true
+  }
+
+  const settle = () => {
+    refreshing = false
+  }
+
+  const refresh_in_background = (job = refresh) => {
+    if (job === null || refreshing) return
+    refreshing = true
+    Promise.resolve().then(job).then(adopt).then(settle, settle)
+  }
 
   const swap = async () => {
     if (rebuild === null) return false
@@ -49,6 +69,7 @@ export const run_warm = async ({
     if (typeof trace.reset === 'function') trace.reset()
     await swap()
     current.reset()
+    dirty = false
     const frame = painter.paint(current.view())
     trace('painted')
     const presented = await surface.present(frame, { map: true })
@@ -67,16 +88,20 @@ export const run_warm = async ({
     await surface.unmap()
   }
 
-  const rescan = async () => {
-    const next = await refresh()
-    if (next !== null) current = next
-    if (shown) await paint()
+  const browse_effect = async (effect) => {
+    if (browse === null) return false
+    const scoped = await Promise.resolve().then(() => browse(effect)).catch(the_null)
+    return scoped === null ? false : current.enter_scope(scoped)
   }
 
   const apply = async (event) => {
     const outcome = current.key(event)
     if (outcome.effect === null) {
       if (outcome.changed) await paint()
+      return true
+    }
+    if (outcome.effect.type === 'browse') {
+      if (await browse_effect(outcome.effect)) await paint()
       return true
     }
     await hide()
@@ -98,6 +123,11 @@ export const run_warm = async ({
     }
     if (verb === 'hide') {
       if (shown) await hide()
+      return true
+    }
+    if (verb === 'reindex') {
+      trace('reindex')
+      refresh_in_background(reindex)
       return true
     }
     if (shown) await hide()
@@ -127,6 +157,10 @@ export const run_warm = async ({
   while (open && !should_stop()) {
     if (!(await request())) break
     if (!surface.alive()) break
+    if (shown && dirty) {
+      dirty = false
+      await paint()
+    }
     const handled = shown ? await keys() : 0
     if (handled > 0) continue
     await sleep(shown ? VISIBLE_POLL_MS : HIDDEN_POLL_MS)
@@ -134,9 +168,9 @@ export const run_warm = async ({
       rescaled = now()
       await swap()
     }
-    if (refresh !== null && !shown && now() - scanned > RESCAN_MS) {
+    if (!shown && now() - scanned > RESCAN_MS) {
       scanned = now()
-      await rescan()
+      refresh_in_background()
     }
   }
   await surface.close()

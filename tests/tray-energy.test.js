@@ -161,15 +161,19 @@ const row_of = (model, action) => all_items(model).find((entry) => entry.action 
 const item_of = (model, label) => all_items(model).find((entry) => entry.label === label) ?? null
 const calls_to = (bus, member) => bus.calls.filter((call) => call.member === member)
 
-test('the idle bar element keeps its percent and charging tone meaning', async () => {
+test('the idle bar element carries the glyph and level, not the percentage', async () => {
   const { provider } = await fixture()
   assert.equal(provider.id, 'energy')
   assert.equal(provider.title, 'Energy')
   assert.equal(provider.interval, 30_000)
   assert.deepEqual(provider.element(), {
-    text: '󰁹 87',
+    text: '󰁹',
     tone: 'good',
     title: '87% · discharging · 3h 45m left',
+    level: 0.87,
+    levels: null,
+    badge: 0,
+    pulse: false,
   })
 })
 
@@ -240,7 +244,8 @@ test('a PropertiesChanged signal refreshes the battery without polling', async (
     member: 'PropertiesChanged',
     body: ['org.freedesktop.UPower.Device', new Map([['Percentage', 41]]), []],
   })
-  assert.equal(provider.element().text, '󰁹 41')
+  assert.equal(provider.element().text, '󰁹')
+  assert.equal(provider.element().level, 0.41)
   assert.equal(provider.element().title, '41% · discharging · 1h left')
 })
 
@@ -258,7 +263,8 @@ test('profile radios set ActiveProfile on the daemon', async () => {
     },
   ])
   assert.equal(row_of(provider.menu(), 'profile:performance').checked, true)
-  assert.equal(provider.element().text, '󰁹 87')
+  assert.equal(provider.element().text, '󰁹')
+  assert.equal(provider.element().level, 0.87)
 })
 
 test('an unknown profile becomes a failure row and changes nothing', async () => {
@@ -343,7 +349,9 @@ test('no D-Bus still renders a dim element and a read-only sysfs profile list', 
     read_threshold: async () => null,
   })
   await provider.refresh(1)
-  assert.deepEqual(provider.element(), { text: '󰂃 --', tone: 'dim', title: 'No power supply' })
+  assert.deepEqual(provider.element(), {
+    text: '󰂃', tone: 'dim', title: 'No power supply', level: null, levels: null, badge: 0, pulse: false,
+  })
   const model = provider.menu()
   assert.deepEqual([item_of(model, 'Battery').detail, item_of(model, 'Battery').tone], ['UPower unavailable', 'bad'])
   assert.equal(item_of(model, 'Balanced').checked, true)

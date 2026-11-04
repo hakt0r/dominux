@@ -5,7 +5,7 @@ WL_CFLAGS ?= -std=c99 -O2 -fPIC -Wall -Wextra -Werror -I.
 LIB = libdominux.so
 SONAME = libdominux.so.1
 
-PW_OBJECTS = pw.o pw_load.o pw_registry.o pw_params.o pw_action.o pw_json.o
+PW_OBJECTS = pw.o pw_load.o pw_registry.o pw_params.o pw_action.o pw_json.o pw_levels.o
 PW_CFLAGS := $(shell pkg-config --cflags libpipewire-0.3 2>/dev/null)
 PW_LIBS := $(shell pkg-config --libs libpipewire-0.3 2>/dev/null)
 PW_BASE := $(filter-out -shared,$(CFLAGS)) -pthread
@@ -69,6 +69,9 @@ pw_action.o: pw_action.c pw.h
 
 pw_json.o: pw_json.c pw.h
 	$(CC) $(PW_BASE) $(PW_CFLAGS) -c -o $@ pw_json.c
+
+pw_levels.o: pw_levels.c pw.h
+	$(CC) $(PW_BASE) $(PW_CFLAGS) -c -o $@ pw_levels.c
 
 wayland.o: wayland.c wayland.h protocol/wl_bind.h protocol/xdg-shell-server-protocol.h \
 	protocol/fractional-scale-v1-server-protocol.h protocol/linux-dmabuf-unstable-v1-server-protocol.h \

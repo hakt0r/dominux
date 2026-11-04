@@ -12,6 +12,7 @@ const DIRECTIONS = ['input', 'output']
 const STATES = ['error', 'creating', 'suspended', 'idle', 'running']
 const SUSPENDED = 1
 const HIGH_PERCENT = 100
+const FULL_UNIT = 1
 const SINK_GLYPH = '󰕾'
 const MUTED_GLYPH = '󰖁'
 
@@ -21,6 +22,20 @@ const id_of = (value) => Math.max(0, Math.trunc(number_of(value)))
 const record = (value) => (value !== null && typeof value === 'object' ? value : {})
 const list_of = (value) => (Array.isArray(value) ? value : [])
 const picked = (values, index, fallback) => values[index] ?? fallback
+const clamp_unit = (value) => Math.max(0, Math.min(FULL_UNIT, number_of(value)))
+
+const channel_pair = (value) => {
+  if (!Array.isArray(value) || value.length === 0) return null
+  const left = clamp_unit(value[0])
+  return Object.freeze([left, value.length > 1 ? clamp_unit(value[1]) : left])
+}
+
+export const normalize_levels = (raw) => {
+  const value = record(raw)
+  const sink = channel_pair(value.sink)
+  const source = channel_pair(value.source)
+  return sink === null && source === null ? null : Object.freeze({ sink, source })
+}
 
 export const state_name = (value) => picked(STATES, number_of(value) + 1, 'error')
 export const direction_name = (value) => picked(DIRECTIONS, number_of(value), 'input')
@@ -108,13 +123,14 @@ export const normalize_state = (raw = {}) => {
   return Object.freeze({
     sink: text_of(value.sink),
     source: text_of(value.source),
+    levels: normalize_levels(value.levels),
     devices: Object.freeze(list_of(value.devices).map(device_of).sort((left, right) => left.id - right.id)),
     nodes: Object.freeze(list_of(value.nodes).map(node_of)),
   })
 }
 
 export const empty_state = () =>
-  Object.freeze({ sink: '', source: '', devices: Object.freeze([]), nodes: Object.freeze([]) })
+  Object.freeze({ sink: '', source: '', levels: null, devices: Object.freeze([]), nodes: Object.freeze([]) })
 
 const node_named = (state, klass, name) =>
   state.nodes.find((node) => node.kind === klass && node.name === name) ?? null
@@ -147,10 +163,14 @@ const sink_title = (sink) => {
   return `${name} · ${sink.percent}%${muted}`
 }
 
-export const audio_element = (state, failure = '') => {
+export const audio_element = (state, failure = '', levels = undefined) => {
   const sink = default_sink(state)
-  if (sink === null) return { text: `${MUTED_GLYPH} --`, tone: 'dim', title: failure || 'No audio device' }
+  const graphic = levels === undefined ? state.levels ?? null : normalize_levels(levels)
+  const level = sink === null ? null : sink.percent / HIGH_PERCENT
+  if (sink === null) {
+    return { text: `${MUTED_GLYPH} --`, tone: 'dim', title: failure || 'No audio device', level, levels: graphic }
+  }
   const glyph = sink.mute ? MUTED_GLYPH : SINK_GLYPH
   const tone = sink.mute ? 'dim' : sink.percent > HIGH_PERCENT ? 'warn' : 'text'
-  return { text: `${glyph} ${sink.percent}`, tone, title: sink_title(sink) }
+  return { text: `${glyph} ${sink.percent}`, tone, title: sink_title(sink), level, levels: graphic }
 }

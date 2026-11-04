@@ -220,6 +220,49 @@ test('model close and invoke produce the freedesktop signals', () => {
   assert.deepEqual(model.close(record.id, CLOSE_DISMISSED), [])
 })
 
+test('model tracks unread and seq independently of the live stack', () => {
+  const model = create_model()
+  model.add({ summary: 'one', expire_timeout: 250 }, 100)
+  model.add({ summary: 'two', expire_timeout: -1 }, 150)
+  assert.equal(model.seq, 2)
+  assert.equal(model.unread, 2)
+
+  assert.equal(model.expire(1000).length, 1)
+  assert.equal(model.size, 1)
+  assert.equal(model.unread, 2)
+  assert.equal(model.mark_seen(), 0)
+  assert.equal(model.unread, 0)
+
+  model.add({ summary: 'quiet', local: true, silent: true }, 300)
+  assert.equal(model.seq, 2)
+  assert.equal(model.unread, 0)
+  assert.equal(model.size, 2)
+})
+
+test('model caps the body lines and characters and reads prompt hints', () => {
+  const model = create_model()
+  const record = model.add({ body: `${'x'.repeat(2000)}\n${'y\n'.repeat(20)}` }, 0)
+  assert.ok(record.body.length <= 1024)
+  assert.ok(record.body.split('\n').length <= 12)
+
+  const prompt = model.add(
+    { hints: new Map([['dominux.prompt', { label: 'PIN', secret: true }], ['urgency', 2]]) },
+    0,
+  )
+  assert.deepEqual(prompt.prompt, {
+    kind: 'secret',
+    name: 'PIN',
+    label: 'PIN',
+    detail: '',
+    submit_label: 'Submit',
+    cancel_label: 'Cancel',
+    key: 'default',
+  })
+  assert.equal(prompt.tone, 'bad')
+  assert.equal(prompt.urgency, 2)
+  assert.equal(model.add({ summary: 'plain' }, 0).prompt, null)
+})
+
 test('Notify requests the name and replies with an incrementing id', async () => {
   const { bus, service } = fixture()
   assert.deepEqual(await service.start(), { code: 1 })

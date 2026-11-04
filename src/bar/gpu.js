@@ -5,6 +5,7 @@
 
 import { gauge_pitch } from './geometry.js'
 import { HISTORY_ROWS } from './history.js'
+import { LEVEL_COLUMNS, LEVEL_ROWS } from './levels.js'
 import { ATLAS_CELL, ATLAS_COLUMNS, atlas_dimensions } from './atlas.js'
 import { shader_source } from './shader.js'
 import { load_shim } from '../backend/shim.js'
@@ -13,7 +14,7 @@ import { BAR_RING } from './present.js'
 const WORKGROUP = 64
 const GAUGE_SLOTS = 8
 const HISTORY_COLUMNS = 256
-const FLOATS = 20 + GAUGE_SLOTS * 4
+const FLOATS = 20 + GAUGE_SLOTS * 4 + 12
 const BYTES = FLOATS * 4
 const COPY_SRC = 4
 const COPY_DST = 8
@@ -23,16 +24,21 @@ const STORAGE = 128
 const GLYPH_CAPACITY = 1024
 const RECT_CAPACITY = 256
 const ICON_CAPACITY = 32
+const RING_CAPACITY = 16
 const IMAGE_CAPACITY = 262144
 const GLYPH_WORDS = 6
 const RECT_WORDS = 6
 const ICON_WORDS = 8
+const RING_WORDS = 8
 const FORMAT = 'bgra8unorm'
 
-const SHADER = shader_source({ workgroup: WORKGROUP, gauge_slots: GAUGE_SLOTS, history_columns: HISTORY_COLUMNS })
+const SHADER = shader_source({
+  workgroup: WORKGROUP, gauge_slots: GAUGE_SLOTS, history_columns: HISTORY_COLUMNS, level_columns: LEVEL_COLUMNS,
+})
 
-const EMPTY_DRAWS = Object.freeze({ glyphs: [], rects: [], icons: [], overlay_rects: [], overlay_glyphs: [] })
+const EMPTY_DRAWS = Object.freeze({ glyphs: [], rects: [], icons: [], rings: [], overlay_rects: [], overlay_glyphs: [] })
 const EMPTY_LIST = Object.freeze([])
+const EMPTY_AUDIO = Object.freeze({ x: 0, y: 0, width: 0, height: 0 })
 const the_null = () => null
 const the_error = (error) => error
 
@@ -42,8 +48,11 @@ const write_params = (floats, uints, width, height, model) => {
   const count = Math.min(gauges.length, GAUGE_SLOTS)
   const glyphs = draws.glyphs ?? EMPTY_LIST
   const rects = draws.rects ?? EMPTY_LIST
+  const rings = draws.rings ?? EMPTY_LIST
   const overlay_glyphs = draws.overlay_glyphs ?? EMPTY_LIST
   const overlay_rects = draws.overlay_rects ?? EMPTY_LIST
+  const levels = model.levels ?? null
+  const audio = model.audio ?? EMPTY_AUDIO
   floats[0] = width
   floats[1] = height
   floats[2] = model.gauge_right ?? width
@@ -68,6 +77,18 @@ const write_params = (floats, uints, width, height, model) => {
     floats[at + 2] = gauge.color[1] / 255
     floats[at + 3] = gauge.color[2] / 255
   }
+  floats[52] = model.history_x ?? 0
+  floats[53] = model.history_width ?? 0
+  floats[54] = 0
+  floats[55] = 0
+  floats[56] = audio.x ?? 0
+  floats[57] = audio.y ?? 0
+  floats[58] = audio.width ?? 0
+  floats[59] = audio.height ?? 0
+  uints[60] = Math.min(rings.length, RING_CAPACITY)
+  uints[61] = levels?.head ?? 0
+  uints[62] = levels?.active === true ? 1 : 0
+  uints[63] = 0
 }
 
 const write_panel = (floats, palette) => {
@@ -139,6 +160,24 @@ const pack_icons = (words, images, icons) => {
   return count
 }
 
+const pack_rings = (words, rings) => {
+  let count = 0
+  for (const ring of rings) {
+    if (count >= RING_CAPACITY) break
+    const at = count * RING_WORDS
+    words[at] = ring.x
+    words[at + 1] = ring.y
+    words[at + 2] = ring.radius
+    words[at + 3] = ring.half
+    words[at + 4] = ring.color[0] / 255
+    words[at + 5] = ring.color[1] / 255
+    words[at + 6] = ring.color[2] / 255
+    words[at + 7] = ring.value
+    count += 1
+  }
+  return count
+}
+
 const shader_available = () =>
   typeof navigator !== 'undefined' && navigator.gpu !== undefined && navigator.gpu !== null
 
@@ -169,6 +208,8 @@ const build_surface = async ({ width, height, palette }) => {
   const rects = device.createBuffer({ size: RECT_CAPACITY * RECT_WORDS * 4, usage: STORAGE | COPY_DST })
   const icons = device.createBuffer({ size: ICON_CAPACITY * ICON_WORDS * 4, usage: STORAGE | COPY_DST })
   const images = device.createBuffer({ size: IMAGE_CAPACITY * 4, usage: STORAGE | COPY_DST })
+  const rings = device.createBuffer({ size: RING_CAPACITY * RING_WORDS * 4, usage: STORAGE | COPY_DST })
+  const levels = device.createBuffer({ size: LEVEL_ROWS * LEVEL_COLUMNS * 4, usage: STORAGE | COPY_DST })
 
   const bind_group = (slot) => device.createBindGroup({
     layout: bindLayout,
@@ -181,6 +222,8 @@ const build_surface = async ({ width, height, palette }) => {
       { binding: 5, resource: { buffer: rects } },
       { binding: 6, resource: { buffer: icons } },
       { binding: 7, resource: { buffer: images } },
+      { binding: 8, resource: { buffer: rings } },
+      { binding: 9, resource: { buffer: levels } },
     ],
   })
   const bindGroups = []
@@ -193,6 +236,7 @@ const build_surface = async ({ width, height, palette }) => {
   const rect_words = new Uint32Array(RECT_CAPACITY * RECT_WORDS)
   const icon_words = new Uint32Array(ICON_CAPACITY * ICON_WORDS)
   const image_words = new Uint32Array(IMAGE_CAPACITY)
+  const ring_words = new Float32Array(RING_CAPACITY * RING_WORDS)
   write_panel(floats, palette)
   let atlas_version = -1
   let uploaded_icons = EMPTY_LIST
@@ -235,6 +279,9 @@ const build_surface = async ({ width, height, palette }) => {
     const normal_rects = pack_rects(rect_words, draws.rects ?? EMPTY_LIST)
     pack_rects(rect_words, draws.overlay_rects ?? EMPTY_LIST, normal_rects)
     device.queue.writeBuffer(rects, 0, rect_words)
+    const ring_count = pack_rings(ring_words, draws.rings ?? EMPTY_LIST)
+    if (ring_count > 0) device.queue.writeBuffer(rings, 0, ring_words)
+    if (model.levels !== null && model.levels !== undefined) device.queue.writeBuffer(levels, 0, model.levels.data)
     upload_icons(draws.icons ?? EMPTY_LIST)
   }
 
@@ -310,6 +357,8 @@ const build_surface = async ({ width, height, palette }) => {
       rects.destroy()
       icons.destroy()
       images.destroy()
+      rings.destroy()
+      levels.destroy()
       device.destroy()
     },
   }

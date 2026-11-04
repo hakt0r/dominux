@@ -2,7 +2,8 @@
 // the name, answers the four spec methods, and keeps the toast in step with the
 // queue. No socket, no X11, no blocking.
 
-import { CLOSE_DISMISSED, create_model } from './model.js'
+import { create_centre } from './centre.js'
+import { create_model } from './model.js'
 import { DISMISS_ACTION, toast_document, toast_height, toast_position, toast_width } from './kit.js'
 import { create_popup } from '../tray/popup.js'
 import { clamp_milli } from '../display.js'
@@ -80,6 +81,8 @@ export const create_notifications = ({
       destination: null,
     })
 
+  const centre = create_centre({ model, emit, now })
+
   const reply = (message, signature, body) =>
     safe_send({ type: 'method_return', destination: message.sender, replySerial: message.serial, signature, body })
 
@@ -101,7 +104,8 @@ export const create_notifications = ({
   }
 
   const close_notification = (message) => {
-    emit(model.close(Number(message.body?.[0]) || 0, CLOSE_DISMISSED))
+    const record = model.get(Number(message.body?.[0]) || 0)
+    centre.close(record)
     state.rendered_key = null
     return reply(message, '', [])
   }
@@ -145,14 +149,20 @@ export const create_notifications = ({
   }
 
   const dispatch_message = (message) => {
-    const top = model.top()
-    if (top === null) return null
+    const record = centre.active()
     if (message.type === 'dismiss' || message.action === DISMISS_ACTION) {
-      emit(model.close(top.id, CLOSE_DISMISSED))
-      return close_handle()
+      state.rendered_key = null
+      return centre.answer(record, null)
     }
     if (message.type !== 'action') return null
-    emit(model.invoke(top.id, message.action === undefined ? '' : String(message.action)))
+    const text = String(message.action ?? '')
+    if (text.startsWith('notify:submit:')) {
+      state.rendered_key = null
+      return centre.act(text, message.fields ?? null)
+    }
+    if (record === null) return null
+    if (record.prompt !== null) return text === '' ? null : centre.answer(record, null)
+    emit(model.invoke(record.id, text))
     state.rendered_key = null
     return null
   }
@@ -230,7 +240,7 @@ export const create_notifications = ({
   }
 
   const render = async (at) => {
-    const top = model.top()
+    const top = centre.active()
     if (top === null) {
       if (state.handle !== null) await close_handle()
       return null
@@ -252,7 +262,22 @@ export const create_notifications = ({
     return closed
   }
 
+  const ask = (spec) => {
+    const pending = centre.ask(spec)
+    state.rendered_key = null
+    Promise.resolve().then(() => render(now())).catch(noop)
+    return pending
+  }
+
+  const close_all = () => {
+    const closed = centre.close_all()
+    state.rendered_key = null
+    Promise.resolve().then(() => render(now())).catch(noop)
+    return closed
+  }
+
   const stop = async () => {
+    centre.flush_asks()
     if (typeof state.unsubscribe === 'function') state.unsubscribe()
     state.unsubscribe = null
     if (state.owned && typeof bus.release_name === 'function') await Promise.resolve(bus.release_name(NOTIFICATIONS_NAME)).catch(noop)
@@ -260,5 +285,14 @@ export const create_notifications = ({
     await close_handle()
   }
 
-  return Object.freeze({ start, pump, stop })
+  return Object.freeze({
+    start,
+    pump,
+    stop,
+    provider: () => centre.provider(),
+    summary: () => centre.summary(),
+    mark_seen: () => centre.mark_seen(),
+    ask,
+    close_all,
+  })
 }

@@ -36,6 +36,20 @@ static int bind_api(void *handle, dxpw_pw_api *api)
 	return 0;
 }
 
+/* Capturing levels needs the stream API; an older PipeWire without it keeps the
+   audio provider working and just leaves the graph empty. */
+static void bind_stream_api(void *handle, dxpw_pw_api *api)
+{
+	if (bind_symbol(handle, "pw_properties_new_dict", (void **)&api->properties_new_dict) < 0) return;
+	if (bind_symbol(handle, "pw_stream_new", (void **)&api->stream_new) < 0) return;
+	if (bind_symbol(handle, "pw_stream_add_listener", (void **)&api->stream_add_listener) < 0) return;
+	if (bind_symbol(handle, "pw_stream_connect", (void **)&api->stream_connect) < 0) return;
+	if (bind_symbol(handle, "pw_stream_destroy", (void **)&api->stream_destroy) < 0) return;
+	if (bind_symbol(handle, "pw_stream_dequeue_buffer", (void **)&api->stream_dequeue_buffer) < 0) return;
+	if (bind_symbol(handle, "pw_stream_queue_buffer", (void **)&api->stream_queue_buffer) < 0) return;
+	api->streams = 1;
+}
+
 int dxpw_pw_load(void)
 {
 	const char **name;
@@ -50,6 +64,7 @@ int dxpw_pw_load(void)
 			return -1;
 		}
 		loaded.handle = handle;
+		bind_stream_api(handle, &loaded);
 		dxpw_pw = loaded;
 		return 0;
 	}

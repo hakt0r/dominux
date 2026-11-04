@@ -7,6 +7,8 @@ import { load_shim } from '../../backend/shim.js'
 
 const ERROR_BYTES = 512
 const MILLI = 1000
+const LEVEL_COUNT = 4
+const LEVEL_BYTES = LEVEL_COUNT * 4
 
 const SYMBOLS = Object.freeze([
   ['open', 'dxpw_open', 'i32()'],
@@ -20,6 +22,7 @@ const SYMBOLS = Object.freeze([
   ['set_mute', 'dxpw_set_mute', 'i32(i32,i32)'],
   ['set_profile', 'dxpw_set_profile', 'i32(i32,i32)'],
   ['set_port', 'dxpw_set_port', 'i32(i32,i32)'],
+  ['levels', 'dxpw_levels', 'i32(ptr,i32)'],
 ])
 
 const the_error = (error) => error
@@ -52,11 +55,17 @@ const cstring = async (pointer) => {
   return new TextDecoder().decode(end < 0 ? bytes : bytes.subarray(0, end)).trim()
 }
 
+const to_levels = (bytes) => {
+  const values = new Float32Array(bytes.slice(0, LEVEL_BYTES).buffer)
+  return { sink: [values[0], values[1]], source: [values[2], values[3]] }
+}
+
 export const create_native_backend = async () => {
   const shim = await load_shim()
   const call = await bind_symbols(shim.lib)
   let live = false
   let buffer = null
+  let scratch = null
 
   const error_text = async () => {
     const pointer = await call.error().catch(the_error)
@@ -110,13 +119,37 @@ export const create_native_backend = async () => {
   const set_profile = async (id, profile) => checked(call.set_profile(id, profile), 'set profile')
   const set_port = async (id, index) => checked(call.set_port(id, index), 'set port')
 
-  const close = async () => {
+  const scratch_buffer = async () => {
+    if (scratch === null) scratch = shim.alloc(LEVEL_BYTES).catch(the_error)
+    const pointer = await scratch
+    if (!(pointer instanceof Error)) return pointer
+    scratch = null
+    return null
+  }
+
+  const readLevels = async () => {
     if (!live) return null
+    const levels = await scratch_buffer()
+    if (levels === null) return null
+    const count = await call.levels(levels, LEVEL_COUNT).catch(the_error)
+    if (count instanceof Error || count !== LEVEL_COUNT) return null
+    const bytes = await readMemory(levels, LEVEL_BYTES).catch(the_error)
+    return bytes instanceof Error ? null : to_levels(bytes)
+  }
+
+  const release_scratch = async () => {
+    const pointer = scratch === null ? null : await scratch
+    scratch = null
+    if (pointer !== null && !(pointer instanceof Error)) await shim.free(pointer).catch(noop)
+  }
+
+  const close = async () => {
     live = false
     buffer = null
+    await release_scratch()
     await call.close().catch(noop)
     return null
   }
 
-  return { open, poll, reconcile, close, set_default, set_volume, set_mute, set_profile, set_port }
+  return { open, poll, reconcile, close, readLevels, set_default, set_volume, set_mute, set_profile, set_port }
 }

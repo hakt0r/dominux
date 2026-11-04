@@ -27,8 +27,19 @@ export const create_audio = ({ backend = null, interval = AUDIO_INTERVAL } = {})
   let reconciled = null
   let blocked = 0
   let expanded = ''
+  let levels = null
 
   const shown = () => action_failure || failure
+
+  const read_levels = async () => {
+    if (client === null || typeof client.readLevels !== 'function') return null
+    const value = await client.readLevels().catch(the_error)
+    return value instanceof Error ? levels : value
+  }
+
+  const adopt_levels = (value) => {
+    levels = value
+  }
 
   const ensure = async (now) => {
     if (client !== null) return client
@@ -59,6 +70,7 @@ export const create_audio = ({ backend = null, interval = AUDIO_INTERVAL } = {})
       await live.reconcile().catch(the_error)
     }
     adopt(await live.poll().catch(the_error))
+    adopt_levels(await read_levels())
   }
 
   const act = async (action) => {
@@ -90,7 +102,10 @@ export const create_audio = ({ backend = null, interval = AUDIO_INTERVAL } = {})
     icon: ICON,
     interval,
     update: load,
-    element: () => audio_element(state, shown()),
+    element: () => {
+      read_levels().then(adopt_levels, the_error)
+      return audio_element(state, shown(), levels)
+    },
     menu: () => audio_menu(state, { failure: shown(), expanded }),
     act,
   })

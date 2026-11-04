@@ -271,8 +271,10 @@ await test('a connected Wi-Fi network renders the bar element and the full menu'
   await provider.refresh(0)
 
   const element = provider.element()
-  assert.equal(element.text, '󰖩 72')
+  assert.equal(element.text, '󰤢')
   assert.equal(element.tone, 'good')
+  assert.equal(element.level, 0.72)
+  assert.equal(element.title, 'Wi-Fi · Home · 72% · 192.168.1.42')
 
   const model = provider.menu()
   assert.equal(model.title, 'Network')
@@ -302,6 +304,30 @@ await test('a connected Wi-Fi network renders the bar element and the full menu'
   await provider.act('net:expand:saved')
   const saved = provider.menu().sections.find((entry) => entry.title === 'Saved networks')
   assert.ok(saved.items.some((entry) => entry.action === 'wifi:profile:uuid-home'))
+})
+
+await test('an active VPN appends the tunnel glyph and makes the element accent', async () => {
+  const bus = fake_bus({
+    properties: new Map([
+      [NM, manager({ ActiveConnections: [active(1), active(2)], PrimaryConnection: active(1) })],
+      [device(1), wifi_device()],
+      [`${device(1)}|${WIRELESS}`, wireless()],
+      [ip4(1), address()],
+      [ap(1), access_point()],
+      [ap(2), access_point({ Ssid: bytes('Neighbour'), Strength: 40, Frequency: 2437 })],
+      [active(1), active_connection()],
+      [active(2), active_connection({ Connection: profile(2), Id: 'Work', Uuid: 'uuid-vpn', Type: 'vpn' })],
+    ]),
+    settings: new Map([[profile(1), raw_profile('Home', 'Home')]]),
+  })
+  const provider = create_net({ bus })
+  await provider.refresh(0)
+
+  const element = provider.element()
+  assert.equal(element.text, '󰤢 󰦝')
+  assert.equal(element.tone, 'accent')
+  assert.equal(element.level, 0.72)
+  assert.equal(element.title, 'Wi-Fi · Home · 72% · 192.168.1.42 · VPN Work')
 })
 
 await test('access points sort active, then known, then strongest', async () => {
@@ -337,6 +363,7 @@ await test('a connected wired device renders eth and a wired section', async () 
 
   assert.equal(provider.element().text, '󰈀')
   assert.equal(provider.element().tone, 'good')
+  assert.equal(provider.element().level, 1)
   assert.equal(provider.menu().subtitle, 'connected')
 
   const wired = provider.menu().sections.find((entry) => entry.title === 'Wired')
@@ -354,6 +381,7 @@ await test('a missing NetworkManager degrades to a dim element and one explanati
 
   assert.equal(provider.element().text, '󰖪')
   assert.equal(provider.element().tone, 'dim')
+  assert.equal(provider.element().level, 0)
   const model = provider.menu()
   assert.equal(model.sections.length, 1)
   const label = rows(model).find((entry) => entry.kind === 'label')
@@ -374,6 +402,7 @@ await test('an available backend with no uplink warns and keeps the Wi-Fi toggle
 
   assert.equal(provider.element().text, '󰖪')
   assert.equal(provider.element().tone, 'warn')
+  assert.equal(provider.element().level, 0)
   assert.equal(by_action(provider.menu(), 'wifi:on').checked, false)
   assert.equal(by_action(provider.menu(), 'wifi:on').action, 'wifi:on')
 })
@@ -390,6 +419,7 @@ await test('describe and element_of stay honest when the daemon is gone', () => 
   }
   assert.equal(describe(state), 'service unknown')
   assert.equal(element_of(state).tone, 'dim')
+  assert.equal(element_of(state).level, 0)
 })
 
 await test('create_net keeps the tray contract and never reconciles faster than 30 s', () => {

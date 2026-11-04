@@ -2,8 +2,9 @@ import { bitmap_source } from './bitmap.js'
 import { create_atlas } from './atlas.js'
 import { create_engine } from './engine.js'
 import { create_history } from './history.js'
-import { bar_model, normalize_icon } from './model.js'
-import { bar_draws, bar_layout } from './paint.js'
+import { create_levels } from './levels.js'
+import { bar_model, normalize_icon, notify_of } from './model.js'
+import { bar_draws, bar_layout, MARQUEE_SPEED } from './paint.js'
 import { model_key } from './dirty.js'
 import { gauge_hit } from './geometry.js'
 import { create_sensors } from './sensors.js'
@@ -31,6 +32,21 @@ const same_icon = (left, right) =>
 const same_icons = (left, right) =>
   left.length === right.length && left.every((entry, index) => same_icon(entry, right[index]))
 
+const same_summary = (left, right) =>
+  left === right ||
+  (left !== null && left !== undefined && right !== null && right !== undefined &&
+    left.seq === right.seq && left.count === right.count && left.unread === right.unread &&
+    left.latest?.id === right.latest?.id)
+
+const marquee_text_of = (summary) => {
+  const latest = summary?.latest
+  if (latest === null || latest === undefined) return ''
+  const app = String(latest.app ?? '').trim()
+  const title = String(latest.summary ?? '').trim()
+  if (title === '') return ''
+  return app === '' ? title : `${app} · ${title}`
+}
+
 export const create_bar = async ({
   width = 1920,
   height = 24,
@@ -51,9 +67,16 @@ export const create_bar = async ({
   const engine = create_engine({ width, height, theme, scale })
   const atlas = create_atlas(text ?? bitmap_source(engine.scale))
   const history = create_history()
+  const levels = create_levels()
+  let levels_active = false
   let icons = []
   const elements_of = () => (tray && registry !== null ? registry.elements() : [])
-  let model = bar_model({ sensors: EMPTY_SENSORS, now: new Date(clock()), title, theme, elements: elements_of() })
+  const initial_elements = elements_of()
+  let notify_element = initial_elements.find((element) => String(element.id ?? '') === 'notify') ?? null
+  let notify_summary = null
+  let marquee = null
+  let last_notify_seq = null
+  let model = bar_model({ sensors: EMPTY_SENSORS, now: new Date(clock()), title, theme, elements: initial_elements })
   let revision = model_key(model)
   let active_menu = ''
   let hover_gauge = null
@@ -88,10 +111,12 @@ export const create_bar = async ({
     for (const slot of layout.slots) {
       if (x >= slot.x && x < slot.x + slot.width) return { kind: 'provider', id: slot.id }
     }
+    if (layout.notify !== null && x >= layout.notify.x && x < layout.notify.x + layout.notify.width) {
+      return { kind: 'provider', id: 'notify' }
+    }
     const gauge = gauge_hit(layout.gauge_slots, x, y)
     if (gauge !== null) return { kind: 'gauge', index: gauge.index }
     if (layout.dock.width > 0 && x >= layout.dock.x && x < layout.dock.x + layout.dock.width) return { kind: 'dock' }
-    if (x >= layout.clock_x && x < layout.clock_x + layout.clock_width) return { kind: 'clock' }
     return null
   }
   const hover = (x, y) => {
@@ -148,19 +173,36 @@ export const create_bar = async ({
       active_menu = next
       adopt({ ...model, active_menu })
     },
+    set_notify(summary = null) {
+      const next = summary === undefined ? null : summary
+      if (same_summary(next, notify_summary)) return
+      if (next !== null && next.seq !== last_notify_seq) {
+        last_notify_seq = next.seq ?? null
+        const text = marquee_text_of(next)
+        marquee = text === '' ? null : { text, start: clock() / 1000 }
+      }
+      notify_summary = next
+      adopt({ ...model, notify: notify_of(notify_element === null ? [] : [notify_element], next) })
+    },
     async update() {
       const snapshot = await sensors.read()
       if (tray && registry !== null) await registry.refresh().catch(the_error)
+      const elements = elements_of()
+      notify_element = elements.find((element) => String(element.id ?? '') === 'notify') ?? null
+      const audio = elements.find((element) => String(element.id ?? '') === 'audio') ?? null
+      levels_active = audio?.levels !== null && audio?.levels !== undefined
+      if (levels_active) levels.push(audio.levels)
       adopt(bar_model({
         sensors: snapshot,
         now: new Date(clock()),
         title: model.title,
         workspaces: model.workspaces,
-        elements: elements_of(),
+        elements,
         icons,
         theme,
         active_menu,
         hover_gauge,
+        notify_summary,
       }))
       return sampled()
     },
@@ -177,6 +219,9 @@ export const create_bar = async ({
       shown_at = time
       shown_gauges = eased_gauges(shown_gauges, target, alpha)
       const layout = layout_of()
+      if (marquee !== null && layout.title_left + Math.max(0, time - marquee.start) * MARQUEE_SPEED * engine.scale >= layout.title_right) {
+        marquee = null
+      }
       const draws = bar_draws({
         width: engine.width,
         height: engine.height,
@@ -188,9 +233,19 @@ export const create_bar = async ({
         tray,
         dock_width,
         layout,
+        time,
+        marquee,
       })
       return surface.render({
-        history, gauges: shown_gauges, draws, atlas, gauge_right: layout.gauge_right,
+        history,
+        gauges: shown_gauges,
+        draws,
+        atlas,
+        gauge_right: layout.gauge_right,
+        history_x: layout.history_x,
+        history_width: layout.history_width,
+        audio: layout.audio,
+        levels: { data: levels.data, head: levels.head, active: levels_active },
       })
     },
   }

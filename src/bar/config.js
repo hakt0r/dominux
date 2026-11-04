@@ -1,7 +1,7 @@
 import { readFile, env } from 'rt:io'
 import { clamp_milli } from '../display.js'
 
-const THEME_KEYS = Object.freeze(['bg', 'panel', 'border', 'accent', 'text', 'dim', 'violet', 'good', 'warn', 'bad'])
+const THEME_KEYS = Object.freeze(['bg', 'panel', 'border', 'accent', 'text', 'dim', 'violet', 'good', 'warn', 'bad', 'neon'])
 const POSITIONS = Object.freeze(['top', 'bottom'])
 export const DEFAULT_CONFIG = Object.freeze({
   height: 24,

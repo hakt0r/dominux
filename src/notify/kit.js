@@ -2,7 +2,7 @@
 // It only renders; every click, dismissal and resize travels back as a message.
 
 import { DEFAULT_THEME } from '../bar/theme.js'
-import { FONT_STACK, escape_html } from '../tray/kit.js'
+import { FONT_STACK, escape_html, menu_document } from '../tray/kit.js'
 
 export const TOAST_WIDTH = 320
 export const TOAST_GAP = 12
@@ -12,6 +12,7 @@ export const TOAST_HEADER = 24
 export const TOAST_SUMMARY = 18
 export const TOAST_LINE = 17
 export const TOAST_BUTTON = 30
+export const TOAST_FIELD = 46
 export const DEFAULT_ACTION = 'default'
 export const DISMISS_ACTION = '__dismiss'
 
@@ -32,8 +33,10 @@ export const toast_width = () => TOAST_WIDTH
 
 export const toast_height = (notification) => {
   const summary = notification.summary === '' ? 0 : TOAST_SUMMARY
-  const buttons = action_rows(notification.actions).length === 0 ? 0 : TOAST_BUTTON + 8
-  return TOAST_HEADER + TOAST_PAD * 2 + summary + body_lines(notification.body) * TOAST_LINE + buttons
+  const prompt = notification.prompt ?? null
+  const fields = prompt === null ? 0 : TOAST_FIELD + TOAST_BUTTON + 8
+  const buttons = prompt !== null || action_rows(notification.actions).length === 0 ? 0 : TOAST_BUTTON + 8
+  return TOAST_HEADER + TOAST_PAD * 2 + summary + body_lines(notification.body) * TOAST_LINE + fields + buttons
 }
 
 export const toast_position = (display = {}, width = TOAST_WIDTH, index = 0) => {
@@ -60,8 +63,32 @@ const actions_html = (notification) => {
   return rows.length === 0 ? '' : `<div class="acts">${rows.map(button_html).join('')}</div>`
 }
 
-export const render_toast = (notification) =>
-  `<div class="toast" role="alert">${header_html(notification)}${summary_html(notification)}${body_html(notification)}${actions_html(notification)}</div>`
+const prompt_of = (notification) => notification.prompt ?? null
+
+const prompt_buttons = (notification, prompt) => {
+  const submit = `<button type="button" class="act primary" data-action="notify:submit:${notification.id}">` +
+    `${escape_html(prompt.submit_label)}</button>`
+  const cancel = `<button type="button" class="act" data-action="${DISMISS_ACTION}">` +
+    `${escape_html(prompt.cancel_label)}</button>`
+  return `<div class="acts">${submit}${cancel}</div>`
+}
+
+const prompt_html = (notification) => {
+  const prompt = prompt_of(notification)
+  if (prompt === null) return ''
+  const type = prompt.kind === 'secret' ? 'password' : 'text'
+  const input = `<input type="${type}" data-field="${escape_html(prompt.name)}" autocomplete="off" spellcheck="false">`
+  return `<div class="prompt"><label class="fl">${escape_html(prompt.label)}</label>${input}` +
+    `${prompt_buttons(notification, prompt)}</div>`
+}
+
+const actions_or_prompt = (notification) => (prompt_of(notification) === null ? actions_html(notification) : '')
+
+const toast_inner = (notification) =>
+  `${header_html(notification)}${summary_html(notification)}${body_html(notification)}${prompt_html(notification)}` +
+  actions_or_prompt(notification)
+
+export const render_toast = (notification) => `<div class="toast" role="alert">${toast_inner(notification)}</div>`
 
 const theme_vars = (theme) =>
   Object.entries({ ...DEFAULT_THEME, ...theme })
@@ -87,6 +114,11 @@ h1{margin:2px 0;font-size:13px;font-weight:600;line-height:1.3;color:var(--text)
 .body i{font-style:italic}
 .body u{text-decoration:underline}
 .acts{display:flex;gap:6px;margin-top:8px}
+.prompt{display:flex;flex-direction:column;gap:5px;margin-top:8px}
+.prompt .fl{font-size:10px;letter-spacing:.1em;text-transform:uppercase;color:var(--dim)}
+.prompt input{width:100%;height:28px;padding:0 8px;border:1px solid var(--border);border-radius:6px;
+background:rgba(255,255,255,.05);color:var(--text);font:inherit}
+.prompt input:focus{border-color:var(--accent);outline:none}
 .act{flex:1;min-height:26px;padding:4px 8px;border:1px solid var(--border);border-radius:7px;background:transparent;color:var(--text);font:inherit;font-size:11.5px;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .act:hover{background:rgba(255,255,255,.06)}
 .act.primary{border-color:var(--accent);color:var(--accent)}
@@ -99,17 +131,31 @@ const send = (message) => {
   if (bridge) bridge.postMessage(body)
   else if (window.dominux_send) window.dominux_send(body)
 }
+const fields_of = (node) => {
+  const scope = node.closest('.prompt')
+  const fields = {}
+  if (scope === null) return fields
+  for (const field of scope.querySelectorAll('[data-field]')) fields[field.dataset.field] = field.value
+  return fields
+}
 document.addEventListener('click', (event) => {
   const action = event.target.closest('[data-action]')
   if (action !== null) {
     event.preventDefault()
-    send({ type: 'action', action: action.dataset.action })
+    send({ type: 'action', action: action.dataset.action, fields: fields_of(action) })
   } else if (event.target.closest('.toast') !== null) {
-    send({ type: 'action', action: '' })
+    send({ type: 'action', action: '', fields: {} })
   }
 })
 document.addEventListener('keydown', (event) => {
-  if (event.key === 'Escape') send({ type: 'dismiss' })
+  if (event.key === 'Escape') { send({ type: 'dismiss' }); return }
+  if (event.key !== 'Enter') return
+  const prompt = event.target.closest('.prompt')
+  const submit = prompt === null ? null : prompt.querySelector('[data-action^="notify:submit:"]')
+  if (submit !== null) {
+    event.preventDefault()
+    submit.click()
+  }
 })
 const report = () => send({ type: 'size', width: Math.ceil(document.body.scrollWidth), height: Math.ceil(document.body.scrollHeight) })
 const noop = () => {}
@@ -119,3 +165,5 @@ if (document.fonts !== undefined) document.fonts.ready.then(report).catch(noop)
 
 export const toast_document = (notification, theme = {}) =>
   `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${escape_html(notification.summary || notification.app_name)}</title><style>${style(theme)}</style></head><body>${render_toast(notification)}<script>${CLIENT}</script></body></html>`
+
+export const centre_document = (model, theme = {}) => menu_document(model, theme)

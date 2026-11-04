@@ -3,7 +3,7 @@
 // the function the tests exercise is the function WebKit runs.
 
 import { DEFAULT_THEME } from '../bar/theme.js'
-import { FONT_STACK } from '../tray/kit.js'
+import { escape_html, FONT_STACK } from '../tray/kit.js'
 
 export const monogram = (label) => {
   const match = /[A-Za-z0-9]/.exec(String(label ?? ''))
@@ -19,40 +19,60 @@ export const client_render = (view) => {
     const match = /[A-Za-z0-9]/.exec(String(label ?? ''))
     return match === null ? '?' : match[0].toUpperCase()
   }
-  const role_name = { object: 'find', action: 'do', indirect: 'with' }
+  const roles = { object: ['find', 'object'], action: ['do', 'verb'], indirect: ['with', 'argument'] }
+  const icon_of = (entry) => (String(entry.icon ?? '') === '' ? mono(entry.label) : String(entry.icon))
   const row = (entry, index, cursor) => {
     const on = index === cursor ? ' is-on' : ''
     const detail = entry.detail === '' ? '' : `<span class="dt">${esc(entry.detail)}</span>`
-    const kind = entry.kind === '' ? '' : `<span class="kd">${esc(entry.kind)}</span>`
+    const kind = entry.kind === '' ? '' : `<span class="chip">${esc(entry.kind)}</span>`
+    const hint = entry.hint ? `<span class="hint">${esc(entry.hint)}</span>` : ''
     return (
       `<li class="row${on}" data-index="${index}">` +
-      `<span class="mono k-${esc(entry.kind)}">${esc(mono(entry.label))}</span>` +
-      `<span class="txt"><span class="lb">${esc(entry.label)}</span>${detail}</span>${kind}</li>`
+      `<span class="mono k-${esc(entry.kind)}">${esc(icon_of(entry))}</span>` +
+      `<span class="txt"><span class="lb">${esc(entry.label)}</span>${detail}</span>${kind}${hint}</li>`
     )
   }
-  const pane = (entry) => {
-    if (!entry.open) return ''
-    const classes = ['pane', entry.active ? 'is-active' : ''].filter(Boolean).join(' ')
+  const form_row = (field, index, active) => {
+    const on = index === active ? ' is-on' : ''
+    const value = field.secret ? '•'.repeat(String(field.value).length) : field.value
+    const caret = index === active ? '<span class="caret"></span>' : ''
+    return (
+      `<li class="row form${on}" data-index="${index}">` +
+      `<span class="lb">${esc(field.label)}</span><span class="q">${esc(value)}</span>${caret}</li>`
+    )
+  }
+  const pane = (entry, index) => {
+    const [role, placeholder] = roles[entry.role] ?? [entry.role, '']
+    const classes = ['pane', entry.active ? 'is-active' : entry.pending ? 'is-pending' : 'is-done'].join(' ')
     const text = entry.active ? entry.query : entry.chosen
+    const ghost = text === '' && entry.pending
+    const arrow = index < 2 ? '<span class="arrow">→</span>' : ''
     const field =
-      `<div class="field"><span class="role">${esc(role_name[entry.role] ?? entry.role)}</span>` +
-      `<span class="q">${esc(text)}</span><span class="caret"></span></div>`
-    const rows = entry.active
-      ? `<ol class="rows">${entry.rows.map((item, index) => row(item, index, entry.cursor)).join('')}</ol>`
-      : ''
+      `<div class="field"><span class="role">${esc(role)}</span>` +
+      `<span class="q${ghost ? ' is-ghost' : ''}">${esc(ghost ? placeholder : text)}</span>` +
+      `<span class="caret"></span>${arrow}</div>`
+    const rows = entry.form
+      ? `<ol class="rows form">${entry.form.fields
+          .map((item, at) => form_row(item, at, entry.form.index))
+          .join('')}</ol>`
+      : (entry.rows ?? []).length === 0
+        ? ''
+        : `<ol class="rows">${(entry.rows ?? []).map((item, at) => row(item, at, entry.cursor)).join('')}</ol>`
     return `<section class="${classes}" data-role="${esc(entry.role)}">${field}${rows}</section>`
   }
   const hints = [
-    'enter run · tab actions · esc close',
+    'enter run/browse · tab verbs · esc close',
     'enter run · tab argument · shift+tab back',
     'enter run · shift+tab back · esc close',
   ]
   const stage = Math.max(0, Math.min(Number(view.stage) || 0, 2))
+  const forming = Array.isArray(view.panes) && view.panes[1]?.form != null
+  const hint = forming ? 'enter submit · tab field · esc cancel' : hints[stage]
   return (
     '<div class="launcher">' +
     `<header><span class="title">${esc(view.title)}</span><span class="sub">${esc(view.subtitle)}</span></header>` +
-    `<main>${view.panes.map(pane).join('')}</main>` +
-    `<footer>${esc(hints[stage])}</footer>` +
+    `<main>${(view.panes ?? []).map(pane).join('')}</main>` +
+    `<footer>${esc(hint)}</footer>` +
     '</div>'
   )
 }
@@ -70,28 +90,38 @@ html,body{margin:0;height:100%;overflow:hidden;background:var(--panel);color:var
 header{display:flex;justify-content:space-between;gap:12px;padding:8px 12px;border-bottom:1px solid var(--border);font-size:10.5px;letter-spacing:.1em;text-transform:uppercase}
 header .title{color:var(--accent)}
 header .sub{color:var(--dim)}
-main{flex:1;display:flex;flex-direction:column;min-height:0}
+main{flex:1;display:flex;flex-direction:column;min-height:0;overflow:hidden}
 .pane{display:flex;flex-direction:column;min-height:0}
 .pane.is-active{flex:1}
 .pane+.pane{border-top:1px solid var(--border)}
+.pane.is-pending .field{opacity:.55}
 .field{display:flex;align-items:center;gap:9px;padding:8px 12px}
-.field .role{color:var(--dim);font-size:9.5px;letter-spacing:.14em;text-transform:uppercase}
-.field .q{white-space:pre;overflow:hidden;text-overflow:ellipsis}
+.field .role{flex:none;padding:1px 6px;border-radius:4px;background:rgba(255,255,255,.06);color:var(--dim);font-size:9.5px;letter-spacing:.14em;text-transform:uppercase}
+.pane.is-active .field .role{background:rgba(34,211,238,.16);color:var(--accent)}
+.field .q{flex:1;white-space:pre;overflow:hidden;text-overflow:ellipsis}
 .pane:not(.is-active) .field .q{color:var(--dim)}
+.field .q.is-ghost{color:var(--dim);opacity:.6;font-style:italic}
 .field .caret{width:7px;height:14px;flex:none;background:var(--accent);animation:blink 1.06s steps(1) infinite}
 .pane:not(.is-active) .field .caret{display:none}
+.field .arrow{flex:none;color:var(--dim);font-size:11px}
 @keyframes blink{50%{opacity:0}}
 @media (prefers-reduced-motion:reduce){.field .caret{animation:none}}
-.rows{margin:0;padding:0 6px 6px;list-style:none;overflow-y:auto;min-height:0}
+.rows{margin:0;padding:0 6px 6px;list-style:none;overflow-y:auto;overflow-x:hidden;min-height:0;overscroll-behavior:contain}
+.rows::-webkit-scrollbar{width:6px}
+.rows::-webkit-scrollbar-thumb{background:var(--border);border-radius:3px}
+.rows::-webkit-scrollbar-track{background:transparent}
 .row{display:flex;align-items:center;gap:10px;padding:5px 8px;border-radius:7px;cursor:default}
 .row.is-on{background:rgba(255,255,255,.07);box-shadow:inset 0 0 0 1px var(--accent)}
+.row.form .q{flex:1;white-space:pre;overflow:hidden;text-overflow:ellipsis}
+.row.form .caret{width:7px;height:14px;flex:none;background:var(--accent)}
 .mono{width:20px;height:20px;flex:none;display:grid;place-items:center;border-radius:5px;background:rgba(255,255,255,.06);color:var(--accent);font-size:11px}
-.mono.k-host{color:var(--violet)}.mono.k-command{color:var(--good)}.mono.k-folder{color:var(--warn)}
+.mono.k-host{color:var(--violet)}.mono.k-command{color:var(--good)}.mono.k-folder{color:var(--warn)}.mono.k-collection{color:var(--neon)}
 .txt{display:flex;flex-direction:column;min-width:0;flex:1}
 .lb{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .dt{color:var(--dim);font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.kd{color:var(--dim);font-size:9.5px;letter-spacing:.1em;text-transform:uppercase}
-footer{padding:6px 12px;border-top:1px solid var(--border);color:var(--dim);font-size:10.5px}
+.chip{flex:none;padding:1px 6px;border-radius:4px;background:rgba(255,255,255,.05);color:var(--dim);font-size:9.5px;letter-spacing:.1em;text-transform:uppercase}
+.hint{flex:none;color:var(--accent);font-size:10px;opacity:.8}
+footer{padding:6px 12px;border-top:1px solid var(--border);color:var(--dim);font-size:10.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 `
 
 const json_text = (value) => JSON.stringify(value ?? null).replace(/</g, '\\u003c')
@@ -123,7 +153,7 @@ apply(${json_text(view)});
 `
 
 export const launcher_document = (view, theme = {}) =>
-  `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${String(view?.title ?? 'dominux')}</title>` +
+  `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${escape_html(view?.title ?? 'dominux')}</title>` +
   `<style>${STYLE(theme)}</style></head><body><div id="app"></div><script>${CLIENT(view)}</script></body></html>`
 
 export const apply_script = (view) => `window.dominux_apply(${json_text(view)})`

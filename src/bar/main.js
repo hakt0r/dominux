@@ -16,6 +16,7 @@ import { create_dock } from '../tray/dock.js'
 import { create_host } from '../tray/host.js'
 import { create_popup } from '../tray/popup.js'
 import { create_audio } from '../tray/audio/index.js'
+import { create_account } from '../tray/account/index.js'
 import { create_bt } from '../tray/bt/index.js'
 import { create_energy } from '../tray/energy/index.js'
 import { create_net } from '../tray/net/index.js'
@@ -50,7 +51,18 @@ const toggle_element = (host, id, x, window_y) => {
   return Promise.resolve(action).catch(the_error)
 }
 
-const create_providers = () => [create_net(), create_bt(), create_energy(), create_audio()]
+const create_providers = () => [create_audio(), create_bt(), create_net(), create_energy(), create_account()]
+
+const notification_provider_of = (notifications) => {
+  if (notifications === null || typeof notifications.provider !== 'function') return null
+  return notifications.provider() ?? null
+}
+
+const providers_of = (tray, notifications) => {
+  if (!tray) return []
+  const notify = notification_provider_of(notifications)
+  return notify === null ? create_providers() : [...create_providers(), notify]
+}
 
 const STATUS_TONES = Object.freeze({ Active: 'text', NeedsAttention: 'warn', Passive: 'dim' })
 const ICON_GLYPH = '󰐃'
@@ -200,7 +212,6 @@ export const run = async (argv = []) => {
     await surface.close()
     return 1
   }
-  const registry = config.tray ? create_registry(create_providers()) : null
   const sni_menus = new Map()
   let watcher = null
   let host = null
@@ -210,6 +221,13 @@ export const run = async (argv = []) => {
   const notifications = online && config.notifications
     ? create_notifications({ bus, open_popup: () => popup, theme: config.theme, display: { width: surface.screen_width, height: surface.screen_height }, milli })
     : null
+  const registry = config.tray ? create_registry(providers_of(config.tray, notifications)) : null
+  const open_element = (id, x, window_y) => {
+    if (id === 'notify' && notifications !== null && typeof notifications.mark_seen === 'function') {
+      Promise.resolve(notifications.mark_seen()).catch(the_error)
+    }
+    return toggle_element(host, id, x, window_y)
+  }
   const open_icon = async (key, x, window_y, button) => {
     if (watcher === null) return
     const screen_y = (config.position === 'bottom' ? surface.screen_height - surface.height : 0) + window_y
@@ -233,7 +251,7 @@ export const run = async (argv = []) => {
     registry,
     tray: config.tray,
     dock_width: config.tray ? config.dock_width : 0,
-    on_element: (id, x, window_y) => toggle_element(host, id, x, window_y),
+    on_element: open_element,
     on_icon: open_icon,
   })
   if (online && config.tray && config.sni) {
@@ -307,6 +325,10 @@ export const run = async (argv = []) => {
     }
     if (online) await bus.pump().catch(the_error)
     if (notifications !== null) await notifications.pump(now).catch(the_error)
+    if (notifications !== null && typeof notifications.summary === 'function') {
+      const summary = await Promise.resolve().then(() => notifications.summary()).catch(the_error)
+      if (!(summary instanceof Error)) bar.set_notify(summary)
+    }
     if (host !== null) {
       const message = await host.poll()
       if (message !== null) trace('page', { ...message, host_seq: host.seq, handle: host.has_handle })

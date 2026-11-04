@@ -4,7 +4,7 @@
 import { test, assert } from 'test:runner'
 import { create_command } from '../src/launcher/command.js'
 import { KEYVAL } from '../src/launcher/keys.js'
-import { valid_actions, valid_objects } from '../src/launcher/model.js'
+import { create_object, valid_actions, valid_objects } from '../src/launcher/model.js'
 import { run_warm } from '../src/launcher/warm.js'
 
 const app = valid_objects([
@@ -214,4 +214,113 @@ test('an unchanged scale keeps the surface it already has', async () => {
   await session.promise
   assert.equal(session.fake.calls.closed, 1)
   assert.equal(session.fake.calls.presents.length, 1)
+})
+
+test('the show path paints once and never touches the scanner', async () => {
+  const command = create_command({ objects: app, actions: verbs })
+  const fake = fake_surface()
+  const control = fake_control()
+  const views = []
+  let scans = 0
+  let ticks = 0
+  const promise = run_warm({
+    command,
+    surface: fake.surface,
+    painter: { paint: (view) => (views.push(view), view) },
+    control,
+    perform: async () => true,
+    save: async () => true,
+    refresh: async () => {
+      scans += 1
+      return null
+    },
+    sleep: async () => {
+      ticks += 1
+    },
+    should_stop: () => ticks > 2,
+    now: () => 0,
+  })
+  control.verbs.push('toggle', 'quit')
+  await promise
+  assert.equal(scans, 0)
+  assert.equal(views.length, 1)
+  assert.equal(fake.calls.presents.length, 1)
+})
+
+test('the reindex verb scans in the background, repaints and stays resident', async () => {
+  const marks = []
+  let scans = 0
+  const session = drive({
+    visible: true,
+    trace: (label) => marks.push(label),
+    reindex: async () => {
+      scans += 1
+      return create_command({ objects: app, actions: verbs })
+    },
+  })
+  session.control.verbs.push('reindex', null, null, 'quit')
+  await session.promise
+  assert.equal(scans, 1)
+  assert.ok(marks.includes('reindex'))
+  assert.ok(session.views.length >= 2)
+})
+
+test('the periodic rescan uses the cheap refresh, not a forced reindex', async () => {
+  let clock = 0
+  let refreshed = 0
+  let forced = 0
+  let done = false
+  const session = drive({
+    now: () => (clock += 6 * 60 * 1000),
+    refresh: async () => {
+      refreshed += 1
+      done = true
+      return create_command({ objects: app, actions: verbs })
+    },
+    reindex: async () => {
+      forced += 1
+      return null
+    },
+    should_stop: () => done,
+  })
+  await session.promise
+  assert.equal(refreshed, 1)
+  assert.equal(forced, 0)
+})
+
+test('a browse effect swaps in the folder children and repaints', async () => {
+  const folder = create_object({
+    id: 'folder:/tmp/docs',
+    type: 'folder',
+    label: 'Docs',
+    payload: { path: '/tmp/docs' },
+  })
+  const child = create_object({ id: 'file:/tmp/docs/a.txt', type: 'file', label: 'a.txt' })
+  const command = create_command({ objects: [folder], actions: verbs })
+  const fake = fake_surface()
+  const control = fake_control()
+  const views = []
+  let ticks = 0
+  const promise = run_warm({
+    command,
+    surface: fake.surface,
+    painter: { paint: (view) => (views.push(view), view) },
+    control,
+    perform: async () => true,
+    save: async () => true,
+    browse: async () => ({ parent: folder, objects: [child] }),
+    sleep: async () => {
+      ticks += 1
+    },
+    should_stop: () => ticks > 2,
+    now: () => 0,
+  })
+  fake.queue.push([key(KEYVAL.RETURN)], [key(KEYVAL.ESCAPE)])
+  control.verbs.push('toggle')
+  await promise
+  assert.deepEqual(
+    views[views.length - 1].panes[0].rows.map((row) => row.label),
+    ['..', 'a.txt'],
+  )
+  assert.equal(fake.calls.unmapped, 1)
 })

@@ -5,7 +5,7 @@
 import { mkdir, readFile, writeFile } from 'rt:io'
 import { valid_objects } from './model.js'
 
-const CACHE_VERSION = 1
+const CACHE_VERSION = 2
 export const CACHE_TTL_MS = 15 * 60 * 1000
 const the_null = () => null
 const the_true = () => true
@@ -21,7 +21,13 @@ const parse_json = (text) => {
   }
 }
 
-const shape_of = (config) => JSON.stringify({ sources: config.sources, desktopEnv: config.desktopEnv })
+const shape_of = (config) =>
+  JSON.stringify({
+    sources: config.sources,
+    desktopEnv: config.desktopEnv,
+    files: config.files,
+    mediaDirs: config.mediaDirs,
+  })
 
 const fresh = ({ at, shape }, now, ttl) => Number.isFinite(at) && at <= now && now - at <= ttl
 

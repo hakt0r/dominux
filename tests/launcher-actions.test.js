@@ -26,13 +26,44 @@ const app = (raw = {}) =>
 
 test('the generic verbs cover the object types the catalog produces', () => {
   const ids = GENERIC_ACTIONS.map((action) => action.id)
-  assert.deepEqual(ids, ['open', 'open-with', 'run', 'run-in-terminal', 'ssh', 'reveal'])
+  assert.deepEqual(ids, [
+    'open',
+    'open-with',
+    'run',
+    'run-in-terminal',
+    'ssh',
+    'reveal',
+    'play',
+    'view',
+    'edit',
+    'copy',
+    'move',
+    'rename',
+    'duplicate',
+    'trash',
+    'compress',
+    'collection-run',
+  ])
   const open = GENERIC_ACTIONS.find((action) => action.id === 'open')
   assert.ok(applies(open, 'application'))
   assert.ok(applies(open, 'folder'))
   assert.ok(!applies(open, 'host'))
   const with_arg = GENERIC_ACTIONS.find((action) => action.id === 'open-with')
   assert.equal(with_arg.indirect, 'application')
+  assert.ok(applies(GENERIC_ACTIONS.find((action) => action.id === 'play'), 'media'))
+  assert.ok(!applies(GENERIC_ACTIONS.find((action) => action.id === 'play'), 'file'))
+})
+
+test('copy and move take a folder argument and rename asks for a name field', () => {
+  const copy = GENERIC_ACTIONS.find((action) => action.id === 'copy')
+  const move = GENERIC_ACTIONS.find((action) => action.id === 'move')
+  const rename = GENERIC_ACTIONS.find((action) => action.id === 'rename')
+  const run = GENERIC_ACTIONS.find((action) => action.id === 'collection-run')
+  assert.equal(copy.indirect, 'folder')
+  assert.equal(move.indirect, 'folder')
+  assert.deepEqual(rename.fields, [{ name: 'name', label: 'New name', secret: false, value: null, default: null }])
+  assert.equal(run.indirect, null)
+  assert.deepEqual(run.types, ['collection'])
 })
 
 test('desktop actions are bound to their object and carry the file Exec', () => {

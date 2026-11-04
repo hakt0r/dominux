@@ -4,7 +4,7 @@ const BOOLEANS = new Set([
   'help', 'version', 'json', 'quiet', 'verbose', 'force', 'yes', 'dry-run', 'now', 'tui',
   'plain', 'sign', 'check', 'system', 'service', 'nested', 'headless', 'no-service',
   'no-strip', 'no-deploy', 'allow-dirty', 'h', 'inherit', 'bundle', 'plan', 'stop', 'session-list',
-  'html', 'webkit', 'daemon',
+  'html', 'webkit', 'daemon', 'reindex',
 ])
 
 const camel = (name) => name.replace(/-([a-z])/g, (_, letter) => letter.toUpperCase())

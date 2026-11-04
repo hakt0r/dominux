@@ -11,6 +11,16 @@ const ALLOWED_TAGS = new Set(['b', 'i', 'u', 'a'])
 const UNSAFE_SCHEME = /^\s*(?:javascript|data|vbscript):/i
 const TAG = /<(\/?)([a-zA-Z][a-zA-Z0-9]*)([^<>]*)>/
 const HREF = /\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>]+))/i
+const ENTITIES = Object.freeze({ amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'" })
+const TONES = Object.freeze(['accent', 'text', 'dim', 'violet', 'good', 'warn', 'bad'])
+const PROMPT_HINT = 'dominux.prompt'
+const ELLIPSIS = '…'
+const MAX_APP = 64
+const MAX_SUMMARY = 200
+const MAX_BODY = 1024
+const MAX_BODY_LINES = 12
+const MAX_LABEL = 80
+const URGENT = 2
 
 export const CLOSE_EXPIRED = 1
 export const CLOSE_DISMISSED = 2
@@ -18,6 +28,16 @@ export const CLOSE_REQUESTED = 3
 
 const text_of = (value) => String(value ?? '')
 const id_of = (value) => Math.trunc(Number(value)) || 0
+
+const clip = (value, max) => {
+  const text = text_of(value)
+  return text.length <= max ? text : `${text.slice(0, max - 1)}${ELLIPSIS}`
+}
+
+const cap_lines = (value) => {
+  const lines = text_of(value).split('\n')
+  return lines.length <= MAX_BODY_LINES ? text_of(value) : lines.slice(0, MAX_BODY_LINES).join('\n')
+}
 
 const safe_href = (href) => (UNSAFE_SCHEME.test(href) ? null : href)
 
@@ -56,6 +76,11 @@ export const sanitize_markup = (value) => {
   return out + escape_html(text.slice(last))
 }
 
+export const plain_text = (value) =>
+  text_of(value)
+    .replace(/<[^>]*>/g, '')
+    .replace(/&(amp|lt|gt|quot|#39);/g, (_, name) => ENTITIES[name])
+
 const actions_of = (value) => {
   const list = Array.isArray(value) ? value : []
   const out = []
@@ -74,6 +99,54 @@ const expires_of = (timeout, created, default_timeout) => {
   return created + (timeout === 0 ? default_timeout : timeout)
 }
 
+const hint_of = (hints, name) => {
+  if (hints instanceof Map) return hints.get(name)
+  if (hints === null || typeof hints !== 'object') return undefined
+  return hints[name]
+}
+
+const variant_of = (value) => (value instanceof Map && value.has('value') ? value.get('value') : value)
+
+const urgency_of = (hints) => {
+  const value = Math.trunc(Number(variant_of(hint_of(hints, 'urgency'))))
+  if (!Number.isFinite(value) || value === 1) return 1
+  return value === URGENT ? URGENT : 0
+}
+
+const tone_of = (tone, urgency) => {
+  if (TONES.includes(tone)) return tone
+  return urgency === URGENT ? 'bad' : 'text'
+}
+
+const default_prompt = () =>
+  Object.freeze({
+    kind: 'input',
+    name: 'value',
+    label: 'Value',
+    detail: '',
+    submit_label: 'Submit',
+    cancel_label: 'Cancel',
+    key: DEFAULT_ACTION,
+  })
+
+const prompt_of = (hints) => {
+  const raw = hint_of(hints, PROMPT_HINT)
+  if (raw === undefined || raw === null || raw === false) return null
+  const spec = raw instanceof Map ? Object.fromEntries(raw) : raw
+  if (spec === null || typeof spec !== 'object') return default_prompt()
+  return Object.freeze({
+    kind: spec.secret === true ? 'secret' : 'input',
+    name: clip(spec.name ?? spec.label ?? 'value', MAX_LABEL),
+    label: clip(spec.label ?? spec.name ?? 'Value', MAX_LABEL),
+    detail: clip(spec.detail, MAX_LABEL),
+    submit_label: clip(spec.submit_label ?? 'Submit', MAX_LABEL),
+    cancel_label: clip(spec.cancel_label ?? 'Cancel', MAX_LABEL),
+    key: text_of(spec.key ?? DEFAULT_ACTION),
+  })
+}
+
+const body_of = (value) => sanitize_markup(clip(cap_lines(value), MAX_BODY))
+
 const closed_event = (id, reason) =>
   Object.freeze({ member: 'NotificationClosed', signature: 'uu', body: Object.freeze([id, reason]) })
 
@@ -84,6 +157,9 @@ export const create_model = ({ default_timeout = DEFAULT_TIMEOUT, start_id = 1 }
   const stack = []
   const by_id = new Map()
   let next_id = Math.max(1, Math.trunc(Number(start_id)) || 1)
+  let seq = 0
+  let unread = 0
+  let newest = null
 
   const allocate = () => {
     const id = next_id
@@ -91,19 +167,25 @@ export const create_model = ({ default_timeout = DEFAULT_TIMEOUT, start_id = 1 }
     return id
   }
 
-  const record_of = (raw, id, created, timeout) =>
-    Object.freeze({
+  const record_of = (raw, id, created, timeout) => {
+    const urgency = urgency_of(raw.hints)
+    return Object.freeze({
       id,
-      app_name: text_of(raw.app_name),
+      app_name: clip(raw.app_name, MAX_APP),
       app_icon: text_of(raw.app_icon),
-      summary: text_of(raw.summary),
-      body: sanitize_markup(raw.body),
+      summary: clip(raw.summary, MAX_SUMMARY),
+      body: body_of(raw.body),
       actions: actions_of(raw.actions),
       hints: raw.hints ?? null,
+      urgency,
+      tone: tone_of(raw.tone, urgency),
+      prompt: prompt_of(raw.hints),
+      local: raw.local === true,
       expire_timeout: timeout,
       created,
       expires: expires_of(timeout, created, default_timeout),
     })
+  }
 
   const add = (raw = {}, at = 0) => {
     const created = Number(at) || 0
@@ -115,6 +197,11 @@ export const create_model = ({ default_timeout = DEFAULT_TIMEOUT, start_id = 1 }
     if (existing === null) stack.unshift(record)
     else stack.splice(stack.indexOf(existing), 1, record)
     by_id.set(id, record)
+    newest = record
+    if (raw.silent !== true) {
+      seq += 1
+      unread += 1
+    }
     return record
   }
 
@@ -123,6 +210,7 @@ export const create_model = ({ default_timeout = DEFAULT_TIMEOUT, start_id = 1 }
     if (record === undefined) return []
     by_id.delete(record.id)
     stack.splice(stack.indexOf(record), 1)
+    if (newest === record) newest = stack[0] ?? null
     return [closed_event(record.id, Number(reason) || CLOSE_DISMISSED)]
   }
 
@@ -145,16 +233,29 @@ export const create_model = ({ default_timeout = DEFAULT_TIMEOUT, start_id = 1 }
     return action === null ? close(record.id, CLOSE_DISMISSED) : [action_event(record.id, action)]
   }
 
+  const mark_seen = () => {
+    unread = 0
+    return unread
+  }
+
   return Object.freeze({
     add,
     close,
     expire,
     invoke,
+    mark_seen,
     get: (id) => by_id.get(id_of(id)) ?? null,
     list: () => Object.freeze([...stack]),
     top: () => stack[0] ?? null,
+    latest: () => newest,
     get size() {
       return stack.length
+    },
+    get seq() {
+      return seq
+    },
+    get unread() {
+      return unread
     },
   })
 }

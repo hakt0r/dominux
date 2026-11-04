@@ -1,7 +1,8 @@
-export const shader_source = ({ workgroup, gauge_slots, history_columns }) => `
+export const shader_source = ({ workgroup, gauge_slots, history_columns, level_columns }) => `
 const TAU: f32 = 6.28318530718;
 const BAR_MAX: f32 = 5.0;
 const HISTORY_COLUMNS: u32 = ${history_columns}u;
+const LEVEL_COLUMNS: u32 = ${level_columns}u;
 const GAUGE_SPACE: u32 = 4u;
 
 struct Params {
@@ -11,11 +12,15 @@ struct Params {
   counts: vec4<u32>,
   atlas: vec4<u32>,
   gauges: array<vec4<f32>, ${gauge_slots}>,
+  view: vec4<f32>,
+  audio: vec4<f32>,
+  aux: vec4<u32>,
 };
 
 struct Glyph { pos: vec2<u32>, size: vec2<u32>, cell: u32, color: u32 };
 struct Rect { pos: vec2<u32>, size: vec2<u32>, color: u32, spare: u32 };
 struct Icon { pos: vec2<u32>, size: vec2<u32>, source: vec2<u32>, offset: u32, spare: u32 };
+struct Ring { pos: vec4<f32>, style: vec4<f32> };
 
 @group(0) @binding(0) var<uniform> params: Params;
 @group(0) @binding(1) var bar_target: texture_storage_2d<bgra8unorm, write>;
@@ -25,6 +30,8 @@ struct Icon { pos: vec2<u32>, size: vec2<u32>, source: vec2<u32>, offset: u32, s
 @group(0) @binding(5) var<storage, read> rects: array<Rect>;
 @group(0) @binding(6) var<storage, read> icons: array<Icon>;
 @group(0) @binding(7) var<storage, read> images: array<u32>;
+@group(0) @binding(8) var<storage, read> rings: array<Ring>;
+@group(0) @binding(9) var<storage, read> levels: array<f32>;
 
 fn unpack(color: u32) -> vec3<f32> {
   return vec3<f32>(f32((color >> 16u) & 0xFFu), f32((color >> 8u) & 0xFFu), f32(color & 0xFFu)) / 255.0;
@@ -41,14 +48,8 @@ fn sample_glyph(base: vec3<f32>, index: u32, px: u32, py: u32, cell_size: u32, a
   return mix(base, unpack(glyph.color), coverage);
 }
 
-fn circle(base: vec3<f32>, p: vec2<f32>, index: u32, width: f32, height: f32, pitch: f32, count: u32) -> vec3<f32> {
-  if (index >= count) { return base; }
-  let gauge = params.gauges[index];
-  let even = (index & 1u) == 0u;
-  let radius = height * select(0.17, 0.29, even);
-  let half = height * select(0.021, 0.105, even);
-  let center = vec2<f32>(width - pitch * f32(index / 2u) - pitch * 0.5, height * 0.5 - 0.5);
-  let pos = vec2<f32>(p.x - center.x, center.y - p.y);
+fn arc(base: vec3<f32>, center: vec2<f32>, point: vec2<f32>, radius: f32, half: f32, amount: f32, tint: vec3<f32>) -> vec3<f32> {
+  let pos = vec2<f32>(point.x - center.x, center.y - point.y);
   let dist = length(pos);
   let edge0 = radius + half;
   let edge1 = radius - half;
@@ -57,8 +58,18 @@ fn circle(base: vec3<f32>, p: vec2<f32>, index: u32, width: f32, height: f32, pi
   let inside = smoothstep(edge0 - blend, edge0 + blend, dist);
   var angle = atan2(pos.y, -pos.x) + TAU * 0.25;
   if (angle < 0.0) { angle = angle + TAU; }
-  let within = step(angle, gauge.x * TAU);
-  return mix(base, gauge.yzw, outside * (1.0 - inside) * within);
+  let within = step(angle, amount * TAU);
+  return mix(base, tint, outside * (1.0 - inside) * within);
+}
+
+fn circle(base: vec3<f32>, p: vec2<f32>, index: u32, width: f32, height: f32, pitch: f32, count: u32) -> vec3<f32> {
+  if (index >= count) { return base; }
+  let gauge = params.gauges[index];
+  let even = (index & 1u) == 0u;
+  let radius = height * select(0.17, 0.29, even);
+  let half = height * select(0.021, 0.105, even);
+  let center = vec2<f32>(width - pitch * f32(index / 2u) - pitch * 0.5, height * 0.5 - 0.5);
+  return arc(base, center, p, radius, half, gauge.x, gauge.yzw);
 }
 
 @compute @workgroup_size(${workgroup})
@@ -75,24 +86,47 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
 
   let rows = u32(params.metrics.y);
   let head = u32(params.metrics.z);
-  if (rows > 0u && x < BAR_MAX + f32(HISTORY_COLUMNS)) {
+  let origin = params.view.x;
+  let history_width = u32(params.view.y);
+  if (rows > 0u && history_width > 0u && x >= origin && x < origin + BAR_MAX + f32(history_width)) {
     var row = u32(y * f32(rows) / height);
     if (row >= rows) { row = rows - 1u; }
     let base = row * HISTORY_COLUMNS;
-    if (x < BAR_MAX) {
+    let local = x - origin;
+    if (local < BAR_MAX) {
       let value = history[base + head];
-      if (x >= BAR_MAX - BAR_MAX * value) { color = mix(color, vec3<f32>(1.0), value); }
+      if (local >= BAR_MAX - BAR_MAX * value) { color = mix(color, vec3<f32>(1.0), value); }
     } else {
-      let index = u32(x - BAR_MAX);
-      if (index < HISTORY_COLUMNS) {
+      let index = u32(local - BAR_MAX);
+      if (index < history_width) {
         let column = (HISTORY_COLUMNS + head - index) % HISTORY_COLUMNS;
         let value = history[base + column];
-        let fade = 1.0 - f32(index) / f32(HISTORY_COLUMNS);
+        let fade = 1.0 - f32(index) / f32(history_width);
         let alpha = value * fade * 0.8;
-        let tint = vec3<f32>(clamp(x / f32(HISTORY_COLUMNS), 0.0, 1.0), clamp(y / 24.0, 0.0, 1.0), 1.0);
+        let tint = vec3<f32>(clamp(local / f32(history_width), 0.0, 1.0), clamp(y / 24.0, 0.0, 1.0), 1.0);
         color = mix(color, tint, alpha);
       }
     }
+  }
+
+  let audio = params.audio;
+  if (params.aux.z == 1u && audio.z > 0.0 && audio.w > 0.0 && x >= audio.x && x < audio.x + audio.z && y >= audio.y && y < audio.y + audio.w) {
+    let half_width = audio.z * 0.5;
+    let local_x = x - audio.x;
+    var side = 0u;
+    var channel_x = local_x;
+    if (local_x >= half_width) { side = 1u; channel_x = local_x - half_width; }
+    var row = u32((y - audio.y) * 2.0 / audio.w);
+    if (row > 1u) { row = 1u; }
+    var column = u32(channel_x / half_width * f32(LEVEL_COLUMNS));
+    if (column >= LEVEL_COLUMNS) { column = LEVEL_COLUMNS - 1u; }
+    let age = LEVEL_COLUMNS - 1u - column;
+    let ring = (LEVEL_COLUMNS + params.aux.y - age) % LEVEL_COLUMNS;
+    let value = levels[(side * 2u + row) * LEVEL_COLUMNS + ring];
+    let fade = 1.0 - f32(age) / f32(LEVEL_COLUMNS);
+    let alpha = value * fade * 0.7;
+    let tint = vec3<f32>(clamp(local_x / audio.z, 0.0, 1.0), clamp((y - audio.y) / audio.w, 0.0, 1.0), 1.0);
+    color = mix(color, tint, alpha);
   }
 
   let pitch = params.metrics.x;
@@ -106,6 +140,12 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
       color = circle(color, vec2<f32>(x, y), index, right, height, pitch, params.counts.w);
       color = circle(color, vec2<f32>(x, y), index + 1u, right, height, pitch, params.counts.w);
     }
+  }
+
+  let ring_total = params.aux.x;
+  for (var r = 0u; r < ring_total; r++) {
+    let ring = rings[r];
+    color = arc(color, ring.pos.xy, vec2<f32>(x, y), ring.pos.z, ring.pos.w, ring.style.w, ring.style.rgb);
   }
 
   let rect_count = params.counts.y;

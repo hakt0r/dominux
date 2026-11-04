@@ -12,6 +12,7 @@
 #include <pipewire/extensions/metadata.h>
 #include <pipewire/node.h>
 #include <pipewire/proxy.h>
+#include <pipewire/stream.h>
 #include <pipewire/thread-loop.h>
 
 #define DXPW_TEXT 256
@@ -20,6 +21,14 @@
 #define DXPW_MAX_PROFILES 24
 #define DXPW_MAX_PORTS 24
 #define DXPW_BUFFER (1024 * 1024)
+
+#define DXPW_LEVEL_PREFIX "dominux-level"
+#define DXPW_LEVEL_NAME_SINK DXPW_LEVEL_PREFIX "-sink"
+#define DXPW_LEVEL_NAME_SOURCE DXPW_LEVEL_PREFIX "-source"
+#define DXPW_LEVEL_CHANNELS 2
+#define DXPW_LEVEL_VALUES (DXPW_LEVEL_CHANNELS * 2)
+#define DXPW_LEVEL_RATE 48000
+#define DXPW_LEVEL_RETRY_MS 1000
 
 /* SPA availability is an Id enum: unknown, no, yes. Keep the wire value so the
    JS side owns the wording. */
@@ -63,6 +72,16 @@ typedef struct dxpw_node {
 	uint32_t device;
 } dxpw_node;
 
+typedef struct dxpw_level {
+	dxpw *owner;
+	struct pw_stream *stream;
+	struct spa_hook listener;
+	char target[DXPW_TEXT];
+	uint32_t channels;
+	int source;
+	int dead;
+} dxpw_level;
+
 typedef struct dxpw_device {
 	dxpw *owner;
 	struct pw_proxy *proxy;
@@ -96,6 +115,12 @@ struct dxpw {
 	uint32_t seen;
 	char default_sink[DXPW_TEXT];
 	char default_source[DXPW_TEXT];
+	dxpw_level sink_level;
+	dxpw_level source_level;
+	float level_sink[DXPW_LEVEL_CHANNELS];
+	float level_source[DXPW_LEVEL_CHANNELS];
+	uint32_t level_seq;
+	uint32_t level_retry;
 	char error[DXPW_TEXT];
 	char buffer[DXPW_BUFFER];
 	int open;
@@ -126,6 +151,16 @@ typedef struct {
 	void (*context_destroy)(struct pw_context *);
 	struct pw_core *(*context_connect)(struct pw_context *, struct pw_properties *, size_t);
 	void (*proxy_destroy)(struct pw_proxy *);
+	struct pw_properties *(*properties_new_dict)(const struct spa_dict *);
+	struct pw_stream *(*stream_new)(struct pw_core *, const char *, struct pw_properties *);
+	void (*stream_add_listener)(struct pw_stream *, struct spa_hook *,
+			const struct pw_stream_events *, void *);
+	int (*stream_connect)(struct pw_stream *, enum pw_direction, uint32_t,
+			enum pw_stream_flags, const struct spa_pod **, uint32_t);
+	void (*stream_destroy)(struct pw_stream *);
+	struct pw_buffer *(*stream_dequeue_buffer)(struct pw_stream *);
+	int (*stream_queue_buffer)(struct pw_stream *, struct pw_buffer *);
+	int streams;
 } dxpw_pw_api;
 
 extern dxpw_pw_api dxpw_pw;
@@ -145,6 +180,13 @@ int dxpw_pw_load(void);
 #define pw_context_destroy dxpw_pw.context_destroy
 #define pw_context_connect dxpw_pw.context_connect
 #define pw_proxy_destroy dxpw_pw.proxy_destroy
+#define pw_properties_new_dict dxpw_pw.properties_new_dict
+#define pw_stream_new dxpw_pw.stream_new
+#define pw_stream_add_listener dxpw_pw.stream_add_listener
+#define pw_stream_connect dxpw_pw.stream_connect
+#define pw_stream_destroy dxpw_pw.stream_destroy
+#define pw_stream_dequeue_buffer dxpw_pw.stream_dequeue_buffer
+#define pw_stream_queue_buffer dxpw_pw.stream_queue_buffer
 
 int dxpw_open(void);
 void dxpw_close(void);
@@ -157,6 +199,16 @@ int dxpw_set_volume(int id, int milli);
 int dxpw_set_mute(int id, int mute);
 int dxpw_set_profile(int id, int profile);
 int dxpw_set_port(int id, int index);
+
+/* Writes [sink_l, sink_r, source_l, source_r] as linear peak amplitudes in
+   0..1 and returns 4; returns 0 and writes nothing before the first captured
+   block or when the capacity is below 4. A retargeted, paused or errored stream
+   publishes zeroes. */
+int dxpw_levels(float *out, int capacity);
+
+void dxpw_levels_init(dxpw *self);
+void dxpw_levels_refresh(dxpw *self);
+void dxpw_levels_shutdown(dxpw *self);
 
 void dxpw_dirty(dxpw *self);
 void dxpw_text(char *dest, const char *value);

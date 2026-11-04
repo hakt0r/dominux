@@ -4,12 +4,22 @@
 import { create_action } from './model.js'
 
 const GENERIC = Object.freeze([
-  { id: 'open', label: 'Open', types: ['application', 'file', 'folder'] },
-  { id: 'open-with', label: 'Open With', types: ['file', 'folder'], indirect: 'application' },
+  { id: 'open', label: 'Open', types: ['application', 'file', 'folder', 'media'] },
+  { id: 'open-with', label: 'Open With', types: ['file', 'media'], indirect: 'application' },
   { id: 'run', label: 'Run', types: ['command'] },
   { id: 'run-in-terminal', label: 'Run in Terminal', types: ['command'] },
   { id: 'ssh', label: 'SSH', types: ['host'], indirect: 'command' },
-  { id: 'reveal', label: 'Reveal', types: ['file', 'folder'] },
+  { id: 'reveal', label: 'Reveal', types: ['file', 'folder', 'media'] },
+  { id: 'play', label: 'Play', types: ['media'] },
+  { id: 'view', label: 'View', types: ['file', 'media'] },
+  { id: 'edit', label: 'Edit', types: ['file', 'media'] },
+  { id: 'copy', label: 'Copy', types: ['file', 'folder', 'media'], indirect: 'folder' },
+  { id: 'move', label: 'Move', types: ['file', 'folder', 'media'], indirect: 'folder' },
+  { id: 'rename', label: 'Rename', types: ['file', 'folder', 'media'], fields: [{ name: 'name', label: 'New name' }] },
+  { id: 'duplicate', label: 'Duplicate', types: ['file', 'folder', 'media'] },
+  { id: 'trash', label: 'Trash', types: ['file', 'folder', 'media'] },
+  { id: 'compress', label: 'Compress', types: ['file', 'folder', 'media'] },
+  { id: 'collection-run', label: 'Run Collection', types: ['collection'] },
 ])
 
 const dropped = (action) => action === null

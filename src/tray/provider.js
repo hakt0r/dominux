@@ -18,6 +18,21 @@ const clamp_unit = (value) => {
 const optional_unit = (value) => (value === null || value === undefined ? null : clamp_unit(value))
 const optional_flag = (value) => (value === null || value === undefined ? null : value === true)
 
+const pair_of = (value) =>
+  Array.isArray(value) && value.length >= 2 ? Object.freeze([clamp_unit(value[0]), clamp_unit(value[1])]) : null
+
+const levels_of = (value) => {
+  if (value === null || typeof value !== 'object') return null
+  const sink = pair_of(value.sink)
+  const source = pair_of(value.source)
+  return sink === null && source === null ? null : Object.freeze({ sink, source })
+}
+
+const badge_of = (value) => {
+  const parsed = Number(value)
+  return Number.isFinite(parsed) ? Math.max(0, Math.trunc(parsed)) : 0
+}
+
 const options_of = (raw) =>
   Array.isArray(raw)
     ? Object.freeze(raw.map((option) => Object.freeze({
@@ -83,6 +98,10 @@ export const normalize_element = (raw = {}) =>
     text: text_of(raw.text),
     tone: tone_of(raw.tone),
     title: text_of(raw.title),
+    level: optional_unit(raw.level),
+    levels: levels_of(raw.levels),
+    badge: badge_of(raw.badge),
+    pulse: raw.pulse === true,
   })
 
 export const create_provider = (spec = {}) => {

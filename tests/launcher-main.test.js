@@ -5,8 +5,8 @@ import { create_command } from '../src/launcher/command.js'
 import { config_path, normalize_config, sample_config, usage_path } from '../src/launcher/config.js'
 import { KEYVAL } from '../src/launcher/keys.js'
 import { load_catalog } from '../src/launcher/load.js'
-import { parse, run_surface, run_ui, view_height } from '../src/launcher/main.js'
-import { valid_actions, valid_objects } from '../src/launcher/model.js'
+import { create_object, valid_actions, valid_objects } from '../src/launcher/model.js'
+import { parse, request_reindex, resolve_browse, run_surface, run_ui, view_height } from '../src/launcher/main.js'
 
 const env_of = (table) => (key) => table[key]
 
@@ -20,14 +20,31 @@ test('XDG paths honour the environment and a config override', () => {
 
 test('config defaults enable every source and clamp the row count', () => {
   const config = normalize_config({})
-  assert.deepEqual(config.sources, { desktop: true, path: true, hosts: true })
+  assert.deepEqual(config.sources, {
+    desktop: true,
+    path: true,
+    hosts: true,
+    files: true,
+    media: true,
+    collections: true,
+  })
   assert.deepEqual(config.terminal, ['xterm'])
   assert.equal(config.desktopEnv, null)
   assert.equal(config.maxRows, 9)
+  assert.deepEqual(config.files, { depth: 4, limit: 4000 })
+  assert.equal(config.mediaDirs, null)
   assert.ok(Object.isFrozen(config))
   assert.equal(normalize_config({ maxRows: 1 }).maxRows, 3)
   assert.equal(normalize_config({ maxRows: 999 }).maxRows, 40)
   assert.equal(normalize_config({ maxRows: 'nope' }).maxRows, 9)
+})
+
+test('the file walk knobs clamp and mediaDirs is a list or null', () => {
+  assert.deepEqual(normalize_config({ files: { depth: 2, limit: 50 } }).files, { depth: 2, limit: 50 })
+  assert.deepEqual(normalize_config({ files: { depth: 0, limit: 0 } }).files, { depth: 0, limit: 1 })
+  assert.deepEqual(normalize_config({ files: { depth: 99, limit: 99999 } }).files, { depth: 8, limit: 20000 })
+  assert.deepEqual(normalize_config({ mediaDirs: ['/m', ''] }).mediaDirs, ['/m'])
+  assert.equal(normalize_config({ mediaDirs: 'nope' }).mediaDirs, null)
 })
 
 test('a source can be switched off by the file or by a flag', () => {
@@ -46,8 +63,10 @@ test('terminal and desktopEnv accept lists and reject junk', () => {
 
 test('the sample config is valid JSON with every published key', () => {
   const parsed = JSON.parse(sample_config())
-  assert.deepEqual(Object.keys(parsed).sort(), ['desktopEnv', 'maxRows', 'sources', 'terminal'])
-  assert.deepEqual(Object.keys(parsed.sources).sort(), ['desktop', 'hosts', 'path'])
+  assert.deepEqual(Object.keys(parsed).sort(), ['desktopEnv', 'files', 'maxRows', 'mediaDirs', 'sources', 'terminal'])
+  assert.deepEqual(Object.keys(parsed.sources).sort(), ['collections', 'desktop', 'files', 'hosts', 'media', 'path'])
+  assert.deepEqual(parsed.files, { depth: 4, limit: 4000 })
+  assert.equal(parsed.mediaDirs, null)
 })
 
 test('the argument parser reads the diagnostic flags', () => {
@@ -60,11 +79,14 @@ test('the argument parser reads the diagnostic flags', () => {
     html: false,
     webkit: false,
     daemon: false,
+    reindex: false,
     config: null,
     display: null,
     socket: null,
     print: '',
   })
+  assert.equal(parse(['--reindex']).flags.reindex, true)
+  assert.equal(parse([]).flags.reindex, false)
   assert.deepEqual(parse(['--no-path', '--no-hosts']).sources, { path: false, hosts: false })
   assert.equal(parse(['--config', '/tmp/x.json']).flags.config, '/tmp/x.json')
   assert.equal(parse(['--help']).flags.help, true)
@@ -114,6 +136,12 @@ test('the window grows with the open panes and is clamped', () => {
   const huge = pane({ active: true, rows: Array.from({ length: 100 }, () => ({})) })
   assert.equal(view_height({ panes: [huge] }), 560)
   assert.equal(view_height({ panes: [pane({}), pane({ open: false, active: true, rows: [{}] })] }), 180)
+})
+
+test('view_height adds one row per form field', () => {
+  const form = { index: 0, fields: [{ label: 'Name' }, { label: 'PIN' }] }
+  const action = pane({ role: 'action', active: true, rows: [], form })
+  assert.equal(view_height({ panes: [pane({}), action, pane({ role: 'indirect' })] }), 46 + 30 + 34 * 3 + 60)
 })
 
 const app = valid_objects([
@@ -320,4 +348,117 @@ test('the native surface ignores keys it does not map', async () => {
   const paint = paint_frames()
   await run_surface({ command, surface: fake.surface, painter: paint.painter, sleep: async () => {} })
   assert.equal(paint.views.length, 1)
+})
+
+const folder = create_object({
+  id: 'folder:/tmp/docs',
+  type: 'folder',
+  label: 'Docs',
+  payload: { path: '/tmp/docs' },
+})
+
+const fake_read = async () => [
+  { name: 'a.txt', path: '/tmp/docs/a.txt', kind: 'file' },
+  { name: 'sub', path: '/tmp/docs/sub', kind: 'dir' },
+  { name: '.hidden', path: '/tmp/docs/.hidden', kind: 'file' },
+]
+
+test('a folder resolves into its children, folders first', async () => {
+  const scoped = await resolve_browse({ object: folder }, { read: fake_read })
+  assert.equal(scoped.parent, folder)
+  assert.deepEqual(scoped.objects.map((object) => object.label), ['sub', 'a.txt'])
+  assert.deepEqual(scoped.objects.map((object) => object.type), ['folder', 'file'])
+  assert.equal(await resolve_browse({ object: create_object({ id: 'x', type: 'folder' }) }, { read: fake_read }), null)
+})
+
+test('a collection resolves its paths and stats them for folders', async () => {
+  const collection = create_object({
+    id: 'collection:work',
+    type: 'collection',
+    label: 'Work',
+    payload: { paths: ['/tmp/docs', '/tmp/a.txt'] },
+  })
+  const inspect = async (path) => ({ is_dir: path === '/tmp/docs' })
+  const scoped = await resolve_browse({ object: collection }, { read: fake_read, inspect })
+  assert.deepEqual(scoped.objects.map((object) => object.label), ['docs', 'a.txt'])
+  assert.deepEqual(scoped.objects.map((object) => object.type), ['folder', 'file'])
+})
+
+test('a browse effect scopes the native surface without closing it', async () => {
+  const command = create_command({ objects: [folder], actions: verbs })
+  const fake = fake_surface([key(KEYVAL.RETURN), key(KEYVAL.ESCAPE)])
+  const paint = paint_frames()
+  let resolved = 0
+  const result = await run_surface({
+    command,
+    surface: fake.surface,
+    painter: paint.painter,
+    browse: async () => {
+      resolved += 1
+      return resolve_browse({ object: folder }, { read: fake_read })
+    },
+    sleep: async () => {},
+  })
+  assert.equal(result, true)
+  assert.equal(resolved, 1)
+  assert.equal(command.view().scope, 1)
+  assert.deepEqual(
+    paint.views[paint.views.length - 1].panes[0].rows.map((row) => row.label),
+    ['..', 'sub', 'a.txt'],
+  )
+})
+
+test('a browse effect pushes a fresh document to the webkit popup', async () => {
+  const command = create_command({ objects: [folder], actions: verbs })
+  const fake = fake_popup([key(0, 0, 'docs'), key(KEYVAL.RETURN), { type: 'dismiss' }])
+  const run = run_ui({
+    command,
+    config: {},
+    popup: fake.popup,
+    browse: async () => resolve_browse({ object: folder }, { read: fake_read }),
+    sleep: async () => {},
+  })
+  assert.equal(await run, true)
+  assert.equal(fake.seen.scripts.length, 2)
+  assert.ok(fake.seen.scripts[1].includes('".."'))
+  assert.equal(fake.seen.closed, 1)
+})
+
+test('--reindex asks a live resident launcher and scans nothing', async () => {
+  const sent = []
+  let scans = 0
+  const outcome = await request_reindex({
+    flags: {},
+    config: {},
+    send: async (path, verb) => {
+      sent.push([path, verb])
+      return true
+    },
+    scan: async () => {
+      scans += 1
+      return {}
+    },
+  })
+  assert.equal(outcome, 'resident')
+  assert.equal(scans, 0)
+  assert.equal(sent.length, 1)
+  assert.equal(sent[0][1], 'reindex')
+  assert.ok(sent[0][0].endsWith('launcher-X0'))
+})
+
+test('--reindex scans and exits when no launcher is resident', async () => {
+  let scans = 0
+  const scanned = await request_reindex({
+    flags: { display: ':7' },
+    config: {},
+    send: async () => false,
+    scan: async () => {
+      scans += 1
+      return { objects: [] }
+    },
+  })
+  assert.equal(scanned, 'scanned')
+  assert.equal(scans, 1)
+  const failed = await request_reindex({ flags: {}, send: async () => false, scan: async () => null })
+  assert.equal(failed, 'failed')
 })

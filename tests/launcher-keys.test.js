@@ -9,7 +9,7 @@ test('enter runs, tab advances and shift+tab retreats', () => {
   assert.deepEqual(key(KEYVAL.RETURN), { type: 'run' })
   assert.deepEqual(key(KEYVAL.KP_ENTER), { type: 'run' })
   assert.deepEqual(key(KEYVAL.TAB), { type: 'next' })
-  assert.deepEqual(key(KEYVAL.TAB, 1), { type: 'next' })
+  assert.deepEqual(key(KEYVAL.TAB, 1), { type: 'prev' })
   assert.deepEqual(key(KEYVAL.LEFT_TAB), { type: 'prev' })
 })
 

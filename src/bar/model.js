@@ -3,7 +3,6 @@ import { clamp01, level_color, palette_of } from './theme.js'
 import { HISTORY_ROWS } from './history.js'
 
 const TITLE_LIMIT = 56
-const BATTERY_FULL = 1
 const TEMP_FULL = 100
 
 const gauge = (label, value, palette, title) => ({
@@ -18,31 +17,39 @@ const percent = (value) => `${Math.round(clamp01(value) * 100)}%`
 const gauges_of = (sensors, palette) => {
   const cpu = sensors.cpu ?? 0
   const memory = sensors.memory ?? 0
-  const net = sensors.net ?? 0
   const gauges = [
     gauge('C', cpu, palette, `CPU ${percent(cpu)}`),
     gauge('M', memory, palette, `Memory ${percent(memory)}`),
-    gauge('N', net, palette, `Network ${percent(net)}`),
   ]
-  if (sensors.battery !== null && sensors.battery !== undefined) {
-    const level = sensors.battery.level / BATTERY_FULL
-    gauges.push(gauge('B', level, palette, `Battery ${percent(level)}`))
-  }
   if (typeof sensors.temperature === 'number') {
     gauges.push(gauge('T', sensors.temperature / TEMP_FULL, palette, `Temperature ${Math.round(sensors.temperature)} C`))
   }
   return gauges
 }
 
-// The load graph rows, shaderbar-style: every core, then memory, network, the
-// hottest thermal zone and the battery.
+// The load graph rows, shaderbar-style: every core, then memory and network.
+// Network and energy draw their own levels behind their icons, so the graph
+// carries no duplicate rows.
 const series_of = (sensors) => {
   const cores = Array.isArray(sensors.cores) && sensors.cores.length > 0 ? sensors.cores : [sensors.cpu ?? 0]
   const extras = [sensors.memory ?? 0, sensors.net ?? 0]
-  if (typeof sensors.temperature === 'number') extras.push(sensors.temperature / TEMP_FULL)
-  if (sensors.battery !== null && sensors.battery !== undefined) extras.push(sensors.battery.level)
   const coreRows = Math.max(1, HISTORY_ROWS - extras.length)
   return [...cores.slice(0, coreRows), ...extras].slice(0, HISTORY_ROWS).map(clamp01)
+}
+
+const count_of = (value) => {
+  const parsed = Number(value)
+  return Number.isFinite(parsed) ? Math.max(0, Math.trunc(parsed)) : 0
+}
+
+const pair_of = (value) =>
+  Array.isArray(value) && value.length >= 2 ? [clamp01(value[0]), clamp01(value[1])] : null
+
+const levels_of = (value) => {
+  if (value === null || value === undefined || typeof value !== 'object') return null
+  const sink = pair_of(value.sink)
+  const source = pair_of(value.source)
+  return sink === null && source === null ? null : { sink, source }
 }
 
 const element_of = (element) => ({
@@ -50,7 +57,36 @@ const element_of = (element) => ({
   text: String(element.text ?? ''),
   tone: String(element.tone ?? 'text'),
   title: String(element.title ?? ''),
+  level: element.level === null || element.level === undefined ? null : clamp01(element.level),
+  levels: levels_of(element.levels),
+  badge: count_of(element.badge),
+  pulse: element.pulse === true,
 })
+
+const latest_of = (raw) => {
+  if (raw === null || raw === undefined || typeof raw !== 'object') return null
+  return {
+    id: String(raw.id ?? ''),
+    app: String(raw.app ?? ''),
+    summary: String(raw.summary ?? ''),
+    body: String(raw.body ?? ''),
+    tone: String(raw.tone ?? 'text'),
+  }
+}
+
+export const notify_of = (elements = [], summary = null) => {
+  const found = elements.find((element) => String(element.id ?? '') === 'notify') ?? null
+  if (found === null && summary === null) return null
+  const element = element_of(found ?? {})
+  const report = summary ?? {}
+  return {
+    ...element,
+    count: count_of(report.count ?? element.badge),
+    unread: count_of(report.unread ?? element.badge),
+    seq: report.seq ?? null,
+    latest: latest_of(report.latest),
+  }
+}
 
 export const normalize_icon = (entry) => ({
   key: String(entry.key ?? ''),
@@ -59,8 +95,12 @@ export const normalize_icon = (entry) => ({
   tone: String(entry.tone ?? 'text'),
 })
 
-export const bar_model = ({ sensors = {}, now = new Date(), title = '', workspaces = [], elements = [], icons = [], theme = {}, active_menu = '', hover_gauge = null } = {}) => {
+export const bar_model = ({
+  sensors = {}, now = new Date(), title = '', workspaces = [], elements = [], icons = [],
+  theme = {}, active_menu = '', hover_gauge = null, notify_summary = null,
+} = {}) => {
   const palette = palette_of(theme)
+  const list = Array.isArray(elements) ? elements : []
   return {
     left: [
       { text: sensors.user ?? 'user', color: palette.accent },
@@ -73,7 +113,8 @@ export const bar_model = ({ sensors = {}, now = new Date(), title = '', workspac
       urgent: workspace.urgent === true,
     })),
     title: String(title ?? '').slice(0, TITLE_LIMIT),
-    elements: elements.map(element_of),
+    elements: list.filter((element) => String(element.id ?? '') !== 'notify').map(element_of),
+    notify: notify_of(list, notify_summary),
     icons: icons.map(normalize_icon),
     active_menu: String(active_menu ?? ''),
     hover_gauge: Number.isInteger(hover_gauge) ? hover_gauge : null,

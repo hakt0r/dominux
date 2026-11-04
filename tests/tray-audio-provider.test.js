@@ -55,8 +55,10 @@ const backend_of = (options = {}) => {
   const record = (label, ...args) => calls.push([label, ...args])
   const error = options.action_error ?? null
   const snapshot = options.snapshot === undefined ? SNAPSHOT : options.snapshot
+  const levels = { value: options.levels ?? null }
   return {
     calls,
+    levels,
     backend: {
       open: async () => {
         record('open')
@@ -69,6 +71,10 @@ const backend_of = (options = {}) => {
       reconcile: async () => {
         record('reconcile')
         return options.reconcile_error ?? null
+      },
+      readLevels: async () => {
+        record('levels')
+        return levels.value
       },
       close: async () => null,
       set_default: async (name, source) => {
@@ -99,8 +105,10 @@ const provider_of = async (options = {}) => {
   const mock = backend_of(options)
   const provider = create_audio({ backend: mock.backend })
   await provider.refresh(1000)
-  return { provider, calls: mock.calls }
+  return { provider, calls: mock.calls, levels: mock.levels }
 }
+
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
 
 const called = (calls, label) => calls.filter((entry) => entry[0] === label)
 
@@ -109,9 +117,22 @@ test('the provider reads one snapshot and exposes the bar element', async () => 
   assert.equal(provider.id, 'audio')
   assert.equal(provider.title, 'Audio')
   assert.equal(provider.interval, 1000)
-  assert.deepEqual(provider.element(), { text: '󰕾 41', tone: 'text', title: 'Speaker · 41%' })
+  assert.deepEqual(provider.element(), {
+    text: '󰕾 41', tone: 'text', title: 'Speaker · 41%', level: 0.41, levels: null, badge: 0, pulse: false,
+  })
   assert.equal(called(calls, 'reconcile').length, 1)
   assert.equal(called(calls, 'poll').length, 1)
+})
+
+test('the element carries live levels without another snapshot', async () => {
+  const { provider, calls, levels } = await provider_of({ levels: { sink: [0.5, 0.25], source: [0.75, 0.125] } })
+  assert.deepEqual(provider.element().levels, { sink: [0.5, 0.25], source: [0.75, 0.125] })
+  levels.value = { sink: [1, 0.5], source: null }
+  provider.element()
+  await settle()
+  assert.deepEqual(provider.element().levels, { sink: [1, 0.5], source: null })
+  assert.equal(called(calls, 'poll').length, 1)
+  assert.equal(called(calls, 'reconcile').length, 1)
 })
 
 test('the refresh interval throttles the snapshot and reconciles after thirty seconds', async () => {

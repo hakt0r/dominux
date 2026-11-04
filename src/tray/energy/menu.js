@@ -63,13 +63,12 @@ export const element_of = (state) => {
   if (battery !== null && battery.percent !== null) {
     const charging = CHARGING_STATES.includes(battery.state)
     const glyph = charging ? '󰂄' : '󰁹'
-    const plus = charging ? '+' : ''
-    return { text: `${glyph} ${Math.round(battery.percent)}${plus}`, tone: battery_tone(battery), title }
+    return { text: glyph, tone: battery_tone(battery), title, level: battery.percent / PERCENT_SCALE }
   }
   if (battery === null && external_power(null, state.on_battery) === true) {
-    return { text: '󰚥', tone: 'accent', title }
+    return { text: '󰚥', tone: 'accent', title, level: null }
   }
-  return { text: '󰂃 --', tone: 'dim', title }
+  return { text: '󰂃', tone: 'dim', title, level: null }
 }
 
 const battery_detail = (state) =>

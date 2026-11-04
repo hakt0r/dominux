@@ -33,6 +33,7 @@ export const DEFAULT_THEME = Object.freeze({
   good: '#4ade80',
   warn: '#fbbf24',
   bad: '#fb7185',
+  neon: '#eaff00',
 })
 
 export const palette_of = (overrides = {}) => {

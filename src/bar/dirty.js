@@ -30,14 +30,42 @@ const workspaces_key = (key, workspaces) => {
   return mixed
 }
 
+const levels_key = (key, levels) => {
+  if (levels === null || levels === undefined) return mix(key, 0)
+  const sink = levels.sink ?? EMPTY
+  const source = levels.source ?? EMPTY
+  let mixed = mix(key, 1)
+  mixed = mix_number(mixed, sink[0] ?? 0)
+  mixed = mix_number(mixed, sink[1] ?? 0)
+  mixed = mix_number(mixed, source[0] ?? 0)
+  return mix_number(mixed, source[1] ?? 0)
+}
+
 const elements_key = (key, elements) => {
   let mixed = mix(key, elements.length)
   for (const element of elements) {
     mixed = mix_text(mixed, element.id)
     mixed = mix_text(mixed, element.text)
     mixed = mix_text(mixed, element.tone)
+    mixed = mix_number(mixed, element.level ?? -1)
+    mixed = mix_number(mixed, element.badge ?? 0)
+    mixed = mix(mixed, element.pulse === true ? 1 : 0)
+    mixed = levels_key(mixed, element.levels)
   }
   return mixed
+}
+
+const notify_key = (key, notify) => {
+  if (notify === null || notify === undefined) return mix(key, 0)
+  let mixed = mix(key, 1)
+  mixed = mix_text(mixed, notify.text)
+  mixed = mix_text(mixed, notify.tone)
+  mixed = mix_number(mixed, notify.count)
+  mixed = mix_number(mixed, notify.badge)
+  mixed = mix(mixed, notify.pulse === true ? 1 : 0)
+  mixed = mix_number(mixed, notify.seq ?? -1)
+  mixed = mix_text(mixed, notify.latest?.app ?? '')
+  return mix_text(mixed, notify.latest?.summary ?? '')
 }
 
 const gauges_key = (key, gauges) => {
@@ -81,6 +109,7 @@ export const model_key = (model = {}) => {
   key = segments_key(key, model.left ?? EMPTY)
   key = workspaces_key(key, model.workspaces ?? EMPTY)
   key = elements_key(key, model.elements ?? EMPTY)
+  key = notify_key(key, model.notify ?? null)
   key = gauges_key(key, model.gauges ?? EMPTY)
   key = icons_key(key, model.icons ?? EMPTY)
   return series_key(key, model.series ?? EMPTY)

@@ -163,11 +163,11 @@ await test('WirelessEnabled changes the toggle without a bus read', async () => 
 await test('an AP strength change updates the row and the element in place', async () => {
   const bus = fake_bus()
   const provider = await provider_of(bus)
-  assert.equal(provider.element().text, '󰖩 72')
+  assert.equal(provider.element().text, '󰤢')
 
   const rule = bus.handlers.find((entry) => entry.rule.path_namespace === `${NM_PATH}/AccessPoints`)
   rule.handler({ path: ap(1), body: [PROPS, new Map([['Strength', variant('y', 40)]]), []] })
-  assert.equal(provider.element().text, '󰖩 40')
+  assert.equal(provider.element().text, '󰤟')
   await provider.act('net:expand:networks')
   assert.equal(by_action(provider.menu(), 'wifi:connect:Home').trailing, '40%')
   assert.equal(list_calls(bus), 0)

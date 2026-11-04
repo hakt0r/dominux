@@ -2,7 +2,7 @@
 // the direct thing you pick; an action is a verb that accepts it, optionally
 // with an indirect object (its argument). Pure: no clock, no I/O, no display.
 
-export const TYPES = Object.freeze(['application', 'command', 'file', 'folder', 'host'])
+export const TYPES = Object.freeze(['application', 'command', 'file', 'folder', 'host', 'media', 'collection'])
 export const ANY = '*'
 
 export const DEFAULT_ACTIONS = Object.freeze({
@@ -11,6 +11,8 @@ export const DEFAULT_ACTIONS = Object.freeze({
   file: 'open',
   folder: 'open',
   host: 'ssh',
+  media: 'play',
+  collection: 'collection-run',
 })
 
 const text_of = (value) => String(value ?? '').trim()
@@ -33,8 +35,28 @@ const type_of = (value) => (TYPES.includes(value) ? value : 'file')
 
 const indirect_of = (value) => {
   if (value === null || value === undefined || value === '') return null
-  return value === ANY ? ANY : type_of(value)
+  if (value === ANY) return ANY
+  if (Array.isArray(value)) {
+    const types = [...new Set(value.map(type_of))]
+    return types.length === 0 ? null : Object.freeze(types)
+  }
+  return type_of(value)
 }
+
+const field_of = (raw = {}) => {
+  const name = text_of(raw?.name)
+  if (name === '') return null
+  return Object.freeze({
+    name,
+    label: text_of(raw?.label) || name,
+    secret: raw?.secret === true,
+    value: raw?.value ?? null,
+    default: raw?.value ?? null,
+  })
+}
+
+const fields_of = (value) =>
+  Object.freeze((Array.isArray(value) ? value : []).map(field_of).filter((field) => field !== null))
 
 export const create_object = (raw = {}) => {
   const source = raw ?? {}
@@ -62,6 +84,7 @@ export const create_action = (raw = {}) => {
     label: text_of(source.label) || id,
     types: types.length === 0 ? Object.freeze([ANY]) : types,
     indirect: indirect_of(source.indirect),
+    fields: fields_of(source.fields),
     object: text_of(source.object) || null,
     exec: text_of(source.exec) || null,
     run: typeof source.run === 'function' ? source.run : null,

@@ -55,18 +55,28 @@ await test('each gauge carries a semantic title and hit-tests at its own ring', 
   const model = model_of()
   const layout = layout_of(model)
   const titles = layout.gauge_slots.map((slot) => slot.title)
-  assert.deepEqual(titles, ['CPU 30%', 'Memory 40%', 'Network 10%', 'Battery 50%', 'Temperature 40 C'])
+  assert.deepEqual(titles, ['CPU 30%', 'Memory 40%', 'Temperature 40 C'])
   for (const slot of layout.gauge_slots) {
     const hit = gauge_hit(layout.gauge_slots, slot.x + slot.radius, slot.y)
     assert.equal(hit.index, slot.index, `${slot.label} is hit at its own radius`)
   }
 })
 
-await test('the shader draws the tooltip pass after normal glyphs and icons', () => {
-  const source_text = shader_source({ workgroup: 64, gauge_slots: 8, history_columns: 256 })
+await test('the gauge arcs sit between the sensor graph and the title zone', () => {
+  const layout = layout_of(model_of())
+  assert.ok(layout.history_x + layout.history_width + 5 <= layout.gauge_left, 'the graph ends before the gauge band')
+  assert.ok(layout.gauge_left <= layout.gauge_right, 'the gauge band has extent')
+  assert.ok(layout.gauge_right <= layout.title_left, 'the gauge band ends before the title')
+})
+
+await test('the shader draws rings before glyphs and overlay glyphs last', () => {
+  const source_text = shader_source({ workgroup: 64, gauge_slots: 8, history_columns: 256, level_columns: 64 })
   assert.ok(source_text.includes('fn sample_glyph'))
+  assert.ok(source_text.indexOf('r < ring_total') < source_text.indexOf('i < icon_count'), 'rings paint under every glyph')
+  assert.ok(source_text.indexOf('r < ring_total') < source_text.indexOf('i = glyph_split'), 'rings paint before normal glyphs')
   assert.ok(source_text.indexOf('i = rect_split') > source_text.indexOf('i = 0u; i < icon_count'))
   assert.ok(source_text.indexOf('i = glyph_split') > source_text.indexOf('i = rect_split'))
+  assert.ok(source_text.includes('params.view.x'), 'the history graph is offset to its layout slot')
 })
 
 await test('a hovered gauge draws its title over a background rect', () => {

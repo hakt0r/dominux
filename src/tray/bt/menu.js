@@ -9,7 +9,7 @@ const WIDTH = 320
 const SCAN_SECONDS = 30
 const DISCOVERED_LIMIT = 6
 
-const element = (text, tone, title) => ({ text, tone, title })
+const element = (text, tone, title, badge = 0) => ({ text, tone, title, level: null, badge })
 
 export const element_of = (state) => {
   if (!state.available) return element('󰂲', 'dim', 'Bluetooth: BlueZ unavailable')
@@ -18,7 +18,7 @@ export const element_of = (state) => {
   if (!state.adapter.powered) return element('󰂲', 'dim', `Bluetooth off · ${alias}`)
   const count = state.devices.filter((device) => device.connected).length
   if (count === 0) return element('󰂯', 'warn', `Bluetooth on · no devices · ${alias}`)
-  return element(`󰂱 ${count}`, 'good', `Bluetooth · ${count} connected · ${alias}`)
+  return element('󰂱', 'good', `Bluetooth · ${count} connected · ${alias}`, count)
 }
 
 const subtitle_of = (state) => {

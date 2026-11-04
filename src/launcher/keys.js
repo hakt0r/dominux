@@ -20,6 +20,7 @@ export const KEYVAL = Object.freeze({
 
 const CONTROL = 4
 const MOD1 = 8
+const SHIFT = 1
 const PAGE = 5
 
 export const key_event = (message = {}) => {
@@ -27,7 +28,7 @@ export const key_event = (message = {}) => {
   const state = Number(message.state) || 0
   const text = typeof message.text === 'string' ? message.text : ''
   if (keyval === KEYVAL.RETURN || keyval === KEYVAL.KP_ENTER) return { type: 'run' }
-  if (keyval === KEYVAL.TAB) return { type: 'next' }
+  if (keyval === KEYVAL.TAB) return (state & SHIFT) !== 0 ? { type: 'prev' } : { type: 'next' }
   if (keyval === KEYVAL.LEFT_TAB) return { type: 'prev' }
   if (keyval === KEYVAL.BACKSPACE) return { type: 'backspace' }
   if (keyval === KEYVAL.ESCAPE) return { type: 'dismiss' }

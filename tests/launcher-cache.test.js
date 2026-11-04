@@ -1,7 +1,10 @@
 // launcher cache — the catalog on disk: round trip, staleness, shape drift.
 
 import { test, assert } from 'test:runner'
+import { remove } from 'rt:io'
 import { read_catalog_cache, write_catalog_cache, CACHE_TTL_MS } from '../src/launcher/cache.js'
+import { normalize_config } from '../src/launcher/config.js'
+import { load_catalog_cached, reindex } from '../src/launcher/load.js'
 
 const config = { sources: { desktop: true, path: false, hosts: false }, desktopEnv: null }
 const object = (id) => ({ id, type: 'application', label: id })
@@ -66,4 +69,24 @@ test('a failed write is reported rather than thrown', async () => {
     },
   })
   assert.equal(ok, false)
+})
+
+test('force bypasses a fresh cache and rewrites it, and reindex is that alias', async () => {
+  const root = `/tmp/dominux-launcher-cache-${Date.now()}`
+  const cachePath = `${root}/catalog.json`
+  const config = normalize_config({ sources: { path: false, hosts: false, files: false, media: false, collections: false } })
+  const scanners = (id) => ({ desktop: async () => [object(id)] })
+
+  const first = await load_catalog_cached(config, { cachePath, now: () => 1000, ttl: 1e9, scanners: scanners('app:old') })
+  assert.deepEqual(first.objects.map((entry) => entry.id), ['app:old'])
+
+  const cached = await load_catalog_cached(config, { cachePath, now: () => 2000, ttl: 1e9, scanners: scanners('app:new') })
+  assert.deepEqual(cached.objects.map((entry) => entry.id), ['app:old'])
+
+  const forced = await reindex(config, { cachePath, now: () => 3000, scanners: scanners('app:new') })
+  assert.deepEqual(forced.objects.map((entry) => entry.id), ['app:new'])
+
+  const reread = await load_catalog_cached(config, { cachePath, now: () => 4000, ttl: 1e9, scanners: scanners('app:newer') })
+  assert.deepEqual(reread.objects.map((entry) => entry.id), ['app:new'])
+  await remove(root, { recursive: true })
 })

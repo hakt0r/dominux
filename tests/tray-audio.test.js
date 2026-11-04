@@ -139,21 +139,26 @@ const with_volume = (id, volume, extra = {}) => ({
   nodes: SNAPSHOT.nodes.map((entry) => (entry.id === id ? { ...entry, volume, ...extra } : entry)),
 })
 
-test('the bar element is a glyph, a cubic percent and the device title', () => {
+test('the bar element is a glyph, a cubic percent, the device title and the gauge level', () => {
   const element = audio_element(state_of())
   assert.equal(element.text, '󰕾 41')
   assert.equal(element.tone, 'text')
   assert.equal(element.title, 'Speaker · 41%')
+  assert.equal(element.level, 0.41)
+  assert.equal(element.levels, null)
   assert.equal(audio_element(state_of(with_volume(63, 1, { mute: true }))).text, '󰖁 100')
   assert.equal(audio_element(state_of(with_volume(63, 1, { mute: true }))).tone, 'dim')
   assert.equal(audio_element(state_of(with_volume(63, 3))).tone, 'warn')
+  assert.equal(audio_element(state_of(with_volume(63, 3))).level, 1.44)
 })
 
-test('no output device is a dim placeholder carrying the failure', () => {
+test('no output device is a dim placeholder carrying the failure and no gauge', () => {
   const element = audio_element(normalize_state({}), 'pipewire unavailable')
   assert.equal(element.text, '󰖁 --')
   assert.equal(element.tone, 'dim')
   assert.equal(element.title, 'pipewire unavailable')
+  assert.equal(element.level, null)
+  assert.equal(element.levels, null)
 })
 
 test('the collapsed menu is two meters, two mutes, one row per stream and one devices row', () => {

@@ -84,6 +84,14 @@ test('the daemon answers a changed request once and returns only the verb', asyn
   assert.equal(await control.read(), 'hide')
 })
 
+test('reindex travels through the same one-line channel as toggle', async () => {
+  const fake = fake_io({ [BEAT]: `${NOW - 10}\n` })
+  const control = await open_control(PATH, fake.io)
+  assert.equal(await send_command(PATH, 'reindex', { ...fake.io, now: () => NOW }), true)
+  assert.equal(fake.store.get(PATH), `${NOW} reindex\n`)
+  assert.equal(await control.read(), 'reindex')
+})
+
 test('the daemon beats on its own clock, not on every poll', async () => {
   let clock = NOW
   const fake = fake_io({})

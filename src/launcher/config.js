@@ -7,7 +7,13 @@ const DEFAULT_TERMINAL = Object.freeze(['xterm'])
 const DEFAULT_MAX_ROWS = 9
 const MIN_ROWS = 3
 const MAX_ROWS = 40
-export const SOURCES = Object.freeze(['desktop', 'path', 'hosts'])
+const DEFAULT_DEPTH = 4
+const DEFAULT_LIMIT = 4000
+const MIN_DEPTH = 0
+const MAX_DEPTH = 8
+const MIN_LIMIT = 1
+const MAX_LIMIT = 20000
+export const SOURCES = Object.freeze(['desktop', 'path', 'hosts', 'files', 'media', 'collections'])
 
 const home_of = (read_env) => read_env('HOME') ?? '/'
 
@@ -33,6 +39,20 @@ export const usage_path = (read_env = env) => `${state_dir(read_env)}/launcher-u
 
 const clamp = (value, low, high) => Math.max(low, Math.min(value, high))
 
+const number_of = (value, fallback) => {
+  const number = Number(value)
+  return Number.isFinite(number) ? number : fallback
+}
+
+const files_of = (raw = {}) =>
+  Object.freeze({
+    depth: clamp(number_of(raw?.depth, DEFAULT_DEPTH), MIN_DEPTH, MAX_DEPTH),
+    limit: clamp(number_of(raw?.limit, DEFAULT_LIMIT), MIN_LIMIT, MAX_LIMIT),
+  })
+
+const dirs_of = (value) =>
+  Array.isArray(value) ? Object.freeze(value.map(String).filter((entry) => entry !== '')) : null
+
 const strings_of = (value, fallback) =>
   Array.isArray(value) && value.length > 0 ? Object.freeze(value.map(String).filter((entry) => entry !== '')) : fallback
 
@@ -53,6 +73,8 @@ export const normalize_config = (raw = {}, options = {}) => {
     terminal: terminal.length === 0 ? DEFAULT_TERMINAL : terminal,
     desktopEnv: desktop_env === null || desktop_env === undefined ? null : desktop_env,
     maxRows: clamp(Number(source.maxRows) || DEFAULT_MAX_ROWS, MIN_ROWS, MAX_ROWS),
+    files: files_of(source.files),
+    mediaDirs: dirs_of(source.mediaDirs),
     usagePath: typeof source.usagePath === 'string' && source.usagePath !== '' ? source.usagePath : usage_path(),
   })
 }
@@ -60,10 +82,12 @@ export const normalize_config = (raw = {}, options = {}) => {
 export const sample_config = () =>
   `${JSON.stringify(
     {
-      sources: { desktop: true, path: true, hosts: true },
+      sources: { desktop: true, path: true, hosts: true, files: true, media: true, collections: true },
       terminal: ['xterm'],
       desktopEnv: null,
       maxRows: DEFAULT_MAX_ROWS,
+      files: { depth: DEFAULT_DEPTH, limit: DEFAULT_LIMIT },
+      mediaDirs: null,
     },
     null,
     2,
