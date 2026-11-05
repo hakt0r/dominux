@@ -82,8 +82,13 @@ const composite = (state, client, render, { op, src, mask = 0, dst, srcX = 0, sr
   ]))
 
 const glyph_body = () => {
+  // X Render stores glyph images bottom-up: the first scanline is the bottom
+  // row. Send the rows in that order so the drawn glyph matches COVERAGE.
   const rows = []
-  for (let y = 0; y < SIZE; y++) for (let x = 0; x < SIZE; x++) rows.push(COVERAGE[y * SIZE + x])
+  for (let y = 0; y < SIZE; y++) {
+    const source = SIZE - 1 - y
+    for (let x = 0; x < SIZE; x++) rows.push(COVERAGE[source * SIZE + x])
+  }
   return [
     ...u32(GLYPH_SET), ...u32(1), ...u32(1),
     ...u16(SIZE), ...u16(SIZE), ...i16(0), ...i16(0), ...i16(SIZE), ...i16(0), ...rows,

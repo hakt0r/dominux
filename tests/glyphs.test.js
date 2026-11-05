@@ -49,3 +49,12 @@ await test('releasing the last reference returns the rect to the free list', () 
   assert.equal(reused.y, firstRect.y, 'the freed rect is reused')
   assert.equal(uploads.length, 2, 'the new bitmap is uploaded once')
 })
+
+await test('the atlas flips the bottom-up glyph image to top-down rows', () => {
+  const { state, uploads } = fake_state()
+  const glyphset = { glyphs: new Map() }
+  const source = { width: 2, height: 2, stride: 2, bitmap: Uint8Array.from([1, 2, 3, 4]), atlas: null }
+  upload_glyph(state, glyphset, 1, source)
+  const alpha = [...uploads[0].bytes].filter((_, index) => index % 4 === 3)
+  assert.deepEqual(alpha, [3, 4, 1, 2], 'the first protocol row lands on the bottom atlas row')
+})
