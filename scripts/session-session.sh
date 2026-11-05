@@ -96,7 +96,7 @@ cd /
 DOMINUX_PAM_SERVICE=dominux DOMINUX_PAM_USER=root DOMINUX_PAM_TTY=/dev/tty1 \
     /usr/bin/jsrex run "$CLI" session \
         --attach :0 --session dominux --user root \
-        --apps "xterm -T 'dominux terminal' -bg '#101010' -fg '#d0d0d0' -e /usr/local/bin/dominux-sessioncheck-terminal" \
+        --apps "xterm -fa 'DejaVu Sans Mono' -fs 12 -T 'dominux terminal' -bg '#101010' -fg '#d0d0d0' -e /usr/local/bin/dominux-sessioncheck-terminal" \
         2>&1 | tee -a "$LOG" >"$CONSOLE" &
 SESSION_PID=$!
 mark "SESSION_PID $SESSION_PID"

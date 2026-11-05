@@ -52,7 +52,7 @@ def axis(value):
 
 
 def buttons(name):
-    return {'left': 0, 'middle': 1, 'right': 2}.get(name, 0)
+    return {'left': 'left', 'middle': 'middle', 'right': 'right'}.get(name, 'left')
 
 
 def main(argv):
