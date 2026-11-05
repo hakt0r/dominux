@@ -3,24 +3,17 @@
 // through the shared DRI3 path. A partial update uploads and presents only the
 // changed row band.
 
-import { connect, socket_of } from 'rt:x11'
 import { env } from 'rt:io'
+
+import { open_connection } from './connection.js'
+import { create_presenter } from './presenter.js'
 
 const tracing = env('DOMINUX_BAR_TRACE') === '1'
 const trace = (label) => { if (tracing) console.error(`dominux frames: ${label}`) }
-import { load_shim } from '../backend/shim.js'
-import { create_presenter } from './presenter.js'
-
 const FORMAT = 'bgra8unorm'
 const COPY_DST = 2
 const SLOTS = 2
-const DEFAULT_SOCKET = '/tmp/.X11-unix/X1'
 const the_error = (error) => error
-
-const open_connection = async () => {
-  const shim = await load_shim()
-  return connect({ socket: socket_of(env('DISPLAY')) ?? DEFAULT_SOCKET, shim })
-}
 
 const request_device = async () => {
   if (typeof navigator === 'undefined' || navigator.gpu === undefined) {

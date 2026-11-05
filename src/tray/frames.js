@@ -5,6 +5,7 @@
 
 import { env } from 'rt:io'
 import { create_frames } from '../x11p/frames.js'
+import { open_connection } from '../x11p/connection.js'
 
 const tracing = env('DOMINUX_BAR_TRACE') === '1'
 const trace = (label) => { if (tracing) console.error(`dominux pipe: ${label}`) }
@@ -34,8 +35,11 @@ const frame_of = (meta, bytes) => {
   return { ...meta, bytes }
 }
 
-export const create_frame_pipe = ({ native, shim_of, frames = null, device = null }) => {
-  const target = frames ?? create_frames({ device })
+export const create_frame_pipe = ({
+  native, shim_of, frames = null, device = null,
+  connection_of = open_connection, frames_of = create_frames,
+}) => {
+  const target = frames ?? frames_of({ device, connection_of })
   const state = { block: null, capacity: 0, meta: null, seq: -1 }
 
   const block_of = async (shim, bytes) => {

@@ -4,6 +4,10 @@
 
 import { test, assert } from 'test:runner'
 import { create_frame_pipe } from '../src/tray/frames.js'
+import { create_popup } from '../src/tray/popup.js'
+import { create_host } from '../src/tray/host.js'
+import { create_registry } from '../src/tray/registry.js'
+import { item, menu, section } from '../src/tray/provider.js'
 
 const META_POINTER = 2
 
@@ -158,4 +162,98 @@ test('a missing, malformed or truncated native frame is a value, not a throw', a
     frames: fake_frames(),
   })
   assert.equal((await truncated.deliver(frame_message())) instanceof Error, true)
+})
+
+const popup_native = () => {
+  const calls = []
+  const inbox = []
+  const state = { box: null }
+  return {
+    calls,
+    inbox,
+    box: () => state.box,
+    async open(document, x, y, width, height) {
+      state.box = { width, height }
+      calls.push(['open', document, x, y, width, height])
+      return 0
+    },
+    async update(document) {
+      calls.push(['update', document])
+      return 0
+    },
+    async prefetch() {
+      return 0
+    },
+    async move() {
+      return 0
+    },
+    async show() {
+      calls.push(['show'])
+      return 0
+    },
+    async close() {
+      return 0
+    },
+    async poll() {
+      return inbox.shift() ?? null
+    },
+    async alive() {
+      return 1
+    },
+  }
+}
+
+const provider = () =>
+  create_registry([{
+    id: 'net',
+    title: 'Network',
+    interval: 5000,
+    async refresh() {},
+    element: () => ({ text: 'net', tone: 'good' }),
+    menu: () => menu({ title: 'Network', sections: [section('Wi-Fi', [item({ action: 'toggle', label: 'Wi-Fi' })])] }),
+    async act() {
+      return true
+    },
+  }])
+
+// The rig replaces src/x11p/frames.js with a PutImage transport that takes its
+// connection from `connection_of`; without that factory every frame is lost and
+// the popup never maps. The real transport falls back to the same factory, so a
+// pipe that always supplies it is correct on both.
+test('the popup transport is built with an X connection factory', () => {
+  const built = []
+  create_frame_pipe({
+    native: fake_native(48),
+    shim_of: async () => fake_shim(),
+    frames_of: (options) => {
+      built.push(options)
+      return fake_frames()
+    },
+  })
+  assert.equal(built.length, 1)
+  assert.equal(typeof built[0].connection_of, 'function')
+})
+
+test('opening a provider presents its menu frame and maps the popup', async () => {
+  const native = popup_native()
+  const frames = fake_frames()
+  const opened = []
+  const present = frames.present
+  frames.present = async (frame) => {
+    opened.push(frame)
+    return present(frame)
+  }
+  const pipe = create_frame_pipe({ native: fake_native(48), shim_of: async () => fake_shim(), frames })
+  const host = create_host({ registry: provider(), popup: create_popup({ native, frames: pipe }), milli: 1000 })
+  assert.equal(await host.open('net', 40, 24), 'net')
+  const document = native.calls.find((call) => call[0] === 'open')[1]
+  assert.ok(document.includes('<title>Network</title>'))
+  const box = native.box()
+  native.inbox.push(JSON.stringify({
+    type: 'frame', seq: 7, window: 0x2a, width: box.width, height: box.height,
+    stride: 16, depth: 32, y: 0,
+  }))
+  await host.poll()
+  assert.equal(opened.length, 1)
+  assert.equal(native.calls.some((call) => call[0] === 'show'), true)
 })
