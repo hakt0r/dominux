@@ -4,6 +4,7 @@ import { HISTORY_ROWS } from './history.js'
 
 const TITLE_LIMIT = 56
 const TEMP_FULL = 100
+const PROVIDER_ORDER = Object.freeze(['audio', 'bt', 'net', 'energy', 'account'])
 
 const gauge = (label, value, palette, title) => ({
   label,
@@ -88,6 +89,20 @@ export const notify_of = (elements = [], summary = null) => {
   }
 }
 
+const provider_rank = (element) => {
+  const at = PROVIDER_ORDER.indexOf(String(element.id ?? ''))
+  return at < 0 ? PROVIDER_ORDER.length : at
+}
+
+// The strip reads audio, bt, net, energy, account no matter how a provider
+// registered: the registry is ordered, the bar owns the visual order.
+const provider_elements = (list) =>
+  list
+    .filter((element) => String(element.id ?? '') !== 'notify')
+    .map((element, index) => ({ element, index }))
+    .sort((left, right) => provider_rank(left.element) - provider_rank(right.element) || left.index - right.index)
+    .map(({ element }) => element_of(element))
+
 export const normalize_icon = (entry) => ({
   key: String(entry.key ?? ''),
   icon: entry.icon ?? null,
@@ -113,7 +128,7 @@ export const bar_model = ({
       urgent: workspace.urgent === true,
     })),
     title: String(title ?? '').slice(0, TITLE_LIMIT),
-    elements: list.filter((element) => String(element.id ?? '') !== 'notify').map(element_of),
+    elements: provider_elements(list),
     notify: notify_of(list, notify_summary),
     icons: icons.map(normalize_icon),
     active_menu: String(active_menu ?? ''),

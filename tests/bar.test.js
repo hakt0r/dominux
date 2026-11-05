@@ -24,6 +24,7 @@ import { bitmap_source, text_width } from '../src/bar/bitmap.js'
 import { create_atlas } from '../src/bar/atlas.js'
 import { create_engine } from '../src/bar/engine.js'
 import { create_bar } from '../src/bar/index.js'
+import { write_params } from '../src/bar/gpu.js'
 import { DEFAULT_THEME, mix, palette_of } from '../src/bar/theme.js'
 import { i3_frame, workspace_of, focused_title } from '../src/bar/i3.js'
 import { DEFAULT_CONFIG, normalize_config, parse_config, sample_config } from '../src/bar/config.js'
@@ -136,6 +137,30 @@ await test('the history ring wraps and keeps one row per series', () => {
   history.push([0.9, 0.8])
   assert.equal(history.head, 1)
   assert.ok(Math.abs(history.value(0, 1) - 0.9) < 1e-6, 'a Float32 ring keeps the sample')
+})
+
+await test('the history ring reports the live rows, not the ring capacity', () => {
+  const history = create_history({ rows: 8, columns: 4 })
+  history.push([0.2, 0.4, 0.6])
+  assert.equal(history.active, 3, 'three series rows were written')
+  assert.equal(history.rows, 8, 'the ring keeps its full stride')
+  history.push([])
+  assert.equal(history.active, 0, 'an empty sample leaves no live rows')
+})
+
+await test('the shader uniform carries the live history rows and the graph slot', () => {
+  const params = new ArrayBuffer(256)
+  const floats = new Float32Array(params)
+  const uints = new Uint32Array(params)
+  const history = create_history({ rows: 8, columns: 4 })
+  history.push([0.2, 0.4, 0.6])
+  write_params(floats, uints, 960, 24, { history, history_x: 120, history_width: 256 })
+  assert.equal(floats[5], 3, 'metrics.y is the live row count, not the 8-row capacity')
+  assert.equal(floats[6], 1, 'metrics.z is the ring head')
+  assert.equal(floats[52], 120, 'view.x is the graph origin')
+  assert.equal(floats[53], 256, 'view.y is the graph width')
+  write_params(floats, uints, 960, 24, { history: create_history({ rows: 8, columns: 4 }) })
+  assert.equal(floats[5], 0, 'an unsampled ring draws no graph')
 })
 
 await test('the draw list carries every glyph, rect and icon the shader needs', () => {
@@ -305,7 +330,7 @@ await test('the strip reads left to right and right-aligns the providers', async
   const bar = await tray_bar()
   await bar.update()
   const layout = bar.layout()
-  assert.deepEqual(layout.slots.map((slot) => slot.id), ['net', 'bt'])
+  assert.deepEqual(layout.slots.map((slot) => slot.id), ['bt', 'net'], 'the documented audio, bt, net order wins')
   const last = layout.slots[layout.slots.length - 1]
   assert.equal(last.x + last.width, layout.right_limit, 'providers own the right edge')
   assert.ok(layout.sni.x + layout.sni.width <= layout.dock.x, 'SNI icons sit left of the dock')
@@ -314,6 +339,52 @@ await test('the strip reads left to right and right-aligns the providers', async
   assert.ok(layout.clock_x >= layout.history_x, 'the clock is an overlay inside the graph')
   assert.ok(layout.clock_x + layout.clock_width <= layout.history_x + layout.history_width + 5, 'the clock stays on the graph')
   assert.equal(layout.dock.width, 96)
+})
+
+await test('the strip restores the documented provider order when the registry drifts', async () => {
+  const bar = await tray_bar({
+    registry: registry_of([
+      { id: 'account', text: 'acct', tone: 'text', title: 'Account' },
+      { id: 'energy', text: 'bat', tone: 'good', title: 'Energy' },
+      { id: 'net', text: 'net', tone: 'accent', title: 'Network' },
+      { id: 'bt', text: 'bt', tone: 'violet', title: 'Bluetooth' },
+      { id: 'audio', text: 'audio', tone: 'text', title: 'Audio' },
+    ]),
+  })
+  await bar.update()
+  const order = ['audio', 'bt', 'net', 'energy', 'account']
+  assert.deepEqual(bar.model.elements.map((element) => element.id), order, 'the model reads in the documented order')
+  const layout = bar.layout()
+  assert.deepEqual(layout.slots.map((slot) => slot.id), order, 'the strip reads in the documented order')
+  const last = layout.slots[layout.slots.length - 1]
+  assert.equal(last.x + last.width, layout.right_limit, 'the provider strip stays right-aligned')
+  for (let index = 1; index < layout.slots.length; index++) {
+    assert.ok(layout.slots[index - 1].x < layout.slots[index].x, `${order[index]} follows ${order[index - 1]}`)
+  }
+})
+
+await test('a sensor frame carries live graph rows spread over the strip', async () => {
+  let captured = null
+  const surface = { backend: 'test', render: (model) => { captured = model; return true } }
+  const bar = await create_bar({
+    width: 960,
+    height: 24,
+    surface,
+    clock: () => Date.UTC(2026, 0, 1),
+    sensors: { read: async () => ({ user: 'a', host: 'b', cpu: 0.5, cores: [0.2, 0.4], memory: 0.6, net: 0.1 }) },
+  })
+  await bar.update()
+  assert.equal(await bar.frame(1), true)
+  assert.equal(captured.history.active, 4, 'two cores plus memory and network are live rows')
+  assert.ok(captured.history.head > 0, 'the frame pushed a sample')
+  assert.ok(Array.from(captured.history.data).some((value) => value > 0), 'the ring holds sensor values')
+  assert.ok(captured.history_width > 0, 'the graph owns a non-empty slot')
+  assert.ok(captured.history_x >= 0, 'the graph has a left origin')
+  const rows = captured.history.active
+  const bands = new Set()
+  for (let y = 0; y < 24; y++) bands.add(Math.min(rows - 1, Math.floor(y * rows / 24)))
+  assert.equal(bands.size, rows, 'every live row maps to at least one pixel row')
+  assert.ok(bar.layout().gauge_right > captured.history_x + 5 + captured.history_width, 'the gauges follow the graph')
 })
 
 await test('the notification indicator sits between identity and the sensor graph', () => {
@@ -394,12 +465,12 @@ await test('hit-testing maps columns to provider, notify, dock and gauge clicks'
   await bar.update()
   const layout = bar.layout()
   const provider = layout.slots[0]
-  assert.deepEqual(bar.hit_test(provider.x + 1), { kind: 'provider', id: 'net' })
+  assert.deepEqual(bar.hit_test(provider.x + 1), { kind: 'provider', id: 'bt' })
   assert.deepEqual(bar.hit_test(layout.dock.x + 1), { kind: 'dock' })
   assert.deepEqual(bar.hit_test(layout.notify.x + 1), { kind: 'provider', id: 'notify' })
   assert.equal(bar.hit_test(1), null)
-  assert.deepEqual(bar.click(provider.x + 1, 11), { kind: 'provider', id: 'net' })
-  assert.deepEqual(clicks, [['net', provider.x + 1, 11]])
+  assert.deepEqual(bar.click(provider.x + 1, 11), { kind: 'provider', id: 'bt' })
+  assert.deepEqual(clicks, [['bt', provider.x + 1, 11]])
 })
 
 await test('a long title is clipped before the provider strip and the clock', () => {
@@ -454,8 +525,8 @@ await test('a provider level draws a subtle ring behind its own icon', () => {
   const atlas = create_atlas(fake_source())
   const draws = bar_draws({ width: 960, height: 24, model, palette, scale: 2, tray: true, atlas, text: fake_source(), layout })
   assert.equal(draws.rings.length, 2)
-  assert.deepEqual(draws.rings[0].color, palette.bad, '0.9 is on the bad end of the ramp')
-  assert.deepEqual(draws.rings[1].color, palette.good, 'the element tone overrides the ramp')
+  assert.deepEqual(draws.rings[0].color, palette.good, 'the element tone overrides the ramp')
+  assert.deepEqual(draws.rings[1].color, palette.bad, '0.9 is on the bad end of the ramp')
   assert.ok(draws.rings.every((ring) => ring.half < ring.radius), 'the ring is a thin arc, not a disc')
   assert.ok(draws.rings.every((ring) => ring.value >= 0 && ring.value <= 1))
 })

@@ -69,6 +69,21 @@ await test('the gauge arcs sit between the sensor graph and the title zone', () 
   assert.ok(layout.gauge_right <= layout.title_left, 'the gauge band ends before the title')
 })
 
+await test('the sensor graph owns a slot and the clock rides inside it', () => {
+  const layout = layout_of(model_of())
+  assert.ok(layout.history_width > 0, 'the graph has width between the bell and the gauges')
+  assert.ok(layout.clock !== '', 'the clock is shown over the graph')
+  assert.ok(layout.clock_x >= layout.history_x + 20, 'the clock is inset from the graph origin')
+  assert.ok(layout.clock_x + layout.clock_width <= layout.history_x + layout.history_limit, 'the clock stays on the graph')
+})
+
+await test('the history shader spreads the live rows over the strip height', () => {
+  const source_text = shader_source({ workgroup: 64, gauge_slots: 8, history_columns: 256, level_columns: 64 })
+  assert.ok(source_text.includes('params.metrics.y'), 'the live row count reaches the shader')
+  assert.ok(source_text.includes('u32(y * f32(rows) / height)'), 'each live row takes height/rows pixels')
+  assert.ok(source_text.includes('params.view.x') && source_text.includes('params.view.y'), 'the graph slot is uniform-driven')
+})
+
 await test('the shader draws rings before glyphs and overlay glyphs last', () => {
   const source_text = shader_source({ workgroup: 64, gauge_slots: 8, history_columns: 256, level_columns: 64 })
   assert.ok(source_text.includes('fn sample_glyph'))

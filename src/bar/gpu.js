@@ -42,7 +42,13 @@ const EMPTY_AUDIO = Object.freeze({ x: 0, y: 0, width: 0, height: 0 })
 const the_null = () => null
 const the_error = (error) => error
 
-const write_params = (floats, uints, width, height, model) => {
+const history_rows = (history) => {
+  if (history === null || history === undefined) return 0
+  const capacity = history.rows ?? 0
+  return Math.max(0, Math.min(history.active ?? capacity, capacity))
+}
+
+export const write_params = (floats, uints, width, height, model) => {
   const draws = model.draws ?? EMPTY_DRAWS
   const gauges = model.gauges ?? EMPTY_LIST
   const count = Math.min(gauges.length, GAUGE_SLOTS)
@@ -58,7 +64,7 @@ const write_params = (floats, uints, width, height, model) => {
   floats[2] = model.gauge_right ?? width
   floats[3] = Math.min(glyphs.length, GLYPH_CAPACITY)
   floats[4] = gauge_pitch(height)
-  floats[5] = model.history?.rows ?? 0
+  floats[5] = history_rows(model.history)
   floats[6] = model.history?.head ?? 0
   floats[7] = Math.ceil(count / 2)
   uints[12] = Math.min(glyphs.length + overlay_glyphs.length, GLYPH_CAPACITY)
