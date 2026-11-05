@@ -1,8 +1,10 @@
 // manager — install and switch the systemd display-manager unit, recording the
 // resolved previous manager so `dominux dm restore` can put it back.
 
-import { readFile, writeFile, mkdir, remove, env } from 'rt:io'
+import { readFile, mkdir, env } from 'rt:io'
 import { run } from '../cli/exec.js'
+import { PAM_PATH, read_pam_service } from '../cli/pam.js'
+import { stage_text } from '../cli/stage.js'
 import { data_dir } from '../cli/layout.js'
 import { PREFIX } from '../cli/paths.js'
 import {
@@ -68,6 +70,9 @@ export const read_state = async (flags = {}) => {
 
 const execute = (flags) => flags.run ?? run
 const output_options = { stdout: { encoding: 'utf8' }, stderr: { encoding: 'utf8' } }
+
+const graphical_choice = (flags, current) =>
+  flags.graphical === true ? true : flags.tui === true ? false : current
 
 const attempt = (flags, argv) =>
   Promise.resolve().then(() => execute(flags)(argv, output_options)).catch(the_error)
@@ -139,24 +144,13 @@ const write_system = async (flags, path, text) => {
     console.log(`would: install ${path}`)
     return true
   }
-  if (!is_system_root(flags)) {
-    await mkdir(path.slice(0, path.lastIndexOf('/'))).catch(the_error)
-    const written = await writeFile(path, text).then(() => true, the_error)
-    if (written !== true) {
-      console.error(`dominux: could not write ${path}: ${written.message}`)
-      return false
-    }
-    return true
-  }
-  const tmp = `/tmp/dominux-dm-${Date.now()}-${path.split('/').pop()}`
-  const staged = await writeFile(tmp, text).then(() => true, the_error)
-  if (staged !== true) {
-    console.error(`dominux: could not stage ${path}: ${staged.message}`)
+  await mkdir(path.slice(0, path.lastIndexOf('/'))).catch(the_error)
+  const written = await stage_text(path, text)
+  if (written instanceof Error) {
+    console.error(`dominux: could not write ${path}: ${written.message}`)
     return false
   }
-  const ok = await call(flags, ['install', '-D', '-m', '644', tmp, path])
-  await remove(tmp).catch(the_error)
-  return ok
+  return true
 }
 
 const shell_quote = (value) => `'${String(value).replace(/'/g, `'\\''`)}'`
@@ -184,8 +178,18 @@ const execute_plan = async (flags, plan, detachWhenNeeded = false) => {
 
 const write_unit = (flags) => write_system(flags, dm_paths(flags).unit, render_dm_unit(root_of(flags)))
 
+const write_pam = async (flags) => {
+  const text = await read_pam_service()
+  if (text instanceof Error) {
+    console.error(`dominux: ${PAM_PATH} source is missing; PAM login will fall back to su`)
+    return true
+  }
+  return write_system(flags, under(sys_root(flags), PAM_PATH), text)
+}
+
 export const install = async (flags = {}) => {
   if (!await write_unit(flags)) return 1
+  if (!await write_pam(flags)) return 1
   return (await call(flags, ['systemctl', 'daemon-reload'])) ? 0 : 1
 }
 
@@ -193,9 +197,11 @@ const save_previous = async (flags, current) => {
   const existing = await read_state(flags)
   if (Object.prototype.hasOwnProperty.call(existing, 'previous')) {
     const state = normalize_state(existing)
+    state.graphical = graphical_choice(flags, state.graphical)
     if (state.previous !== null && state.previousPath === null) {
       state.previousPath = await fragment_path(flags, state.previous)
     }
+    if (!await write_system(flags, state_path(flags), render_state(state))) return null
     return state
   }
   const previous = current?.unit === DM_UNIT || current?.unit === DM_ALIAS ? null : current?.unit ?? null
@@ -205,6 +211,7 @@ const save_previous = async (flags, current) => {
     previousEnabled: previous === null ? false : await enabled(flags, previous),
     defaultTarget: await default_target(flags),
     installedAt: new Date().toISOString(),
+    graphical: graphical_choice(flags, null),
   }
   if (!await write_system(flags, state_path(flags), render_state(saved))) return null
   return saved
@@ -216,6 +223,7 @@ export const enable = async (flags = {}) => {
   const state = await save_previous(flags, current)
   if (state === null) return 1
   if (!await write_unit(flags)) return 1
+  if (!await write_pam(flags)) return 1
   const plan = enable_plan({
     previous: state.previous,
     previousEnabled: state.previousEnabled,
@@ -275,6 +283,7 @@ export const status = async (flags = {}) => {
     previous: state.previous,
     previousPath: state.previousPath,
     previousEnabled: state.previousEnabled,
+    graphical: state.graphical,
   }
 }
 
@@ -290,5 +299,6 @@ export const print_status = async (flags = {}) => {
   console.log(`alias:     ${info.alias}${info.aliasTarget ? ` -> ${info.aliasTarget}` : ''}`)
   console.log(`target:    ${info.defaultTarget}`)
   console.log(`previous:  ${info.previous ?? 'none'}${info.previousEnabled ? ' (was enabled)' : ''}`)
+  console.log(`greeter:   ${info.graphical === true ? 'graphical' : info.graphical === false ? 'tui' : 'auto'}`)
   return 0
 }

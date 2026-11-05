@@ -98,6 +98,7 @@ signature cannot be verified. The build side signs with
 dominux session --plan
 dominux session --session minimal
 dominux session --nested
+dominux session --attach :1 --session dominux --user alice
 ```
 
 starts the server, waits for `/tmp/.X11-unix/X<N>`, then resolves the profile's
@@ -136,6 +137,15 @@ Flags override the profile: `--session NAME`, `--wm NAME` (`none` to skip),
 `--refresh HZ`, `--service` (keep the server alive when a child exits),
 `--plan` and `--dry-run` (print the exact command line).
 
+`--attach :N` (or `--existing`, which reads `$DISPLAY`) joins an X server
+someone else started — the display manager does this. The socket must already
+exist; the session never starts a server, never takes the display lock and
+never removes the socket or the lock on exit. It runs the same components with
+the same supervision, waits for the window manager to exit, stops only the
+children it started, opens the PAM session in the session process (so
+`XDG_SESSION_ID` reaches the children) and closes it on exit. `--user NAME`
+names the PAM user, which the DM passes for the login it just authenticated.
+
 The session gives the WM and apps a private `XDG_RUNTIME_DIR`
 (`~/.local/state/dominux/runtime`) in a full session, so a second i3 on a fresh
 display cannot collide with an IPC socket from another session. In nested mode
@@ -168,10 +178,47 @@ line to stderr and exits 2.
 ## Display manager
 
 The display manager is a **system** unit written to
-`/etc/systemd/system/dominux-dm.service`. It runs `dominux dm greeter` on
-`/dev/tty1`; the greeter lists `dominux`, `minimal`, `bare` and the human
-users, then hands the VT to `su` for authentication. There is no PAM code in
-dominux.
+`/etc/systemd/system/dominux-dm.service`. It runs `dominux dm greeter`, which
+is a two-stage boot:
+
+1. The DM starts the X server itself (the same server command the session
+   uses, on `--display` or the `display` field in
+   `/var/lib/dominux/dm.json`, default `:1`), waits for
+   `/tmp/.X11-unix/X<N>` and writes a root-owned `0600`
+   MIT-MAGIC-COOKIE-1 authority file under `/run/dominux`. The server runs
+   with `-auth` and that cookie.
+2. It runs `dominux greeter --display :N --auth FILE`, reads the single JSON
+   line the greeter prints, and on `login` hands the cookie to the user
+   (`chown`, mode `0600`), then starts
+   `dominux session --attach :N --session PROFILE --user NAME` with that
+   user's uid/gid, `XAUTHORITY` and the `DOMINUX_PAM_*` variables. The
+   session opens the PAM session in its own process, so `pam_systemd`
+   registers it against the session pid.
+
+When the session ends the DM stops the session's children, returns to the
+greeter **on the same server** and never restarts it. The loop ends on
+`console`, `reboot`, `poweroff` or termination; the server is stopped then.
+`console` isolates `multi-user.target`, so the VT comes back as a text console.
+A greeter that is missing, exits non-zero or prints `unavailable` makes the DM
+stop the server and fall back to the console picker on the VT, which keeps the
+`su -l` handoff when PAM is not available.
+
+Graphical mode is the default when `/dev/dri/card*` exists and the greeter is
+installed. `--graphical`/`--tui` (or `graphical: true|false` in
+`/var/lib/dominux/dm.json`, persisted by `dm enable`) override it; `--display`
+and `--session NAME` configure the loop.
+
+`dominux install` writes `/etc/pam.d/dominux` when it runs as root and prints a
+warning when it does not; `dominux dm install` writes it with the unit. The
+file includes the distribution's `common-auth`/`common-account`/
+`common-password`/`common-session` stacks, so password policy, `pam_faillock`
+and `pam_systemd` stay in the distro's hands. In the graphical path the DM
+owns the one `/run/dominux/xauthority-greeter-*` file and hands it to the
+logged-in user; the console picker still writes one entry per session
+(`~/.Xauthority` when it runs as the user, a root-owned `/run/dominux/xauthority-*`
+file when it runs as root) and passes `XAUTHORITY` to the session. A plain
+`dominux session` keeps the server's `-noauth` default; the DM's server runs
+with `-auth` and the cookie.
 
 Per-user install (the home directory must be mounted before the DM starts):
 

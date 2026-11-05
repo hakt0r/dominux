@@ -27,6 +27,17 @@ export const run_inherit = (argv, options = {}) =>
     ...options,
   }).status().catch(the_error)
 
+export const run_as = (argv, { uid, gid, ...options } = {}) =>
+  new Command(argv[0], {
+    args: argv.slice(1),
+    uid,
+    gid,
+    stdin: 'inherit',
+    stdout: 'inherit',
+    stderr: 'inherit',
+    ...options,
+  }).status().catch(the_error)
+
 export const run_shell = (script, options = {}) =>
   run(['/bin/sh', '-c', script], options)
 

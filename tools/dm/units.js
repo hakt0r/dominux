@@ -43,7 +43,8 @@ export const render_state = ({
   previousEnabled = false,
   defaultTarget = 'graphical.target',
   installedAt = null,
-} = {}) => JSON.stringify({ previous, previousPath, previousEnabled, defaultTarget, installedAt }, null, 2) + '\n'
+  graphical = null,
+} = {}) => JSON.stringify({ previous, previousPath, previousEnabled, defaultTarget, installedAt, graphical }, null, 2) + '\n'
 
 export const normalize_state = (state = {}) => {
   const previous = state.previous === DM_UNIT || state.previous === DM_ALIAS ? null : state.previous ?? null
@@ -53,6 +54,7 @@ export const normalize_state = (state = {}) => {
     previousEnabled: previous === null ? false : state.previousEnabled === true,
     defaultTarget: state.defaultTarget ?? null,
     installedAt: state.installedAt ?? null,
+    graphical: state.graphical === true ? true : state.graphical === false ? false : null,
   }
 }
 

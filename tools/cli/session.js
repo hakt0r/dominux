@@ -2,7 +2,7 @@
 // editable profile. Host pieces are inherited in nested mode; otherwise the
 // session prefers a system binary, then a drop-in under share/dominux/contrib/bundle.
 
-import { readFile, writeFile, mkdir, remove, chmod, rename } from 'rt:io'
+import { readFile, writeFile, mkdir, remove, chmod, rename, env } from 'rt:io'
 import { Command } from 'rt:process'
 import { CONFIG_DIR, STATE_DIR, CACHE_DIR, RUNTIME_DIR, VERSION } from './paths.js'
 import { SOURCE_SHARE, SERVER_BINARY, SHIM_NAME, WAYLAND_LIB, exe_path, find_native, flag_set, lib_dir, read_lock, server_bin, stat_of } from './layout.js'
@@ -15,6 +15,7 @@ import {
   wm_basename,
 } from '../session/i3.js'
 import { spawn_shell, supervise, pump, kill_quietly, describe_status } from '../session/children.js'
+import { close_session, merge_pam_env, open_session, pam_env } from '../session/pam.js'
 import { DEFAULT_SESSION, ensure_profiles, list_profiles, read_profile } from '../session/profile.js'
 import { MODES, package_manager, packages_for, resolve_all } from '../session/components.js'
 import {
@@ -31,6 +32,8 @@ import { ensure_theme, ensure_wallpaper, theme_dir, theme_source, wallpaper_file
 import { install_fonts } from '../session/fonts.js'
 import { probe_context } from '../session/probe.js'
 import { session_runtime, session_socket } from '../session/runtime.js'
+import { attach_display, attach_plan, attach_requested, display_lock, missing_socket, socket_of } from '../session/attach.js'
+import { wait_for } from '../session/wait.js'
 import { DEFAULT_CONFIG as DEFAULT_BAR_CONFIG } from '../../src/bar/config.js'
 import { display_path_in, milli_from_dpi, scale_of, write_display } from '../../src/display.js'
 
@@ -44,8 +47,6 @@ const BAR_CONFIG = `${CONFIG_DIR}/bar.json`
 const LOG = `${STATE_DIR}/dominux.log`
 const RUNTIME_ROOT = `${STATE_DIR}/runtime`
 const LOCK = `${STATE_DIR}/session.lock`
-const WAIT_MS = 15000
-const POLL_MS = 100
 const DEFAULT_DPI = 96
 const DPI_RESOURCES = `${STATE_DIR}/Xft.dpi`
 
@@ -61,9 +62,6 @@ const DEFAULTS = Object.freeze({
   apps: null,
   serverArgs: [],
 })
-
-const socket_of = (display) => `/tmp/.X11-unix/X${display}`
-const display_lock = (display) => `/tmp/.X${display}-lock`
 
 const release_display = async (display) => {
   await remove(socket_of(display)).catch(the_error)
@@ -133,7 +131,7 @@ const server_argv = (binary, display, config, marker = []) =>
 
 const is_runtime = (path) => path.split('/').pop() === RUNTIME_BINARY
 
-const server_command = async (display, config) => {
+export const server_command = async (display, config) => {
   const binary = await server_bin()
   if (binary !== null) return server_argv(binary, display, config)
   const exe = await exe_path()
@@ -149,18 +147,6 @@ const bar_invocation = async () => {
 }
 
 const bar_command = async (display) => bar_argv(await bar_invocation(), display)
-
-const wait_for = async (path, child) => {
-  let exited = false
-  child?.status?.then(() => { exited = true }, () => { exited = true })
-  const deadline = Date.now() + WAIT_MS
-  while (Date.now() < deadline) {
-    if (await exists(path)) return true
-    if (exited) return false
-    await new Promise((resolve) => setTimeout(resolve, POLL_MS))
-  }
-  return false
-}
 
 // A crash or a stalled session ends in a service restart, and the previous
 // log is the only record of why. Keep it as dominux.log.1 instead of truncating
@@ -268,10 +254,11 @@ const write_dpi_resources = async (dpi) => {
   await writeFile(DPI_RESOURCES, `Xft.dpi:\t${dpi}\n`)
 }
 
-const print_plan = ({ display, session, profile, resolved, argv, wm, bar, apps, daemons, theme, log, binaries, wayland }) => {
+const print_plan = ({ display, session, profile, resolved, argv, wm, bar, apps, daemons, theme, log, binaries, wayland, mode }) => {
   console.log(`session:  ${session} (${profile.label})`)
-  console.log(`display:  :${display}`)
-  console.log(`server:   ${command_line(argv)}`)
+  console.log(`display:  :${display}${mode === 'attach' ? ' (attached)' : ''}`)
+  if (mode === 'attach') console.log('server:   (reused; not started)')
+  else console.log(`server:   ${command_line(argv)}`)
   if (wayland.active) console.log(`wayland:  on (WAYLAND_DISPLAY=${wayland.name})`)
   else if (wayland.requested) console.log(`wayland:  off (${WAYLAND_LIB} is missing)`)
   else console.log('wayland:  off')
@@ -318,24 +305,11 @@ const start_theme = async (commands, env) => {
   }
 }
 
-const launch = async (config, flags) => {
-  const requested = flags.display !== undefined ? Number(flags.display) : Number(config.display)
-  const display = await find_display(Number.isInteger(requested) ? requested : 1)
-  if (display === null) {
-    console.error('dominux: no free X display found')
-    return 1
-  }
-  if (flag_set(flags, 'nested')) config.nested = true
-  if (flag_set(flags, 'headless')) config.headless = true
-  if (flags.refresh !== undefined) config.refresh = Number(flags.refresh)
-
+const prepare = async (config, flags, display, attached = false) => {
   const profile = await profile_for(config, flags).catch(the_error)
-  if (profile instanceof Error) {
-    console.error(`dominux: ${profile.message}`)
-    return 1
-  }
+  if (profile instanceof Error) return profile
   const runtime = session_runtime(RUNTIME_ROOT, profile.name, display)
-  const display_file = display_path_in(runtime)
+  const display_file = attached && env('DOMINUX_DISPLAY') !== null ? env('DOMINUX_DISPLAY') : display_path_in(runtime)
   const libraries = await lib_dir()
   const waylandRequested = flag_set(flags, 'wayland') || config.wayland === true
   const waylandAvailable = waylandRequested && await find_native(WAYLAND_LIB) !== null
@@ -359,92 +333,214 @@ const launch = async (config, flags) => {
   const extra = { ...session_env(resolved, runtime, profile), DOMINUX_DISPLAY: display_file }
   const keepRuntime = flag_set(flags, 'inherit')
   const env_options = { display, runtime, socket: session_socket(runtime), session: profile.name, extra, nested: config.nested === true, keepRuntime }
-  const child_env = build_env({ ...env_options, wayland: wayland.active ? wayland.name : false })
-  const wm_env = wayland.active ? build_env({ ...env_options, wayland: false }) : child_env
-  const argv = await server_command(display, config)
+  const base_child_env = build_env({ ...env_options, wayland: wayland.active ? wayland.name : false })
+  const base_wm_env = wayland.active ? build_env({ ...env_options, wayland: false }) : base_child_env
   const daemons = daemon_commands(resolved, context.binaries, runtime)
   const theme = theme_commands(resolved, context.binaries, themeDir, await wallpaper_file(CACHE_DIR, SOURCE_SHARE))
   const apps = profile.apps ?? []
   const bar = profile.bar === false || wm === null ? null : await bar_command(display)
+  const shim_path = libraries === null ? await find_native(SHIM_NAME) : `${libraries}/${SHIM_NAME}`
+  return {
+    display,
+    display_file,
+    profile,
+    runtime,
+    libraries,
+    wayland,
+    resolved,
+    binaries: context.binaries,
+    daemons,
+    theme,
+    apps,
+    bar,
+    wm,
+    resident,
+    terminal,
+    launcher,
+    base_child_env,
+    base_wm_env,
+    shim_path,
+  }
+}
+
+const shimmed = (child_env, shim_path) => shim_path === null
+  ? child_env
+  : { set: { ...child_env.set, LD_LIBRARY_PATH: shim_path.replace(/\/[^/]*$/, ''), DOMINUX_SHIM: shim_path }, unset: child_env.unset }
+
+const session_dpi = async (config, display) =>
+  Number.isInteger(Number(config.dpi)) && Number(config.dpi) > 0 ? Number(config.dpi) : await screen_dpi(display)
+
+const launch = async (config, flags) => {
+  const requested = flags.display !== undefined ? Number(flags.display) : Number(config.display)
+  const display = await find_display(Number.isInteger(requested) ? requested : 1)
+  if (display === null) {
+    console.error('dominux: no free X display found')
+    return 1
+  }
+  if (flag_set(flags, 'nested')) config.nested = true
+  if (flag_set(flags, 'headless')) config.headless = true
+  if (flags.refresh !== undefined) config.refresh = Number(flags.refresh)
+
+  const prepared = await prepare(config, flags, display)
+  if (prepared instanceof Error) {
+    console.error(`dominux: ${prepared.message}`)
+    return 1
+  }
+  const { profile, runtime, libraries, wayland, wm, bar, apps, resident, terminal, launcher, theme, daemons } = prepared
+  const argv = await server_command(display, config)
 
   if (flags.dryRun || flag_set(flags, 'plan')) {
-    print_plan({ display, session: profile.name, profile, resolved, argv, wm, bar, apps, daemons, theme, log: LOG, binaries: context.binaries, wayland })
+    print_plan({ ...prepared, session: profile.name, argv, log: LOG })
     return 0
   }
 
-  await ensure_config(config, flags)
-  await ensure_bar_config()
-  await ensure_session_assets(profile, runtime)
-  await install_fonts(SOURCE_SHARE)
-  await ensure_wallpaper(CACHE_DIR, SOURCE_SHARE)
-  await rotate_log()
-  const server_env = libraries === null ? {} : { LD_LIBRARY_PATH: libraries, DOMINUX_SHIM: `${libraries}/${SHIM_NAME}` }
-  server_env.DOMINUX_DISPLAY = display_file
-  const shim_path = libraries === null ? await find_native(SHIM_NAME) : `${libraries}/${SHIM_NAME}`
-  const bar_env = shim_path === null
-    ? child_env
-    : { set: { ...child_env.set, LD_LIBRARY_PATH: shim_path.replace(/\/[^/]*$/, ''), DOMINUX_SHIM: shim_path }, unset: child_env.unset }
-  if (wayland.active) {
-    server_env.DOMINUX_WAYLAND = '1'
-    const runtime_dir = child_env.set.XDG_RUNTIME_DIR
-    if (runtime_dir !== undefined) server_env.XDG_RUNTIME_DIR = runtime_dir
-  }
-  const child = new Command(argv[0], {
-    args: argv.slice(1),
-    env: server_env,
-    stdin: 'inherit',
-    stdout: 'piped',
-    stderr: 'piped',
-  }).spawn()
-  pump(child.stdout, LOG).catch(the_error)
-  pump(child.stderr, LOG).catch(the_error)
+  const pam = await open_session(display)
+  const child_env = merge_pam_env(prepared.base_child_env, pam.env)
+  const wm_env = wayland.active ? merge_pam_env(prepared.base_wm_env, pam.env) : child_env
+  const bar_env = shimmed(child_env, prepared.shim_path)
 
-  if (!await wait_for(socket_of(display), child)) {
-    console.error(`dominux: the server did not open ${socket_of(display)}`)
-    console.error(await tail())
-    kill_quietly(child)
+  try {
+    await ensure_config(config, flags)
+    await ensure_bar_config()
+    await ensure_session_assets(profile, runtime)
+    await install_fonts(SOURCE_SHARE)
+    await ensure_wallpaper(CACHE_DIR, SOURCE_SHARE)
+    await rotate_log()
+    const server_env = libraries === null
+      ? { ...pam_env(pam.env) }
+      : { LD_LIBRARY_PATH: libraries, DOMINUX_SHIM: `${libraries}/${SHIM_NAME}`, ...pam_env(pam.env) }
+    server_env.DOMINUX_DISPLAY = prepared.display_file
+    if (wayland.active) {
+      server_env.DOMINUX_WAYLAND = '1'
+      const runtime_dir = child_env.set.XDG_RUNTIME_DIR
+      if (runtime_dir !== undefined) server_env.XDG_RUNTIME_DIR = runtime_dir
+    }
+    const child = new Command(argv[0], {
+      args: argv.slice(1),
+      env: server_env,
+      stdin: 'inherit',
+      stdout: 'piped',
+      stderr: 'piped',
+    }).spawn()
+    pump(child.stdout, LOG).catch(the_error)
+    pump(child.stderr, LOG).catch(the_error)
+
+    if (!await wait_for(socket_of(display), child)) {
+      console.error(`dominux: the server did not open ${socket_of(display)}`)
+      console.error(await tail())
+      kill_quietly(child)
+      return 1
+    }
+    const dpi = await session_dpi(config, display)
+    await write_display(prepared.display_file, scale_of(milli_from_dpi(dpi)))
+    await ensure_wm_config(profile, terminal, launcher, profile.name, dpi)
+    await write_dpi_resources(dpi)
+    theme.push({ id: 'dpi', argv: ['xrdb', '-merge', DPI_RESOURCES] })
+    await write_lock(child, display, profile.name)
+    console.log(`dominux: ${profile.name} listening on :${display} (${LOG})`)
+
+    const daemon_result = await start_daemons(daemons, child_env)
+    if (daemon_result.error !== null) {
+      console.error(`dominux: ${daemon_result.error}`)
+      console.error(await tail())
+      kill_quietly(child)
+      for (const spawned of daemon_result.entries) kill_quietly(spawned.child)
+      return 1
+    }
+
+    const entries = [{ id: 'server', child, fatal: true, respawn: null, attempts: 0 }, ...daemon_result.entries]
+    if (wm !== null) entries.push({ id: 'wm', child: spawn_shell(wm, wm_env), fatal: true, respawn: null, attempts: 0 })
+    if (bar !== null) {
+      const line = command_line(bar)
+      const respawn = () => spawn_shell(line, bar_env)
+      entries.push({ id: 'bar', child: respawn(), fatal: false, respawn, attempts: 0 })
+    }
+    if (resident !== null && wm !== null) {
+      const respawn = () => spawn_shell(resident, child_env)
+      entries.push({ id: 'launcher', child: respawn(), fatal: false, respawn, attempts: 0 })
+    }
+    for (const app of apps) entries.push({ id: app, child: spawn_shell(app, child_env), fatal: false, respawn: null, attempts: 0 })
+    // The wallpaper setter must run after the window manager: i3 takes the root
+    // window over on startup and drops a background pixmap set before it.
+    await start_theme(theme, child_env)
+    await write_lock(child, display, profile.name, entries.map((entry) => entry.child.pid))
+
+    const code = await supervise(entries, flag_set(flags, 'service'))
+    await remove(LOCK).catch(the_error)
+    await release_display(display)
+    return code
+  } finally {
+    await close_session(pam)
+  }
+}
+
+const attach = async (config, flags) => {
+  const display = attach_display({ flags, envDisplay: env('DISPLAY') })
+  if (display === null) {
+    console.error('dominux: --attach needs a display number, for example --attach :1')
+    return 2
+  }
+  if (!await exists(socket_of(display))) {
+    console.error(missing_socket(display))
     return 1
   }
-  const dpi = Number.isInteger(Number(config.dpi)) && Number(config.dpi) > 0
-    ? Number(config.dpi)
-    : await screen_dpi(display)
-  await write_display(display_file, scale_of(milli_from_dpi(dpi)))
-  await ensure_wm_config(profile, terminal, launcher, profile.name, dpi)
-  await write_dpi_resources(dpi)
-  theme.push({ id: 'dpi', argv: ['xrdb', '-merge', DPI_RESOURCES] })
-  await write_lock(child, display, profile.name)
-  console.log(`dominux: ${profile.name} listening on :${display} (${LOG})`)
-
-  const daemon_result = await start_daemons(daemons, child_env)
-  if (daemon_result.error !== null) {
-    console.error(`dominux: ${daemon_result.error}`)
-    console.error(await tail())
-    kill_quietly(child)
-    for (const spawned of daemon_result.entries) kill_quietly(spawned.child)
+  const prepared = await prepare(config, flags, display, true)
+  if (prepared instanceof Error) {
+    console.error(`dominux: ${prepared.message}`)
     return 1
   }
-
-  const entries = [{ id: 'server', child, fatal: true, respawn: null, attempts: 0 }, ...daemon_result.entries]
-  if (wm !== null) entries.push({ id: 'wm', child: spawn_shell(wm, wm_env), fatal: true, respawn: null, attempts: 0 })
-  if (bar !== null) {
-    const line = command_line(bar)
-    const respawn = () => spawn_shell(line, bar_env)
-    entries.push({ id: 'bar', child: respawn(), fatal: false, respawn, attempts: 0 })
+  const plan = attach_plan({ ...prepared, session: prepared.profile.name, argv: null, log: LOG })
+  if (flags.dryRun || flag_set(flags, 'plan')) {
+    print_plan(plan)
+    return 0
   }
-  if (resident !== null && wm !== null) {
-    const respawn = () => spawn_shell(resident, child_env)
-    entries.push({ id: 'launcher', child: respawn(), fatal: false, respawn, attempts: 0 })
-  }
-  for (const app of apps) entries.push({ id: app, child: spawn_shell(app, child_env), fatal: false, respawn: null, attempts: 0 })
-  // The wallpaper setter must run after the window manager: i3 takes the root
-  // window over on startup and drops a background pixmap set before it.
-  await start_theme(theme, child_env)
-  await write_lock(child, display, profile.name, entries.map((entry) => entry.child.pid))
 
-  const code = await supervise(entries, flag_set(flags, 'service'))
-  await remove(LOCK).catch(the_error)
-  await release_display(display)
-  return code
+  const pam = await open_session(display, { user: flags.user })
+  const child_env = merge_pam_env(prepared.base_child_env, pam.env)
+  const wm_env = prepared.wayland.active ? merge_pam_env(prepared.base_wm_env, pam.env) : child_env
+  const bar_env = shimmed(child_env, prepared.shim_path)
+
+  try {
+    await ensure_config(config, flags)
+    await ensure_bar_config()
+    await ensure_session_assets(prepared.profile, prepared.runtime)
+    await install_fonts(SOURCE_SHARE)
+    await ensure_wallpaper(CACHE_DIR, SOURCE_SHARE)
+    await rotate_log()
+    const dpi = await session_dpi(config, display)
+    await write_display(prepared.display_file, scale_of(milli_from_dpi(dpi)))
+    await ensure_wm_config(prepared.profile, prepared.terminal, prepared.launcher, prepared.profile.name, dpi)
+    await write_dpi_resources(dpi)
+    const theme = [...prepared.theme, { id: 'dpi', argv: ['xrdb', '-merge', DPI_RESOURCES] }]
+    console.log(`dominux: attached ${prepared.profile.name} to :${display} (${LOG})`)
+
+    const daemon_result = await start_daemons(prepared.daemons, child_env)
+    if (daemon_result.error !== null) {
+      console.error(`dominux: ${daemon_result.error}`)
+      for (const spawned of daemon_result.entries) kill_quietly(spawned.child)
+      return 1
+    }
+
+    const entries = [...daemon_result.entries]
+    if (prepared.wm !== null) entries.push({ id: 'wm', child: spawn_shell(prepared.wm, wm_env), fatal: true, respawn: null, attempts: 0 })
+    if (prepared.bar !== null) {
+      const line = command_line(prepared.bar)
+      const respawn = () => spawn_shell(line, bar_env)
+      entries.push({ id: 'bar', child: respawn(), fatal: false, respawn, attempts: 0 })
+    }
+    if (prepared.resident !== null && prepared.wm !== null) {
+      const respawn = () => spawn_shell(prepared.resident, child_env)
+      entries.push({ id: 'launcher', child: respawn(), fatal: false, respawn, attempts: 0 })
+    }
+    for (const app of prepared.apps) entries.push({ id: app, child: spawn_shell(app, child_env), fatal: false, respawn: null, attempts: 0 })
+    await start_theme(theme, child_env)
+
+    // The server belongs to the caller: no lock, no socket release, no cgroup
+    // sweep that would take the display manager down with the session.
+    return await supervise(entries, flag_set(flags, 'service'), { sweep: false })
+  } finally {
+    await close_session(pam)
+  }
 }
 
 export const run = async (argv, flags = {}) => {
@@ -460,5 +556,6 @@ export const run = async (argv, flags = {}) => {
     console.error(`dominux: ${config.message}`)
     return 1
   }
+  if (attach_requested(flags)) return attach(config, flags)
   return launch(config, flags)
 }

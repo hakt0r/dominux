@@ -41,6 +41,7 @@ import {
 import { current_msc, record_vblank, refresh_of_mode, period_of } from './vblank.js'
 import { present_lead } from '../server/present.js'
 import { trace } from '../server/trace.js'
+import { open_vt } from './vt.js'
 
 const EINVAL = 22
 // No deadline means "sleep until an fd is ready": an idle desktop must not
@@ -506,6 +507,43 @@ const unmapped = async (shim, backend) => {
   for (const buffer of backend.buffers ?? []) await shim.munmap(buffer.dumb.mapPtr, buffer.dumb.size)
 }
 
+// A VT switch away may have cancelled the last flip without delivering its
+// event; the switch back re-programs the CRTC and repaints the whole screen
+// because another master may have owned the card in between.
+const reacquired = async (state) => {
+  const backend = state.backend
+  settle_prime_flip(backend)
+  backend.flipPending = false
+  backend.flipIndex = null
+  backend.directPending = false
+  backend.primeAwait = null
+  backend.primeStaged = null
+  backend.nextFrameAt = 0
+  const fbId = backend.scanoutFb > 0 ? backend.scanoutFb : backend.kms?.fbId ?? 0
+  if (!(fbId > 0)) return null
+  const committed = await commit_plane(state, fbId).catch(the_error)
+  if (committed instanceof Error) {
+    if (backend.vtErrorLogged !== true) {
+      backend.vtErrorLogged = true
+      console.error(`dominux: VT reacquire could not set the CRTC: ${committed.message}`)
+    }
+    return null
+  }
+  return carry_damage(state, [{ x: 0, y: 0, width: state.screen.width, height: state.screen.height }])
+}
+
+const attach_vt = (display, vt) => {
+  const present = display.present
+  const close = display.close
+  display.vt = vt
+  display.present = async (target) => ((await vt.tick()) === true ? present(target) : null)
+  display.close = async () => {
+    await vt.stop()
+    return close()
+  }
+  return display
+}
+
 export const readback_pending = (target) => (target.pendingReadbacks?.length ?? 0) > 0
 
 // A pending GetImage must see the composited truth, including before the first
@@ -764,5 +802,7 @@ export const open_display = async (config = {}, state) => {
   install_hardware_cursor(state, env('DOMINUX_HW_CURSOR') === '0' ? null : cursorPlane, cursorCaps)
   wrap_cursor_visibility(state)
   set_cursor(state, 'default')
+  const vt = await open_vt({ drm_fd: drm.fd, on_acquired: () => reacquired(state) }).catch(the_error)
+  if (vt !== null && !(vt instanceof Error)) attach_vt(display, vt)
   return display
 }

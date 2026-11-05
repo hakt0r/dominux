@@ -1,0 +1,144 @@
+// main — the graphical greeter. It owns a full-screen X client, authenticates
+// through rt:auth and prints the one JSON line the display manager reads. The
+// password never leaves this process and is never logged.
+
+import { stat } from 'rt:io'
+import { display_path, read_display } from '../display.js'
+import { load_greeter_assets } from './assets.js'
+import { key_event } from './keys.js'
+import { apply_key, begin_submit, create_model, finish_submit, SERVICE } from './model.js'
+import { create_greeter_painter } from './paint.js'
+import { action_result, protocol_line, unavailable_result } from './protocol.js'
+import { open_surface, socket_of_display, wait_for_socket } from './surface.js'
+import { load_users } from './users.js'
+
+const POLL_MS = 1
+const the_error = (error) => error
+const the_null = () => null
+const as_false = () => false
+const default_sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+
+const load_auth = () => import('rt:auth').catch(the_null)
+
+const available_of = (auth) => Promise.resolve().then(() => auth?.available?.()).catch(as_false)
+
+const exists = (path, stat_of) => Promise.resolve().then(() => stat_of(path)).then(() => true, () => false)
+
+const scale_of = async (value) => {
+  if (value !== null && value !== undefined && String(value) !== '') {
+    const number = Number(value)
+    return Number.isFinite(number) && number > 0 ? number : 1
+  }
+  const { milli } = await read_display(display_path())
+  return Math.max(0.5, Math.round(milli) / 1000)
+}
+
+const verify_password = async ({ model, auth, draw }) => {
+  const payload = begin_submit(model)
+  if (payload === null) return null
+  await draw()
+  const reply = await Promise.resolve()
+    .then(() => auth.verify({ user: payload.user.name, password: payload.password, service: SERVICE }))
+    .catch(the_error)
+  payload.password = ''
+  const outcome = finish_submit(model, reply)
+  if (outcome.result !== null) return outcome.result
+  await draw()
+  return null
+}
+
+export const run_loop = async ({ surface, model, auth, draw, sleep = default_sleep }) => {
+  await draw()
+  for (;;) {
+    const open = typeof surface.alive !== 'function' || surface.alive() === true
+    if (!open) throw new Error('the X server closed the connection')
+    const messages = await surface.pump()
+    if (messages.length === 0) {
+      await sleep(POLL_MS)
+      continue
+    }
+    for (const message of messages) {
+      if (message.type === 'expose') {
+        await draw()
+        continue
+      }
+      if (message.type !== 'key') continue
+      const key = key_event(message)
+      if (key === null) continue
+      const outcome = apply_key(model, key)
+      if (outcome.submit === true) {
+        const action = await verify_password({ model, auth, draw })
+        if (action !== null) return action
+        continue
+      }
+      if (outcome.action !== null) return action_result(outcome.action.action)
+      if (outcome.changed) await draw()
+    }
+  }
+}
+
+export const run_greeter = async ({
+  display = ':0',
+  auth = null,
+  auth_file = null,
+  scale = null,
+  auth_of = load_auth,
+  users_of = load_users,
+  assets_of = load_greeter_assets,
+  surface_of = open_surface,
+  wait_of = wait_for_socket,
+  stat_of = stat,
+  output = (line) => console.log(line),
+  log = (message) => console.error(message),
+  sleep = default_sleep,
+} = {}) => {
+  const runtime = auth ?? await auth_of()
+  if (await available_of(runtime) !== true) {
+    output(protocol_line(unavailable_result()))
+    return 2
+  }
+  const socket = socket_of_display(display)
+  if (socket === null) {
+    log(`dominux greeter: ${display} is not a local X display`)
+    return 1
+  }
+  if (auth_file !== null && auth_file !== undefined && !await exists(auth_file, stat_of)) {
+    log(`dominux greeter: X authority ${auth_file} is missing`)
+  }
+  if (!await wait_of(socket, { sleep })) {
+    log(`dominux greeter: ${socket} did not appear`)
+    return 1
+  }
+  const surface = await surface_of({ socket, display, auth_file }).catch(the_error)
+  if (surface instanceof Error) {
+    log(`dominux greeter: ${surface.message}`)
+    return 1
+  }
+  if (await Promise.resolve().then(() => surface.grab?.()).catch(the_error) !== true) {
+    log('dominux greeter: the keyboard could not be grabbed')
+  }
+  const assets = await assets_of().catch(the_error)
+  const users = await users_of().catch(the_error)
+  const painter = create_greeter_painter({
+    width: surface.width,
+    height: surface.height,
+    scale: await scale_of(scale),
+    face: assets instanceof Error ? null : assets.face,
+  })
+  const model = create_model({ users: users instanceof Error ? [] : users })
+  const draw = async () => {
+    const shown = await surface.present(painter.paint(model))
+    if (shown !== true) throw new Error('the X server rejected the greeter frame')
+  }
+  const result = await run_loop({ surface, model, auth: runtime, draw, sleep }).catch(the_error)
+  if (result instanceof Error) {
+    log(`dominux greeter: ${result.message}`)
+    await surface.close().catch(the_error)
+    return 1
+  }
+  const cleared = await Promise.resolve().then(() => surface.dismiss?.()).catch(the_error)
+  if (cleared instanceof Error) log(`dominux greeter: ${cleared.message}`)
+  await surface.close().catch(the_error)
+  output(protocol_line(result))
+  return 0
+}

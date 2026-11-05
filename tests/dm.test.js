@@ -2,7 +2,7 @@
 
 import { test, assert } from 'test:runner'
 import { readFile, remove } from 'rt:io'
-import { human_users, parse_passwd } from '../tools/dm/users.js'
+import { human_users, find_user, parse_passwd } from '../tools/dm/users.js'
 import {
   DM_ALIAS,
   DM_UNIT,
@@ -60,13 +60,22 @@ const resolves_to = (alias, target) => ({
 await test('parse_passwd reads the seven fields it needs', () => {
   const users = parse_passwd(PASSWD)
   assert.equal(users.find((user) => user.name === 'alice').uid, 1000)
+  assert.equal(users.find((user) => user.name === 'alice').gid, 1000)
   assert.equal(users.find((user) => user.name === 'alice').home, '/home/alice')
   assert.equal(users.find((user) => user.name === 'alice').shell, '/bin/bash')
+})
+
+await test('find_user returns the account and null for an unknown name', () => {
+  assert.equal(find_user(PASSWD, 'alice').uid, 1000)
+  assert.equal(find_user(PASSWD, 'alice').gid, 1000)
+  assert.equal(find_user(PASSWD, 'alice').home, '/home/alice')
+  assert.equal(find_user(PASSWD, 'nobody'), null)
 })
 
 await test('human_users excludes root, system accounts and nologin shells', () => {
   const names = human_users(PASSWD).map((user) => user.name)
   assert.deepEqual(names, ['alice'])
+  assert.equal(human_users(PASSWD)[0].gid, 1000)
 })
 
 await test('the display-manager unit runs the greeter on tty1', () => {
@@ -91,6 +100,11 @@ await test('install writes the real unit under the requested system root', async
   assert.ok(text.includes('ExecStart=/opt/dominux/current/bin/dominux dm greeter'))
   assert.ok(text.includes('Alias=display-manager.service'))
   assert.ok(run.calls.some((argv) => argv.join(' ') === 'systemctl daemon-reload'))
+  const pam = await readFile(`${root}/etc/pam.d/dominux`, { encoding: 'utf8' })
+  assert.ok(pam.includes('@include common-auth'))
+  assert.ok(pam.includes('@include common-account'))
+  assert.ok(pam.includes('@include common-password'))
+  assert.ok(pam.includes('@include common-session'))
   await remove(root, { recursive: true })
 })
 

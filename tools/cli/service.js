@@ -4,6 +4,7 @@ import { mkdir, writeFile, remove, env } from 'rt:io'
 import { service } from 'rt:service'
 import { run as spawn, run_inherit } from './exec.js'
 import { data_dir } from './layout.js'
+import { random_name } from './stage.js'
 
 const the_error = (error) => error
 
@@ -89,7 +90,7 @@ const write_unit = async (path, text, scope, flags) => {
     await writeFile(path, text)
     return
   }
-  const tmp = `/tmp/dominux-unit-${Date.now()}.service`
+  const tmp = `/tmp/dominux-unit-${random_name()}.service`
   await writeFile(tmp, text)
   await spawn(['sudo', 'install', '-m', '644', tmp, path])
   await remove(tmp).catch(the_error)

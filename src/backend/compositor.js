@@ -204,6 +204,51 @@ const draw_cursor = (state, destination, clip) => {
   paint_image(state, destination, cursor, { x: 0, y: 0, width, height }, { x, y, width, height }, 'over', opts)
 }
 
+const splash_screen = (state) => state.view?.active === true
+  ? { x: 0, y: 0, width: state.view.width, height: state.view.height }
+  : { x: 0, y: 0, width: state.screen.width, height: state.screen.height }
+
+const drop_splash = (state) => {
+  const backend = state.backend
+  const cached = backend?.splash
+  if (cached === undefined || cached === null) return null
+  renderer_of(state)?.free_image?.(cached.image)
+  backend.splash = null
+  return null
+}
+
+const splash_image = (state) => {
+  const splash = state.splash
+  if (splash === null || splash === undefined || splash.active !== true) return drop_splash(state)
+  const frame = splash.frame(Date.now())
+  const backend = state.backend
+  if (frame === null || backend === null || backend === undefined) return frame === null ? drop_splash(state) : null
+  const renderer = renderer_of(state)
+  if (renderer === null) return null
+  let cached = backend.splash
+  if (cached === undefined || cached === null || cached.width !== frame.width || cached.height !== frame.height) {
+    if (cached !== undefined && cached !== null) renderer.free_image(cached.image)
+    const image = renderer.image(frame.width, frame.height)
+    if (image === null || image === undefined || image instanceof Error) return null
+    cached = { image, width: frame.width, height: frame.height, version: null }
+    backend.splash = cached
+  }
+  if (cached.version !== frame.version) {
+    renderer.queue({ kind: 'upload', image: cached.image, x: 0, y: 0, width: frame.width, height: frame.height,
+      stride: frame.width * 4, bytes: frame.pixels })
+    cached.version = frame.version
+  }
+  return cached.image
+}
+
+const draw_splash = (state, destination, clip) => {
+  const image = splash_image(state)
+  if (image === null) return
+  const screen = splash_screen(state)
+  paint_image(state, destination, image, { x: 0, y: 0, width: image.width, height: image.height },
+    to_physical(state, screen), 'src', { clip: to_physical(state, clip) })
+}
+
 const wallpaper_pixmap = (state, root) => {
   const pixmap = root.backgroundState === undefined
     ? state.resources.get(root.attributes.backgroundPixmap)
@@ -260,6 +305,7 @@ const compose_rects = (state, rects, destination = null) => {
     paint_rect(state, target, wallpaper, box, below)
     for (const child of root.children) draw_window(state, target, state.resources.get(child), box, scene)
     draw_cursor(state, target, box)
+    draw_splash(state, target, box)
   }
   return true
 }

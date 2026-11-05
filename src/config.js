@@ -22,6 +22,7 @@ const DEFAULTS = Object.freeze({
   logFile: null,
   displayfd: null,
   config: null,
+  splash: true,
   verbose: false,
 })
 
@@ -49,6 +50,8 @@ const BOOL_FLAGS = new Map([
   ['-magnify', ['magnify', true]],
   ['+magnify', ['magnify', false]],
   ['-verbose', ['verbose', true]],
+  ['-nosplash', ['splash', false]],
+  ['+splash', ['splash', true]],
   ['-version', ['version', true]],
   ['-help', ['help', true]],
 ])

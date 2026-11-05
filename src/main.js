@@ -1,6 +1,6 @@
 // main — config, auth, state, backend, loop. Startup errors are fatal.
 
-import { args } from 'rt:os'
+import { args, exit } from 'rt:os'
 import { readFile } from 'rt:io'
 import { merge_config, config_path, defaults } from './config.js'
 import { create_log } from './log.js'
@@ -9,9 +9,15 @@ import { install_extensions } from './server/extensions.js'
 import { display_path, read_display } from './display.js'
 import { create_scale_control } from './server/scale.js'
 import { create_xsettings } from './server/xsettings.js'
+import { create_boot } from './server/boot.js'
+import { create_bootfeed } from './server/bootfeed.js'
+import { create_splash, install_key_capture, load_splash_assets } from './server/splash.js'
+import { create_askpass } from './backend/askpass.js'
+import { hide_cursor, show_cursor } from './backend/cursor.js'
 import { apply_view } from 'rt:x11/server/view.js'
 import { parse_xauth } from 'rt:x11/server/protocol/xauth.js'
 import { open_display } from './backend/display.js'
+import { choose_display, report_displayfd } from './backend/displayfd.js'
 import { flush_readbacks } from './server/render_ops.js'
 import { serve } from './server/loop.js'
 import { presentation } from './version.js'
@@ -23,6 +29,71 @@ const as_null = () => null
 const without_marker = (argv) => (argv[0] === SERVER_FLAG ? argv.slice(1) : argv)
 
 const is_entry = (argv0) => String(argv0 ?? '').endsWith('src/main.js')
+
+const displayfd_failed = (log, error) => {
+  log.error('displayfd', 'cannot report the chosen display; exiting', { error: error.message })
+  exit(1)
+}
+
+const displayfd_reporter = (config, log) => {
+  if (config.displayfd === null) return null
+  return () => report_displayfd(config, config.display).catch((error) => displayfd_failed(log, error))
+}
+
+const splash_enabled = (config) =>
+  config.headless !== true && config.splash !== false && config.nosplash !== true
+
+const watch_maps = (state) => {
+  const notify_mapped = state.hooks.drawables.notify_mapped
+  state.hooks.drawables.notify_mapped = (target, window) => {
+    target.boot?.ready?.()
+    target.splash?.dismiss?.('map')
+    return notify_mapped(target, window)
+  }
+}
+
+const display_scale = (state) => state.view?.active === true
+  ? Number(state.view.scale) || 1
+  : (Number(state.scale?.milli ?? 1000) || 1000) / 1000
+
+const attach_splash = async (state, config, log) => {
+  if (!splash_enabled(config)) return null
+  const boot = create_boot()
+  const feed = create_bootfeed({ boot, log: (message) => log.warn('bootfeed', message) })
+  const askpass = create_askpass({ log: (message) => log.warn('askpass', message) })
+  const on_dismiss = () => {
+    feed.stop()
+    show_cursor(state)
+  }
+  const scale = display_scale(state)
+  const assets = await load_splash_assets({ boot, askpass, scale, on_tick: (t) => feed.tick(t), on_dismiss })
+  const splash = create_splash({ state, assets })
+  hide_cursor(state)
+  state.boot = boot
+  state.bootfeed = feed
+  state.askpass = askpass
+  state.splash = splash
+  install_key_capture(state, splash)
+  watch_maps(state)
+  feed.start()
+  return splash
+}
+
+// `serve` flips `state.running` once the listeners are bound, before its first
+// tick; that is the first moment the display socket can accept a client.
+const when_serving = (state, report) => {
+  let running = state.running
+  let reported = false
+  Object.defineProperty(state, 'running', {
+    get: () => running,
+    set: (value) => {
+      running = value
+      if (value !== true || reported) return
+      reported = true
+      report()
+    },
+  })
+}
 
 const read_json = async (path) => {
   if (path === null) return null
@@ -59,14 +130,15 @@ export async function main(argv) {
     return
   }
   if (config.help === true) {
-    console.log('dominux [flags] [:display]\n  -auth FILE  -noauth  -seat NAME  -card PATH  -output NAME\n  -listen TRANSPORT  -nolisten TRANSPORT  -port N  -input LIST\n  -headless  -displayfd N  -logfile PATH  -logverbose LEVEL  -config FILE')
+    console.log('dominux [flags] [:display]\n  -auth FILE  -noauth  -seat NAME  -card PATH  -output NAME\n  -listen TRANSPORT  -nolisten TRANSPORT  -port N  -input LIST\n  -headless  -nosplash  -displayfd N  -logfile PATH  -logverbose LEVEL  -config FILE')
     return
   }
 
   const log = create_log(config.logLevel)
-  banner(log, config)
   config.noauth = config.noauth === true
   config.display = Number.isInteger(config.display) ? config.display : defaults().display
+  if (config.displayfd !== null) config.display = await choose_display(config.display)
+  banner(log, config)
 
   const state = create_state({
     width: config.width ?? 1920,
@@ -89,6 +161,9 @@ export async function main(argv) {
   const scale_control = create_scale_control({ state })
   await scale_control.start()
   state.scaleTick = () => scale_control.tick()
+  await attach_splash(state, config, log)
+  const report_display = displayfd_reporter(config, log)
+  if (report_display !== null) when_serving(state, report_display)
   await serve(state, display, config)
 }
 

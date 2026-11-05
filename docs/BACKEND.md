@@ -170,3 +170,21 @@ ranges read with `EVIOCGABS`.
 If `/dev/dri/card0` cannot be opened, an output has no mode, or Vulkan has no
 physical device, dominux exits with a diagnostic. Headless mode (`-headless`)
 is an explicit configuration, not a fallback renderer.
+
+## Boot splash text
+
+The splash starts with the server, so on a real systemd machine its text is a
+**replay** of the current boot's journal followed live — not a view from the
+first kernel message. `backend/journal.js` runs `journalctl -b -o cat -n 250`
+and then follows `journalctl -b -o cat -f`, synthesising a line only for unit
+transitions systemd actually reported; `backend/console.js` falls back to
+`/dev/vcs1` (the active VT, then `/dev/console`) on hosts without journald.
+Those console lines are what the QEMU rig shows. The kernel path now backfills
+with `busybox dmesg` (falling back to `dmesg`) before following `/dev/kmsg`, so
+the rig gets the real ring instead of a single record. A true first-frame boot
+splash needs dominux in the initramfs; until then the earliest journal line is
+already behind the server's start. The look can be checked without booting:
+`scripts/preview-splash.js` renders 1920×1080 2× and 956×1011 1× frames through
+the production painter and writes `dist/splash-preview*.ppm` plus PNGs when
+ImageMagick is available. The initramfs stages the bundled regular font so the
+rig uses the TTF at 1× rather than the bitmap fallback.

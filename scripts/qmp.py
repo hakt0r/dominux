@@ -5,6 +5,7 @@ usage: qmp.py SOCKET screendump FILE
        qmp.py SOCKET move X Y
        qmp.py SOCKET button left|middle|right up|down
        qmp.py SOCKET key NAME            (qcode, e.g. ret, a, shift)
+       qmp.py SOCKET chord NAME...       (hold the modifiers, tap the last)
        qmp.py SOCKET plug USBINDEX VENDOR PRODUCT
        qmp.py SOCKET hmp COMMAND
        qmp.py SOCKET query NAME          (prints JSON reply)
@@ -76,6 +77,13 @@ def main(argv):
             {'type': 'key', 'data': {'down': True, 'key': {'type': 'qcode', 'data': rest[0]}}},
             {'type': 'key', 'data': {'down': False, 'key': {'type': 'qcode', 'data': rest[0]}}},
         ]
+        qmp.command('input-send-event', {'events': events})
+    elif action == 'chord':
+        # `chord meta_l d`: press the modifiers, tap the last key, release all.
+        events = [{'type': 'key', 'data': {'down': True, 'key': {'type': 'qcode', 'data': key}}}
+                  for key in rest]
+        events += [{'type': 'key', 'data': {'down': False, 'key': {'type': 'qcode', 'data': key}}}
+                   for key in reversed(rest)]
         qmp.command('input-send-event', {'events': events})
     elif action == 'plug':
         qmp.command('device_add', {

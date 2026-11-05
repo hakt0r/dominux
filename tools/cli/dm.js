@@ -1,8 +1,9 @@
 // dm — the dominux display-manager command: install the systemd unit, make it
-// the default, restore the manager it replaced, or run the console greeter.
+// the default, restore the manager it replaced, or run the greeter (graphical
+// when a DRM display is available, the console picker otherwise).
 
 import { install, enable, disable, uninstall, print_status } from '../dm/manager.js'
-import { run as greeter } from '../dm/greeter.js'
+import { run as greeter } from '../dm/graphical.js'
 
 const VERBS = Object.freeze({
   install,
@@ -16,7 +17,7 @@ const VERBS = Object.freeze({
   'restore-now': (flags) => disable({ ...flags, now: true }),
   uninstall,
   status: print_status,
-  greeter: (flags) => greeter([], flags),
+  greeter,
 })
 
 const USAGE = `usage: dominux dm [verb] [flags]
@@ -33,9 +34,20 @@ verbs: install, enable, enable-now, make-default, disable, disable-now,
   restore      alias of disable (restore-now for disable-now)
   status       show the current manager, the alias and the saved one
   uninstall    switch back, then remove the unit and /var/lib/dominux/dm.json
-  greeter      run the console session picker (used by the unit)
+  greeter      run the display manager loop (used by the unit)
+
+The greeter verb owns the X server: it starts it on the configured display,
+runs \`dominux greeter --display :N --auth FILE\`, writes an MIT-MAGIC-COOKIE-1
+authority file under /run/dominux and attaches \`dominux session --attach :N\`
+as the chosen user. Logging out returns to the greeter without restarting the
+server. When no DRM display or graphical greeter is available it falls back to
+the console picker on the VT.
 
 flags:
+  --graphical  force the graphical loop (persisted by enable)
+  --tui        force the console picker (persisted by enable)
+  --display :N display for the graphical loop (default :1)
+  --session N  session profile for the graphical loop (default dominux)
   --now        stop/start the display manager as part of the switch
   --json       machine-readable status
   --dry-run    print every install/ln/systemctl command
@@ -43,8 +55,9 @@ flags:
 
 The previous manager is recorded in /var/lib/dominux/dm.json as a resolved
 unit name (for example sddm.service) and its unit path, so restore can put the
-same display-manager.service symlink back. The unit runs on /dev/tty1 and hands
-the VT to \`su\`, which asks for the password. There is no PAM code in dominux.`
+same display-manager.service symlink back. The greeter authenticates with PAM
+(\`rt:auth\`, service \`dominux\`) in the graphical and the console path alike;
+the session opens the PAM session in its own process.`
 
 export const run = async (argv, flags = {}) => {
   const verb = argv[0] ?? 'status'

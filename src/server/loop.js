@@ -2,6 +2,7 @@
 
 import { mkdir, chmod, readFile, writeFile, remove } from 'rt:io'
 import { onSignal, SIG, expectBlock } from 'rt:os'
+import { FOCUS } from 'rt:x11/server/protocol/opcodes.js'
 import { create_log } from '../log.js'
 import { create_client, receive, take_output, keep_remainder, close_client, release_client_id } from './connection.js'
 import { free_resource } from 'rt:x11/server/resources.js'
@@ -437,6 +438,40 @@ const yield_engine = () => new Promise((resolve) => setTimeout(resolve, 0))
 
 const readback_pending = (state) => (state.pendingReadbacks?.length ?? 0) > 0
 
+const screen_box = (state) => ({ x: 0, y: 0, width: state.screen.width, height: state.screen.height })
+
+const splash_damage = (state) => {
+  const splash = state.splash
+  if (splash === null || splash === undefined) return null
+  splash.tick?.(Date.now())
+  if (splash.version === state.splashDamageVersion) return null
+  state.splashDamageVersion = splash.version
+  const backend = state.backend
+  if (backend === null || backend === undefined || backend.headless === true) return null
+  if (Array.isArray(state.pendingDamage) === false) return null
+  const box = screen_box(state)
+  state.pendingDamage.push({ drawable: state.screen.root, ...box })
+  state.flushRequested = true
+  return null
+}
+
+const captures_keys = (state) => state.splash?.captures_keys?.() === true
+
+const drain_phase = async (state, display) => {
+  if (!captures_keys(state)) return display.drain(state)
+  const keyboard = state.input.keyboard
+  const focus = keyboard.focus
+  const seat = state.waylandSeat
+  keyboard.focus = FOCUS.None
+  state.waylandSeat = null
+  try {
+    return await display.drain(state)
+  } finally {
+    keyboard.focus = focus
+    state.waylandSeat = seat
+  }
+}
+
 // A present becomes damage when its deadline is pumped. Running that before the
 // compositor turns it into a frame in the same tick, inside the half period
 // `present_lead` reserves; after the composer it waited a whole tick and usually
@@ -449,11 +484,11 @@ export const build_phases = (state, display, wayland) => {
   const phases = []
   if (wayland !== null) phases.push({ slot: PHASE.wayland_dispatch, run: () => wayland.dispatch(state) })
   phases.push(
-    { slot: PHASE.drain, run: () => display.drain(state) },
+    { slot: PHASE.drain, run: () => drain_phase(state, display) },
     { slot: PHASE.repeat, run: () => pump_repeat(state, Date.now()) },
     { slot: PHASE.scale, run: () => state.scaleTick?.(state) },
     { slot: PHASE.pump, run: early_pump },
-    { slot: PHASE.present, run: () => display.present(state) },
+    { slot: PHASE.present, run: () => { splash_damage(state); return display.present(state) } },
   )
   if (wayland !== null) phases.push({ slot: PHASE.wayland_present, run: () => wayland.present?.() })
   phases.push(

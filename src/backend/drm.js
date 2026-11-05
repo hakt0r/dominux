@@ -1,7 +1,7 @@
 // drm — KMS resources, modes, dumb buffers and PRIME handles. Atomic commits and
 // page-flip events live in drm_atomic.js; ioctl numbers come from drm_common.js.
 
-import { load_shim, read_bytes, write_bytes } from './shim.js'
+import { load_shim, NULL, read_bytes, write_bytes } from './shim.js'
 import * as S from './structs.js'
 import {
   IOCTL,
@@ -54,6 +54,13 @@ export {
 } from './drm_atomic.js'
 
 const the_error = (error) => error
+
+// _IO(DRM_IOCTL_BASE, nr): no direction, size or payload.
+export const drm_io = (nr) => ((0x64 << 8) | nr) >>> 0
+
+// linux/drm.h: DRM_IOCTL_SET_MASTER is 0x1e, DRM_IOCTL_DROP_MASTER is 0x1f.
+export const DRM_IOCTL_SET_MASTER = drm_io(0x1e)
+export const DRM_IOCTL_DROP_MASTER = drm_io(0x1f)
 
 const parse_modes = (bytes, count) => {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
@@ -296,6 +303,17 @@ export const prime_fd_to_handle = async (fd, dmabuf) => {
   await shim.free(ptr)
   return handle
 }
+
+const master_ioctl = async (fd, request, name) => {
+  const shim = await load_shim()
+  const rc = await shim.ioctl(fd, request, NULL)
+  if (rc < 0) throw await error_for(shim, name)
+  return null
+}
+
+export const set_master = (fd) => master_ioctl(fd, DRM_IOCTL_SET_MASTER, 'SET_MASTER')
+
+export const drop_master = (fd) => master_ioctl(fd, DRM_IOCTL_DROP_MASTER, 'DROP_MASTER')
 
 export const set_crtc = async (fd, { crtcId, fbId, connectors, mode }) => {
   const shim = await load_shim()

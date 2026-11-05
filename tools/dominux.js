@@ -15,6 +15,7 @@ const COMMANDS = Object.freeze({
   display: './cli/display.js',
   launcher: './cli/launcher.js',
   dm: './cli/dm.js',
+  greeter: './cli/greeter.js',
   bundle: './cli/bundle.js',
   doctor: './cli/doctor.js',
   verify: './cli/update.js',
@@ -32,6 +33,7 @@ usage: dominux [command] [flags]
   display        show or set the live UI scale
   launcher       search applications, commands, files and ssh hosts (--print QUERY, --reindex)
   dm             install or switch the systemd display manager
+  greeter        run the graphical login screen (used by the display manager)
   bundle         list or install the host packages for a session profile
   install        install dominux and its systemd user units
   update         check for, verify and install a newer release
@@ -48,7 +50,7 @@ home:  ${HOMEPAGE_URL}
 const the_error = (error) => error
 
 const load = async (path) => {
-  const module = await import(path).catch(the_error)
+  const module = await (path === COMMANDS.greeter ? import('./cli/greeter.js') : import(path)).catch(the_error)
   return module instanceof Error ? module : module
 }
 

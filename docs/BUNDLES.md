@@ -89,9 +89,19 @@ Profiles are listed by `dominux session --session-list` and by the launcher's
 ## Display manager
 
 `dominux dm` installs `/etc/systemd/system/dominux-dm.service` on `tty1` and
-switches the `display-manager.service` symlink to it. The greeter lists the
-built-in profiles (`dominux`, `minimal`, `bare`) and the human users in
-`/etc/passwd`, then hands the VT to `su`; no PAM code is linked in.
+switches the `display-manager.service` symlink to it. `dominux dm greeter` is
+a two-stage boot: it starts the X server itself, writes a root-owned
+MIT-MAGIC-COOKIE-1 file under `/run/dominux`, shows the graphical
+`dominux greeter`, and on `login` hands the cookie to the chosen user and runs
+`dominux session --attach :N` with that user's uid/gid. The session opens the
+PAM session in its own process (service `dominux`, file
+`/etc/pam.d/dominux`). Logging out returns to the greeter without restarting
+the server. Without `/dev/dri/card*`, without the graphical greeter, or after
+a non-zero/`unavailable` greeting, it falls back to the console picker on the
+VT; when PAM or the service file is missing, that picker keeps the `su -l`
+handoff, which asks for the password on the VT. `--graphical`/`--tui` force
+the choice, and `dm enable --graphical|--tui` stores it in
+`/var/lib/dominux/dm.json`.
 
 ```sh
 sudo "$(command -v dominux)" dm install          # write the unit only
@@ -119,12 +129,14 @@ restore is still safe: it removes our alias and restores the saved target.
 Root-owned files are written through `sudo install`; `--dry-run` prints every
 command.
 
-The greeter is deliberately not a PAM/logind implementation: it runs on the VT
-and hands it to `su`. If a seat manager refuses DRM master to a session started
-that way, log in on a TTY and run `dominux session` instead; the unit can still
-be the graphical default. Selecting **Restore previous display manager** inside
-the greeter schedules the switch in a transient `systemd-run` unit, so stopping
-`dominux-dm.service` cannot kill the restore halfway.
+The greeter authenticates through `rt:auth`/PAM; in the graphical path the
+password is checked inside the greeter process and the session opens the PAM
+session in its own process. If PAM is unavailable the console picker hands the
+VT to `su`. If a seat manager refuses DRM master to a session started the `su`
+way, log in on a TTY and run `dominux session` instead; the unit can still be
+the graphical default. Selecting **Restore previous display manager** inside
+the console picker schedules the switch in a transient `systemd-run` unit, so
+stopping `dominux-dm.service` cannot kill the restore halfway.
 
 ## Input devices and permissions
 
@@ -144,10 +156,13 @@ them read-only and non-blocking, so the process must be allowed to read them.
 - **Logind seat session.** A session registered by logind on the active seat
   receives the device ACL automatically; no group membership is needed. A TTY
   login, or a display manager that creates a session, takes this path.
-- **`dominux dm`.** The unit runs the greeter as root on `tty1`, but `dm start`
-  lowers the session to the logged-in user with `su -l`. That child is not a
-  logind session and does not receive the ACL, so the user must still be in the
-  `input` group, or the session must be started from a real seat session.
+- **`dominux dm`.** The unit runs `dominux dm greeter` as root. The graphical
+  path starts the X server and the graphical greeter as root; the session is
+  spawned with the chosen user's uid/gid and opens the PAM session in its own
+  process, so `pam_systemd` registers a real logind session on the seat and the
+  device ACL applies. The `su -l` fallback is not a logind session and does not
+  receive the ACL, so on that path the user must still be in the `input` group
+  or the session must be started from a real seat session.
 - **`dominux.service`** is a *user* unit and runs the session as the invoking
   user; the same group/ACL rule applies.
 

@@ -2,6 +2,9 @@
 
 import { mkdir, chmod, readFile, remove, rename, writeFile, env } from 'rt:io'
 import { VERSION, STATE_DIR } from './paths.js'
+import { run_trimmed } from './exec.js'
+import { PAM_PATH, read_pam_service } from './pam.js'
+import { stage_text } from './stage.js'
 import {
   NATIVE_LIBS,
   SHIM_NAME,
@@ -149,6 +152,30 @@ const announce_dm = (flags, prefix) => {
   say(flags, `display manager: sudo ${prefix}/current/bin/dominux dm enable --now --prefix ${prefix}`)
 }
 
+const is_root = async () => (await run_trimmed(['id', '-u'])) === '0'
+
+const install_pam = async (flags) => {
+  if (flags.dryRun) {
+    console.log(`would: install ${PAM_PATH} (needs root)`)
+    return
+  }
+  if (!await is_root()) {
+    console.warn(`dominux: not root; ${PAM_PATH} was not installed (run \`sudo dominux dm install\` after this)`)
+    return
+  }
+  const text = await read_pam_service()
+  if (text instanceof Error) {
+    console.warn(`dominux: ${PAM_PATH} source is missing; PAM login will fall back to su`)
+    return
+  }
+  const installed = await stage_text(PAM_PATH, text)
+  if (installed instanceof Error) {
+    console.warn(`dominux: could not install ${PAM_PATH}: ${installed.message}`)
+    return
+  }
+  console.log(`dominux: installed ${PAM_PATH}`)
+}
+
 export const run_install = async (flags = {}) => {
   const prefix = data_dir(flags)
   const meta = (await read_manifest_share(SOURCE_SHARE)) ?? {}
@@ -182,6 +209,7 @@ export const run_install = async (flags = {}) => {
   }
 
   if (!await publish(staging, prefix, version, flags)) return 1
+  await install_pam(flags)
   if (flags.dryRun) return 0
 
   await mkdir(`${env('HOME') ?? '/'}/.local/bin`).catch(the_error)

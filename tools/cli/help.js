@@ -17,6 +17,9 @@ flags:
   --session NAME  session profile (default dominux; see --session-list)
   --session-list  print the available profiles and exit
   --display N     display number (default 1, first free)
+  --attach :N     attach to an existing X server on :N (no server, no lock)
+  --existing      attach to $DISPLAY instead
+  --user NAME     PAM user for the attached session (the DM passes the login)
   --wm NAME       override the profile window manager ("none" to skip)
   --apps a,b      override the profile apps
   --inherit       use the host session for dbus, sound, portals and secrets
@@ -139,18 +142,41 @@ flags: --prefix DIR   verify an explicit install prefix
 
 manage the systemd display manager. enable installs the system unit, records
 the resolved previous manager and points display-manager.service at dominux.
-restore/disable put the recorded manager and alias back. The unit runs on
-/dev/tty1 and hands the VT to su for authentication.
+restore/disable put the recorded manager and alias back. The unit runs
+\`dominux dm greeter\`, which owns the X server: it starts it, runs the
+graphical \`dominux greeter\`, writes an MIT-MAGIC-COOKIE-1 authority file under
+/run/dominux, and attaches \`dominux session --attach :N\` as the chosen user.
+Logging out returns to the greeter without restarting the server; without DRM
+or the graphical greeter it falls back to the console picker on the VT.
 
 verbs: install, enable, enable-now, make-default, disable, disable-now,
        restore, restore-now, status, uninstall, greeter
 
-flags: --now        stop/start the manager as part of the switch
+flags: --graphical  force the graphical loop (persisted by enable)
+       --tui        force the console picker (persisted by enable)
+       --display :N display for the graphical loop (default :1)
+       --session N  session profile for the graphical loop
+       --now        stop/start the manager as part of the switch
        --json       machine-readable status
        --dry-run    print the install/ln/systemctl commands
        --prefix DIR install prefix for the unit's ExecStart
 
 state: /var/lib/dominux/dm.json (root-owned)`,
+  greeter: `dominux greeter --display :N [--auth FILE]
+
+the graphical login screen. It draws on the X display the display manager owns,
+asks for a user and password, authenticates through rt:auth/PAM and prints
+exactly one JSON line on stdout before exiting:
+
+  {"action":"login","user":"NAME","uid":N,"gid":N}
+  {"action":"console"}
+  {"action":"reboot"}
+  {"action":"poweroff"}
+  {"action":"unavailable"}
+
+Exit 2 (or \`unavailable\`) tells \`dominux dm greeter\` to fall back to the
+console picker on the VT. --auth names the Xauthority file the greeter uses to
+connect; --display is the number of the running server.`,
   bundle: `dominux bundle [list|install] [flags]
 
 list prints the host packages behind a profile's components; install runs the

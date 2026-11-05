@@ -126,15 +126,15 @@ const sweep_cgroup = async (signal) => {
   return new Command('/bin/sh', { args: ['-c', `kill -${signal} ${targets.join(' ')}`] }).status().catch(as_ignored)
 }
 
-const stop_children = async (entries, observe_exit) => {
+const stop_children = async (entries, observe_exit, sweep) => {
   signal_entries(entries, 'SIGTERM')
   await settle_all(entries, STOP_GRACE_MS)
   signal_entries(entries, 'SIGKILL')
-  await sweep_cgroup('SIGKILL')
+  if (sweep) await sweep_cgroup('SIGKILL')
   return Promise.all(entries.map(observe_exit))
 }
 
-export const supervise = async (entries, service) => {
+export const supervise = async (entries, service, { sweep = true } = {}) => {
   const stopped = { signal: null }
   const ended = { entry: null, status: null }
   let finish = () => {}
@@ -208,7 +208,7 @@ export const supervise = async (entries, service) => {
 
   for (const entry of entries) track(entry)
   await done
-  await stop_children(entries, observe_exit)
+  await stop_children(entries, observe_exit, sweep)
   if (stopped.signal !== null) return 0
   const detail = describe_status(ended.status)
   console.error(`dominux: session ended by ${ended.entry.id} (${detail})`)

@@ -8,17 +8,18 @@ die() {
 
 usage() {
     cat <<'EOF'
-usage: make-initramfs.sh --jsrex PATH [--out FILE] [--libs PATH]... [--icd FILE]
+usage: make-initramfs.sh --jsrex PATH [--out FILE] [--libs PATH]... [--icd FILE]...
                          [--venus] [--rootfs DIR]
 
 Stages rootfs/init, rootfs/etc/dominux.json, busybox, the jsrex binary, the
-native shim, src/, scripts/, the runtime libraries resolved by ldd and the
+native shim, src/, scripts/, the runtime libraries resolved by ldd and every
 ICD named by --icd, then packs a newc cpio archive.
 
 --libs may name a shared object or a directory of them; they are staged at their
 absolute paths. --icd adds a Vulkan ICD json and its driver library; libvulkan.so.1
-is then required. --venus stages the virtio (venus) ICD and libvulkan_virtio.so and
-rewrites the guest config to scanout="prime" with icd="virtio_icd.json".
+is then required, and --icd may be repeated to stage several ICDs. --venus also
+stages the virtio (venus) ICD and libvulkan_virtio.so and rewrites the guest
+config to scanout="prime" with icd="virtio_icd.json".
 --rootfs stages an application rootfs (scripts/apps-rootfs.sh) under /sysroot,
 copies the server into it and makes init chroot into it instead of running the
 built-in smoke client.
@@ -30,7 +31,7 @@ ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 JSREX=
 OUT="$ROOT/dist/initramfs.cpio.gz"
 EXTRA_LIBS=
-ICD=
+ICDS=
 VENUS=0
 ROOTFS=
 WORK="$ROOT/build"
@@ -56,7 +57,7 @@ while [ $# -gt 0 ]; do
             ;;
         --icd)
             [ $# -ge 2 ] || die "--icd needs a value"
-            ICD=$2
+            ICDS="$ICDS $2"
             shift 2
             ;;
         --venus)
@@ -81,9 +82,11 @@ done
 [ -n "$JSREX" ] || die "--jsrex is required"
 [ -f "$JSREX" ] || die "jsrex binary not found: $JSREX"
 
-if [ "$VENUS" -eq 1 ] && [ -z "$ICD" ]; then
-    ICD=/usr/share/vulkan/icd.d/virtio_icd.json
-    [ -f "$ICD" ] || die "--venus needs $ICD"
+if [ "$VENUS" -eq 1 ]; then
+    case " $ICDS " in
+        *" /usr/share/vulkan/icd.d/virtio_icd.json "*) ;;
+        *) ICDS="$ICDS /usr/share/vulkan/icd.d/virtio_icd.json" ;;
+    esac
 fi
 
 for tool in ldd find cpio gzip sed; do
@@ -163,12 +166,22 @@ stage_with_deps() {
     stage_ldd "$WORK/ldd-lib.txt"
 }
 
+FONT_REL=contrib/bundle/fonts/SauceCodeProNerdFontMono-Regular.ttf
+
+stage_fonts() {
+    dest=$1
+    [ -f "$ROOT/$FONT_REL" ] || return 0
+    mkdir -p "$dest/usr/lib/dominux/contrib/bundle/fonts"
+    cp "$ROOT/$FONT_REL" "$dest/usr/lib/dominux/contrib/bundle/fonts/"
+}
+
 overlay_dominux() {
     dest=$1
     mkdir -p "$dest/usr/lib/dominux/scripts" "$dest/usr/bin" "$dest/etc/i3"
     cp "$JSREX" "$dest/usr/bin/jsrex"
     chmod 0755 "$dest/usr/bin/jsrex"
     cp -R "$ROOT/src" "$dest/usr/lib/dominux/src"
+    stage_fonts "$dest"
     cp "$SHIM" "$dest/usr/lib/dominux/libdominux.so.1"
     cp "$SHIM" "$dest/usr/lib/dominux/libdominux.so"
     for script in vmclient.js scanoutwatch.js drmprobe.js; do
@@ -225,6 +238,7 @@ fi
 cp "$JSREX" "$STAGE/usr/bin/jsrex"
 chmod 0755 "$STAGE/usr/bin/jsrex"
 cp -R "$ROOT/src" "$STAGE/usr/lib/dominux/src"
+stage_fonts "$STAGE"
 cp "$ROOT/scripts/vmclient.js" "$STAGE/usr/lib/dominux/scripts/vmclient.js"
 cp "$ROOT/scripts/scanoutwatch.js" "$STAGE/usr/lib/dominux/scripts/scanoutwatch.js"
 cp "$ROOT/scripts/drmprobe.js" "$STAGE/usr/lib/dominux/scripts/drmprobe.js"
@@ -279,11 +293,11 @@ if [ -z "$LIBVULKAN" ]; then
     LIBVULKAN=$(find "$STAGE" -name libvulkan.so.1 2>/dev/null | sed -n '1p')
 fi
 
-if [ -n "$ICD" ]; then
-    [ -f "$ICD" ] || die "--icd file not found: $ICD"
+for icd in $ICDS; do
+    [ -f "$icd" ] || die "--icd file not found: $icd"
     [ -n "$LIBVULKAN" ] || die "libvulkan.so.1 is required by --icd but was not found"
-    driver=$(sed -n 's/.*"library_path"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$ICD" | sed -n '1p')
-    [ -n "$driver" ] || die "ICD has no library_path: $ICD"
+    driver=$(sed -n 's/.*"library_path"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$icd" | sed -n '1p')
+    [ -n "$driver" ] || die "ICD has no library_path: $icd"
     case $driver in
         /*)
             [ -f "$driver" ] || die "ICD library not found: $driver"
@@ -296,10 +310,10 @@ if [ -n "$ICD" ]; then
             ;;
     esac
     stage_with_deps "$driver_abs"
-    json="$STAGE/usr/share/vulkan/icd.d/$(basename "$ICD")"
-    sed "s|\(\"library_path\"[[:space:]]*:[[:space:]]*\"\)[^\"]*\"|\1$driver_abs\"|" "$ICD" >"$json"
+    json="$STAGE/usr/share/vulkan/icd.d/$(basename "$icd")"
+    sed "s|\(\"library_path\"[[:space:]]*:[[:space:]]*\"\)[^\"]*\"|\1$driver_abs\"|" "$icd" >"$json"
     grep -F "$driver_abs" "$json" >/dev/null || die "cannot rewrite library_path in $json"
-fi
+done
 
 if command -v ldconfig >/dev/null 2>&1; then
     ldconfig -r "$STAGE" >/dev/null 2>&1 || true
