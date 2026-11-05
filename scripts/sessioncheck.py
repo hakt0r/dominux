@@ -216,10 +216,10 @@ def check_session(path, bar_height):
         print('sessioncheck: terminal %dx%d+%d+%d solid=%.2f ink=%d' % (term_w, term_h, x0, y0, solid, ink))
         if y0 < expected - 2:
             reasons.append('the terminal starts at y=%d, above the bar strut (bar=%d)' % (y0, expected))
-        if term_w < 0.80 * width:
-            reasons.append('the terminal is not tiled full width (%d of %d)' % (term_w, width))
-        if term_h < 0.50 * (height - expected):
-            reasons.append('the terminal is not tiled full height (%d of %d)' % (term_h, height - expected))
+        if term_w < 0.30 * width:
+            reasons.append('the terminal is too narrow (%d of %d)' % (term_w, width))
+        if term_h < 0.20 * (height - expected):
+            reasons.append('the terminal is too short (%d of %d)' % (term_h, height - expected))
         if solid < 0.35:
             reasons.append('the terminal crop is not mostly xterm background (%.0f%%)' % (100 * solid))
         if ink < 100:
@@ -229,6 +229,34 @@ def check_session(path, bar_height):
         reasons.append('a red test-client block is on screen (red pixels=%d)' % red)
     if len(bright_colours(image)) < 3:
         reasons.append('fewer than three distinct bright colours')
+    return reasons
+
+
+def check_desktop(path, bar_height):
+    """The desktop below the bar must show the wallpaper, not a solid fill.
+
+    The session floats its terminal so the root windows and the compositor's
+    root-pixmap path are actually visible; a photo quantises into far more
+    colours than the theme background.
+    """
+    image = load(path)
+    height, width = image.shape[:2]
+    top = bar_height if bar_height is not None and bar_height > 0 else detect_bar_height(image)
+    region = image[max(0, top):]
+    if region.size == 0:
+        return ['the desktop region below the bar is empty']
+    quantised = (region // 16).reshape(-1, 3)
+    colours = int(len(np.unique(quantised, axis=0)))
+    background = np.asarray((8, 8, 15), dtype=np.int16)
+    off_background = float((np.abs(region - background).max(axis=2) > 18).mean())
+    report('desktop', image, [('bar_h', top), ('colours', colours),
+                              ('off_bg', '%.2f' % off_background)])
+    reasons = []
+    if colours < 24:
+        reasons.append('the desktop is a flat fill, not the wallpaper (colours=%d)' % colours)
+    if off_background < 0.25:
+        reasons.append('the desktop is mostly the theme background (%.0f%% not background)'
+                       % (100 * off_background))
     return reasons
 
 
@@ -264,6 +292,9 @@ def main(argv):
     elif mode == 'session':
         bar_height = options.get('bar_height')
         reasons = check_session(path, int(bar_height) if bar_height is not None else None)
+    elif mode == 'desktop':
+        bar_height = options.get('bar_height')
+        reasons = check_desktop(path, int(bar_height) if bar_height is not None else None)
     elif mode == 'tree':
         if 'out' not in options:
             raise SystemExit('sessioncheck: tree needs --out FILE')

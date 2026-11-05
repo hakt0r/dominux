@@ -149,6 +149,12 @@ mark "BAR_WINDOW $(window_geometry 'dominux bar')"
 
 wait_window 'dominux terminal' 180 50 || fail "the terminal window never appeared"
 mark "XTERM_LAUNCHED pid=$SESSION_PID"
+# i3 tiles the only window over the whole workspace, which hides the wallpaper.
+# Float it so the frame proves the desktop, not just the terminal.
+i3-msg '[title="dominux terminal"] floating enable' >/dev/null 2>&1 || true
+i3-msg '[title="dominux terminal"] resize set 900 520' >/dev/null 2>&1 || true
+i3-msg '[title="dominux terminal"] move position 60 160' >/dev/null 2>&1 || true
+sleep 1
 mark "TERM_WINDOW $(window_geometry 'dominux terminal')"
 
 I3_SOCKPATH=$(i3 --get-socketpath 2>/dev/null || true)
@@ -159,6 +165,9 @@ sleep 2
 i3-msg -t get_tree >/tmp/i3-tree.json 2>>"$LOG"
 mark "I3_TREE_READY $(wc -c </tmp/i3-tree.json 2>/dev/null || echo 0) bytes"
 mark "SESSION_READY"
+mark "THEME_ROOT $(xprop -root _XROOTPMAP_ID 2>&1 | tr '\n' ' ')"
+mark "THEME_FEH $(ps -o pid,args 2>/dev/null | grep -c '[f]eh ')"
+mark "THEME_CACHE $(ls /root/.cache/dominux 2>&1 | tr '\n' ' ')"
 printf 'DOMINUX_MARKER: I3_TREE_B64_BEGIN\n' >"$CONSOLE"
 base64 -w0 /tmp/i3-tree.json >"$CONSOLE"
 printf '\nDOMINUX_MARKER: I3_TREE_B64_END\n' >"$CONSOLE"

@@ -53,6 +53,19 @@ mount_one -t tmpfs -o mode=1777,nosuid,nodev tmpfs /dev/shm
 mount_one -t tmpfs -o mode=0755,nosuid,nodev tmpfs /run
 mount_one -t tmpfs -o mode=1777,nosuid,nodev tmpfs /tmp
 
+# Stage 2 lives on a disk image (or is a directory embedded by
+# make-initramfs --rootfs). Mount it before the server starts so the greeter
+# and the session see a real root filesystem with the desktop packages.
+mkdir -p /sysroot
+if [ -b /dev/vda ] && [ ! -x /sysroot/bin/sh ]; then
+    if mount -t ext4 -o rw /dev/vda /sysroot 2>>"$LOG"; then
+        mark "DESKTOP_MOUNTED /dev/vda"
+    else
+        log "cannot mount /dev/vda as the desktop rootfs"
+        mark "FAIL desktop disk did not mount"
+    fi
+fi
+
 if [ -r "$CONFIG" ]; then
     value=$(read_string display)
     if [ -n "$value" ]; then DOMINUX_DISPLAY=$value; fi

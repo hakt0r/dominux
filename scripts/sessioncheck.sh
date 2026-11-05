@@ -47,6 +47,7 @@ KERNEL="$PROJECT/kernel/out/bzImage"
 IMAGE="$PROJECT/dist/initramfs-session.cpio.gz"
 STAGE="$PROJECT/build/initramfs"
 APPS="$PROJECT/build/apps-rootfs"
+DISK="$PROJECT/dist/dominux.img"
 CONSOLE=/tmp/dominux-console.log
 QMP=/tmp/dominux-qmp.sock
 QEMU_LOG=/tmp/dominux-qemu.log
@@ -69,6 +70,7 @@ SPLASH_STATUS=1
 GREETER_JSON_STATUS=1
 GREETER_VIEW_STATUS=1
 SESSION_VIEW_STATUS=1
+DESKTOP_STATUS=1
 STRUT_STATUS=1
 FONT_STATUS=1
 BAR_STATUS=1
@@ -256,23 +258,21 @@ step "using app rootfs $APPS ($(du -sh "$APPS" 2>/dev/null | cut -f1))"
 if [ "$BUILD" -eq 1 ]; then
     step "building the native shim"
     make -C "$PROJECT/native" >/dev/null
-    step "building $IMAGE from the current tree (this packs the app rootfs)"
+    step "building $IMAGE (stage 1: server, splash, greeter)"
     rm -f "$IMAGE"
     if [ "$GPU" = venus ] || [ "$GPU" = venus-client ]; then
         sh "$PROJECT/scripts/make-initramfs.sh" \
             --jsrex "$JSREX" \
             --out "$IMAGE" \
             --venus \
-            --icd /usr/share/vulkan/icd.d/lvp_icd.json \
-            --rootfs "$APPS"
+            --icd /usr/share/vulkan/icd.d/lvp_icd.json
         # make-initramfs's venus mode rewrites scanout=prime, which this server
         # blocks on. The stock config is restored below, after either build path.
     else
         sh "$PROJECT/scripts/make-initramfs.sh" \
             --jsrex "$JSREX" \
             --out "$IMAGE" \
-            --icd /usr/share/vulkan/icd.d/lvp_icd.json \
-            --rootfs "$APPS"
+            --icd /usr/share/vulkan/icd.d/lvp_icd.json
     fi
 else
     [ -d "$STAGE" ] || die "--no-build needs an unpacked $STAGE"
@@ -282,13 +282,16 @@ if [ "$GPU" = venus ] || [ "$GPU" = venus-client ]; then
     # Keep the stock CPU scanout and lavapipe for the server and the greeter;
     # only the chroot clients use the venus ICD (staged by session-stage).
     cp "$PROJECT/rootfs/etc/dominux.json" "$STAGE/etc/dominux.json"
-    cp "$PROJECT/rootfs/etc/dominux.json" "$STAGE/sysroot/etc/dominux.json"
 fi
 
-step "staging PAM, accounts, the greeter wrapper and the session"
+step "staging PAM, accounts, the greeter (stage 1) and the session (stage 2)"
 CLIENT_ICD=lvp_icd.json
 if [ "$GPU" = venus ] || [ "$GPU" = venus-client ]; then CLIENT_ICD=virtio_icd.json; fi
-sh "$PROJECT/scripts/session-stage.sh" "$STAGE" --hold "$SPLASH_HOLD" --transport "$TRANSPORT" --client-icd "$CLIENT_ICD"
+sh "$PROJECT/scripts/session-stage.sh" "$STAGE" --hold "$SPLASH_HOLD" --transport "$TRANSPORT" \
+    --client-icd "$CLIENT_ICD" --desktop "$APPS" --jsrex "$JSREX"
+
+step "mastering the stage-2 desktop image ($DISK)"
+sh "$PROJECT/scripts/build-image.sh" --rootfs "$APPS" --out "$DISK"
 
 step "repacking $IMAGE (gzip -$GZIP_LEVEL)"
 rm -f "$IMAGE"
@@ -316,6 +319,7 @@ fi
 sh "$PROJECT/scripts/run-qemu.sh" \
     --kernel "$KERNEL" \
     --initrd "$IMAGE" \
+    --disk "$DISK" \
     --memory "$MEMORY" \
     --append "video=$VIDEO_MODE" \
     $QEMU_GPU \
@@ -471,6 +475,14 @@ else
     STATUS=1
 fi
 
+step "checking the desktop wallpaper below the bar"
+if [ -f "$EVIDENCE/session.png" ] && [ -n "${BAR_HEIGHT:-}" ] &&
+    python3 "$PROJECT/scripts/sessioncheck.py" desktop "$EVIDENCE/session.png" --bar-height "$BAR_HEIGHT"; then
+    DESKTOP_STATUS=0
+else
+    STATUS=1
+fi
+
 if [ -n "${BAR_HEIGHT:-}" ] && [ -n "${TERM_Y:-}" ] && [ "$TERM_Y" -ge "$BAR_HEIGHT" ] 2>/dev/null; then
     STRUT_STATUS=0
     step "strut: terminal top y=$TERM_Y >= bar height $BAR_HEIGHT (${TERM_WIDTH}x${TERM_HEIGHT})"
@@ -521,6 +533,7 @@ fi
     echo "greeter:   $([ "$GREETER_JSON_STATUS" -eq 0 ] && echo PASS || echo FAIL)  $EVIDENCE/greeter.json"
     echo "greeter view: $([ "$GREETER_VIEW_STATUS" -eq 0 ] && echo PASS || echo FAIL)  $EVIDENCE/greeter.png"
     echo "session view: $([ "$SESSION_VIEW_STATUS" -eq 0 ] && echo PASS || echo FAIL)  $EVIDENCE/session.png"
+    echo "wallpaper:  $([ "$DESKTOP_STATUS" -eq 0 ] && echo PASS || echo FAIL)  $EVIDENCE/session.png"
     echo "strut:     $([ "$STRUT_STATUS" -eq 0 ] && echo PASS || echo FAIL)  terminal y=${TERM_Y:-?} bar=${BAR_HEIGHT:-?}"
     echo "bar font:  $([ "$FONT_STATUS" -eq 0 ] && echo PASS || echo FAIL)  $(marker_value FONT_PROBE)"
     echo "bar:       $([ "$BAR_STATUS" -eq 0 ] && echo PASS || echo FAIL)  ${BAR_LOG:-missing}"

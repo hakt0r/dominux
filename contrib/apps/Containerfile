@@ -1,11 +1,12 @@
-# Application rootfs for the dominux guest.
+# Application rootfs for the dominux guest's desktop stage.
 #
-#   scripts/apps-rootfs.sh --build              (i3 + terminator + browsers + VLC)
+#   scripts/apps-rootfs.sh --build              (i3 + terminal + wallpaper + WebKit)
 #
-# The image carries a small X11 userland so dominux can host real clients
-# inside the KMS VM instead of a synthetic test client. Nothing here is linked
-# into dominux itself; the X server still comes from the initramfs (jsrex +
-# src/ + libdominux.so.1) and is copied into /sysroot at image-build time.
+# The image carries the userland the session needs on the real root filesystem:
+# i3, terminals, a wallpaper setter, WebKitGTK (the bar's tray menus and the
+# launcher popup are webviews), PAM and the X11 libraries. The X server itself
+# still comes from the initramfs (jsrex + src/ + libdominux.so.1); only the
+# desktop packages live here, so this stage can grow independently.
 
 FROM docker.io/library/debian:sid-slim
 
@@ -29,6 +30,8 @@ RUN apt-get update \
         x11-xserver-utils \
         xauth \
         xdotool \
+        xwallpaper \
+        feh \
         dbus \
         dbus-x11 \
         fontconfig \
@@ -40,6 +43,9 @@ RUN apt-get update \
         libvulkan1 \
         mesa-vulkan-drivers \
         libgtk-3-0 \
+        libwebkit2gtk-4.1-0 \
+        libpam0g \
+        libpam-modules \
         libpango-1.0-0 \
         libcairo2 \
         python3 \

@@ -6,7 +6,7 @@
 #
 # --build rebuilds the container image before exporting. Without it the image
 # must already exist in podman's storage. --chromium adds the browser (roughly
-# 600 MB) to the image; the default rig is i3 + terminator only.
+# 600 MB) to the image; the default rig is i3 + terminals + feh/WebKit/PAM.
 
 set -eu
 
