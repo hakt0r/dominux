@@ -46,9 +46,9 @@ const socket_of = (display) => {
 export const view_height = (view = {}, milli = 1000) => {
   const metrics = metrics_of(milli)
   const panes = Array.isArray(view.panes) ? view.panes : []
-  let height = metrics.header + metrics.footer
+  // The three stages share one sentence band; only the active pane contributes rows.
+  let height = metrics.header + metrics.footer + metrics.field
   for (const pane of panes) {
-    height += metrics.field
     if (pane.active !== true) continue
     height += (pane.rows ?? []).length * metrics.row
     if (pane.form) height += (pane.form.fields ?? []).length * metrics.row

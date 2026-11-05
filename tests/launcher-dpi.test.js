@@ -120,6 +120,17 @@ test('a row at 2x lands where the 2x metrics say', () => {
   assert.deepEqual(pixel(frame, width, 20, top - 4), painter.palette.panel)
 })
 
+test('the painter fills in omitted panes so the sentence never collapses', () => {
+  const width = 760
+  const height = 300
+  const metrics = metrics_of(1000)
+  const painter = create_painter({ width, height, milli: 1000, typeface: null })
+  const frame = painter.paint({ title: 't', stage: 0, panes: [many_rows(1)] })
+  assert.deepEqual(pixel(frame, width, 253, 60), painter.palette.border)
+  assert.deepEqual(pixel(frame, width, 507, 60), painter.palette.border)
+  assert.deepEqual(pixel(frame, width, 100, metrics.header + metrics.field - 1), painter.palette.border)
+})
+
 test('bar geometry scales height and dock width', () => {
   const config = normalize_config({ height: 24, dock_width: 96 })
   assert.deepEqual(scaled_geometry(config, 1000), { height: 24, dock_width: 96 })

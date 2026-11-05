@@ -69,6 +69,41 @@ test('the sentence always renders three joined panes with their role chips', () 
   assert.ok(html.includes('class="pane is-pending" data-role="indirect"'))
 })
 
+test('a partial view still renders the whole Find → Do → With sentence', () => {
+  const html = client_render({ ...VIEW, panes: [VIEW.panes[0]] })
+  assert.equal((html.match(/data-role="/g) ?? []).length, 3)
+  assert.ok(html.includes('data-role="object"'))
+  assert.ok(html.includes('data-role="action"'))
+  assert.ok(html.includes('data-role="indirect"'))
+  assert.ok(html.includes('<span class="q is-ghost">verb</span>'))
+  assert.ok(html.includes('<span class="q is-ghost">argument</span>'))
+})
+
+test('an empty view still grows the future panes as pending', () => {
+  const html = client_render({ title: '', subtitle: '', stage: 0, panes: [] })
+  assert.equal((html.match(/class="pane is-pending"/g) ?? []).length, 3)
+  assert.equal((html.match(/data-role="/g) ?? []).length, 3)
+})
+
+test('the selected row is a restrained accent, not a solid fill', () => {
+  const css = launcher_document(VIEW)
+  const rule = /\.row\.is-on\{([^}]*)\}/.exec(css)
+  assert.ok(rule !== null)
+  const body = rule[1]
+  assert.ok(body.includes('inset 2px 0 0 var(--accent)'))
+  assert.ok(body.includes('background:rgba(255,255,255,.06)'))
+  assert.ok(!body.includes('background:var(--accent)'))
+  assert.ok(!/(background:[^;]*)(4ade80|22d3ee)/i.test(body))
+})
+
+test('the page floats on the theme palette with a translucent panel', () => {
+  const css = launcher_document(VIEW)
+  assert.ok(css.includes('border-radius:14px'))
+  assert.ok(css.includes('box-shadow:0 24px 60px'))
+  assert.ok(css.includes('background:linear-gradient'))
+  assert.ok(css.includes('--panel:#12121d;'))
+})
+
 test('only the active pane has rows', () => {
   const html = client_render(VIEW)
   assert.equal((html.match(/<ol class="rows">/g) ?? []).length, 1)

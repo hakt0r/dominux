@@ -138,10 +138,11 @@ test('the window grows with the open panes and is clamped', () => {
   assert.equal(view_height({ panes: [pane({}), pane({ open: false, active: true, rows: [{}] })] }), 180)
 })
 
-test('view_height adds one row per form field', () => {
-  const form = { index: 0, fields: [{ label: 'Name' }, { label: 'PIN' }] }
+test('view_height shares one sentence band and adds a row per form field', () => {
+  const fields = [{ label: 'Name' }, { label: 'PIN' }, { label: 'Note' }, { label: 'Tag' }]
+  const form = { index: 0, fields }
   const action = pane({ role: 'action', active: true, rows: [], form })
-  assert.equal(view_height({ panes: [pane({}), action, pane({ role: 'indirect' })] }), 46 + 30 + 34 * 3 + 60)
+  assert.equal(view_height({ panes: [pane({}), action, pane({ role: 'indirect' })] }), 46 + 30 + 34 + 120)
 })
 
 const app = valid_objects([

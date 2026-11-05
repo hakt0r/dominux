@@ -25,10 +25,28 @@ const HINTS = [
   'enter run · shift+tab back · esc close',
 ]
 const FORM_HINT = 'enter submit · tab field · esc cancel'
+const COLUMNS = 3
 const ROLES = Object.freeze({ object: 'find', action: 'do', indirect: 'with' })
+const STAGES = Object.freeze(['object', 'action', 'indirect'])
 const PLACEHOLDERS = Object.freeze({ object: 'object', action: 'verb', indirect: 'argument' })
 const LABEL_COLUMN = 150
 const ARROW = '→'
+
+const blank_pane = (role) => ({
+  role,
+  open: true,
+  active: false,
+  pending: true,
+  query: '',
+  chosen: '',
+  cursor: 0,
+  rows: [],
+  form: null,
+})
+
+// The sentence is always Find → Do → With; a model that omits future stages
+// still paints the pending panes instead of a flat list.
+const panes_of = (view) => STAGES.map((role, at) => view.panes?.[at] ?? blank_pane(role))
 
 const write_pixel = (frame, width, height, x, y, color) => {
   if (x < 0 || y < 0 || x >= width || y >= height) return
@@ -161,10 +179,10 @@ export const create_painter = ({ width, height, theme = {}, typeface = null, sma
     return y
   }
 
-  const rows = (entry, y) => {
-    if (!entry.active) return y + metrics.field
-    if (entry.form !== null && entry.form !== undefined) return form_rows(entry.form, y + metrics.field)
-    let cursor_y = y + metrics.field
+  const rows_of = (entry, y) => {
+    if (entry.active !== true) return y
+    if (entry.form !== null && entry.form !== undefined) return form_rows(entry.form, y)
+    let cursor_y = y
     for (const [index, item] of (entry.rows ?? []).entries()) {
       if (cursor_y + metrics.row > height - metrics.footer) break
       row(item, index, entry.cursor, cursor_y)
@@ -173,35 +191,42 @@ export const create_painter = ({ width, height, theme = {}, typeface = null, sma
     return cursor_y
   }
 
-  const pane = (entry, y) => {
+  const col_at = (index) => Math.min(width, Math.round((width * index) / COLUMNS))
+
+  const pane_field = (entry, index) => {
+    const left = col_at(index)
+    const right = col_at(index + 1)
     const active = entry.active === true
     const pending = entry.pending === true
     const role = ROLES[entry.role] ?? entry.role
-    const width_of = chip(role, metrics.pad, y + at(9), active ? palette.accent : palette.dim)
-    const x = metrics.pad + width_of + at(10)
+    const width_of = chip(role, left + metrics.pad, metrics.header + at(9), active ? palette.accent : palette.dim)
+    const x = left + metrics.pad + width_of + at(10)
     const chosen = active ? entry.query : entry.chosen
     const value = chosen === '' && pending ? PLACEHOLDERS[entry.role] ?? '' : chosen
     const color = active ? palette.text : pending ? mix(palette.panel, palette.dim, 0.6) : palette.dim
-    const room = width - x - metrics.pad - at(18)
-    const used = text(value, x, y + at(9), color, x + room)
-    if (active) caret_at(x + used, y + at(9))
-    if (entry.role !== 'indirect') right_text(ARROW, width - metrics.pad, y + at(9), palette.dim, small)
-    return rows(entry, y)
+    const limit = right - metrics.pad
+    const used = text(value, x, metrics.header + at(9), color, limit)
+    if (active) caret_at(Math.min(limit - metrics.caret, x + used), metrics.header + at(9))
+    if (index < COLUMNS - 1) text(ARROW, right - metrics.pad - wide(ARROW), metrics.header + at(9), palette.dim, right, small)
   }
 
   const footer = (view, y) => {
     const stage = Math.max(0, Math.min(Number(view.stage) || 0, 2))
-    const hint = view.panes[1]?.form != null ? FORM_HINT : HINTS[stage]
+    const hint = panes_of(view)[1]?.form != null ? FORM_HINT : HINTS[stage]
     fill_rect(frame, width, height, 0, y, width, 1, palette.border)
     text(hint, metrics.pad, y + at(9), palette.dim, width - metrics.pad * 2, small)
   }
 
   const panes = (view) => {
-    let y = metrics.header
-    for (const entry of view.panes) {
-      y = pane(entry, y)
-      fill_rect(frame, width, height, 0, y, width, 1, palette.border)
+    const list = panes_of(view)
+    list.forEach(pane_field)
+    for (let index = 1; index < COLUMNS; index += 1) {
+      fill_rect(frame, width, height, col_at(index), metrics.header, 1, metrics.field, palette.border)
     }
+    const top = metrics.header + metrics.field
+    fill_rect(frame, width, height, 0, top - 1, width, 1, palette.border)
+    const active = list.find((entry) => entry.active === true) ?? null
+    if (active !== null) rows_of(active, top)
   }
 
   const paint = (view) => {
