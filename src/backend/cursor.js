@@ -201,7 +201,42 @@ const ink_rows = (bytes) => {
   return ink
 }
 
-const cursor_bytes = (source, mask, width, height, fore, back, full_color) => {
+// XRender ARGB32 pixmaps are premultiplied, while the DRM cursor plane and the
+// nested host consume straight BGRA: an opaque source channel must be divided
+// back out by the stored alpha before the bytes leave the server.
+const unpremultiply = (value, alpha) => Math.min(FULL, Math.round((value * FULL) / alpha))
+
+const straight_pixel = (source, offset) => {
+  const alpha = source[offset + 3]
+  return alpha === 0 ? null : {
+    b: unpremultiply(source[offset], alpha),
+    g: unpremultiply(source[offset + 1], alpha),
+    r: unpremultiply(source[offset + 2], alpha),
+    a: alpha,
+  }
+}
+
+// Depth 32 (and alpha-less depth >= 24) keeps its own coverage and colour.
+// A depth-32 mask narrows that coverage, exactly like a 1-bit mask does.
+const alpha_cursor_bytes = (source, mask, width, height) => {
+  const bytes = new Uint8Array(width * height * 4)
+  for (let index = 0; index < width * height; index++) {
+    const offset = index * 4
+    if (mask !== null && !lit(mask, offset)) continue
+    const pixel = straight_pixel(source, offset)
+    if (pixel === null) continue
+    bytes[offset] = pixel.b
+    bytes[offset + 1] = pixel.g
+    bytes[offset + 2] = pixel.r
+    bytes[offset + 3] = pixel.a
+  }
+  return bytes
+}
+
+// Depth 1/8 (and depth-24 colour pixmaps) resolve through a 1-bit mask to the
+// requested fore/back colours, which is the X cursor semantics these clients
+// expect.
+const masked_cursor_bytes = (source, mask, width, height, fore, back, full_color) => {
   const bytes = new Uint8Array(width * height * 4)
   const foreground = rgb(fore)
   const background = rgb(back)
@@ -219,6 +254,11 @@ const cursor_bytes = (source, mask, width, height, fore, back, full_color) => {
   return bytes
 }
 
+const cursor_bytes = (source, mask, width, height, fore, back, depth) =>
+  (mask === null ? depth >= 24 : depth >= 32)
+    ? alpha_cursor_bytes(source, mask, width, height)
+    : masked_cursor_bytes(source, mask, width, height, fore, back, depth >= 24)
+
 export const cursor_from_pixmaps = async (state, source, mask, fore, back, xhot = 0, yhot = 0) => {
   const renderer = renderer_of(state)
   if (renderer === null) return null
@@ -228,7 +268,7 @@ export const cursor_from_pixmaps = async (state, source, mask, fore, back, xhot 
   const height = source_record?.height > 0 ? source_record.height : (mask_record?.height > 0 ? mask_record.height : CURSOR_HEIGHT)
   const source_pixels = await read_pixels(state, await image_of(state, source_record), width, height)
   const mask_pixels = mask_record === null ? null : await read_pixels(state, await image_of(state, mask_record), width, height)
-  const bytes = cursor_bytes(source_pixels, mask_pixels, width, height, fore, back, (source_record?.depth ?? 0) >= 24)
+  const bytes = cursor_bytes(source_pixels, mask_pixels, width, height, fore, back, source_record?.depth ?? 0)
   const image = upload_cursor(state, bytes, width, height)
   trace('cursor/pixmaps', () => ({
     width, height, source: source_record?.id ?? 0, mask: mask_record?.id ?? 0,
