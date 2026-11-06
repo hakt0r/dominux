@@ -4,7 +4,7 @@
 
 import { test, assert } from 'test:runner'
 import { ROOT_WINDOW } from '../src/server/state.js'
-import { CORE } from 'rt:x11/server/protocol/opcodes.js'
+import { CORE, EVENT_MASK, NOTIFY_DETAIL, NOTIFY_MODE } from 'rt:x11/server/protocol/opcodes.js'
 import { create_client } from '../src/server/connection.js'
 import { named_body, open_client, request, send, u16, u32 } from './wire.js'
 
@@ -79,6 +79,47 @@ await test('QueryPointer puts root first and same-screen in the reply data byte'
   assert.equal(view.getUint32(12, true), 0, 'no child under the pointer')
   assert.equal(view.getInt16(16, true), state.input.pointer.x, 'root-x follows')
   assert.equal(view.getInt16(20, true), state.input.pointer.x, 'win-x matches root-x on the root window')
+})
+
+const focus_events = (client) => {
+  const events = client.out.map((bytes) => ({
+    type: bytes[0],
+    detail: bytes[1],
+    mode: bytes[8],
+    window: view_of(bytes).getUint32(4, true),
+  }))
+  client.out = []
+  return events
+}
+
+const focus_tree = (state, client, id, parent) =>
+  send(state, client, request(CORE.CreateWindow, 0, [
+    ...u32(id), ...u32(parent), ...u16(0), ...u16(0), ...u16(10), ...u16(10),
+    ...u16(0), ...u16(1), ...u32(0), ...u32(0),
+  ]))
+
+await test('SetInputFocus notifies the selecting ancestor and descendant', () => {
+  const { state, client } = open_client()
+  const seen = create_client(state, 0, 'focus-observer')
+  seen.setupDone = true
+  const top = client.base | 1
+  const child = client.base | 2
+  focus_tree(state, client, top, ROOT_WINDOW)
+  focus_tree(state, client, child, top)
+  send(state, client, request(CORE.MapWindow, 0, [...u32(top)]))
+  send(state, client, request(CORE.MapWindow, 0, [...u32(child)]))
+  for (const window of [top, child]) {
+    send(state, seen, request(CORE.ChangeWindowAttributes, 0,
+      [...u32(window), ...u32(2048), ...u32(EVENT_MASK.FocusChange)]))
+  }
+
+  send(state, client, request(CORE.SetInputFocus, 0, [...u32(top), ...u32(0)]))
+  focus_events(seen)
+  send(state, client, request(CORE.SetInputFocus, 0, [...u32(child), ...u32(0)]))
+  assert.deepEqual(focus_events(seen), [
+    { type: 10, detail: NOTIFY_DETAIL.Inferior, mode: NOTIFY_MODE.Normal, window: top },
+    { type: 9, detail: NOTIFY_DETAIL.Ancestor, mode: NOTIFY_MODE.Normal, window: child },
+  ], 'the parent sees FocusOut Inferior and the child FocusIn Ancestor')
 })
 
 await test('SendEvent reaches the client that created the destination window', () => {

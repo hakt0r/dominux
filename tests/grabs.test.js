@@ -3,7 +3,7 @@
 
 import { test, assert } from 'test:runner'
 import { create_state, ROOT_WINDOW } from '../src/server/state.js'
-import { CORE, EVENT_MASK, GRAB_STATUS } from 'rt:x11/server/protocol/opcodes.js'
+import { CORE, EVENT_MASK, GRAB_STATUS, NOTIFY_DETAIL, NOTIFY_MODE } from 'rt:x11/server/protocol/opcodes.js'
 import {
   active_keyboard,
   active_pointer,
@@ -103,6 +103,26 @@ const focused_clients = () => {
 
 const hold_keyboard = (state, holder) =>
   grab_keyboard(state, { client: holder, window: state.screen.root, ownerEvents: false, pointerMode: 1, keyboardMode: 1, time: 0 })
+
+const focus_notifications = (client) => {
+  const events = client.out.map((bytes) => ({ type: bytes[0], detail: bytes[1], mode: bytes[8] }))
+  client.out = []
+  return events
+}
+
+await test('an active keyboard grab announces WhileGrabbed and Ungrab focus changes', () => {
+  const { state, focus_owner, holder, focus } = focused_clients()
+  focus.attributes.eventMasks.set(focus_owner.id, EVENT_MASK.FocusChange)
+  hold_keyboard(state, holder)
+  assert.deepEqual(focus_notifications(focus_owner), [
+    { type: 10, detail: NOTIFY_DETAIL.Ancestor, mode: NOTIFY_MODE.WhileGrabbed },
+  ], 'the focused window learns the grab took effect')
+  ungrab_keyboard(state, { client: holder, time: 0 })
+  assert.deepEqual(focus_notifications(focus_owner), [
+    { type: 9, detail: NOTIFY_DETAIL.Ancestor, mode: NOTIFY_MODE.Ungrab },
+    { type: 9, detail: NOTIFY_DETAIL.Nonlinear, mode: NOTIFY_MODE.Normal },
+  ], 'Ungrab is followed by the regular FocusIn')
+})
 
 await test('an active keyboard grab captures a key that focus routing would deliver elsewhere', () => {
   const { state, focus_owner, holder } = focused_clients()
