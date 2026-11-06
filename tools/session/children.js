@@ -8,8 +8,9 @@ import { onSignal, SIG } from 'rt:os'
 import { effect } from 'rt:signals'
 import { env_prefix } from './env.js'
 
-const MAX_RESTARTS = 3
-const RESTART_MS = 1000
+const MAX_RESTARTS = 12
+const RESTART_MS = 2000
+const RESTART_CAP_MS = 8000
 const PUMP_RETRY_MS = 250
 const SETTLE_MS = 2000
 const STOP_GRACE_MS = 1000
@@ -164,7 +165,7 @@ export const supervise = async (entries, service, { sweep = true } = {}) => {
       entry.child = entry.respawn()
       console.error(`dominux: restarted ${entry.id}`)
       track(entry)
-    }, RESTART_MS * entry.attempts)
+    }, Math.min(RESTART_MS * entry.attempts, RESTART_CAP_MS))
   }
 
   const reported = new Set()
