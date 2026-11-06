@@ -6,6 +6,12 @@
 #                           [--no-build] [--splash-hold SEC] [--memory MB]
 #                           [--password STR] [--transport auto|gpu|putimage]
 #                           [--video MODE] [--apps-rootfs DIR] [--evidence DIR]
+#                           [--jsrex PATH]
+#
+# Every boot stage has a deadline measured from earlier runs (see the WATCH
+# table below); SESSIONCHECK_TIMEOUT_SCALE=200 doubles them when the host is
+# slow. A stage that stalls is reported after its deadline, and a guest failure
+# marker stops the wait immediately instead of burning the full timeout.
 #
 # It kills stale QEMUs, builds the shim and an initramfs with the app rootfs,
 # stages the test-only PAM/greeter/session (scripts/session-stage.sh), boots
@@ -28,9 +34,9 @@
 # server cannot sample the cross-device venus blob), and a clock_gettime shim
 # avoids an Abseil abort in this kernel (CONFIG_POSIX_TIMERS is off). The
 # chroot also gets the WebKit helper processes: the bar's tray host creates a
-# webview, and the bar aborts without WebKitNetworkProcess. The venus device
-# occasionally wedges its first context; the harness retries a failed boot (up
-# to two more boots) for that reason.
+# webview, and the bar aborts without WebKitNetworkProcess. The bar requests a
+# Vulkan-only wgpu instance (the GL backend opened card0 and wedged the first
+# venus device), so a failed boot is a real failure, not a retry.
 #
 # --gpu virtio uses one plain virtio-gpu. The bar cannot create a wgpu device
 # there (lavapipe cannot allocate the dma-buf), so the bar stage fails;
@@ -62,7 +68,18 @@ EVIDENCE=
 KEEP=0
 BUILD=1
 GZIP_LEVEL=${SESSIONCHECK_GZIP_LEVEL:-1}
-RETRY=${SESSIONCHECK_RETRY:-0}
+JSREX_OVERRIDE=
+TIMEOUT_SCALE=${SESSIONCHECK_TIMEOUT_SCALE:-100}
+RUN_START=0
+T_X11=0
+T_SPLASH=0
+T_GREETER_START=0
+T_GREETER_FRAME=0
+T_GREETER_RESULT=0
+T_SESSION_START=0
+T_SESSION_READY=0
+T_TERM=0
+T_TREE=0
 
 QEMU_PID=
 STATUS=0
@@ -136,6 +153,11 @@ while [ $# -gt 0 ]; do
             EVIDENCE=$2
             shift 2
             ;;
+        --jsrex)
+            [ $# -ge 2 ] || { echo "sessioncheck: --jsrex needs a value" >&2; exit 1; }
+            JSREX_OVERRIDE=$2
+            shift 2
+            ;;
         -h|--help)
             usage 0
             ;;
@@ -169,9 +191,26 @@ case $GPU in
     virtio|venus|venus-client) ;;
     *) die "--gpu must be virtio, venus or venus-client" ;;
 esac
-if [ "$RETRY" -gt 0 ]; then
-    BUILD=0
-fi
+
+# Deadlines measured from every boot in dist/session-*:
+#   X11 3-8s, splash ~5s, greeter started hold+7s, first frame +1s,
+#   result +2s, session started <5s, session ready 30-37s (73s once when the
+#   bar restarted three times). Each deadline is the observed maximum + ~30%.
+watch() {
+    printf '%s' $((($1 * TIMEOUT_SCALE + 99) / 100))
+}
+
+setup_watches() {
+    T_X11=$(watch 30)
+    T_SPLASH=$(watch 15)
+    T_GREETER_START=$(watch $((SPLASH_HOLD + 25)))
+    T_GREETER_FRAME=$(watch 20)
+    T_GREETER_RESULT=$(watch 20)
+    T_SESSION_START=$(watch 20)
+    T_SESSION_READY=$(watch 45)
+    T_TERM=$(watch 15)
+    T_TREE=$(watch 15)
+}
 
 cleanup() {
     if [ "$KEEP" -eq 0 ] && [ -n "$QEMU_PID" ]; then
@@ -187,20 +226,52 @@ trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
+FATAL_RE='DOMINUX_MARKER: FAIL|Kernel panic|bar exited; giving up|chroot: can.t execute'
+
+fatal_console() {
+    grep -aqE "$FATAL_RE" "$CONSOLE" 2>/dev/null
+}
+
+record_timing() {
+    if [ -n "${EVIDENCE:-}" ] && [ -d "$EVIDENCE" ]; then
+        printf '%s %s %s\n' "$1" "$2" "$3" >>"$EVIDENCE/timings.txt"
+    fi
+}
+
+# wait_for_line PATTERN LIMIT [LABEL [EVIDENCE_SECONDS]]
+# Returns 0 when seen, 1 on timeout, 2 on a guest failure marker, 3 if QEMU died.
 wait_for_line() {
-    pattern=$1
-    limit=$2
-    waited=0
-    while [ "$waited" -lt "$limit" ]; do
-        if grep -aFq "$pattern" "$CONSOLE" 2>/dev/null; then
+    wfl_pattern=$1
+    wfl_limit=$2
+    wfl_label=${3:-$1}
+    wfl_evidence=${4:-?}
+    wfl_waited=0
+    step "waiting for $wfl_label (deadline ${wfl_limit}s, evidence ~${wfl_evidence}s)"
+    while [ "$wfl_waited" -lt "$wfl_limit" ]; do
+        if grep -aFq "$wfl_pattern" "$CONSOLE" 2>/dev/null; then
+            step "$wfl_label ready after ${wfl_waited}s"
+            record_timing "$wfl_label" "$wfl_waited" "$wfl_limit"
             return 0
         fi
+        if fatal_console; then
+            step "FAIL: the guest reported a fatal state while waiting for $wfl_label"
+            grep -aE "$FATAL_RE" "$CONSOLE" | tail -n 5 >&2 || true
+            record_timing "$wfl_label" "$wfl_waited" "$wfl_limit"
+            return 2
+        fi
         if [ -n "$QEMU_PID" ] && ! kill -0 "$QEMU_PID" 2>/dev/null; then
-            return 1
+            step "FAIL: QEMU exited while waiting for $wfl_label"
+            record_timing "$wfl_label" "$wfl_waited" "$wfl_limit"
+            return 3
         fi
         sleep 1
-        waited=$((waited + 1))
+        wfl_waited=$((wfl_waited + 1))
+        if [ $((wfl_waited % 10)) -eq 0 ]; then
+            step "still waiting for $wfl_label (${wfl_waited}s/${wfl_limit}s)"
+        fi
     done
+    step "FAIL: $wfl_label did not appear within ${wfl_limit}s"
+    record_timing "$wfl_label" "$wfl_waited" "$wfl_limit"
     return 1
 }
 
@@ -245,9 +316,37 @@ sleep 1
 PATH=/sbin:/usr/sbin:$PATH
 export PATH
 
-JSREX="$REPO/target/release/jsrex"
-[ -x "$JSREX" ] || JSREX="$REPO/target/debug/jsrex"
-[ -x "$JSREX" ] || die "jsrex binary not built (target/release/jsrex or target/debug/jsrex)"
+has_gpu() {
+    [ -x "$1" ] || return 1
+    "$1" eval 'console.log(typeof navigator !== "undefined" && navigator.gpu ? "GPU_OK" : "GPU_MISSING")' 2>/dev/null | grep -q GPU_OK
+}
+
+# `cargo build --release -p rt-cli` and the release artifact step both write
+# target/release/jsrex; the QuickJS artifact has no navigator.gpu, and staging
+# it makes the bar exit at once. Pick a binary that actually has the feature.
+pick_jsrex() {
+    if [ -n "$JSREX_OVERRIDE" ]; then
+        has_gpu "$JSREX_OVERRIDE" || die "$JSREX_OVERRIDE has no navigator.gpu (build -p rt-cli --features desktop)"
+        printf '%s\n' "$JSREX_OVERRIDE"
+        return 0
+    fi
+    for candidate in "$REPO/target/release/jsrex" "$REPO/dist/release/jsrex" "$REPO/target/debug/jsrex"; do
+        if has_gpu "$candidate"; then
+            case $candidate in
+                *target/debug*)
+                    step "warning: only $candidate has gpu; a debug build stalls the server loop" >&2
+                    ;;
+            esac
+            printf '%s\n' "$candidate"
+            return 0
+        fi
+    done
+    return 1
+}
+
+JSREX=$(pick_jsrex) || die \
+    "no jsrex binary with navigator.gpu; run cargo build --release -p rt-cli --features desktop, or pass --jsrex"
+step "using jsrex $JSREX (navigator.gpu present)"
 [ -f "$KERNEL" ] || die "kernel image not found: $KERNEL"
 [ -d "$APPS" ] || die "apps rootfs missing: $APPS; rebuild it with scripts/apps-rootfs.sh --build (podman) or pass --apps-rootfs"
 for tool in /bin/sh /usr/bin/i3 /usr/bin/xterm /usr/bin/dbus-daemon /usr/bin/base64 /usr/bin/xwininfo; do
@@ -303,6 +402,9 @@ if [ -z "$EVIDENCE" ]; then
 fi
 mkdir -p "$EVIDENCE/splash"
 rm -f "$EVIDENCE"/*.png "$EVIDENCE"/*.json "$EVIDENCE"/*.log "$EVIDENCE/summary.txt" "$EVIDENCE/splash"/*
+rm -f "$EVIDENCE/timings.txt"
+setup_watches
+RUN_START=$(date +%s)
 
 step "booting $IMAGE (display=$DISPLAY_BACKEND, gpu=$GPU)"
 rm -f "$CONSOLE" "$QMP"
@@ -326,14 +428,12 @@ sh "$PROJECT/scripts/run-qemu.sh" \
     --display "$QEMU_DISPLAY" >"$QEMU_LOG" 2>&1 &
 QEMU_PID=$!
 
-if ! wait_for_line "DOMINUX_MARKER: X11_LISTENING" 180; then
-    step "FAIL: the X server did not listen within 180s"
+if ! wait_for_line "DOMINUX_MARKER: X11_LISTENING" "$T_X11" X11_LISTENING 4; then
     show_console
     STATUS=1
 fi
 
-if [ "$STATUS" -eq 0 ] && ! wait_for_line "DOMINUX_MARKER: SPLASH_READY" 30; then
-    step "FAIL: the splash never reported ready"
+if [ "$STATUS" -eq 0 ] && ! wait_for_line "DOMINUX_MARKER: SPLASH_READY" "$T_SPLASH" SPLASH_READY 5; then
     show_console
     STATUS=1
 fi
@@ -349,14 +449,12 @@ if [ "$STATUS" -eq 0 ]; then
     done
 fi
 
-if [ "$STATUS" -eq 0 ] && ! wait_for_line "DOMINUX_MARKER: GREETER_STARTED" 40; then
-    step "FAIL: the greeter was never started"
+if [ "$STATUS" -eq 0 ] && ! wait_for_line "DOMINUX_MARKER: GREETER_STARTED" "$T_GREETER_START" GREETER_STARTED "$SPLASH_HOLD+5"; then
     show_console
     STATUS=1
 fi
 
-if [ "$STATUS" -eq 0 ] && ! wait_for_line "DOMINUX_MARKER: GREETER_FIRST_FRAME" 180; then
-    step "FAIL: the greeter never presented a frame"
+if [ "$STATUS" -eq 0 ] && ! wait_for_line "DOMINUX_MARKER: GREETER_FIRST_FRAME" "$T_GREETER_FRAME" GREETER_FIRST_FRAME 17; then
     show_console
     STATUS=1
 fi
@@ -372,8 +470,7 @@ if [ "$STATUS" -eq 0 ]; then
     type_password
 fi
 
-if [ "$STATUS" -eq 0 ] && ! wait_for_line "DOMINUX_MARKER: GREETER_RESULT" 120; then
-    step "FAIL: the greeter did not return a result within 120s"
+if [ "$STATUS" -eq 0 ] && ! wait_for_line "DOMINUX_MARKER: GREETER_RESULT" "$T_GREETER_RESULT" GREETER_RESULT 3; then
     show_console
     STATUS=1
 fi
@@ -395,19 +492,17 @@ if [ "$STATUS" -eq 0 ]; then
     fi
 fi
 
-if [ "$GREETER_JSON_STATUS" -eq 0 ] && ! wait_for_line "DOMINUX_MARKER: SESSION_STARTED" 60; then
-    step "FAIL: the session never started"
+if [ "$GREETER_JSON_STATUS" -eq 0 ] && ! wait_for_line "DOMINUX_MARKER: SESSION_STARTED" "$T_SESSION_START" SESSION_STARTED 5; then
     show_console
     STATUS=1
 fi
 
-if [ "$STATUS" -eq 0 ] && ! wait_for_line "DOMINUX_MARKER: SESSION_READY" 180; then
-    step "FAIL: the session never reported ready"
+if [ "$STATUS" -eq 0 ] && ! wait_for_line "DOMINUX_MARKER: SESSION_READY" "$T_SESSION_READY" SESSION_READY 32; then
     show_console
     STATUS=1
 fi
 
-if [ "$STATUS" -eq 0 ] && ! wait_for_line "DOMINUX_MARKER: TERM_STARTED" 30; then
+if [ "$STATUS" -eq 0 ] && ! wait_for_line "DOMINUX_MARKER: TERM_STARTED" "$T_TERM" TERM_STARTED 2; then
     step "warning: the terminal payload never reported TERM_STARTED"
 fi
 
@@ -426,7 +521,7 @@ if [ "$STATUS" -eq 0 ]; then
     sleep 1
 fi
 
-if [ "$STATUS" -eq 0 ] && ! wait_for_line "DOMINUX_MARKER: I3_TREE_B64_END" 30; then
+if [ "$STATUS" -eq 0 ] && ! wait_for_line "DOMINUX_MARKER: I3_TREE_B64_END" "$T_TREE" I3_TREE_B64_END 2; then
     step "warning: the i3 tree dump did not finish"
 fi
 if [ "$STATUS" -eq 0 ]; then
@@ -521,10 +616,13 @@ fi
 [ "$FONT_STATUS" -eq 0 ] || { step "FAIL: the bar did not load the Nerd Font"; STATUS=1; }
 [ "$BAR_STATUS" -eq 0 ] || { step "FAIL: the bar did not report its wgpu backend"; STATUS=1; }
 
+RUN_END=$(date +%s)
+
 {
     echo "=========================== sessioncheck summary ==========================="
     echo "command:   scripts/sessioncheck.sh (display=$DISPLAY_BACKEND, gpu=$GPU, hold=${SPLASH_HOLD}s, transport=$TRANSPORT, video=$VIDEO_MODE)"
-    echo "retry:     $RETRY boot(s)"
+    echo "jsrex:     $JSREX"
+    echo "total:     $((RUN_END - RUN_START))s boot-to-evidence (scale ${TIMEOUT_SCALE}%)"
     echo "image:     $IMAGE"
     echo "app rootfs: $APPS"
     echo "console:   $CONSOLE"
@@ -542,6 +640,8 @@ fi
     echo "result:    $([ "$STATUS" -eq 0 ] && echo PASS || echo FAIL)"
     echo "--- greeter JSON ---"
     cat "$EVIDENCE/greeter.json" 2>/dev/null || echo "(none)"
+    echo "--- timings (seconds, deadline) ---"
+    cat "$EVIDENCE/timings.txt" 2>/dev/null || echo "(none)"
     echo "--- stage markers ---"
     grep -a 'DOMINUX_MARKER: \(X11_LISTENING\|SPLASH_READY\|GREETER_STARTED\|GREETER_FIRST_FRAME\|GREETER_LOGIN\|GREETER_EXITED\|SESSION_STARTED\|WM_READY\|BAR_STARTED\|BAR_BACKEND\|BAR_WINDOW\|TERM_WINDOW\|TERM_STARTED\|SESSION_READY\|FONT_PROBE\|FONT_TTF\)' \
         "$CONSOLE" 2>/dev/null || echo "(none)"
@@ -556,20 +656,6 @@ fi
     echo "$EVIDENCE/session-launcher.png  dominux launcher frame (super+d)"
 } | tee "$EVIDENCE/summary.txt"
 
-if [ "$STATUS" -ne 0 ] && [ "$RETRY" -lt 2 ] && [ -n "$QEMU_PID" ]; then
-    echo "sessioncheck: boot attempt $((RETRY + 1)) failed; retrying (the venus device wedges its first context)"
-    kill "$QEMU_PID" 2>/dev/null || true
-    wait "$QEMU_PID" 2>/dev/null || true
-    QEMU_PID=
-    rm -f "$QMP"
-    set -- --no-build --display "$DISPLAY_BACKEND" --gpu "$GPU" --splash-hold "$SPLASH_HOLD" \
-        --memory "$MEMORY" --password "$PASSWORD" --transport "$TRANSPORT" --video "$VIDEO_MODE" \
-        --apps-rootfs "$APPS"
-    if [ "$KEEP" -eq 1 ]; then
-        set -- "$@" --keep
-    fi
-    SESSIONCHECK_RETRY=$((RETRY + 1)) exec sh "$0" "$@"
-fi
 
 if [ "$KEEP" -eq 1 ]; then
     echo "sessioncheck: leaving QEMU running (pid $QEMU_PID); QMP is $QMP"
