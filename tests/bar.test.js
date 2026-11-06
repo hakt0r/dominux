@@ -24,7 +24,7 @@ import { bitmap_source, text_width } from '../src/bar/bitmap.js'
 import { create_atlas } from '../src/bar/atlas.js'
 import { create_engine } from '../src/bar/engine.js'
 import { create_bar } from '../src/bar/index.js'
-import { write_params } from '../src/bar/gpu.js'
+import { create_shader_surface, write_params } from '../src/bar/gpu.js'
 import { DEFAULT_THEME, mix, palette_of } from '../src/bar/theme.js'
 import { i3_frame, workspace_of, focused_title } from '../src/bar/i3.js'
 import { DEFAULT_CONFIG, normalize_config, parse_config, sample_config } from '../src/bar/config.js'
@@ -574,4 +574,19 @@ await test('the notification marquee scrolls right in neon and fades before the 
     width: 960, height: 24, model, palette, scale: 2, tray: true, atlas, text: source, layout, time: 99, marquee,
   })
   assert.ok(after.glyphs.some((glyph) => glyph.color === pack(palette.dim)), 'the window title returns after the marquee exits')
+})
+
+await test('a surface with no Vulkan adapter fails once, without a retry', async () => {
+  const saved = globalThis.navigator
+  let calls = 0
+  const requestAdapter = async () => {
+    calls += 1
+    return null
+  }
+  globalThis.navigator = { gpu: { requestAdapter } }
+  const surface = await create_shader_surface({ width: 32, height: 24, palette: {} }).catch((error) => error)
+  globalThis.navigator = saved
+  assert.equal(calls, 1)
+  assert.equal(surface instanceof Error, true)
+  assert.match(surface.message, /no Vulkan adapter/)
 })
