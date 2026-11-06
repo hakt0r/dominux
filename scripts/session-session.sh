@@ -38,6 +38,9 @@ elif [ -r /etc/dominux.json ]; then
 fi
 export VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/$ICD_NAME
 export VK_DRIVER_FILES=$VK_ICD_FILENAMES
+# The venus device is not the server's, so it cannot sample the clients'
+# dma-bufs. Present from the CPU; the renderers stay on the GPU.
+export DOMINUX_PRESENT=putimage
 
 LOG=/var/log/dominux-session.log
 SESSION_LOG=/root/.local/state/dominux/dominux.log

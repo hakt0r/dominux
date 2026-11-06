@@ -48,11 +48,13 @@ image. Nothing in stage 1 changes.
 
 `scripts/sessioncheck.sh` builds both stages, boots them headful with
 QEMU/KVM, and asserts the splash, the greeter JSON, the bar, the strut, the
-launcher and the wallpaper. The first venus context occasionally wedges; the
-script retries the boot once or twice for that reason.
+launcher and the wallpaper. A failed boot is reported, not retried: the bar
+requests a Vulkan-only wgpu instance, because wgpu's GL/EGL backend opened the
+DRM card node and wedged the first venus device.
 
 `--gpu venus-client` gives the chroot clients a venus device, whose dma-bufs
-the server cannot sample across devices. Two test-only shadows replace only the
-frame transport inside the desktop image: `src/bar/present.js` and
-`src/x11p/frames.js` send the same CPU frames with PutImage. The renderers,
-models and painters are untouched.
+the server cannot sample across devices. The staged session exports
+`DOMINUX_PRESENT=putimage` (in `scripts/session-session.sh`), so the bar,
+launcher and tray popup present their frames from the CPU with PutImage while
+their renderers stay on the GPU. The renderers, models and painters are
+untouched.

@@ -15,8 +15,8 @@
 #
 # Stage 2 (the desktop rootfs, a disk image or an embedded /sysroot) gets the
 # runtime and the session pieces: jsrex, src/, tools/, contrib/, the native
-# shim, the clock_gettime shim, the ICD mirror, the session runner, its
-# terminal payload, and the bar's test frame transport.
+# shim, the clock_gettime shim, the ICD mirror, the session runner and its
+# terminal payload.
 #
 # Finally it patches /init with scripts/session-init.inc at the stock client
 # anchor, leaving the stock server and splash start untouched.
@@ -170,14 +170,6 @@ stage_runtime() {
     mkdir -p "$DESKTOP/home/dominux"
 }
 
-# The bar's wgpu texture and the launcher/popup frames cannot be sampled by
-# the server as cross-device venus blobs. Shadow only the frame transport.
-stage_bar_transport() {
-    cp "$PROJECT/scripts/session-bar-present.js" "$DESKTOP/usr/lib/dominux/src/bar/present.js"
-    cp "$PROJECT/scripts/session-frames-present.js" "$DESKTOP/usr/lib/dominux/src/x11p/frames.js"
-    chmod 0644 "$DESKTOP/usr/lib/dominux/src/bar/present.js" \
-        "$DESKTOP/usr/lib/dominux/src/x11p/frames.js"
-}
 
 stage_font() {
     for root in "$STAGE" "$DESKTOP"; do
@@ -299,7 +291,6 @@ stage_pam
 stage_accounts
 stage_greeter
 stage_runtime
-stage_bar_transport
 stage_font
 stage_clockfix
 stage_webkit
