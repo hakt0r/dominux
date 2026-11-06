@@ -3,7 +3,6 @@
 
 import { env } from 'rt:io'
 import {
-  open_drm,
   pick_mode,
   find_primary_plane,
   find_cursor_plane,
@@ -42,6 +41,7 @@ import { current_msc, record_vblank, refresh_of_mode, period_of } from './vblank
 import { present_lead } from '../server/present.js'
 import { trace } from '../server/trace.js'
 import { open_vt } from './vt.js'
+import { choose_driven, list_card_paths, merge_outputs, open_cards } from './outputs.js'
 
 const EINVAL = 22
 // No deadline means "sleep until an fd is ready": an idle desktop must not
@@ -111,30 +111,6 @@ const headless_display = (config, state) => {
   set_cursor(state, 'default')
   return display
 }
-const output_record = (connector, chosen, mode) => ({
-  name: connector.name,
-  id: connector.id,
-  crtc: connector.crtcId,
-  width: connector.width,
-  height: connector.height,
-  x: 0,
-  y: 0,
-  mmWidth: connector.mmWidth,
-  mmHeight: connector.mmHeight,
-  connected: connector.connected,
-  primary: connector === chosen,
-  mode: connector === chosen ? mode : connector.mode,
-})
-
-const choose_output = (connectors, name) => {
-  const connected = connectors.filter((connector) => connector.connected)
-  if (name !== undefined) {
-    const match = connected.find((connector) => connector.name === name)
-    if (match !== undefined) return match
-  }
-  return connected[0] ?? null
-}
-
 const commit_plane = (target, fbId) => {
   const kms = target.backend.kms
   return set_crtc(target.backend.drmFd, {
@@ -263,6 +239,7 @@ const bind_root_scanout = (state, image) => {
 
 const present_cpu = async (target, rects) => {
   const backend = target.backend
+  if (backend.outputOff === true) return null
   if (backend.flipPending === true) return null
   if (backend.modeSet !== true) return first_frame(target)
   if (rects.length === 0) return null
@@ -451,6 +428,7 @@ const commit_first = async (target, index) => {
 
 const present_prime = async (target) => {
   const backend = target.backend
+  if (backend.outputOff === true) return null
   const index = backend.primeBack
   if (backend.primeAwait !== null && backend.primeAwait !== undefined) return null
   if (backend.modeSet !== true) {
@@ -519,6 +497,7 @@ const reacquired = async (state) => {
   backend.primeAwait = null
   backend.primeStaged = null
   backend.nextFrameAt = 0
+  if (backend.outputOff === true) return null
   const fbId = backend.scanoutFb > 0 ? backend.scanoutFb : backend.kms?.fbId ?? 0
   if (!(fbId > 0)) return null
   const committed = await commit_plane(state, fbId).catch(the_error)
@@ -572,6 +551,10 @@ const commit_staged = async (target) => {
 
 const present_kms = async (target) => {
   const backend = target.backend
+  if (backend.outputOff === true) {
+    take_screen_damage(target)
+    return null
+  }
   if (backend.renderer === null || backend.renderer === undefined) return null
   if (readback_pending(target) === true) {
     await compose_for_readback(target)
@@ -637,6 +620,7 @@ const kms_timeout = (target, now) => {
     // to run the stale-flip check, and must never be zero or the loop spins.
     value = cap(Math.max(remaining(backend.nextFrameAt, now), frame_period(backend) * FLIP_WAIT_FRAMES))
   }
+  else if (backend.outputOff === true) value = cap(NO_DEADLINE)
   else if (backend.modeSet !== true) value = cap(drawable_damage(target) ? 0 : NO_DEADLINE)
   else if (!drawable_damage(target) && !cursor_damaged(target)) value = cap(NO_DEADLINE)
   else value = cap(remaining(backend.nextFrameAt, now))
@@ -650,16 +634,17 @@ export const open_display = async (config = {}, state) => {
     return display
   }
   if (config.allowHeadless === true) return headless_display(config, state)
-  if (config.card === undefined) {
-    throw new Error('dominux: config.card is unset and config.allowHeadless is not true')
-  }
-  const drm = await open_drm(config.card)
-  const chosen = choose_output(drm.connectors, config.output)
-  if (chosen === null) throw new Error(`dominux: ${config.card} has no connected output`)
-  const mode = pick_mode(chosen)
+  const paths = await list_card_paths({ preferred: config.card })
+  const cards = await open_cards(paths)
+  if (cards.length === 0) throw new Error('dominux: no /dev/dri/cardN could be opened')
+  const choice = choose_driven(cards, config)
+  if (choice === null) throw new Error(`dominux: no card has a connected output (found ${cards.length})`)
+  const drm = choice.card.drm
+  const chosen = choice.connector
+  const mode = pick_mode(chosen, config.mode)
   if (mode === null) throw new Error(`dominux: connector ${chosen.name} reports no modes`)
-  const crtcId = chosen.crtcId !== 0 ? chosen.crtcId : drm.resources.crtcs[0]
-  if (crtcId === undefined) throw new Error(`dominux: ${config.card} has no CRTC`)
+  const crtcId = choice.crtcId !== 0 ? choice.crtcId : drm.resources.crtcs[0]
+  if (crtcId === undefined) throw new Error(`dominux: ${choice.card.path} has no CRTC`)
   chosen.crtcId = crtcId
   const plane = await find_primary_plane(drm.fd, drm.resources, crtcId)
   if (plane === null) throw new Error(`dominux: CRTC ${crtcId} has no primary plane`)
@@ -702,7 +687,15 @@ export const open_display = async (config = {}, state) => {
     filter: config.input ?? null,
   })
   const shim = await load_shim()
-  const outputs = drm.connectors.map((connector) => output_record(connector, chosen, mode))
+  const outputs = merge_outputs(cards, {
+    cardIndex: choice.card.index,
+    connectorId: chosen.id,
+    mode,
+    crtcId,
+  })
+  console.log(`dominux: RandR driving ${chosen.name} on ${choice.card.path} (${choice.reason}); ` +
+    `${cards.length} card(s), ${outputs.length} output(s)`)
+  console.log('dominux: only one output is scanned out at a time; xrandr switches which one')
   const display = {
     width: mode.hdisplay,
     height: mode.vdisplay,
@@ -726,6 +719,7 @@ export const open_display = async (config = {}, state) => {
       tick_sync(target)
       await input.drain(target)
       await target.backend.syncCursor?.()
+      await target.hooks?.ext?.randr?.rescan?.(target)
     },
     present: (target) => present_kms(target),
     poll_timeout: (target, now) => kms_timeout(target, now),
@@ -735,10 +729,13 @@ export const open_display = async (config = {}, state) => {
       await unmapped(shim, state.backend)
       await renderer.destroy()
       await vulkan.destroy()
-      await shim.close(drm.fd)
+      const fds = new Set([drm.fd])
+      for (const card of state.backend?.drms?.values?.() ?? []) fds.add(card.drm.fd)
+      for (const fd of fds) if (fd >= 0) await shim.close(fd)
     },
   }
   const kms = {
+    cardIndex: choice.card.index,
     crtcId,
     planeId: plane.id,
     cursorPlaneId: cursorPlane?.id ?? 0,
@@ -761,6 +758,8 @@ export const open_display = async (config = {}, state) => {
     exportFbs,
     headless: false,
     drmFd: drm.fd,
+    drms: new Map(cards.map((card) => [card.index, card])),
+    cardPath: choice.card.path,
     kms,
     cpuScanout,
     buffers,

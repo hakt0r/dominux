@@ -28,6 +28,7 @@ import {
 } from './input.js'
 import { notify_configure, notify_msc, present, queue_present, select_input } from './present.js'
 import { cursor_from_pixmaps, hide_cursor, set_cursor, show_cursor } from '../backend/cursor.js'
+import { randr_configure, randr_rescan } from '../backend/modeset.js'
 
 const dri3_modifiers = (state) => state.backend?.planeModifiers ?? []
 import { own_compositor_selection } from './compositor-selection.js'
@@ -111,7 +112,7 @@ export const create_hooks = (overrides = {}) => ({
       sync_pointer_cursor,
       warp,
     },
-    randr: { outputs: outputs_of },
+    randr: { configure: randr_configure, outputs: outputs_of, rescan: randr_rescan },
     shm: { load: load_shim },
     vblank: { current_msc, vblank_ust },
   },

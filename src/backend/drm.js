@@ -67,14 +67,33 @@ const parse_modes = (bytes, count) => {
   return Array.from({ length: count }, (_, i) => S.modeinfo_at(view, i * S.MODEINFO.size))
 }
 
-export const pick_mode = (connector) => {
-  const modes = connector?.modes ?? []
+const sized = (mode) => (mode?.hdisplay ?? 0) > 0 && (mode?.vdisplay ?? 0) > 0
+
+const mode_key = (mode) => `${mode.hdisplay}x${mode.vdisplay}`
+
+const mode_rank = (left, right) => {
+  const area = left.hdisplay * left.vdisplay - right.hdisplay * right.vdisplay
+  if (area !== 0) return area
+  return (left.vrefresh ?? 0) - (right.vrefresh ?? 0)
+}
+
+const matches_wanted = (mode, wanted) => {
+  const name = String(wanted).toLowerCase()
+  return String(mode.name ?? '').toLowerCase() === name || mode_key(mode) === name
+}
+
+export const pick_mode = (connector, wanted = null) => {
+  const modes = (connector?.modes ?? []).filter(sized)
+  if (wanted !== null && wanted !== undefined && wanted !== '') {
+    const forced = modes.find((mode) => matches_wanted(mode, wanted))
+    if (forced !== undefined) return forced
+    console.error(`dominux: connector ${connector?.name ?? '?'} has no mode ${wanted}`)
+  }
   const preferred = modes.find((mode) => (mode.flags & DRM_MODE_TYPE_PREFERRED) !== 0)
   if (preferred !== undefined) return preferred
   let best = null
   for (const mode of modes) {
-    const area = mode.hdisplay * mode.vdisplay
-    if (best === null || area > best.hdisplay * best.vdisplay) best = mode
+    if (best === null || mode_rank(mode, best) > 0) best = mode
   }
   return best
 }
@@ -213,14 +232,7 @@ export const cursor_max_size = async (fd) => {
   }
 }
 
-export const open_drm = async (card_path) => {
-  const shim = await load_shim()
-  const fd = await shim.open_card(card_path)
-  if (fd < 0) throw await error_for(shim, `open ${card_path}`)
-  await shim.set_nonblock(fd)
-  await set_client_cap(fd, DRM_CLIENT_CAP_UNIVERSAL_PLANES, 1)
-  await set_client_cap(fd, DRM_CLIENT_CAP_ATOMIC, 1)
-  await try_client_cap(fd, DRM_CLIENT_CAP_CURSOR_PLANE_HOTSPOT, 1)
+const read_connectors = async (fd, shim) => {
   const resources = await get_resources(fd)
   const encoders = []
   for (const id of resources.encoders) encoders.push(await get_encoder(fd, id, shim))
@@ -230,7 +242,25 @@ export const open_drm = async (card_path) => {
     const encoder = encoders.find((entry) => entry.encoderId === connector.encoderId) ?? null
     connectors.push({ ...connector, encoder, crtcId: encoder?.crtcId ?? 0 })
   }
+  return { resources, encoders, connectors }
+}
+
+export const open_drm = async (card_path) => {
+  const shim = await load_shim()
+  const fd = await shim.open_card(card_path)
+  if (fd < 0) throw await error_for(shim, `open ${card_path}`)
+  await shim.set_nonblock(fd)
+  await set_client_cap(fd, DRM_CLIENT_CAP_UNIVERSAL_PLANES, 1)
+  await set_client_cap(fd, DRM_CLIENT_CAP_ATOMIC, 1)
+  await try_client_cap(fd, DRM_CLIENT_CAP_CURSOR_PLANE_HOTSPOT, 1)
+  const { resources, encoders, connectors } = await read_connectors(fd, shim)
   return { fd, card: card_path, resources, encoders, connectors }
+}
+
+export const refresh_drm = async (drm) => {
+  const shim = await load_shim()
+  const { resources, encoders, connectors } = await read_connectors(drm.fd, shim)
+  return { ...drm, resources, encoders, connectors }
 }
 
 export const create_dumb = async (fd, width, height, bpp = 32) => {
@@ -315,7 +345,7 @@ export const set_master = (fd) => master_ioctl(fd, DRM_IOCTL_SET_MASTER, 'SET_MA
 
 export const drop_master = (fd) => master_ioctl(fd, DRM_IOCTL_DROP_MASTER, 'DROP_MASTER')
 
-export const set_crtc = async (fd, { crtcId, fbId, connectors, mode }) => {
+const apply_crtc = async (fd, { crtcId, fbId = 0, connectors = [], mode = null }) => {
   const shim = await load_shim()
   const list = await shim.alloc(Math.max(1, connectors.length) * 4)
   const bytes = new Uint8Array(connectors.length * 4)
@@ -330,8 +360,8 @@ export const set_crtc = async (fd, { crtcId, fbId, connectors, mode }) => {
     x: 0,
     y: 0,
     gammaSize: 0,
-    modeValid: 1,
-    mode,
+    modeValid: mode === null ? 0 : 1,
+    mode: mode ?? {},
     setConnectorsPtr: list,
   })
   const rc = await shim.ioctl(fd, IOCTL.SETCRTC, ptr)
@@ -340,6 +370,10 @@ export const set_crtc = async (fd, { crtcId, fbId, connectors, mode }) => {
   if (rc < 0) throw await error_for(shim, `SETCRTC ${crtcId}`)
   return null
 }
+
+export const set_crtc = (fd, spec) => apply_crtc(fd, spec)
+
+export const disable_crtc = (fd, spec) => apply_crtc(fd, { ...spec, fbId: 0, mode: null })
 
 export const create_mode_blob = async (fd, mode) => {
   const shim = await load_shim()
