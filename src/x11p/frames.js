@@ -1,7 +1,7 @@
 // frames — a GPU frame canvas shared by the popup and the launcher. A two-slot
 // ring of bgra8unorm textures is uploaded once per changed frame and presented
-// through the shared DRI3 path. A partial update uploads and presents only the
-// changed row band.
+// through the shared presenter (DRI3, or PutImage where it is unavailable). A
+// partial update uploads and presents only the changed row band.
 
 import { env } from 'rt:io'
 

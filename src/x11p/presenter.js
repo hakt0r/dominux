@@ -1,11 +1,15 @@
-// The presentation path shared by the bar and the tray popup. Each slot of a
-// ring is exported once as a dma-buf and imported by the X server with DRI3; a
-// frame is sent with Present.Pixmap. A slot may be written again only after the
-// idle fence the server triggers when it stops sampling it.
+// The presentation path shared by the bar and the tray popup. DRI3 slots are
+// exported once as dma-bufs and imported by the X server with DRI3, then sent
+// with Present.Pixmap; a slot is written again only after the idle fence the
+// server triggers when it stops sampling it. When the server cannot import
+// them, the same exported buffer is copied into the window with PutImage
+// (present-putimage.js).
 
 import { dri3, present as present_wire } from 'rt:x11'
 import { env } from 'rt:io'
 import { query_extension, query_extension_reply, request, u32 } from 'rt:x11/wire.js'
+
+import { create_putimage_presenter } from './present-putimage.js'
 
 const DRI3_NAME = 'DRI3'
 // The protocol name is `Present`; Xorg matches it case-sensitively, and our own
@@ -27,6 +31,13 @@ const sleep_ms = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 let generations = 0
 
 export const RING_DEFAULT = 2
+
+const TRANSPORTS = new Set(['auto', 'dri3', 'putimage'])
+
+export const present_transport = (read_env = env) => {
+  const forced = read_env('DOMINUX_PRESENT')
+  return TRANSPORTS.has(forced) ? forced : 'auto'
+}
 
 export const present_options = (copy) =>
   copy ? present_wire.PRESENT_OPTION.Async | present_wire.PRESENT_OPTION.Copy : present_wire.PRESENT_OPTION.Async
@@ -199,7 +210,7 @@ const close_slots = async (state) => {
   return null
 }
 
-export const create_presenter = async ({
+const create_dri3_presenter = async ({
   connection, window, depth = 24, surface, ring = RING_DEFAULT, copy = true,
 }) => {
   trace(`create window=${window} depth=${depth}`)
@@ -226,17 +237,32 @@ export const create_presenter = async ({
     options: present_options(copy),
   }
   generations += 1
-  if (surface.width > 0) await bind_slot(state, slot_of(state, 0))
+  if (surface.width > 0) {
+    const bound = await bind_slot(state, slot_of(state, 0))
+    if (bound instanceof Error) throw bound
+  }
   // The first import raises any DRI3 error asynchronously; a roundtrip here
   // turns it into a failure the caller can report instead of a blank window.
   trace('verify roundtrip')
   await connection.roundtrip(query_extension(PRESENT_NAME))
   trace('verified')
   const slots = {
+    transport: 'dri3',
     begin: () => begin(state),
     present: () => present_frame(state),
     close: () => close_slots(state),
   }
   if (typeof surface.bind_ring === 'function') surface.bind_ring({ begin: slots.begin })
   return slots
+}
+
+export const create_presenter = async (options) => {
+  const transport = options.transport ?? present_transport()
+  const shared = { ...options, ring: options.ring ?? RING_DEFAULT }
+  if (transport === 'putimage') return create_putimage_presenter(shared)
+  const dri3_presenter = await create_dri3_presenter(shared).catch(the_error)
+  if (!(dri3_presenter instanceof Error)) return dri3_presenter
+  if (transport === 'dri3') return dri3_presenter
+  trace(`dri3 unavailable (${dri3_presenter.message}); using putimage`)
+  return create_putimage_presenter(shared)
 }

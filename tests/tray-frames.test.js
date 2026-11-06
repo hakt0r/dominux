@@ -216,10 +216,9 @@ const provider = () =>
     },
   }])
 
-// The rig replaces src/x11p/frames.js with a PutImage transport that takes its
-// connection from `connection_of`; without that factory every frame is lost and
-// the popup never maps. The real transport falls back to the same factory, so a
-// pipe that always supplies it is correct on both.
+// The popup transport takes its X connection from `connection_of`; without that
+// factory every frame is lost and the popup never maps. Both the DRI3 and the
+// PutImage transport use it, so a pipe that always supplies it is correct.
 test('the popup transport is built with an X connection factory', () => {
   const built = []
   create_frame_pipe({

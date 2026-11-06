@@ -181,7 +181,7 @@ export const create_panel = async ({
     surface: renderer,
   }).catch(the_error)
   if (presenter instanceof Error) {
-    console.error(`dominux bar: dri3/present unavailable: ${presenter.message}`)
+    console.error(`dominux bar: present unavailable: ${presenter.message}`)
     await surface.close()
     return 1
   }
