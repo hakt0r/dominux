@@ -28,6 +28,12 @@ export const to_color = (pixel) => {
   const channel = (shift) => ((value >>> shift) & 0xff) / FULL
   return { r: channel(16), g: channel(8), b: channel(0), a: alpha === 0 ? 1 : alpha / FULL }
 }
+
+const to_packed_color = (pixel) => {
+  const value = (pixel ?? 0) >>> 0
+  const channel = (shift) => ((value >>> shift) & 0xff) / FULL
+  return { r: channel(16), g: channel(8), b: channel(0), a: channel(24) }
+}
 const target_of = (state, value) => {
   if (value === null || value === undefined) return null
   if (value.handle !== undefined || value.pixels !== undefined) return value
@@ -134,13 +140,13 @@ const shadow_fill = (record, rect, pixel, op, clip) => {
   if (is_bitmap(record) && op !== 'dst') bitmap_fill(record, rect, pixel !== 0, clip)
 }
 
-export const fill = (state, record, rect, pixel, op = 'src', clip) =>
+export const fill = (state, record, rect, pixel, op = 'src', clip, options = {}) =>
   submit(state, (renderer) => {
     const target = target_of(state, record)
     if (target === null) return null
     painted(record)
     shadow_fill(record, rect, pixel, op, clip)
-    const color = to_color(bitmap_color(record, pixel))
+    const color = options.packed === true ? to_packed_color(pixel) : to_color(bitmap_color(record, pixel))
     return {
       kind: 'fill', target, x: rect.x, y: rect.y, width: rect.width, height: rect.height, color, op, clip,
     }
@@ -155,13 +161,14 @@ export const image = (state, target, source, srcRect, dstRect, op = 'over', opts
     return { kind: 'image', target: destination, image: origin, src: srcRect, dst: dstRect, op, filter: 'nearest', ...opts }
   })
 
-export const mask = (state, target, maskImage, maskRect, dstRect, pixel, op = 'over', clip) =>
+export const mask = (state, target, maskImage, maskRect, dstRect, pixel, op = 'over', clip, options = {}) =>
   submit(state, (renderer) => {
     const destination = target_of(state, target)
     const source = target_of(state, maskImage)
     if (destination === null || source === null) return null
     painted(target)
-    return { kind: 'mask', target: destination, mask: source, maskSrc: maskRect, dst: dstRect, color: to_color(pixel), op, clip }
+    const color = options.packed === true ? to_packed_color(pixel) : to_color(pixel)
+    return { kind: 'mask', target: destination, mask: source, maskSrc: maskRect, dst: dstRect, color, op, clip }
   })
 
 export const triangles = (state, target, vertices, op = 'over', clip, pixel = 0) =>

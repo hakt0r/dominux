@@ -204,32 +204,56 @@ export const atomic_flip = async (fd, options) => {
   return result
 }
 
-export const wait_page_flip = async (fd) => {
-  const shim = await load_shim()
-  const buffer = await shim.alloc(256)
-  const got = await shim.read(fd, buffer, 256)
-  if (got <= 0) {
-    await shim.free(buffer)
-    return null
-  }
-  const bytes = await read_bytes(buffer, got)
-  await shim.free(buffer)
+// struct drm_event_vblank: type, length, user_data, tv_sec, tv_usec,
+// sequence, crtc_id. The sequence is 0 on drivers without a vblank counter
+// (nvidia-drm), so callers must not treat it as the only clock source.
+export const parse_flip_event = (bytes, offset = 0) => {
+  if (bytes.length - offset < 32) return null
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  if (view.getUint32(offset, true) !== DRM_EVENT_FLIP_COMPLETE) return null
+  if (view.getUint32(offset + 4, true) < 32) return null
+  return {
+    type: DRM_EVENT_FLIP_COMPLETE,
+    frame: view.getUint32(offset + 24, true),
+    tvSec: view.getUint32(offset + 16, true),
+    tvUsec: view.getUint32(offset + 20, true),
+  }
+}
+
+const FLIP_READ_BYTES = 1024
+const FLIP_READ_LIMIT = 64
+
+const parse_flip_events = (bytes) => {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  const events = []
   let offset = 0
   while (offset + S.DRM_EVENT.size <= bytes.length) {
     const event = S.read_drm_event(view, offset)
     if (event.length < S.DRM_EVENT.size || offset + event.length > bytes.length) break
-    if (event.type === DRM_EVENT_FLIP_COMPLETE && event.length >= 32) {
-      return {
-        type: event.type,
-        frame: view.getUint32(offset + 24, true),
-        tvSec: view.getUint32(offset + 16, true),
-        tvUsec: view.getUint32(offset + 20, true),
-      }
-    }
+    const flip = parse_flip_event(bytes, offset)
+    if (flip !== null) events.push(flip)
     offset += event.length
   }
-  return null
+  return events
+}
+
+export const read_page_flip_events = async (fd) => {
+  const shim = await load_shim()
+  const buffer = await shim.alloc(FLIP_READ_BYTES)
+  const events = []
+  while (events.length < FLIP_READ_LIMIT) {
+    const got = await shim.read(fd, buffer, FLIP_READ_BYTES)
+    if (got <= 0) break
+    const bytes = await read_bytes(buffer, got)
+    events.push(...parse_flip_events(bytes))
+  }
+  await shim.free(buffer)
+  return events
+}
+
+export const wait_page_flip = async (fd) => {
+  const events = await read_page_flip_events(fd)
+  return events[0] ?? null
 }
 
 export const page_flip = async (fd, crtcId, fbId) => {
@@ -334,10 +358,11 @@ const modifiers_for = (bytes, format) => {
   }).map((entry) => entry.modifier)
 }
 
-export const plane_modifiers = async (fd, properties) => {
+export const plane_modifiers = async (fd, properties, format = null) => {
   const property = properties.get('IN_FORMATS')
   if (property === undefined) return []
   const bytes = await read_blob(fd, Number(property.value))
+  if (format !== null && format !== undefined) return modifiers_for(bytes, format)
   const modifiers = [...modifiers_for(bytes, DRM_FORMAT_XRGB8888), ...modifiers_for(bytes, DRM_FORMAT_ARGB8888)]
   return [...new Set(modifiers)]
 }

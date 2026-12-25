@@ -20,6 +20,7 @@ import {
   DRM_FORMAT_XRGB8888,
 } from './drm.js'
 import { create_scanout_image } from './vulkan.js'
+import { create_scanout_targets, dispose_scanout_targets } from './scanout-targets.js'
 import { load_shim } from './shim.js'
 import { install_hardware_cursor } from './cursor.js'
 import { notify_screen_change } from 'rt:x11/server/ext/randr.js'
@@ -66,7 +67,7 @@ const reset_flip = (backend) => {
   backend.primeAwait = null
   backend.primeAwaitAt = 0
   backend.direct = null
-  backend.directQueued = null
+  backend.directQueue = []
   backend.directPending = false
   backend.outputOff = false
   backend.nextFrameAt = 0
@@ -137,23 +138,32 @@ const allocate_cpu = async (backend, fd, mode) => {
 }
 
 const allocate_prime = async (backend, fd, mode) => {
-  const images = await create_export_images(backend.vulkan, mode)
-  if (images instanceof Error) return images
-  const fbs = await export_framebuffers(fd, images).catch(the_error)
-  if (fbs instanceof Error) {
-    await close_images(images)
-    return fbs
+  const targets = await create_scanout_targets({ fd }, backend.vulkan, mode.hdisplay, mode.vdisplay, EXPORT_BUFFERS).catch(the_error)
+  let images = null
+  let fbs = null
+  if (!(targets instanceof Error) && targets !== null) {
+    images = targets.images
+    fbs = targets.fbs
+  } else {
+    images = await create_export_images(backend.vulkan, mode)
+    if (images instanceof Error) return images
+    fbs = await export_framebuffers(fd, images).catch(the_error)
+    if (fbs instanceof Error) {
+      await close_images(images)
+      return fbs
+    }
   }
   const image = backend.renderer.image(mode.hdisplay, mode.vdisplay)
+  const targetsRef = { images, fbs }
   return {
     exportImages: images,
     exportFbs: fbs,
     primeMissed: images.map(() => []),
     image,
     fbId: fbs[0],
+    dispose: (oldFd) => dispose_scanout_targets(oldFd, targetsRef.images, targetsRef.fbs, backend.renderer),
     discard: async () => {
-      await close_images(images)
-      await release_framebuffers(fd, fbs)
+      await dispose_scanout_targets(fd, images, fbs, backend.renderer)
       backend.renderer.free_image?.(image)
     },
   }
@@ -165,6 +175,7 @@ const allocate_scanout = (backend, fd, mode) =>
 const release_previous = async (backend, old_fd, previous) => {
   if (previous === null || previous === undefined) return null
   if (backend.cpuScanout === true) await release_buffers(old_fd, previous.buffers)
+  else if (typeof previous.dispose === 'function') await previous.dispose(old_fd)
   else {
     await close_images(previous.exportImages)
     await release_framebuffers(old_fd, previous.exportFbs)
@@ -266,6 +277,7 @@ const switch_output = async (state, target, mode, change) => {
     image: backend.scanoutImage,
     exportImages: backend.exportImages,
     exportFbs: backend.exportFbs,
+    dispose: backend.disposeScanout ?? null,
   }
   const next = await allocate_scanout(backend, card.drm.fd, mode).catch(the_error)
   if (next === null || next instanceof Error) return FAILED
@@ -300,6 +312,7 @@ const switch_output = async (state, target, mode, change) => {
   backend.scanoutShadow = next.shadow ?? backend.scanoutShadow
   backend.exportImages = next.exportImages ?? backend.exportImages
   backend.exportFbs = next.exportFbs ?? backend.exportFbs
+  if (typeof next.dispose === 'function') backend.disposeScanout = next.dispose
   backend.primeMissed = next.primeMissed ?? backend.primeMissed
   backend.scanoutImage = next.image
   backend.scanoutFb = next.fbId

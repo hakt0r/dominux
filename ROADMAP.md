@@ -1,65 +1,42 @@
 # Roadmap
 
-The goal is a server that runs a modern desktop session: a window manager, a
-terminal, a browser, and a toolkit (GTK4/Qt6) with hardware rendering.
+The goal is a daily-driver X11 desktop on DRM/KMS + Vulkan: a window manager,
+terminal, browser, video, games and the bundled bar/launcher/tray/notifier.
 
-## 0 — bring-up (this tree)
+## Shipped
 
-- [x] connection setup, MIT-MAGIC-COOKIE-1, byte order
-- [x] core request dispatch, replies, events, sequence accounting
-- [x] resource / window / property / selection model
-- [x] BIG-REQUESTS
-- [x] XFIXES, XDAMAGE
-- [x] XInput2 device model and event selection
-- [x] DRI3 fd passing
-- [x] RENDER formats, pictures, composite recording
-- [x] PRESENT pixmap swap and completion events
-- [x] RANDR output/crtc/mode listing
-- [x] SHAPE rectangles/masks
-- [x] COMPOSITE redirect + window pixmap
-- [x] MIT-SHM, SYNC counters, XCMISC, Xinerama, XRes
-- [x] XKB state and map responses
-- [x] GLX 1.4 handshake with DRI3-backed buffers
-- [x] full keymap from evdev → XKB map
-- [x] Vulkan 2D pipeline: SPIR-V shaders, blend ops, textures, A8 glyph masks,
-      triangles, scissor, uploads and readback
-- [x] compositor over window images with parent clipping, borders and cursor
-- [x] core draw ops and RENDER execute on the GPU
-- [x] virtio-gpu KMS boot and scanout proven in QEMU
-- [x] double-buffered page flips paced by vblank completion
-- [x] hardware cursor plane
-- [x] RENDER clip lists, repeat modes and all gradient types
-- [x] XKB real keymap, modifiers and client overrides
-- [x] venus/Vulkan dmabuf scanout exercised in QEMU
-- [ ] dmabuf modifier negotiation for amdgpu/i915/nouveau
+- X11 wire codec, 102 core requests, 19 extensions; DRM/KMS atomic modeset and
+  page flips, Vulkan 2D compositor, hardware cursor, direct scanout, dmabuf
+  scanout, TCP transport with `xhost`.
+- Real XKB layouts compiled with libxkbcommon (groups, AltGr/Level3, dead keys,
+  modifiers, indicators, LEDs) — see [`docs/XKB.md`](./docs/XKB.md).
+- Core + XI2 pointer crossings, structural focus updates, grabs and `confineTo`.
+- evdev hotplug, real XI2 slave devices (classes, properties, hierarchy events),
+  hi-res/fractional scroll valuators, device-filtered selection.
+- SHAPE 1.1 consumed by the compositor and hit-testing; XFixes cursor capture,
+  save-set and region clips; XFree86-VidModeExtension; DRI3/Present/Sync fences.
+- Eight-scenario daily-driver harness on real hardware — see
+  [`docs/DAILY-DRIVER.md`](./docs/DAILY-DRIVER.md) and
+  [`docs/DAILY-RUN.md`](./docs/DAILY-RUN.md).
+- Session profiles and systemd display manager; native Wayland clients; bar,
+  launcher, notifications, tray and XSETTINGS.
 
-## 1 — daily driver
+## Open
 
-- [x] editable session profiles with `inherit → system → bundle` components
-- [x] dominux+i3 session, rofi launcher, terminal theme and generated wallpaper
-- [x] systemd display-manager mode with saved-previous restore
-- [ ] `Xephyr`-grade nested mode for development
-- [x] XInput2 master/slave hierarchy (`AddMaster`, `RemoveMaster`, attach/detach)
-- [x] `-input eventN|name` device filter, so two sessions can split a seat's devices
-- [ ] XTEST input synthesis used by automation
-- [ ] clipboard ownership across seats
-- [ ] multi-seat: one DRM master, several independent seats
-- [ ] input routing per master device (the hierarchy exists; the core pair still receives events)
-- [ ] RANDR hotplug through udev
-- [ ] compositor-less direct scanout for fullscreen windows
-- [ ] tear-free presentation with `VK_KHR_present_wait`
-- [ ] Xinerama → RANDR migration for legacy apps
-
-## 2 — beyond
-
-- [x] network transparency (the X11 TCP transport, not a proxy): `-listen tcp`
-  and `xhost` access control, see [docs/NETWORK.md](./docs/NETWORK.md)
-- [ ] GPU process isolation: protocol parsing in one isolate
-- [ ] live migration of a seat between dominux instances
-- [x] wayland clients through a native protocol, not XWayland
-  (0.3.0: surfaces, shm + dmabuf, popups, subsurfaces, input, clipboard,
-  decoration, fractional scale — see [docs/WAYLAND.md](./docs/WAYLAND.md);
-  drag-and-drop and primary-selection protocols are still open)
+- **Composite**: real backing storage and redirection for `RedirectWindow` and
+  `NameWindowPixmap` (external compositors and window-capture tools).
+- **Xv** (`PutImage` / `ShmPutImage`) for legacy video outputs.
+- **XI2 touch and gesture events** (TouchBegin/Update/End, pinch/swipe) and
+  pointer barriers (`XFixes` barriers + `XIBarrierReleasePointer`).
+- **Runtime layout switching** through `XKB GetKbdByName` (`setxkbmap`); the
+  startup layout and `SetMap`/`SetCompatMap` uploads already work.
+- **RANDR hotplug through udev** instead of the periodic rescan, and output
+  property/mode mutation requests.
+- **Multi-seat / per-master routing**: the device tree is real, but input still
+  targets the core pointer/keyboard pair.
+- **Wayland** drag-and-drop and primary-selection protocols.
+- **GPU process isolation** (protocol parsing in its own isolate) and live
+  migration of a seat between instances.
 
 ## Non-goals
 

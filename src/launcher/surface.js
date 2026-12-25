@@ -22,7 +22,7 @@ import {
 import { pixel_of } from '../bar/x11.js'
 import { load_shim } from '../backend/shim.js'
 import { create_frames } from '../x11p/frames.js'
-import { key_message } from './keymap.js'
+import { create_key_translator } from './keymap.js'
 
 const FIRST_KEYCODE = 8
 const KEYCODE_COUNT = 248
@@ -57,6 +57,7 @@ export const open_surface = async ({
   await canvas.warm().catch(the_error)
 
   let mapping = null
+  const translator = create_key_translator()
   const keymap = async () => {
     if (mapping !== null) return mapping
     const reply = await connection.roundtrip(get_keyboard_mapping(FIRST_KEYCODE, KEYCODE_COUNT))
@@ -76,10 +77,14 @@ export const open_surface = async ({
 
   const pump = async () => {
     const events = await connection.pump()
-    const keys = await keymap()
     const messages = []
     for (const event of events) {
-      if (event.type === 2) messages.push(key_message(keys, event))
+      if (event.type === 34) {
+        mapping = null
+        translator.reset()
+        continue
+      }
+      if (event.type === 2) messages.push(translator.key(await keymap(), event))
       else if (event.type === 12 || event.type === 0) messages.push(event)
     }
     return messages

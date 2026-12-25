@@ -266,8 +266,8 @@ tar -tzf "$(basename "$url")" | head</code></pre>
       </header>
       <div class="grid">
         <article class="card">
-          <h3>X11 core + 18 extensions</h3>
-          <p>102 core opcodes, XFIXES, DAMAGE, XInput2, RENDER, PRESENT, SHAPE, Composite, RANDR, SYNC, XKEYBOARD and more. The wire is the ABI.</p>
+          <h3>X11 core + 19 extensions</h3>
+          <p>102 core opcodes, XFIXES, DAMAGE, XInput2, RENDER, PRESENT, SHAPE, RANDR, SYNC, XKEYBOARD (real libxkbcommon layouts), XFree86-VidMode and more. The wire is the ABI.</p>
         </article>
         <article class="card">
           <h3>Vulkan, not GLX</h3>
@@ -287,7 +287,7 @@ tar -tzf "$(basename "$url")" | head</code></pre>
         </article>
         <article class="card">
           <h3>real apps</h3>
-          <p>i3, xterm, Chromium, Firefox, feh and xeyes have all driven the server in the QEMU rig.</p>
+          <p>i3, xterm, Chromium, Firefox, mpv with VA-API, Vulkan apps and the bundled bar run on real KMS hardware (NVIDIA RTX 3060) and in the QEMU rig.</p>
         </article>
       </div>
     </section>
@@ -299,9 +299,9 @@ tar -tzf "$(basename "$url")" | head</code></pre>
         <span class="rule" aria-hidden="true"></span>
       </header>
       <ul class="trust">
-        <li><strong>reproducible build.</strong> The release tarball is built from a pinned tree.</li>
+        <li><strong>reproducible build.</strong> The release executable is built from a pinned tree.</li>
         <li><strong>manifest.</strong> <code>/latest.json</code> names the version, URL, size, commit and digest.</li>
-        <li><strong>SHA-256.</strong> The installer refuses any tarball whose digest does not match.</li>
+        <li><strong>SHA-256.</strong> The installer refuses any artifact whose digest does not match.</li>
         <li><strong>minisign, optional.</strong> Detached signatures ship beside the tarball when available.</li>
         <li><strong>no telemetry.</strong> No analytics, no fonts, no CDN, no third-party requests.</li>
         <li><strong>source.</strong> Everything is at <a href="https://github.com/hakt0r/dominux">github.com/hakt0r/dominux</a>.</li>

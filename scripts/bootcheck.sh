@@ -286,7 +286,7 @@ echo "evidence:   $EVIDENCE"
 echo "splash hold: ${SPLASH_HOLD}s (test init only)"
 VT_NOTE=
 if grep -Fq 'VTPROBE nudge ' "$CONSOLE" 2>/dev/null; then
-    VT_NOTE=" (handshake relayed: kernel SIGUSR2 missed the signalfd)"
+    VT_NOTE=" (handshake relayed: kernel VT signal missed the signalfd)"
 fi
 echo "markers:    $([ "$MARKERS" -eq 1 ] && echo PASS || echo FAIL)"
 echo "boot view:  $([ "$VIEW_STATUS" -eq 0 ] && echo PASS || echo FAIL)"
@@ -296,7 +296,7 @@ echo "--- VT transitions ---"
 grep -a 'dominux: VT ' "$CONSOLE" 2>/dev/null || echo "(none)"
 if grep -Fq 'VTPROBE nudge ' "$CONSOLE" 2>/dev/null; then
     echo "--- VT signal ---"
-    echo "the kernel's process-directed SIGUSR2 missed the signalfd; the probe relayed it to the VT-owning thread"
+    echo "the kernel's process-directed VT release signal missed the signalfd; the probe relayed it to the VT-owning thread"
 fi
 echo "--- screenshots ---"
 echo "$EVIDENCE/splash-best.png"

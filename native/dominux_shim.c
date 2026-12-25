@@ -12,6 +12,9 @@
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
+#include <sys/syscall.h>
+#include <linux/futex.h>
+#include <limits.h>
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
@@ -501,6 +504,45 @@ int dx_memfd_create(const char *name, long size)
     close(fd);
     errno = saved;
     return -1;
+}
+
+int dx_dup(int fd) { return fcntl(fd, F_DUPFD_CLOEXEC, 0); }
+
+/* xshmfence shared-page protocol: 0 untriggered, 1 triggered, -1 waiters. */
+int dx_shmfence_trigger(void *addr)
+{
+    int previous;
+
+    if (addr == NULL) {
+        errno = EINVAL;
+        return -1;
+    }
+    previous = __sync_val_compare_and_swap((int *)addr, 0, 1);
+    if (previous == -1) {
+        __atomic_store_n((int *)addr, 1, __ATOMIC_RELEASE);
+        if (syscall(SYS_futex, addr, FUTEX_WAKE, INT_MAX, NULL, NULL, 0) < 0)
+            return -1;
+    }
+    return 0;
+}
+
+int dx_shmfence_reset(void *addr)
+{
+    if (addr == NULL) {
+        errno = EINVAL;
+        return -1;
+    }
+    __sync_bool_compare_and_swap((int *)addr, 1, 0);
+    return 0;
+}
+
+int dx_shmfence_query(void *addr)
+{
+    if (addr == NULL) {
+        errno = EINVAL;
+        return -1;
+    }
+    return __atomic_load_n((int *)addr, __ATOMIC_ACQUIRE) == 1;
 }
 
 int dx_getpid(void) { return (int)getpid(); }

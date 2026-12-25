@@ -1,233 +1,122 @@
 # Release pipeline
 
 `scripts/build-release.sh` is the only supported way to make a dominux release.
-It builds the jsrex runtime and the native shim, embeds them together with the
-whole source tree and `contrib/` assets, and compiles **one** executable with
-`jsrex compile`. That binary is the release: the CLI and the X server
-(`--server`), with nothing to extract beside it.
+It builds the jsrex runtime and the native shim from the sibling jsrex
+workspace, compiles the whole staged tree into **one** executable with `jsrex
+compile`, and writes the manifest the homepage serves. The binary is the CLI
+and the X server (`--server`); there is nothing to extract beside it.
 
-The script is deliberately boring: POSIX `sh`, `set -eu`, `umask 022`, every
-command traced into `build.log`, every decision and hash written to
-`audit.log`. It refuses to guess.
+The script is POSIX `sh`, `set -eu`, `umask 022`; every command is traced into
+`build.log` and every decision and hash into `audit.log`. It refuses a dirty
+dominux tree unless `--allow-dirty` is given.
 
 ## Build
 
 ```sh
-sh scripts/build-release.sh                 # normal release
-sh scripts/build-release.sh --rig           # also build kernel + initramfs
-sh scripts/build-release.sh --no-strip      # keep debug symbols
-sh scripts/build-release.sh --sign          # sign binary + SHA256SUMS
+sh scripts/build-release.sh                       # normal release
+sh scripts/build-release.sh --version 0.10.0      # explicit version
+sh scripts/build-release.sh --rig                 # also kernel + initramfs tarball
+sh scripts/build-release.sh --no-strip            # keep debug symbols
+sh scripts/build-release.sh --sign                # sign artifact + SHA256SUMS
 ```
 
-The convenient Makefile targets delegate to the same script:
-
-```sh
-make release
-make rig
-make standalone        # dist/standalone/bin/dominux
-make test
-make install
-make site
-make clean
-```
-
-Flags:
+Makefile targets delegate to the same script: `make release`, `make rig`,
+`make standalone`, `make site`.
 
 | flag | meaning |
 | --- | --- |
 | `--version V` | release version; defaults to `src/version.js` |
 | `--arch A` | target label; defaults to `x86_64` and must match the host |
 | `--out DIR` | output directory; defaults to `dist/release` |
-| `--rig` | run `scripts/build-kernel.sh` and `scripts/make-initramfs.sh` |
-| `--sign` | sign the tarball and `SHA256SUMS` with `minisign` |
-| `--no-strip` | do not run `strip -s` on the staged binaries |
-| `--allow-dirty` | build when the git tree has uncommitted changes |
-| `-h`, `--help` | usage |
+| `--rig` | also build the kernel + initramfs tarball |
+| `--sign` | sign the artifact and `SHA256SUMS` with minisign (fail closed) |
+| `--no-strip` | do not strip the staged compiler |
+| `--allow-dirty` | build despite uncommitted changes in the dominux repo |
 
-A release is refused unless the git tree is clean, unless `--allow-dirty` is
-given. The actual commit, a `dirty` boolean, the source date epoch and the
-toolchain versions are recorded in the manifest.
+The staged compile tree contains `src/`, `tools/`, `scripts/`, `systemd/`,
+`contrib/` (theme, wallpaper, apps, bundle), the built native shim and the
+Wayland host library. `kernel/`, `build/`, `dist/`, `tests/`, `docs/` and
+`.git/` are not embedded.
 
 ### Signing
 
-`--sign` is fail-closed. It requires `minisign` on `PATH` and
-`DOMINUX_MINISIGN_KEY` pointing at a secret key file that minisign can use
-non-interactively. The key is only passed to `minisign`; it is never copied
-into the staging tree, the tarball or the manifest.
-
-```sh
-DOMINUX_MINISIGN_KEY=$HOME/.minisign/dominux.key \
-  sh scripts/build-release.sh --sign
-```
-
-Publish the matching public key out of band. A signature is only useful if the
-verifier already trusts the key.
+`--sign` requires `minisign` on `PATH` and `DOMINUX_MINISIGN_KEY` pointing at a
+secret key file. The key is only passed to `minisign`; it is never copied into
+the staging tree or the manifest.
 
 ## Output
 
 ```
 dist/release/
-  build.log                                  # full shell xtrace
-  audit.log                                  # versions, hashes, commands
-  SHA256SUMS                                 # the binary (and the rig tarball)
-  SHA256SUMS.minisig                         # with --sign
-  latest.json                                # feed for the site
-  dominux-<version>-linux-<arch>.gz             # the release executable, gzipped
-  dominux-<version>-linux-<arch>.gz.minisig     # with --sign
-  dominux-<version>-linux-<arch>-rig.tar.gz  # only with --rig
+  dominux-<version>-linux-<arch>.gz            # the release executable, gzipped
+  SHA256SUMS                                  # the executable (and rig tarball)
+  latest.json                                 # manifest served by the homepage
+  audit.log                                   # versions, hashes, commands
+  build.log                                   # full shell trace
+  *.minisig                                   # only with --sign
+  dominux-<version>-linux-<arch>-rig.tar.gz   # only with --rig
 ```
 
-`install.sh` decompresses the executable to `versions/<version>/bin/dominux` and
-materialises the embedded native shim into `versions/<version>/lib/`.
-`,
-    lib/libdominux.so.1                      # native shim (real file)
-    lib/libdominux.so -> libdominux.so.1
-    share/dominux/src/
-    share/dominux/scripts/
-    share/dominux/tools/
-    share/dominux/systemd/
-    share/dominux/docs/
-    share/dominux/contrib/                     # theme assets and bundle/ drop-ins
-    share/dominux/LICENSE
-    share/dominux/README.md
-    share/dominux/manifest.json
-    boot/bzImage                             # only with --rig
-    boot/initramfs.cpio.gz                   # only with --rig
-```
-
-`kernel/`, `build/`, `dist/`, `.git/`, `tests/` and `rootfs/` are never
-packaged. `scripts/build-release.sh` copies `src`, `scripts`, `tools`, `systemd`,
-`docs` and `contrib` into `share/dominux/` and drops `__pycache__`, `*.pyc`
-and `*.log` on the way.
-
-## Manifest
-
-`share/dominux/manifest.json` uses schema `1`:
+`latest.json` is a single flat object:
 
 ```json
-{
-  "schema": 1,
-  "version": "0.1.0",
-  "arch": "x86_64",
-  "commit": "<40 hex>",
-  "dirty": false,
-  "sourceDateEpoch": 1793394693,
-  "builtAt": "2026-10-30T21:11:33Z",
-  "tools": {
-    "cargo": "cargo 1.x.y",
-    "rustc": "rustc 1.x.y",
-    "cc": "cc (…) …",
-    "ld": "GNU ld …",
-    "git": "git version …",
-    "make": "GNU Make …",
-    "tar": "tar (GNU tar) …",
-    "gzip": "gzip …",
-    "strip": "GNU strip …",
-    "sh": "sh"
-  },
-  "layout": {
-    "prefix": ".",
-    "bin": ["bin/dominux", "bin/dominux-server", "bin/jsrex"],
-    "lib": ["lib/libdominux.so", "lib/libdominux.so.1"],
-    "share": "share/dominux",
-    "manifest": "share/dominux/manifest.json",
-    "boot": [],
-    "readme": "README.md"
-  },
-  "files": [
-    { "path": "bin/dominux", "sha256": "<hex>", "mode": "0755", "size": 123456 },
-    { "path": "bin/dominux-server", "sha256": "<hex>", "mode": "0755", "size": 123456 },
-    { "path": "bin/jsrex", "sha256": "<hex>", "mode": "0755", "size": 123456 },
-    { "path": "lib/libdominux.so", "sha256": "<hex>", "mode": "0755",
-      "size": 12345, "type": "symlink", "target": "libdominux.so.1" }
-  ]
-}
+{"version":"0.10.0",
+ "url":"https://dominux.hktr.de/releases/dominux-0.10.0-linux-x86_64.gz",
+ "sha256":"<hex>","size":12345678,"builtAt":"2026-12-25T00:00:00Z",
+ "commit":"<40 hex>","notes":"dominux 0.10.0 (x86_64), commit <short>"}
 ```
 
-`files` covers every regular file and symlink in the versioned tree except
-`manifest.json` itself. For a symlink, `sha256`, `mode` and `size` describe the
-resolved target (the same values `sha256sum -c` checks), and `target` records
-the link.
+With `--sign`, `"minisign":"minisign"` and `"sig"` (the detached signature) are
+added.
 
-`manifest.json` is itself covered by `SHA256SUMS`.
+## Reproducibility and trust
 
-## latest.json
+Two runs over the same commit with the same `SOURCE_DATE_EPOCH` and toolchain
+produce the same artifact SHA-256:
 
-`latest.json` is the small document the site serves:
-
-```json
-{"version":"0.2.4","url":"https://dominux.hktr.de/releases/dominux-0.2.4-linux-x86_64.gz",
- "sha256":"<hex>","size":123456,"builtAt":"2026-10-30T21:11:33Z",
- "commit":"<40 hex>","notes":"dominux 0.2.4 (x86_64), commit <short>"}
-```
-
-With `--sign`, two extra keys are added:
-
-```json
-"minisign":"minisign","sig":"<contents of the binary .minisig>"
-```
-
-## What is reproducible
-
-Two runs over the same commit with the same `SOURCE_DATE_EPOCH` and the same
-toolchain produce the same tarball SHA-256:
-
-- `SOURCE_DATE_EPOCH` defaults to the git commit time and can be overridden.
+- `SOURCE_DATE_EPOCH` defaults to the commit time and can be overridden.
 - `builtAt` is derived from `SOURCE_DATE_EPOCH`, not the wall clock.
-- `tar` runs with `--sort=name --mtime=@$SOURCE_DATE_EPOCH --owner=0
-  --group=0 --numeric-owner --format=gnu` (the plain release is not archived at
-  all; only `--rig` writes a tarball).
 - `gzip -9n` stores no name or timestamp.
-- file entries in the manifest and `SHA256SUMS` are sorted with `LC_ALL=C`.
+- `--rig` uses `tar --sort=name --mtime=@$SOURCE_DATE_EPOCH --owner=0 --group=0
+  --numeric-owner --format=gnu`.
 
-Caveats:
+The toolchain (`cargo`, `rustc`, `cc`, `ld`, `git`, `make`, `tar`, `gzip`,
+`strip`) is recorded in `audit.log`. The binary bytes are reproducible only for
+the same input tree, toolchain, libc and build path.
 
-- The binary bytes are reproducible only for the same input tree, toolchain
-  (cargo/rustc/cc/ld), libc and build path. `manifest.json` records the
-  toolchain so a mismatch is visible.
-- `--no-strip` keeps debug information, which can embed build paths.
-- `--rig` also embeds the kernel build, busybox and the host runtime libraries
-  resolved by `ldd`; those must match for a bit-identical initramfs.
-- `--rig` needs a pinned kernel tarball. `scripts/build-kernel.sh` accepts the
-  digest from `kernel/cache/linux-<version>.tar.xz.sha256` or
-  `DOMINUX_KERNEL_SHA256`.
+## Publish to the homepage
 
-## Verify a release
+`scripts/deploy-site.sh` stages `site/dist/`, verifies the artifact against the
+staged manifest, mints a short-lived deploy token and pushes the site:
 
 ```sh
-# 1. fetch the binary, SHA256SUMS and (optionally) the signature
-cd dist/release
-
-# 2. check the digest
-sha256sum -c SHA256SUMS
-
-# 3. check the signature with a public key you already trust
-minisign -Vm dominux-<version>-linux-<arch>.gz -p dominux.pub
-
-# 4. run it without installing
-gzip -dc dominux-<version>-linux-<arch>.gz > /tmp/dominux
-chmod 0755 /tmp/dominux
-/tmp/dominux version
-/tmp/dominux help
+sh scripts/deploy-site.sh --version 0.10.0
+# or: make site
 ```
 
-`bin/dominux` and `bin/dominux-server` are produced by `jsrex compile` from the
-staged source tree, so they carry their own modules and need neither `jsrex run`
-nor a `share/dominux` copy to start. `bin/jsrex` remains for the `--rig`
-initramfs, which boots the runtime directly.
+That runs, from the repo root:
 
-## Trust boundary
+```sh
+jsrex token mint node1 --preset deploy --ttl 3600
+jsrex deploy site/dist --host dominux.hktr.de --node node1 --entry index.js
+```
 
-The release is trustworthy only as far as the transport and the hashes:
+It then checks `https://dominux.hktr.de/latest.json` and the artifact URL.
+`--dry-run` prints the push commands without deploying; `--no-deploy` stages
+and verifies only. `site/dist/` is generated and never committed.
 
-- TLS to `dominux.hktr.de` protects the bytes in flight, not the publisher.
-- SHA-256 in `SHA256SUMS` / `latest.json` detects transport or storage damage
-  and accidental substitution.
-- `minisign` signatures are optional and are the only mechanism that binds a
-  release to a key. They are only meaningful when the public key is obtained
-  out of band and pinned by the verifier.
-- The build host and toolchain are recorded, not attested. Reproducing the
-  build yourself is the strongest check.
+## Verify a published release
 
-Deployment (uploading artifacts to the site) is owned by the site tooling. This
-script only produces and verifies local artifacts.
+```sh
+curl -fsSLO https://dominux.hktr.de/latest.json
+curl -fsSLO https://dominux.hktr.de/SHA256SUMS
+sha256sum -c SHA256SUMS
+url=$(sed -n 's/.*"url":"\([^"]*\)".*/\1/p' latest.json)
+curl -fsSLO "$url"
+gzip -dc "${url##*/}" > /tmp/dominux && chmod 0755 /tmp/dominux
+/tmp/dominux version
+```
+
+TLS protects bytes in flight; SHA-256 detects damage or substitution; minisign
+signatures bind a release to a key only when the public key is trusted out of
+band. Reproducing the build yourself is the strongest check.

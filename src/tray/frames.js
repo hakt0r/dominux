@@ -78,9 +78,26 @@ export const create_frame_pipe = ({
     return shown
   }
 
+  const close = async () => {
+    if (state.block !== null || state.meta !== null) {
+      const shim = await shim_of().catch(the_error)
+      if (!(shim instanceof Error)) {
+        if (state.block !== null) await shim.free(state.block).catch(the_error)
+        if (state.meta !== null) await shim.free(state.meta).catch(the_error)
+      }
+    }
+    state.block = null
+    state.meta = null
+    state.capacity = 0
+    state.seq = -1
+    if (typeof target.close === 'function') await Promise.resolve().then(() => target.close()).catch(the_error)
+    return null
+  }
+
   return {
     warm: () => target.warm(),
     deliver,
     reset: () => (state.seq = -1),
+    close,
   }
 }

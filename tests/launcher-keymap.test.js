@@ -1,7 +1,7 @@
 // launcher keymap — core X keycodes to the keysyms the reducer understands.
 
 import { test, assert } from 'test:runner'
-import { key_message, keysym_for, keysym_text } from '../src/launcher/keymap.js'
+import { create_key_translator, key_message, keysym_for, keysym_text } from '../src/launcher/keymap.js'
 
 const mapping = {
   first: 8,
@@ -40,4 +40,39 @@ test('text covers ASCII, Latin-1 and the 0x01000000 Unicode keysyms', () => {
 test('a key event becomes the message the reducer already consumes', () => {
   assert.deepEqual(key_message(mapping, { keycode: 8, state: 0 }), { type: 'key', keyval: 0x61, state: 0, text: 'a' })
   assert.deepEqual(key_message(mapping, { keycode: 10, state: 0 }), { type: 'key', keyval: 0xff0d, state: 0, text: '' })
+})
+
+const fourLevel = {
+  first: 8,
+  per: 4,
+  keysyms: [
+    0x61, 0x41, 0xe6, 0xc6, // a A æ Æ
+    0xf6, 0xd6, 0xfe57, 0xfe58, // ö Ö dead_diaeresis dead_abovering
+    0x65, 0x45, 0x20ac, 0, // e E €
+    0xfe51, 0, 0, 0, // dead_acute
+  ],
+}
+
+test('four-level mappings select the level from Shift and Mod5', () => {
+  assert.equal(keysym_for(fourLevel, 8, 0), 0x61)
+  assert.equal(keysym_for(fourLevel, 8, 0x01), 0x41)
+  assert.equal(keysym_for(fourLevel, 8, 0x80), 0xe6)
+  assert.equal(keysym_for(fourLevel, 8, 0x81), 0xc6)
+  assert.equal(keysym_for(fourLevel, 10, 0x80), 0x20ac)
+  assert.equal(keysym_text(keysym_for(fourLevel, 10, 0x80)), '€')
+})
+
+test('the translator composes dead keys for internal text fields', () => {
+  const translator = create_key_translator()
+  assert.deepEqual(translator.key(fourLevel, { keycode: 8, state: 0x80 }), {
+    type: 'key', keyval: 0xe6, state: 0x80, text: 'æ',
+  })
+  assert.equal(translator.key(fourLevel, { keycode: 10, state: 0x80 }).text, '€')
+  const dead = translator.key(fourLevel, { keycode: 11, state: 0 })
+  assert.equal(dead.keyval, 0xfe51)
+  assert.equal(dead.text, '')
+  const composed = translator.key(fourLevel, { keycode: 8, state: 0 })
+  assert.equal(composed.text, 'á')
+  assert.equal(translator.key(fourLevel, { keycode: 9, state: 0x80 }).text, '')
+  assert.equal(translator.key(fourLevel, { keycode: 8, state: 0 }).text, 'ä')
 })

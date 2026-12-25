@@ -30,7 +30,11 @@ const close_fd = (connection, fd) => {
   return connection.shim.close(fd).catch(the_error)
 }
 
-export const create_frames = ({ connection_of = open_connection, device = null } = {}) => {
+export const create_frames = ({
+  connection_of = open_connection,
+  device = null,
+  owns_connection = connection_of === open_connection,
+} = {}) => {
   const state = {
     connection: null,
     device: null,
@@ -182,7 +186,13 @@ export const create_frames = ({ connection_of = open_connection, device = null }
       if (state.exported[slot] !== null) await close_fd(state.connection, state.exported[slot].fd)
       state.exported[slot] = null
     }
+    const connection = state.connection
+    state.connection = null
+    if (owns_connection && connection !== null) {
+      await Promise.resolve().then(() => connection.close?.()).catch(the_error)
+    }
     state.window = 0
+    state.depth = 0
     state.width = 0
     state.height = 0
   }

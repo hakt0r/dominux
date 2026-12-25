@@ -25,6 +25,11 @@ const DEFAULTS = Object.freeze({
   config: null,
   splash: true,
   verbose: false,
+  xkbRules: null,
+  xkbModel: null,
+  xkbLayout: null,
+  xkbVariant: null,
+  xkbOptions: null,
 })
 
 const VALUE_FLAGS = new Map([
@@ -42,6 +47,11 @@ const VALUE_FLAGS = new Map([
   ['-scanout', 'scanout'],
   ['-port', 'tcpPort'],
   ['-input', 'input'],
+  ['-xkb-rules', 'xkbRules'],
+  ['-xkb-model', 'xkbModel'],
+  ['-xkb-layout', 'xkbLayout'],
+  ['-xkb-variant', 'xkbVariant'],
+  ['-xkb-options', 'xkbOptions'],
 ])
 
 const BOOL_FLAGS = new Map([
@@ -166,10 +176,75 @@ const input_filter = (value) => {
  * Merge the JSON config, the defaults and the command line, in that order.
  * Parsing is pure; reading the file is the caller's job.
  */
+const XKB_FIELDS = [
+  ['xkbRules', 'rules'], ['xkbModel', 'model'], ['xkbLayout', 'layout'],
+  ['xkbVariant', 'variant'], ['xkbOptions', 'options'],
+]
+
+const merge_xkb = (merged, fileConfig, flags) => {
+  for (const [field, key] of XKB_FIELDS) {
+    if (flags[field] !== undefined) merged[field] = flags[field]
+    else if (fileConfig?.[field] !== undefined && fileConfig[field] !== null) merged[field] = fileConfig[field]
+    else merged[field] = fileConfig?.xkb?.[key] ?? null
+  }
+  merged.xkb = {
+    rules: merged.xkbRules,
+    model: merged.xkbModel,
+    layout: merged.xkbLayout,
+    variant: merged.xkbVariant,
+    options: merged.xkbOptions,
+  }
+}
+
+export const parse_default_keyboard = (text) => {
+  const names = Object.freeze({
+    XKBRULES: 'rules', XKBMODEL: 'model', XKBLAYOUT: 'layout', XKBVARIANT: 'variant', XKBOPTIONS: 'options',
+  })
+  const out = {}
+  for (const raw of String(text ?? '').split('\n')) {
+    const line = raw.trim()
+    if (line === '' || line.startsWith('#')) continue
+    const cut = line.indexOf('=')
+    if (cut <= 0) continue
+    const key = names[line.slice(0, cut).trim()]
+    if (key === undefined) continue
+    let value = line.slice(cut + 1).trim()
+    if ((value.startsWith('\"') && value.endsWith('\"')) || (value.startsWith("'") && value.endsWith("'"))) {
+      value = value.slice(1, -1)
+    }
+    out[key] = value
+  }
+  return out
+}
+
+export const resolve_xkb = (config = {}, env = {}, keyboardText = '') => {
+  const keyboard = parse_default_keyboard(keyboardText)
+  const envNames = {
+    rules: 'XKB_DEFAULT_RULES', model: 'XKB_DEFAULT_MODEL', layout: 'XKB_DEFAULT_LAYOUT',
+    variant: 'XKB_DEFAULT_VARIANT', options: 'XKB_DEFAULT_OPTIONS',
+  }
+  const fields = { rules: 'xkbRules', model: 'xkbModel', layout: 'xkbLayout', variant: 'xkbVariant', options: 'xkbOptions' }
+  const defaults = { rules: 'evdev', model: 'pc105', layout: 'us', variant: '', options: '' }
+  const pick = (key) => {
+    const fromConfig = config.xkb?.[key] ?? config[fields[key]]
+    if (fromConfig !== undefined && fromConfig !== null) return String(fromConfig)
+    const fromEnv = env[envNames[key]]
+    if (fromEnv !== undefined && fromEnv !== null && fromEnv !== '') return String(fromEnv)
+    const fromKeyboard = keyboard[key]
+    if (fromKeyboard !== undefined) return String(fromKeyboard)
+    return defaults[key]
+  }
+  return {
+    rules: pick('rules'), model: pick('model'), layout: pick('layout'),
+    variant: pick('variant'), options: pick('options'),
+  }
+}
+
 export const merge_config = (fileConfig, argv) => {
   const { options, rest } = consume_pairs(argv)
   const { listenOps, ...flags } = options
   const merged = { ...DEFAULTS, ...(fileConfig ?? {}), ...flags }
+  merge_xkb(merged, fileConfig, flags)
   merged.listen = apply_listen_ops(base_listen((fileConfig ?? {}).listen ?? DEFAULTS.listen), listenOps)
   merged.input = input_filter(merged.input)
   if (merged.displayfd !== null) merged.displayfd = parse_number(merged.displayfd, '-displayfd')

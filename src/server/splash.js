@@ -5,6 +5,7 @@ import { mix, palette_of } from '../bar/theme.js'
 import { draw_text, text_width } from '../bar/bitmap.js'
 import { classify } from '../backend/journal.js'
 import { VERSION } from '../version.js'
+import { ensure_session } from 'rt:x11/server/ext/xkb-state.js'
 
 const DISPLAY_PX = 64
 const BODY_PX = 12
@@ -616,6 +617,25 @@ const view_of = (state) => {
   return { width, height, scale }
 }
 
+const key_state_mask = (keyboard) => {
+  if (keyboard === null || keyboard === undefined) return 0
+  const base = (keyboard.shift ? 0x01 : 0) | (keyboard.lock ? 0x02 : 0) | (keyboard.control ? 0x04 : 0) |
+    (keyboard.mod1 ? 0x08 : 0) | (keyboard.mod2 ? 0x10 : 0) | (keyboard.mod3 ? 0x20 : 0) |
+    (keyboard.mod4 ? 0x40 : 0) | (keyboard.mod5 ? 0x80 : 0)
+  return (base | ((keyboard.latchedMods ?? 0) & 0xff) | ((keyboard.lockedMods ?? 0) & 0xff)) & 0xff
+}
+
+const key_payload = (state, keycode, pressed) => {
+  const keyboard = state.input?.keyboard
+  const session = ensure_session(state)
+  const keyval = session.keysym !== undefined ? session.keysym(keycode) : 0
+  const text = pressed && session.text !== undefined ? session.text(keycode) : ''
+  return {
+    keycode, pressed, shift: keyboard?.shift === true,
+    state: key_state_mask(keyboard), keyval, text,
+  }
+}
+
 export const install_key_capture = (state, splash) => {
   const input = state?.input
   if (input === null || input === undefined) return null
@@ -628,13 +648,13 @@ export const install_key_capture = (state, splash) => {
         return keys
       }
       real.delete(keycode)
-      splash.handle_key({ keycode, pressed: true, shift: input.keyboard?.shift === true })
+      splash.handle_key(key_payload(state, keycode, true))
       return keys
     },
     delete: (keycode) => {
       if (splash.captures_keys() !== true) return real.delete(keycode)
       real.delete(keycode)
-      splash.handle_key({ keycode, pressed: false, shift: input.keyboard?.shift === true })
+      splash.handle_key(key_payload(state, keycode, false))
       return true
     },
     has: (keycode) => real.has(keycode),

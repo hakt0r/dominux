@@ -2,8 +2,9 @@
 // Only damaged rectangles are touched; the root wallpaper lives in its own
 // cached layer so a tiled background is rasterised once, not once per frame.
 
-import { intersect_rect, subtract_rect } from 'rt:x11/server/regions.js'
+import { intersect, intersect_rect, subtract_rect } from 'rt:x11/server/regions.js'
 import { absolute_position, root_window } from 'rt:x11/server/windows.js'
+import { render_shaped, render_shape } from 'rt:x11/server/shapes.js'
 import { tracing } from 'rt:io'
 import { drawable_image, tile_pixmap } from '../server/drawables.js'
 import { source_image, source_token } from '../server/present-source.js'
@@ -126,9 +127,19 @@ const content_image = (state, window) => {
   return window.painted === true ? drawable_image(state, window) : null
 }
 
+const shape_clipped = (state, window) => {
+  for (let current = window; current !== null && current !== undefined; ) {
+    if (render_shaped(current)) return true
+    if (current.parent === 0) break
+    current = state.resources.get(current.parent)
+  }
+  return false
+}
+
 const occluders_of = (state, order) => {
   const occluders = []
   order.forEach((window, rank) => {
+    if (shape_clipped(state, window)) return
     const image = content_image(state, window)
     if (image !== null && is_opaque(state, window, image)) occluders.push({ rank, box: occluder_box(state, window) })
   })
@@ -154,18 +165,31 @@ const scene_of = (state) => {
   return { rank: new Map(order.map((window, index) => [window, index])), occluders: occluders_of(state, order) }
 }
 
+const clip_list = (clip) => Array.isArray(clip) ? clip : [clip]
+
+const shape_clips = (window, box) => {
+  const shape = render_shape(window)
+  if (shape === null) return null
+  return shape.map((part) => ({ x: box.x + part.x, y: box.y + part.y, width: part.width, height: part.height }))
+}
+
 const draw_window = (state, destination, window, parentClip, scene) => {
   if (window === null || window === undefined) return
   if (window.mapped !== true || window.class === INPUT_ONLY) return
   if (!(window.width > 0) || !(window.height > 0)) return
   const box = box_of(state, window)
-  const clip = intersect_rect(outer_of(window, box), parentClip)
-  if (clip === null) return
-  const content = intersect_rect(box, clip)
-  if (content === null) return
-  const visible = uncovered([clip], occluders_above(scene.occluders, scene.rank.get(window) ?? -1))
-  if (visible.length > 0) draw_content(state, destination, window, box, visible)
-  for (const child of window.children) draw_window(state, destination, state.resources.get(child), content, scene)
+  const outer = outer_of(window, box)
+  const clips = clip_list(parentClip).map((part) => intersect_rect(outer, part)).filter((part) => part !== null)
+  if (clips.length === 0) return
+  const contentClips = clips.map((part) => intersect_rect(box, part)).filter((part) => part !== null)
+  if (contentClips.length === 0) return
+  const shape = shape_clips(window, box)
+  const childClip = shape === null ? contentClips : intersect(contentClips, shape)
+  const visible = uncovered(clips, occluders_above(scene.occluders, scene.rank.get(window) ?? -1))
+  const drawn = shape === null ? visible : intersect(visible, shape)
+  if (drawn.length > 0) draw_content(state, destination, window, box, drawn)
+  if (childClip.length === 0) return
+  for (const child of window.children) draw_window(state, destination, state.resources.get(child), childClip, scene)
 }
 
 const draw_content = (state, destination, window, box, visible) => {

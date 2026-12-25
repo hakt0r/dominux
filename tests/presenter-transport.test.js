@@ -4,14 +4,18 @@
 
 import { test, assert } from 'test:runner'
 import { load_shim } from '../src/backend/shim.js'
-import { create_presenter, present_transport } from '../src/x11p/presenter.js'
+import { close_slots, create_presenter, present_transport } from '../src/x11p/presenter.js'
 
 const QUERY_EXTENSION = 98
 const CREATE_GC = 55
 const FREE_GC = 60
+const FREE_PIXMAP = 54
 const PUT_IMAGE = 72
 const DRI3_MAJOR = 200
 const PRESENT_MAJOR = 201
+const SYNC_MAJOR = 202
+const SYNC_DESTROY_FENCE = 17
+const PAGE = 4096
 const ID_BASE = 0x200000
 const GC_ID = ID_BASE | 0x0f0000
 
@@ -34,7 +38,7 @@ const extension_reply = (present, major) => {
   return reply
 }
 
-const fake_connection = ({ dri3 = false, present = false, max_request = 65535, shim = null } = {}) => {
+const fake_connection = ({ dri3 = false, present = false, sync = false, max_request = 65535, shim = null } = {}) => {
   const sent = []
   const queries = []
   return {
@@ -54,6 +58,7 @@ const fake_connection = ({ dri3 = false, present = false, max_request = 65535, s
         const name = extension_name(packet)
         queries.push(name)
         if (name === 'DRI3') return extension_reply(dri3, DRI3_MAJOR)
+        if (name === 'SYNC') return extension_reply(sync, SYNC_MAJOR)
         return extension_reply(present && name === 'Present', PRESENT_MAJOR)
       }
       const reply = new Uint8Array(32)
@@ -219,6 +224,49 @@ await test('close frees the GC and unmaps every slot', async () => {
   assert.equal(freed.length, 1, 'exactly one FreeGC')
   assert.equal(u32_at(freed[0], 4), GC_ID, 'the freed GC is the one we created')
   assert.equal(shim.mappings.size, 0, 'the mapping is gone')
+})
+
+await test('closing the DRI3 presenter destroys each fence and releases its pixmap', async () => {
+  const sent = []
+  const unmapped = []
+  const state = {
+    shim: {
+      munmap: async (pointer, size) => {
+        unmapped.push([pointer, size])
+        return 0
+      },
+    },
+    sync: SYNC_MAJOR,
+    connection: {
+      send: async (packet) => {
+        sent.push(packet)
+        return packet.length
+      },
+    },
+    slots: [{
+      index: 0, buffer: null, pixmap: ID_BASE | 0x0f0010,
+      fence: { id: ID_BASE | 0x0f0020, pointer: 0x7000 }, presented: false,
+    }],
+  }
+  await close_slots(state)
+  assert.deepEqual(unmapped, [[0x7000, PAGE]], 'the client fence mapping is unmapped')
+  assert.equal(sent.length, 2, 'one FreePixmap and one DestroyFence are sent')
+  assert.equal(sent[0][0], FREE_PIXMAP, 'the pixmap is freed')
+  assert.equal(u32_at(sent[0], 4), ID_BASE | 0x0f0010, 'the freed pixmap id')
+  assert.equal(sent[1][0], SYNC_MAJOR, 'DestroyFence uses the SYNC major')
+  assert.equal(sent[1][1], SYNC_DESTROY_FENCE, 'DestroyFence minor opcode')
+  assert.equal(u32_at(sent[1], 4), ID_BASE | 0x0f0020, 'the destroyed fence id')
+  assert.equal(state.slots[0].pixmap, null, 'the slot releases its pixmap')
+  assert.equal(state.slots[0].fence, null, 'the slot releases its fence')
+})
+
+await test('the DRI3 presenter negotiates SYNC when the server advertises it', async () => {
+  const surface = fake_surface()
+  const connection = fake_connection({ dri3: true, present: true, sync: true })
+  const presenter = await create_presenter({ connection, window: 0x200001, depth: 24, surface, transport: 'auto' })
+  assert.equal(presenter.transport, 'dri3')
+  assert.equal(connection.queries.includes('SYNC'), true, 'SYNC is queried for fence teardown')
+  await presenter.close()
 })
 
 const shim = await load_shim().catch(the_null)

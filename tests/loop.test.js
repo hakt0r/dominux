@@ -4,11 +4,14 @@
 import { test, assert } from 'test:runner'
 import {
   flush_client,
+  reap,
   tick_error_reporter,
   fill_entries,
   clear_entries,
   woken_of,
 } from '../src/server/loop.js'
+import { create_state } from '../src/server/state.js'
+import { create_client } from '../src/server/connection.js'
 
 const POLLIN = 1
 const POLLOUT = 4
@@ -29,7 +32,7 @@ await test('a repeated tick failure is logged once and does not throw', () => {
 })
 
 const client_of = (fd, pending = 0) => ({
-  id: fd, fd, pending: new Uint8Array(pending), out: [], outFds: [], stalledSince: 0, closed: false,
+  id: fd, fd, pending: new Uint8Array(pending), out: [], outFds: [], fds: [], stalledSince: 0, closed: false,
 })
 const display_fds = [{ fd: 7, kind: 'drm' }]
 const wayland = { fd: 8 }
@@ -83,11 +86,11 @@ const quiet_log = () => {
   return { warnings, log: { warn: (scope, message, extra) => warnings.push(extra) } }
 }
 
-const sending_shim = (written) => ({
+const sending_shim = (written, closed = []) => ({
   write_bytes: async () => {},
   send: async (fd, buffer, count) => written(count),
   send_fds: async () => 0,
-  close: async () => {},
+  close: async (fd) => { closed.push(fd); return 0 },
   alloc: async () => 0,
 })
 
@@ -138,4 +141,33 @@ await test('a client with no output leaves the stall timer clear', async () => {
   const { log } = quiet_log()
   await flush(client, sending_shim((count) => count), log)
   assert.equal(client.stalledSince, 0)
+})
+
+await test('a stalled client closes its queued reply fds and claimed request fds', async () => {
+  const client = client_of(5, 1024)
+  client.outFds = [21]
+  client.fds = [22]
+  client.stalledSince = Date.now() - 11000
+  const closed = []
+  const { log } = quiet_log()
+  await flush(client, sending_shim(() => 0, closed), log)
+  assert.equal(client.closed, true, 'the stalled client is reaped')
+  assert.deepEqual(closed.sort((a, b) => a - b), [21, 22], 'both descriptor queues are closed')
+  assert.equal(client.outFds.length, 0, 'the reply fd queue is cleared')
+  assert.equal(client.fds.length, 0, 'the claimed fd queue is cleared')
+})
+
+await test('reaping a closed client closes its socket and descriptor queues', async () => {
+  const closed = []
+  const shim = { close: async (fd) => { closed.push(fd); return 0 } }
+  const log = { debug: () => {}, warn: () => {} }
+  const state = create_state({ width: 64, height: 64 })
+  state.backend = { headless: true }
+  const client = create_client(state, 9, 'test')
+  client.closed = true
+  client.outFds = [31]
+  client.fds = [32]
+  await reap(state, shim, log)
+  assert.deepEqual(closed.sort((a, b) => a - b), [9, 31, 32], 'socket, reply fds and claimed fds close')
+  assert.equal(state.clients.includes(client), false, 'the client is removed')
 })

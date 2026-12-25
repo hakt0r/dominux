@@ -8,6 +8,7 @@ import {
   create_dumb,
   cursor_ioctl,
   cursor_ioctl_legacy,
+  gem_close,
   DRM_MODE_CURSOR_FLAGS,
 } from './drm.js'
 import { load_shim } from './shim.js'
@@ -151,18 +152,20 @@ export const set_cursor = (state, name = 'default') => {
     hotspotX: known.hotspotX,
     hotspotY: known.hotspotY,
   }
-  state.cursorVisible = true
+  state.cursorVisible = state.cursorHidden !== true
   remember_builtin(state, known)
   upload(state)
   return state.cursor
 }
 
 export const hide_cursor = (state) => {
+  state.cursorHidden = true
   state.cursorVisible = false
   if (typeof state.backend?.hide_cursor === 'function') state.backend.hide_cursor()
 }
 
 export const show_cursor = (state) => {
+  state.cursorHidden = false
   state.cursorVisible = true
   if (state.cursor === undefined || state.cursor === null) set_cursor(state, 'default')
   else upload(state)
@@ -327,14 +330,17 @@ const load_image = async (state, cursor) => {
   const shim = await load_shim()
   const dumb = await create_dumb(backend.drmFd, bufferSize, bufferSize, 32)
   if (dumb.pitch !== bufferSize * 4) {
+    await gem_close(backend.drmFd, dumb.handle).catch(the_error)
     return new Error(`dominux: cursor pitch ${dumb.pitch} is not ${bufferSize * 4}`)
   }
   await store_pixels(shim, dumb, pixels, width, height, bufferSize)
+  const previous = cursor.handle
   cursor.image = state.cursorImage
   cursor.width = width
   cursor.height = height
   cursor.bufferSize = bufferSize
   cursor.handle = dumb.handle
+  if (previous > 0 && previous !== dumb.handle) await gem_close(backend.drmFd, previous).catch(the_error)
   cursor.reload = true
   cursor.enabled = false
   return null
@@ -412,6 +418,10 @@ const send_cursor = async (state, cursor, reload, position) => {
 export const sync_cursor = async (state) => {
   const cursor = hardware_state(state)
   if (cursor === null) return
+  if (state.cursorHidden === true) {
+    await hide_hardware_cursor(state)
+    return
+  }
   const loaded = await load_image(state, cursor).catch(the_error)
   if (loaded instanceof Error) return cursor_failed(state, loaded)
   const position = cursor_position(state)

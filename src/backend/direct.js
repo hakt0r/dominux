@@ -76,8 +76,8 @@ const pixmap_handle = async (state, backend, pixmap) => {
   const exported = await with_pin(pixmap, () => export_dmabuf(image)).catch(the_error)
   if (exported instanceof Error || !(exported.fd >= 0)) return direct
   const handle = await prime_fd_to_handle(backend.drmFd, exported.fd).catch(the_error)
-  const shim = await load_shim()
-  await shim.close(exported.fd).catch(the_error)
+  const shim = await load_shim().catch(the_error)
+  if (!(shim instanceof Error)) await shim.close(exported.fd).catch(the_error)
   return handle
 }
 
@@ -132,15 +132,26 @@ const mark_direct_flip = (backend, entry) => {
   backend.flipIssuedAt = Date.now()
 }
 
-const apply_direct_flip = async (target, entry, window, pixmap) => {
+const hand_off = (target, source, pixmap) => {
+  if (source === null) return null
+  if (source.pixmap === pixmap) return source
+  target.presentSourceGone?.(target, source)
+  return null
+}
+
+const apply_direct_flip = async (target, entry, window, pixmap, record = null) => {
   const backend = target.backend
   if (entry.retired === true) return false
   const flipped = await direct_flip(target, entry).catch(the_error)
   if (flipped !== true) return false
   trace('direct', () => ({ window: window.id, pixmap: pixmap.id, modifier: String(pixmap.modifier ?? 0n) }))
-  const source = detach(window)
-  if (source !== null) target.presentSourceGone?.(target, source)
-  backend.direct = { fbId: entry.fbId, entry, window: window.id, windowRecord: window, pixmap: pixmap.id, pixmapRecord: pixmap }
+  const previous = backend.direct
+  if (previous?.source !== null && previous?.source !== undefined) target.presentSourceHeld?.(target, previous.source)
+  const source = hand_off(target, detach(window), pixmap)
+  backend.direct = {
+    fbId: entry.fbId, entry, window: window.id, windowRecord: window,
+    pixmap: pixmap.id, pixmapRecord: pixmap, source, record,
+  }
   mark_direct_flip(backend, entry)
   if (backend.directLogged !== true) {
     backend.directLogged = true
@@ -149,12 +160,22 @@ const apply_direct_flip = async (target, entry, window, pixmap) => {
   return true
 }
 
-export const present_direct = async (target, window, pixmap) => {
+const queue_direct = (backend, entry, window, pixmap, record) => {
+  if (!Array.isArray(backend.directQueue)) backend.directQueue = []
+  backend.directQueue.push({ entry, window, pixmap, record: record ?? null })
+  return true
+}
+
+export const present_direct = async (target, window, pixmap, record = null) => {
   const backend = target.backend
   if (backend === null || backend === undefined || backend.modeSet !== true) return false
   if (backend.primeAwait !== null && backend.primeAwait !== undefined) return false
   if (backend.primeStaged !== null && backend.primeStaged !== undefined) return false
   if (direct_scanout_eligible(target, window, pixmap) !== true) return false
+  if (backend.direct?.pixmap === pixmap.id && backend.direct?.window === window.id &&
+      backend.directPending !== true) {
+    return true
+  }
   const entry = await ensure_pixmap_fb(target, backend, pixmap).catch(the_error)
   if (entry instanceof Error || entry === undefined) {
     backend.lastDirectError = `ADDFB2: ${entry?.message}`
@@ -165,10 +186,9 @@ export const present_direct = async (target, window, pixmap) => {
     return false
   }
   if (backend.directPending === true || backend.flipPending === true) {
-    backend.directQueued = { entry, window, pixmap }
-    return true
+    return queue_direct(backend, entry, window, pixmap, record)
   }
-  const applied = await apply_direct_flip(target, entry, window, pixmap)
+  const applied = await apply_direct_flip(target, entry, window, pixmap, record)
   if (applied !== true && backend.directLoggedError !== true) {
     backend.directLoggedError = true
     console.log(`dominux: direct scanout failed: ${backend.lastDirectError ?? 'unknown'}`)
@@ -176,15 +196,34 @@ export const present_direct = async (target, window, pixmap) => {
   return applied
 }
 
+const queued_alive = (target, queued) =>
+  target.resources.get(queued.window.id) === queued.window &&
+  target.resources.get(queued.pixmap.id) === queued.pixmap
+
 export const flush_direct_queue = async (target) => {
   const backend = target.backend
-  const queued = backend.directQueued ?? null
-  if (queued === null || backend.directPending === true || backend.flipPending === true) return null
+  if (!Array.isArray(backend.directQueue)) backend.directQueue = []
+  if (backend.directPending === true || backend.flipPending === true) return null
   if (backend.primeAwait !== null && backend.primeAwait !== undefined) return null
   if (backend.primeStaged !== null && backend.primeStaged !== undefined) return null
-  backend.directQueued = null
-  await apply_direct_flip(target, queued.entry, queued.window, queued.pixmap)
+  while (backend.directQueue.length > 0) {
+    const queued = backend.directQueue.shift()
+    if (!queued_alive(target, queued)) continue
+    await apply_direct_flip(target, queued.entry, queued.window, queued.pixmap, queued.record)
+    return null
+  }
   return null
+}
+
+const upload_pixmap_bytes = async (renderer, destination, pixmap, width, height) => {
+  if (typeof renderer.upload !== 'function' || typeof pixmap.read !== 'function') return false
+  const frame = await with_pin(pixmap, () => pixmap.read()).catch(the_error)
+  if (frame === null || frame === undefined || frame instanceof Error) return false
+  const stride = frame.stride > 0 ? frame.stride : pixmap_stride(pixmap)
+  if (!(stride >= width * BYTES_PER_PIXEL) || frame.bytes.length < stride * height) return false
+  const area = { x: 0, y: 0, width, height, stride, bytes: frame.bytes }
+  const uploaded = await Promise.resolve(renderer.upload(destination, area)).catch(the_error)
+  return !(uploaded instanceof Error)
 }
 
 export const sync_direct_content = async (target, direct) => {
@@ -193,16 +232,19 @@ export const sync_direct_content = async (target, direct) => {
   const renderer = target.backend.renderer
   if (window === null || window === undefined || pixmap === null || pixmap === undefined) return null
   if (renderer === null || renderer === undefined) return null
-  const image = await with_pin(pixmap, () => image_for_pixmap(target, pixmap)).catch(the_error)
-  if (image === null || image instanceof Error || image === undefined) return null
   const destination = drawable_image(target, window)
   if (destination === null || destination === undefined) return null
-  const width = Math.min(image.width, window.width, destination.width)
-  const height = Math.min(image.height, window.height, destination.height)
+  const width = Math.min(pixmap.width, window.width, destination.width)
+  const height = Math.min(pixmap.height, window.height, destination.height)
   if (!(width > 0) || !(height > 0)) return null
-  const box = { x: 0, y: 0, width, height }
-  window.painted = true
-  renderer.queue({ kind: 'copy', target: destination, image, src: box, dst: box, op: 'src' })
+  const image = await with_pin(pixmap, () => image_for_pixmap(target, pixmap)).catch(the_error)
+  if (image !== null && image !== undefined && !(image instanceof Error)) {
+    const box = { x: 0, y: 0, width: Math.min(width, image.width), height: Math.min(height, image.height) }
+    window.painted = true
+    renderer.queue({ kind: 'copy', target: destination, image, src: box, dst: box, op: 'src' })
+    return null
+  }
+  if (await upload_pixmap_bytes(renderer, destination, pixmap, width, height)) window.painted = true
   return null
 }
 
@@ -211,7 +253,8 @@ export const leave_direct = async (target) => {
   const direct = backend.direct
   if (direct === null || direct === undefined) return null
   backend.direct = null
-  backend.directQueued = null
+  backend.directQueue = []
+  if (direct.source !== null && direct.source !== undefined) target.presentSourceHeld?.(target, direct.source)
   await sync_direct_content(target, direct)
   return null
 }

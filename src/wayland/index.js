@@ -72,6 +72,8 @@ export const open_wayland = async (state, config = {}) => {
   state.waylandData = data
   const seat = create_seat({ call: display.call })
   state.waylandSeat = seat
+  state.waylandDisplay = display
+  state.waylandKeymapRefresh = () => display.set_keymap(build_keymap(state))
   await display.set_keymap(build_keymap(state))
   const dispatch = async (target) => {
     await display.dispatch()

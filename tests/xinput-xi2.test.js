@@ -118,7 +118,7 @@ await test('a GTK4 client is told the pointer entered before the click', () => {
   assert.equal(enter[48], 1, 'same screen')
   assert.equal(enter[49], 1, 'focus follows the pointer')
   assert.equal(e.getUint16(50, true), 1, 'one button-mask word')
-  assert.equal(e.getUint32(72, true), 1, 'the button being pressed is in the mask')
+  assert.equal(e.getUint32(72, true), 0, 'the crossing precedes the press, so no button is held yet')
 })
 
 await test('an XI2 Leave carries the button mask GPUI indexes at buttons[0]', () => {
@@ -180,7 +180,7 @@ await test('XIWarpPointer reads dst_x/dst_y, not the source rectangle', () => {
   const { state, client } = open_client()
   const major = major_of(state, client)
   const body = [
-    ...u32(0), ...u32(0),
+    ...u32(0), ...u32(state.screen.root),
     ...u32(0), ...u32(0),
     ...u16(50), ...u16(60),
     ...u32(300 * SLOT), ...u32(220 * SLOT),
@@ -227,7 +227,13 @@ await test('a key during an XI2 keyboard grab is delivered only to the grab owne
 
   key(state, 40, true)
   assert.equal(focus.owner.out.length, 0, 'the XI2 focus client sees no duplicate')
-  assert.ok(client.out.some((bytes) => bytes[0] === 2 && bytes[1] === 40), 'the grab owner saw the core press')
+  const press = pick(client, XINPUT_EVENT.KeyPress)
+  assert.ok(press !== undefined, 'the grab owner saw an XI2 press')
+  const p = view(press)
+  assert.equal(p.getUint16(10, true), MASTER_KEYBOARD, 'the grab event device is the master keyboard')
+  assert.equal(p.getUint16(16, true), 40, 'detail is the X keycode')
+  assert.equal(p.getUint16(52, true), 5, 'sourceid is the slave keyboard')
+  assert.equal(p.getUint32(24, true), state.screen.root, 'the grab window is the event window')
 })
 
 await test('a core owner-events keyboard grab does not leak the key to the XI2 focus', () => {

@@ -141,6 +141,18 @@ test('the transfer buffer is allocated once and reused across frames', async () 
   assert.equal(shim.frees(), 0)
 })
 
+test('closing the frame pipe frees its transfer buffers and closes the frames target', async () => {
+  const shim = fake_shim()
+  let closed = 0
+  const frames = { ...fake_frames(), async close() { closed += 1 } }
+  const pipe = create_frame_pipe({ native: fake_native(48), shim_of: async () => shim, frames })
+  assert.equal(await pipe.deliver(frame_message()), true)
+  assert.equal(shim.allocations(), 2)
+  await pipe.close()
+  assert.equal(shim.frees(), 2, 'the transfer block and metadata are freed')
+  assert.equal(closed, 1, 'the frames target closes with the pipe')
+})
+
 test('a missing, malformed or truncated native frame is a value, not a throw', async () => {
   const broken = create_frame_pipe({
     native: fake_native(-1),

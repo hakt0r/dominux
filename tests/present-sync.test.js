@@ -16,11 +16,12 @@ import { select_input } from '../src/server/present.js'
 import { wait_renderer } from '../src/backend/display.js'
 import { settle_ready } from '../src/backend/vk/submit.js'
 import { PRESENT } from 'rt:x11/server/protocol/present.js'
+import { ERROR } from 'rt:x11/server/protocol/opcodes.js'
 import { request, setup_request, u32, i16 } from './wire.js'
 
 const POINTER = { at: 0 }
 const MASK_ALL = 7
-const EXPORT_SYNC_FILE = 0xC0086203
+const EXPORT_SYNC_FILE = 0xC0086202
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
 
 const page = (value) => {
@@ -99,7 +100,7 @@ await test('wait_sync_file exports a read fence, polls it and closes it', async 
   const shim = fake_shim()
   assert.equal(await wait_sync_file(shim, 9, 4000), true)
   assert.deepEqual(shim.calls.ioctl, [{ fd: 9, request: EXPORT_SYNC_FILE }])
-  assert.deepEqual([...shim.calls.writes[0]], [2, 0, 0, 0, 0, 0, 0, 0], 'flags = DMA_BUF_SYNC_READ')
+  assert.deepEqual([...shim.calls.writes[0]], [1, 0, 0, 0, 0, 0, 0, 0], 'flags = DMA_BUF_SYNC_READ')
   assert.deepEqual(shim.calls.poll, [{ count: 1, timeout: 4 }])
   assert.deepEqual(shim.calls.close, [77], 'the sync file is closed')
 })
@@ -185,7 +186,7 @@ const synced_body = (window, pixmap, serial, options, target) => [
   ...u32(0), ...u32(0), ...u32(0), ...u32(0),
 ]
 
-await test('PixmapSynced reads options after the syncobj record', async () => {
+await test('PixmapSynced is rejected while syncobj capability is off', async () => {
   const { state, client } = open()
   const { window, pixmap } = add_drawables(state, client)
   const major = state.byName.get('PRESENT').major
@@ -194,8 +195,9 @@ await test('PixmapSynced reads options after the syncobj record', async () => {
     receive(state, client, request(major, PRESENT.PixmapSynced, synced_body(window, pixmap, 9, 1, target)))
     await settle()
     const output = take_output(client)
-    assert.ok(output !== null, 'Async was read from the offset after the syncobjs')
-    assert.equal(output.bytes.length, 72, 'one CompleteNotify and one IdleNotify')
+    assert.ok(output !== null, 'PixmapSynced answers with an error')
+    assert.equal(output.bytes[0], 0, 'packet type is Error')
+    assert.equal(output.bytes[1], ERROR.Value, 'a Value error per Present 1.4')
   })
 })
 

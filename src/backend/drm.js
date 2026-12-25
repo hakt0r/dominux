@@ -47,6 +47,8 @@ export {
   atomic_commit,
   atomic_flip,
   wait_page_flip,
+  read_page_flip_events,
+  parse_flip_event,
   page_flip,
   cursor_ioctl,
   cursor_ioctl_legacy,
@@ -89,7 +91,7 @@ export const pick_mode = (connector, wanted = null) => {
     if (forced !== undefined) return forced
     console.error(`dominux: connector ${connector?.name ?? '?'} has no mode ${wanted}`)
   }
-  const preferred = modes.find((mode) => (mode.flags & DRM_MODE_TYPE_PREFERRED) !== 0)
+  const preferred = modes.find((mode) => (mode.type & DRM_MODE_TYPE_PREFERRED) !== 0)
   if (preferred !== undefined) return preferred
   let best = null
   for (const mode of modes) {
@@ -138,27 +140,44 @@ export const get_resources = async (fd) => {
   return resources
 }
 
-const get_connector = async (fd, id, shim) => {
+const MODE_PROBE = 64
+const ENCODER_PROBE = 8
+
+const read_connector_with = async (fd, id, shim, modeCapacity, encoderCapacity) => {
+  const modesBuf = await shim.alloc(Math.max(1, modeCapacity) * S.MODEINFO.size)
+  const encodersBuf = await shim.alloc(Math.max(1, encoderCapacity) * 4)
   const ptr = await shim.alloc(S.CONNECTOR.size)
-  await S.write_connector(ptr, { connectorId: id })
-  const first_rc = await shim.ioctl(fd, IOCTL.GETCONNECTOR, ptr)
-  if (first_rc < 0) throw await error_for(shim, `GETCONNECTOR ${id}`)
-  const counts = await S.read_connector(ptr)
-  const modesBuf = await shim.alloc(Math.max(1, counts.countModes) * S.MODEINFO.size)
-  const encodersBuf = await shim.alloc(Math.max(1, counts.countEncoders) * 4)
   await S.write_connector(ptr, {
     connectorId: id,
     modesPtr: modesBuf,
     encodersPtr: encodersBuf,
-    countModes: counts.countModes,
-    countEncoders: counts.countEncoders,
+    countModes: modeCapacity,
+    countEncoders: encoderCapacity,
   })
   const rc = await shim.ioctl(fd, IOCTL.GETCONNECTOR, ptr)
-  if (rc < 0) throw await error_for(shim, `GETCONNECTOR ${id} arrays`)
+  if (rc < 0) throw await error_for(shim, `GETCONNECTOR ${id}`)
   const info = await S.read_connector(ptr)
-  const modes = parse_modes(await read_bytes(modesBuf, info.countModes * S.MODEINFO.size), info.countModes)
-  const encoders = await u32_array(encodersBuf, info.countEncoders)
+  const modeCount = Math.min(info.countModes, modeCapacity)
+  const encoderCount = Math.min(info.countEncoders, encoderCapacity)
+  const modes = parse_modes(await read_bytes(modesBuf, modeCount * S.MODEINFO.size), modeCount)
+  const encoders = await u32_array(encodersBuf, encoderCount)
   for (const buffer of [modesBuf, encodersBuf, ptr]) await shim.free(buffer)
+  return { info, modes, encoders }
+}
+
+// Fetching with a buffer is cheap; the count-only GETCONNECTOR is not (it
+// probes the connector and costs ~125 ms on nvidia-drm), so start with a
+// generous capacity and only retry when the driver reports more.
+const get_connector = async (fd, id, shim) => {
+  let modeCapacity = MODE_PROBE
+  let encoderCapacity = ENCODER_PROBE
+  let result = await read_connector_with(fd, id, shim, modeCapacity, encoderCapacity)
+  while (result.info.countModes > modeCapacity || result.info.countEncoders > encoderCapacity) {
+    modeCapacity = Math.max(result.info.countModes, modeCapacity)
+    encoderCapacity = Math.max(result.info.countEncoders, encoderCapacity)
+    result = await read_connector_with(fd, id, shim, modeCapacity, encoderCapacity)
+  }
+  const { info, modes, encoders } = result
   const connector = {
     id: info.connectorId,
     type: info.connectorType,
@@ -280,13 +299,14 @@ export const create_dumb = async (fd, width, height, bpp = 32) => {
   return { handle: dumb.handle, pitch: dumb.pitch, size: dumb.size, mapPtr, mapOffset: offset }
 }
 
-export const add_fb2 = async (fd, dumb, width, height, pixelFormat = DRM_FORMAT_XRGB8888, modifier = 0n) => {
+export const add_fb2 = async (fd, dumb, width, height, pixelFormat = DRM_FORMAT_XRGB8888, modifier = 0n, flags = modifier !== 0n ? 2 : 0) => {
   const shim = await load_shim()
   const ptr = await shim.alloc(S.FB_CMD2.size)
   await S.write_fb_cmd2(ptr, {
     width,
     height,
     pixelFormat,
+    flags,
     handles: [dumb.handle],
     pitches: [dumb.pitch],
     offsets: [dumb.offset ?? 0],
@@ -321,6 +341,17 @@ export const gem_close = async (fd, handle) => {
   await shim.free(ptr)
   if (rc < 0) throw await error_for(shim, `GEM_CLOSE ${handle}`)
   return null
+}
+
+export const prime_handle_to_fd = async (fd, handle) => {
+  const shim = await load_shim()
+  const ptr = await shim.alloc(S.PRIME_HANDLE.size)
+  await S.write_prime_handle(ptr, { handle, flags: 0 })
+  const rc = await shim.ioctl(fd, IOCTL.PRIME_HANDLE_TO_FD, ptr)
+  if (rc < 0) return error_for(shim, `PRIME_HANDLE_TO_FD ${handle}`).then(() => -1)
+  const { fd: out } = await S.read_prime_handle(ptr)
+  await shim.free(ptr)
+  return out
 }
 
 export const prime_fd_to_handle = async (fd, dmabuf) => {

@@ -74,6 +74,19 @@ await test('keys map to characters, backspace, enter and escape', () => {
   assert.equal(escaped.done, 'cancel')
 })
 
+await test('German letters, dead keys and the euro sign type into the prompt', () => {
+  const prompt = create_prompt({})
+  apply_key(prompt, { keycode: 21, pressed: true, keyval: 0xfe51, text: '' })
+  assert.equal(prompt.value, '', 'a pending dead key types nothing')
+  apply_key(prompt, { keycode: 38, pressed: true, state: 0, keyval: 0x61, text: 'á' })
+  apply_key(prompt, { keycode: 26, pressed: true, state: 0x80, keyval: 0x20ac, text: '€' })
+  apply_key(prompt, { keycode: 48, pressed: true, state: 0, keyval: 0xe4, text: 'ä' })
+  assert.equal(prompt.value, 'á€ä')
+  apply_key(prompt, { keycode: 47, pressed: true, state: 0, keyval: 0xf6, text: 'ö' })
+  apply_key(prompt, { keycode: 20, pressed: true, state: 0, keyval: 0xdf, text: 'ß' })
+  assert.equal(prompt.value, 'á€äöß')
+})
+
 await test('the sockaddr_un carries AF_UNIX and a NUL-terminated path', () => {
   const address = unix_address('/run/systemd/sock')
   const view = new DataView(address.buffer, address.byteOffset, address.byteLength)

@@ -94,7 +94,7 @@ await test('the driven card prefers config.card then config.output then the firs
 
 await test('pick_mode ignores zero-size modes and honours PREFERRED', () => {
   const zero = mode('0x0', 0, 0)
-  const preferred = { ...mode('preferred', 1280, 720, 60), flags: 8 }
+  const preferred = { ...mode('preferred', 1280, 720, 60), type: 8 }
   const large = mode('large', 3840, 2160, 60)
   assert.equal(pick_mode({ modes: [zero, large, preferred] }), preferred, 'PREFERRED wins over area')
   assert.equal(pick_mode({ modes: [zero, large] }), large, 'zero-size modes are ignored')

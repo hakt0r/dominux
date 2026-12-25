@@ -187,6 +187,7 @@ export const create_popup = ({ native = shim_native, device = null, frames = nul
         closed = true
         if (current === handle) current = null
         const code = await settle(() => native.close())
+        if (typeof pipe.close === 'function') await Promise.resolve().then(() => pipe.close()).catch(the_error)
         return code !== null && Number(code) >= 0
       },
     }
@@ -202,7 +203,7 @@ export const create_popup = ({ native = shim_native, device = null, frames = nul
       // A resident popup re-announces the frame it was showing; the first frame
       // of a fresh open must be presented again even at the same sequence.
       pipe.reset()
-      pipe.warm()
+      Promise.resolve().then(() => pipe.warm()).catch(the_error)
     }
     const code = await settle(() => native.open(document, x, y, width, height))
     if (code === null || Number(code) < 0) return null

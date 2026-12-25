@@ -180,6 +180,15 @@ allocates none).
   30 `ShowCursor`, 31 `CreatePointerBarrier`, 32 `DestroyPointerBarrier`,
   33 `SetClientDisconnectMode`, 34 `GetClientDisconnectMode`.
 - Not implemented: none.
+- `ChangeSaveSet` records per-client members on `client.saveSet`; the
+  disconnect path does not yet reparent them before teardown.
+- `GetCursorImage` and `GetCursorImageAndName` reply with the active cursor
+  pixels (premultiplied ARGB CARD32s) and a serial that changes when the
+  cursor image changes.
+- `SetGCClipRegion` writes the GC clip rectangles and origin; `SetPictureClipRegion`
+  writes the picture clip rectangles, origin and clip-mask reset.
+- `SelectSelectionInput` and `SelectCursorInput` record subscriptions, but
+  `SelectionNotify` and `CursorNotify` events are not emitted yet.
 
 ### DAMAGE
 
@@ -202,19 +211,26 @@ allocates none).
   61 `XIBarrierReleasePointer`.
 
 `XIChangeHierarchy` implements `AddMaster` (a pointer/keyboard pair),
-`RemoveMaster` (slaves follow `return_mode`), `AttachSlave` and `DetachSlave`
-over the in-memory device tree. It does not yet emit `HierarchyChanged`, and
-input routing still targets the core pointer/keyboard, so the hierarchy is
-visible to toolkits (`xinput create-master`, `xinput attach`) but does not yet
-create a second independently routed seat.
+`RemoveMaster` (the paired master and slaves are detached), `AttachSlave` and
+`DetachSlave`, and emits `HierarchyChanged`/`DeviceChanged`. Physical evdev
+nodes appear as real slave devices (ids >= 6) with names, button/key/valuator
+classes, Scroll/Touch/Gesture classes and properties; hotplug add/remove emits
+the hierarchy events and releases held input. `XISelectEvents` and raw events
+match device ids/source ids. Input routing still targets the core
+pointer/keyboard pair; Touch/Gesture events, pointer barriers and
+`XIBarrierReleasePointer` (61) are not emitted yet.
 
 ### DRI3
 
 - Wire name: `DRI3`, version 1.4, first event 92, first error 160.
 - Implemented: 0 `QueryVersion`, 1 `Open`, 2 `PixmapFromBuffer`,
   3 `BufferFromPixmap`, 4 `FenceFromFD`, 5 `FDFromFence`,
-  6 `GetSupportedModifiers`, 7 `PixmapFromBuffers`, 8 `BuffersFromPixmap`.
-- Not implemented: 9 `SetDRMDeviceInUse`, 10 `ImportSyncobj`, 11 `FreeSyncobj`.
+  6 `GetSupportedModifiers`, 7 `PixmapFromBuffers`, 8 `BuffersFromPixmap`,
+  9 `SetDRMDeviceInUse`, 10 `ImportSyncobj`, 11 `FreeSyncobj`.
+- Not implemented: none.
+- Imported fds are owned exactly once by their record (a duplicated descriptor
+  is handed to Vulkan because NVIDIA closes the fd passed to
+  `VkImportMemoryFdInfoKHR`); release closes it regardless of reported size.
 
 ### RENDER
 
@@ -225,12 +241,13 @@ create a second independently routed seat.
   12 `TriStrip`, 13 `TriFan`, 17 `CreateGlyphSet`, 18 `ReferenceGlyphSet`,
   19 `FreeGlyphSet`, 20 `AddGlyphs`, 22 `FreeGlyphs`, 23 `CompositeGlyphs8`,
   24 `CompositeGlyphs16`, 25 `CompositeGlyphs32`, 26 `FillRectangles`,
-  27 `CreateCursor`, 33 `CreateSolidFill`, 34 `CreateLinearGradient`,
+  27 `CreateCursor`, 28 `SetPictureTransform`, 29 `QueryFilters`,
+  30 `SetPictureFilter`, 33 `CreateSolidFill`, 34 `CreateLinearGradient`,
   35 `CreateRadialGradient`, 36 `CreateConicalGradient`.
 - Not implemented: 3 `QueryDithers`, 9 `Scale`, 14 `ColorTrapezoids`,
-  15 `ColorTriangles`, 21 `AddGlyphsFromPicture`, 28 `SetPictureTransform`,
-  29 `QueryFilters`, 30 `SetPictureFilter`, 31 `CreateAnimCursor`,
-  32 `AddTraps`.
+  15 `ColorTriangles`, 21 `AddGlyphsFromPicture`, 31 `CreateAnimCursor`,
+  32 `AddTraps`. Transforms are axis-aligned; filters are accepted and
+  propagated while sampling stays nearest/bilinear; alpha maps are basic.
 
 ### PRESENT
 
@@ -246,6 +263,15 @@ create a second independently routed seat.
   4 `Offset`, 5 `QueryExtents`, 6 `SelectInput`, 7 `InputSelected`,
   8 `GetRectangles`.
 - Not implemented: none.
+- Shapes are stored per window/kind as explicit rectangle sets or unset. Shape
+  coordinates are relative to the window's content origin; the default bounding
+  shape is the outer box (including `borderWidth`), the default clip shape is the
+  content rectangle, and the default input shape follows the bounding shape.
+  ShapeMask reads depth-1 pixmap bits and clips to the content bounds; changes
+  emit `ShapeNotify` (event base + 0) to selecting clients, damage the window
+  and its ancestors, and resynchronise pointer focus and cursor. The compositor
+  clips content, border and children to `bounding ∩ clip` and rejects shaped
+  windows from direct scanout.
 
 ### Composite
 
@@ -254,7 +280,10 @@ create a second independently routed seat.
   3 `UnredirectWindow`, 4 `UnredirectSubwindows`,
   5 `CreateRegionFromBorderClip`, 6 `NameWindowPixmap`, 7 `GetOverlayWindow`,
   8 `ReleaseOverlayWindow`.
-- Not implemented: none.
+- Not implemented: none (requests are accepted).
+- Redirected windows have no redirect backing storage and `NameWindowPixmap`
+  returns an unlinked pixmap; external compositors and window-capture tools are
+  not served. See `ROADMAP.md`.
 
 ### RANDR
 
@@ -292,14 +321,18 @@ create a second independently routed seat.
 
 - Wire name: `XKEYBOARD`, version 1.0, first event 93, first error 161.
 - Implemented: 0 `UseExtension`, 1 `SelectEvents`, 3 `Bell`, 4 `GetState`,
-  6 `GetControls`, 8 `GetMap`, 17 `GetNames`, 21 `PerClientFlags`,
-  24 `GetDeviceInfo`.
-- Not implemented: 5 `LatchLockState`, 7 `SetControls`, 9 `SetMap`,
-  10 `GetCompatMap`, 11 `SetCompatMap`, 12 `GetIndicatorState`,
+  5 `LatchLockState`, 6 `GetControls`, 7 `SetControls`, 8 `GetMap`,
+  9 `SetMap`, 10 `GetCompatMap`, 11 `SetCompatMap`, 12 `GetIndicatorState`,
   13 `GetIndicatorMap`, 14 `SetIndicatorMap`, 15 `GetNamedIndicator`,
-  16 `SetNamedIndicator`, 18 `SetNames`, 19 `GetGeometry`, 20 `SetGeometry`,
-  22 `ListComponents`, 23 `GetKbdByName`, 25 `SetDeviceInfo`,
+  16 `SetNamedIndicator`, 17 `GetNames`, 18 `SetNames`, 19 `GetGeometry`,
+  20 `SetGeometry`, 21 `PerClientFlags`, 22 `ListComponents`,
+  23 `GetKbdByName`, 24 `GetDeviceInfo`, 25 `SetDeviceInfo`,
   101 `SetDebuggingFlags`. The constant file defines no opcode 2.
+- The keymap is compiled from libxkbcommon at startup (config, env or
+  `/etc/default/keyboard`; see `XKB.md`) and served as real groups, types,
+  symbols, actions, virtual modifiers and compat interpretations; `SetMap`,
+  `SetCompatMap` and `SetControls` accept client uploads. `GetKbdByName` is a
+  clean not-found reply (`setxkbmap` runtime switching is still open).
 
 ### GLX
 
@@ -342,6 +375,20 @@ create a second independently routed seat.
 - Implemented: 0 `QueryVersion`, 1 `QueryClients`, 2 `QueryClientResources`,
   3 `QueryClientPixmapBytes`, 4 `QueryClientIds`, 5 `QueryResourceBytes`.
 - Not implemented: none.
+
+### XFree86-VidModeExtension
+
+- Wire name: `XFree86-VidModeExtension`, version 2.2, first event 0, first error 164.
+- Implemented: 0 `QueryVersion`, 1 `GetModeLine`, 3 `SwitchMode`,
+  6 `GetAllModeLines`, 14 `SetClientVersion`, 15 `SetGamma`, 16 `GetGamma`,
+  20 `GetPermissions`.
+- Not implemented: 2 `ModModeLine`, 4 `GetMonitor`, 5 `LockModeSwitch`,
+  7 `AddModeLine`, 8 `DeleteModeLine`, 9 `ValidateModeLine`, 10 `SwitchToMode`,
+  11 `GetViewPort`, 12 `SetViewPort`, 13 `GetDotClocks`, 17 `GetGammaRamp`,
+  18 `SetGammaRamp`, 19 `GetGammaRampSize`.
+- `GetModeLine` and `GetAllModeLines` report the active backend mode through
+  `hooks.ext.vidmode.mode(state)` using the v2 52-byte reply and 48-byte mode
+  records; gamma changes are stored and echoed without touching hardware.
 
 A handler that reads an unknown minor opcode returns `BadRequest` with that
 minor. Silence would make clients hang, so the default branch is always an

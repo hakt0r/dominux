@@ -13,8 +13,8 @@ import { image_for_pixmap } from './drawables.js'
 import { mark_damage } from 'rt:x11/server/damage.js'
 import { align_msc, current_msc, period_of, vblank_ust } from '../backend/vblank.js'
 import { with_pin } from '../backend/pixmap.js'
-import { fence_done, pixmap_ready, wait_dmabuf_read } from './present-fence.js'
-import { attach, can_sample } from './present-source.js'
+import { fence_done, fence_trigger, pixmap_ready, wait_dmabuf_read } from './present-fence.js'
+import { attach, can_sample, records_of } from './present-source.js'
 import { trace } from './trace.js'
 
 const the_null = () => null
@@ -25,6 +25,8 @@ const EXPIRY_MS = 250
 const COMPOSED_EXPIRY_MS = 1000
 const MARK_EXPIRY_MS = 5000
 const SWEEP_MS = 1000
+const FENCE_POLL_MS = 4
+const MISSING = Symbol('missing-present')
 
 const awaiting = (state) => state.presentAwaiting ?? (state.presentAwaiting = [])
 const composed = (state) => state.presentComposed ?? (state.presentComposed = new Map())
@@ -43,6 +45,7 @@ export { current_msc, vblank_ust }
 const present_marks = (state) => state.presentMarks ?? (state.presentMarks = new Map())
 const pending_idles = (state) => state.presentIdles ?? (state.presentIdles = [])
 const pending_flips = (state) => state.presentFlips ?? (state.presentFlips = [])
+const pending_held = (state) => state.presentHeld ?? (state.presentHeld = [])
 
 const resolve_target = (state, record, mark) => {
   const now = current_msc(state, now_us())
@@ -104,11 +107,30 @@ const bind_frame = (state, index) => {
 }
 
 const release_source = async (state, source) => {
-  const record = source?.record ?? null
-  if (record === null || record === undefined) return null
-  trace('release', () => ({ pixmap: record.pixmap, serial: record.serial, fence: record.idleFence }))
-  await trigger_fence(state, record.idleFence)
-  notify_idle(state, record)
+  for (const record of records_of(source)) {
+    trace('release', () => ({ pixmap: record.pixmap, serial: record.serial, fence: record.idleFence }))
+    await trigger_fence(state, record.idleFence)
+    notify_idle(state, record)
+  }
+  return null
+}
+
+const release_held = (state) => {
+  const queue = pending_held(state)
+  if (queue.length === 0) return null
+  const backend = state.backend
+  const now = Date.now()
+  const keep = []
+  for (const entry of queue) {
+    const moved = (backend?.direct?.pixmap ?? 0) !== entry.pixmap
+    const idle = backend?.directPending !== true && backend?.flipPending !== true
+    if ((moved && idle) || now >= entry.until) {
+      release_source(state, entry.source).catch(report)
+      continue
+    }
+    keep.push(entry)
+  }
+  state.presentHeld = keep
   return null
 }
 
@@ -204,12 +226,25 @@ const finish_frame = (state, index, msc, ust) => {
   return null
 }
 
+const finish_direct = (state, record, msc, ust) => {
+  if (record === null || record === undefined) return null
+  record.directDone = true
+  state.presentFlips = pending_flips(state).filter((entry) => entry.record !== record)
+  complete_present(state, record, PRESENT_COMPLETE_MODE.Flip, { msc, ust }).catch(report)
+  return null
+}
+
 const install_flip_hooks = (state) => {
   if (typeof state.flipDone === 'function') return null
   state.frameComposed = (target, index) => bind_frame(target, index)
   state.flipDone = (target, index, msc, ust) => finish_frame(target, index, msc, ust)
+  state.directFlipDone = (target, record, msc, ust) => finish_direct(target, record, msc, ust)
   state.presentSourceGone = (target, source) => {
     release_source(target, source).catch(report)
+    return null
+  }
+  state.presentSourceHeld = (target, source) => {
+    pending_held(target).push({ source, pixmap: source?.pixmap?.id ?? 0, until: Date.now() + EXPIRY_MS * 2 })
     return null
   }
   return null
@@ -220,6 +255,7 @@ const pump = async (state) => {
   expire_awaiting(state)
   expire_composed(state)
   expire_sources(state)
+  release_held(state)
   await drain_fences(state)
   await drain_flips(state)
   await drain_idles(state)
@@ -236,6 +272,24 @@ const pump = async (state) => {
 const selections = (state) => state.presentSelections ?? (state.presentSelections = new Map())
 
 const window_alive = (state, id) => state.resources.get(id)?.type === 'window'
+
+const record_alive = (state, record) =>
+  state.resources.get(record.window)?.type === 'window' &&
+  state.resources.get(record.pixmap)?.type === 'pixmap'
+
+const settle_missing = async (state, record) => {
+  trace('missing', () => ({ window: record.window, pixmap: record.pixmap, serial: record.serial }))
+  if (window_alive(state, record.window)) {
+    const ust = now_us()
+    const msc = current_msc(state, ust)
+    notify_complete(state, record.window, record.serial, ust, msc, PRESENT_COMPLETE_KIND.Pixmap, PRESENT_COMPLETE_MODE.Copy)
+    for (const notify of record.notifies) {
+      notify_complete(state, notify.window, notify.serial, ust, msc, PRESENT_COMPLETE_KIND.Pixmap, PRESENT_COMPLETE_MODE.Copy)
+    }
+  }
+  await trigger_fence(state, record.idleFence)
+  return null
+}
 
 const sweep_marks = (state, now) => {
   const marks = present_marks(state)
@@ -355,10 +409,7 @@ const trigger_fence = async (state, id) => {
   if (id === 0) return null
   const fence = state.resources.get(id)
   if (fence === undefined || fence.type !== 'fence') return null
-  fence.triggered = true
-  const pointer = await fence.ready?.catch(the_null)
-  if (pointer === null || pointer === undefined) return null
-  await fence.shim.write_bytes(pointer, Uint8Array.of(1, 0, 0, 0)).catch(the_error)
+  await fence_trigger(fence)
   return null
 }
 
@@ -393,10 +444,9 @@ const presented_image = (state, pixmap) =>
 const copy_pixmap = async (state, record, prepared = null) => {
   const window = state.resources.get(record.window)
   const pixmap = state.resources.get(record.pixmap)
+  if (window === undefined || pixmap === undefined) return MISSING
   const renderer = renderer_of(state)
-  if (window === undefined || pixmap === undefined || renderer === null) {
-    return copy_failed('no window, pixmap or renderer')
-  }
+  if (renderer === null) return copy_failed('no window, pixmap or renderer')
   const source = prepared ?? cached_image(pixmap) ?? await with_pin(pixmap, () => image_for_pixmap(state, pixmap))
   if (source === null) return copy_failed('the pixmap has no image')
   if (blank_import(renderer, pixmap, source)) return copy_failed('the dma-buf import fell back to a blank image')
@@ -413,24 +463,29 @@ const copy_pixmap = async (state, record, prepared = null) => {
 const paint_present = async (state, record) => {
   const window = state.resources.get(record.window)
   const pixmap = state.resources.get(record.pixmap)
+  if (window === undefined || pixmap === undefined) return MISSING
   const direct = state.backend?.presentDirect
   const copy_only = (record.options & PRESENT_OPTION.Copy) !== 0
-  if (!copy_only && typeof direct === 'function' && window !== undefined && pixmap !== undefined) {
-    const handled = await Promise.resolve(direct(state, window, pixmap)).catch(the_error)
-    if (handled === true) return PRESENT_COMPLETE_MODE.Flip
+  if (!copy_only && typeof direct === 'function') {
+    const handled = await Promise.resolve(direct(state, window, pixmap, record)).catch(the_error)
+    if (handled === true) {
+      record.direct = true
+      return PRESENT_COMPLETE_MODE.Flip
+    }
   }
   const image = cached_image(pixmap) ?? await presented_image(state, pixmap)
-  if (can_sample(state, window, pixmap, image, record)) {
+  if (!record_alive(state, record)) return MISSING
+  if (!copy_only && can_sample(state, window, pixmap, image, record)) {
     trace('sample', () => ({ pixmap: pixmap.id, depth: pixmap.depth, width: pixmap.width, height: pixmap.height }))
     const previous = attach(window, pixmap, image, record)
     record.sampled = true
     mark_damage(state, record.window, 0, 0, window.width, window.height)
     if (previous !== null) retire_source(state, previous)
-    return PRESENT_COMPLETE_MODE.Copy
+    return PRESENT_COMPLETE_MODE.Flip
   }
   trace('copy', () => ({ pixmap: pixmap.id, depth: pixmap.depth, width: pixmap.width, height: pixmap.height, reason: 'not sampleable' }))
-  await copy_pixmap(state, record, image)
-  return PRESENT_COMPLETE_MODE.Copy
+  const copied = await copy_pixmap(state, record, image)
+  return copied === MISSING ? MISSING : PRESENT_COMPLETE_MODE.Copy
 }
 
 // A flipped pixmap stays on screen until another flip replaces it. Reporting
@@ -439,9 +494,8 @@ const paint_present = async (state, record) => {
 const released = (state, pixmap) => {
   const backend = state.backend
   const direct = backend?.direct
-  if (direct === null || direct === undefined) return true
-  if (direct.pixmap === pixmap) return false
-  return backend.directPending !== true
+  if (direct !== null && direct !== undefined && direct.pixmap === pixmap) return false
+  return backend?.directPending !== true && backend?.flipPending !== true
 }
 
 const drain_idles = async (state) => {
@@ -498,7 +552,7 @@ const drain_flips = async (state) => {
   if (state.backend?.directPending === true) return null
   const remaining = []
   for (const entry of queue) {
-    if (state.backend?.directPending === true) {
+    if (state.backend?.directPending === true || entry.record.directDone === true) {
       remaining.push(entry)
       continue
     }
@@ -511,13 +565,17 @@ const drain_flips = async (state) => {
 
 const deliver = async (state, record, ready, target) => {
   const painted = await ready
+  if (painted === MISSING) return settle_missing(state, record)
   const mode = painted === PRESENT_COMPLETE_MODE.Flip ? PRESENT_COMPLETE_MODE.Flip : PRESENT_COMPLETE_MODE.Copy
-  if (mode === PRESENT_COMPLETE_MODE.Flip && state.backend?.directPending === true) {
-    pending_flips(state).push({ record, mode, target })
-    install_pump(state)
-    return null
+  if (record.direct === true && mode === PRESENT_COMPLETE_MODE.Flip) {
+    if (state.backend?.directPending === true) {
+      pending_flips(state).push({ record, mode, target })
+      install_pump(state)
+      return null
+    }
+    return complete_present(state, record, mode, target)
   }
-  if (mode === PRESENT_COMPLETE_MODE.Flip || flip_driven(state) !== true) {
+  if (flip_driven(state) !== true) {
     return complete_present(state, record, mode, target)
   }
   awaiting(state).push({ record, mode, since: Date.now() })
@@ -537,6 +595,7 @@ const fence_ready = (state, id) => {
 // The explicit Present fence and the dma-buf's implicit fence are both checked
 // without sleeping; a present that is not ready stays queued for the next tick.
 const present_ready = async (state, record) => {
+  if (!record_alive(state, record)) return true
   if (!(await fence_ready(state, record.waitFence))) return false
   return pixmap_ready(state, state.resources.get(record.pixmap))
 }
@@ -570,6 +629,29 @@ const drain_fences = async (state) => {
   }
   state.presentFences = waiting
   return null
+}
+
+const until_deadline = (entry, now) =>
+  Number.isFinite(entry.until) ? Math.max(0, entry.until - now) : Infinity
+const since_deadline = (entry, now, span) =>
+  Number.isFinite(entry.since) ? Math.max(0, entry.since + span - now) : Infinity
+
+// Pump deadlines are not damage, so the loop's poll timeout has to carry them:
+// a client fence page changing without a socket wake otherwise waits for the
+// idle poll or the 250 ms fence fallback.
+export const present_wakeup = (state, now) => {
+  let next = Infinity
+  if ((state.presentFences?.length ?? 0) > 0) next = Math.min(next, FENCE_POLL_MS)
+  for (const list of [state.presentHeld, state.presentRetired]) {
+    for (const entry of list ?? []) next = Math.min(next, until_deadline(entry, now))
+  }
+  for (const entry of state.presentAwaiting ?? []) {
+    next = Math.min(next, since_deadline(entry, now, EXPIRY_MS))
+  }
+  for (const entries of state.presentComposed?.values?.() ?? []) {
+    for (const entry of entries) next = Math.min(next, since_deadline(entry, now, COMPOSED_EXPIRY_MS))
+  }
+  return next
 }
 
 export const present = (state, record) => {

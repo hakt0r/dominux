@@ -181,8 +181,12 @@ await test('key capture diverts pressed and released keys away from the client s
   splash.captures = true
   state.input.keysDown.delete(38)
   assert.equal(state.input.keysDown.has(38), false)
-  assert.deepEqual(splash.keys, [{ keycode: 38, pressed: false, shift: false }])
+  assert.deepEqual(splash.keys, [
+    { keycode: 38, pressed: false, shift: false, state: 0, keyval: 0x61, text: '' },
+  ])
   state.input.keysDown.add(38)
   assert.equal(state.input.keysDown.has(38), false, 'the client set never sees a captured key')
-  assert.deepEqual(splash.keys[1], { keycode: 38, pressed: true, shift: false })
+  assert.deepEqual(splash.keys[1], {
+    keycode: 38, pressed: true, shift: false, state: 0, keyval: 0x61, text: 'a',
+  })
 })

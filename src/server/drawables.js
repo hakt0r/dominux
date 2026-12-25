@@ -80,6 +80,11 @@ export const image_for_pixmap = async (state, pixmap) => {
   if (current !== null && pixmap.imageWidth === pixmap.width && pixmap.imageHeight === pixmap.height) return current
   const imported = await import_pixmap_image(state, pixmap)
   if (imported !== null && imported !== undefined) renderer.images?.add(imported)
+  if (imported === null && pixmap.fd >= 0 && state.backend?.vulkan !== null && state.backend?.vulkan !== undefined &&
+      renderer.software !== true) {
+    pixmap.importing = false
+    return null
+  }
   const image = imported ?? renderer.image(pixmap.width, pixmap.height)
   if (image === null || image === undefined || image instanceof Error) {
     pixmap.importing = false
@@ -113,6 +118,12 @@ export const drawable_origin = (state, record) => {
 // through SHM PutImage, so it would stay black forever.
 export const mark_painted = (record) => {
   if (record !== null && record !== undefined && record.type === 'window') record.painted = true
+  return null
+}
+
+export const scene_changed = (state) => {
+  if (state.backend === null || state.backend === undefined) return null
+  state.backend.sceneDirty = true
   return null
 }
 

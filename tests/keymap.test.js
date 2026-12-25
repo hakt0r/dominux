@@ -40,11 +40,11 @@ await test('the modifier map binds every required modifier', () => {
   assert.deepEqual([...map.shift], [50, 62])
   assert.deepEqual([...map.lock], [66])
   assert.deepEqual([...map.control], [37, 105])
-  assert.deepEqual([...map.mod1], [64, 108])
+  assert.deepEqual([...map.mod1], [64])
   assert.deepEqual([...map.mod2], [77])
-  assert.deepEqual([...map.mod3], [])
+  assert.deepEqual([...map.mod3], [78])
   assert.deepEqual([...map.mod4], [133, 134])
-  assert.deepEqual([...map.mod5], [78])
+  assert.deepEqual([...map.mod5], [108])
 })
 
 await test('keyboard_mapping flattens symbols per keycode', () => {
@@ -59,6 +59,13 @@ await test('keyboard_mapping flattens symbols per keycode', () => {
   assert.equal(range.count, 248)
 })
 
+const get_map_body = (full = 0xdf, partial = 0) => {
+  const w = writer({ little: true })
+  w.u16(0).u16(full).u16(partial)
+  for (let index = 0; index < 18; index++) w.u8(0)
+  return [...w.finish()]
+}
+
 const xkb_request = (minor, body, state = create_state()) => {
   const client = { id: 0, little: true, sequence: 0 }
   const req = { data: minor, seq: 1, r: reader(Uint8Array.from(body), true) }
@@ -67,7 +74,7 @@ const xkb_request = (minor, body, state = create_state()) => {
 }
 
 await test('XKB GetMap is structurally consistent', () => {
-  const bytes = xkb_request(XKB.GetMap, [0, 0, 0, 0])
+  const bytes = xkb_request(XKB.GetMap, get_map_body())
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
 
   assert.equal(bytes[0], 1, 'reply type')
@@ -84,20 +91,21 @@ await test('XKB GetMap is structurally consistent', () => {
   assert.equal(view.getUint8(17), 8, 'first key sym')
   assert.equal(view.getUint8(20), 248, 'key sym count')
   assert.equal(view.getUint8(24), 248, 'action count')
-  assert.equal(view.getUint8(29), 248, 'explicit count')
-  assert.equal(view.getUint8(30), 248, 'total explicit count')
+  assert.equal(view.getUint8(29), 248, 'explicit range')
+  assert.equal(view.getUint8(30), 0, 'sparse explicit entries are omitted')
   assert.equal(view.getUint8(31), 8, 'first modifier key')
   assert.equal(view.getUint8(32), 248, 'modifier map span')
   assert.equal(view.getUint8(33), 11, 'modifier map count')
   assert.equal(view.getUint8(34), 8, 'first virtual mod key')
   assert.equal(view.getUint8(35), 248, 'virtual mod map span')
   assert.equal(view.getUint8(36), 4, 'virtual mod map count')
-  assert.equal(view.getUint16(38, true), 0x07, 'virtual mods mask')
+  assert.equal(view.getUint16(38, true), 0x0f, 'virtual mods mask')
 
   const totalSyms = view.getUint16(18, true)
-  const typeLength = 5 * 8 + (0 + 1 + 2 + 2 + 3) * 8
+  const totalActs = view.getUint16(22, true)
+  const typeLength = 5 * 8 + (0 + 1 + 2 + 1 + 3) * 8
   const symsLength = 248 * 8 + totalSyms * 4
-  const expected = 40 + typeLength + symsLength + 248 + 4 + 248 * 2 + 24 + 4 * 4
+  const expected = 40 + typeLength + symsLength + 248 + totalActs * 8 + 4 + 24 + 4 * 4
   assert.equal(bytes.length, expected, 'payload matches the declared counts')
 
   const firstType = 40
@@ -109,7 +117,7 @@ await test('XKB GetMap is structurally consistent', () => {
   assert.equal(view.getUint8(firstType + 17), 0x01, 'the TWO_LEVEL entry matches Shift')
   assert.equal(view.getUint8(firstType + 18), 1, 'the TWO_LEVEL entry targets level 1')
   assert.equal(view.getUint8(firstType + 19), 0x01, 'the TWO_LEVEL entry applies Shift')
-  const fourLevel = firstType + 8 + 16 + 24 + 24
+  const fourLevel = firstType + 8 + 16 + 24 + 16
   assert.equal(view.getUint8(fourLevel + 4), 4, 'FOUR_LEVEL has four levels')
   assert.equal(view.getUint8(fourLevel + 5), 3, 'FOUR_LEVEL has three map entries')
   assert.equal(view.getUint8(fourLevel + 25), 0x81, 'the last FOUR_LEVEL entry matches Shift+Mod5')
@@ -142,7 +150,7 @@ await test('XKB state, controls and names replies match their structs', () => {
   const names = xkb_request(XKB.GetNames, [0, 0, 0, 0, 0x3f, 0, 0, 0], name_state)
   const names_view = new DataView(names.buffer, names.byteOffset, names.byteLength)
   assert.equal(names.length > 32, true)
-  assert.equal(names_view.getUint32(8, true), 0xaff, 'names mask')
+  assert.equal(names_view.getUint32(8, true), 0x3f, 'names mask follows the request')
   assert.equal(names_view.getUint32(32, true), name_state.atoms.intern('evdev'), 'keycodes name atom')
 })
 
@@ -173,7 +181,7 @@ await test('pressed keys feed keysDown and schedule repeat', () => {
 await test('the table covers every X keycode with evdev helpers', () => {
   assert.equal(KEYCODE_MIN, 8)
   assert.equal(KEYCODE_MAX, 255)
-  assert.equal(keysyms_per_keycode, 2)
+  assert.equal(keysyms_per_keycode, 4)
   for (let code = KEYCODE_MIN; code <= KEYCODE_MAX; code++) {
     assert.equal(TABLE.has(code), true, `keycode ${code} present`)
     assert.equal(symbols_for(code).length, 4, `keycode ${code} holds four levels`)
@@ -214,18 +222,18 @@ const core_ctx = (state, client, opcode, data, body) =>
 await test('ChangeKeyboardMapping replaces the range and notifies', () => {
   const state = create_state()
   const client = core_client(state)
-  const body = [10, 2, 0, 0, 0x58, 0, 0, 0, 0x59, 0, 0, 0]
+  const body = [10, 4, 0, 0, 0x58, 0, 0, 0, 0x59, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
   KEYBOARD_HANDLERS[CORE.ChangeKeyboardMapping](core_ctx(state, client, CORE.ChangeKeyboardMapping, 1, body))
   assert.deepEqual(symbols_for(10, state.keymap), [0x58, 0x59, 0, 0], 'override is applied')
   const notify = client.out.at(-1)
   assert.equal(notify[0], 34, 'MappingNotify type')
-  assert.equal(notify[1], 1, 'keyboard request')
-  assert.equal(notify[4], 10, 'first keycode')
-  assert.equal(notify[5], 1, 'count')
+  assert.equal(notify[4], 1, 'keyboard request')
+  assert.equal(notify[5], 10, 'first keycode')
+  assert.equal(notify[6], 1, 'count')
 
   const reply = KEYBOARD_HANDLERS[CORE.GetKeyboardMapping](core_ctx(state, client, CORE.GetKeyboardMapping, 0, [10, 1, 0, 0]))
   const view = new DataView(reply.buffer, reply.byteOffset, reply.byteLength)
-  assert.equal(reply[1], 2, 'keysyms per keycode')
+  assert.equal(reply[1], 4, 'keysyms per keycode')
   assert.equal(view.getUint32(32, true), 0x58, 'base symbol')
   assert.equal(view.getUint32(36, true), 0x59, 'shift symbol')
 })
@@ -249,7 +257,7 @@ await test('SetModifierMapping updates the map and notifies', () => {
 await test('keyboard control stores and returns the real struct', () => {
   const state = create_state()
   const client = core_client(state)
-  KEYBOARD_HANDLERS[CORE.ChangeKeyboardControl](core_ctx(state, client, CORE.ChangeKeyboardControl, 0x03, [0, 0, 0, 0, 60, 55]))
+  KEYBOARD_HANDLERS[CORE.ChangeKeyboardControl](core_ctx(state, client, CORE.ChangeKeyboardControl, 0, [3, 0, 0, 0, 60, 0, 0, 0, 55, 0, 0, 0]))
   assert.equal(keyboard_control(state).keyClickPercent, 60)
   assert.equal(keyboard_control(state).bellPercent, 55)
 
@@ -298,8 +306,8 @@ const set_map_body = ({ present, firstKeySym = 0, syms = [], modmap = [] }) => {
   w.u8(firstKeySym).u8(syms.length).u16(syms.reduce((total, entry) => total + entry.values.length, 0))
   w.u8(0).u8(0).u16(0)
   w.u8(0).u8(0).u8(0).u8(0)
+  w.u8(0).u8(0).u8(KEYCODE_MIN).u8(modmap.length)
   w.u8(0).u8(0).u8(0).u8(0)
-  w.u8(modmap.length).u8(0).u8(0).u8(0)
   w.u16(0)
   for (const entry of syms) {
     w.u8(0).u8(0).u8(0).u8(0).u8(0).u8(entry.values.length).u16(entry.values.length)
@@ -351,11 +359,12 @@ await test('XKB indicator and compat mutators answer without protocol errors', (
   assert.equal(state.xkbIndicators.maps.length, 1)
 
   const compat = xkb_request(XKB.GetCompatMap, new Array(12).fill(0), state)
-  assert.equal(compat.length, 64)
   const compat_view = new DataView(compat.buffer, compat.byteOffset, compat.byteLength)
   assert.equal(compat_view.getUint8(8), 0x0f, 'compat group mask')
-  assert.equal(compat_view.getUint16(12, true), 1, 'one sym interpretation')
-  assert.equal(compat_view.getUint16(14, true), 1, 'one total sym interpretation')
+  const compatCount = compat_view.getUint16(12, true)
+  assert.equal(compatCount > 4, true, 'standard sym interpretations are present')
+  assert.equal(compat_view.getUint16(14, true), compatCount, 'total sym interpretation count')
+  assert.equal(compat.length, 32 + 16 + compatCount * 16)
   const set = [0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0]
   assert.equal(xkb_request(XKB.SetCompatMap, set, state), null)
   assert.equal(state.xkbCompat.recomputeActions, 1)

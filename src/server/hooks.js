@@ -6,6 +6,7 @@ import {
   drawable_image,
   mark_painted,
   notify_mapped,
+  scene_changed,
   window_background,
 } from './drawables.js'
 import {
@@ -29,6 +30,7 @@ import {
 import { notify_configure, notify_msc, present, queue_present, select_input } from './present.js'
 import { cursor_from_pixmaps, hide_cursor, set_cursor, show_cursor } from '../backend/cursor.js'
 import { randr_configure, randr_rescan } from '../backend/modeset.js'
+import { sync_pointer_focus } from 'rt:x11/server/core/pointer-focus.js'
 
 const dri3_modifiers = (state) => state.backend?.planeModifiers ?? []
 import { own_compositor_selection } from './compositor-selection.js'
@@ -53,6 +55,11 @@ import {
 } from './render_ops.js'
 
 const outputs_of = (state) => state.backend?.outputs ?? null
+const active_mode = (state) =>
+  state.backend?.kms?.mode ??
+  state.backend?.outputs?.find((output) => output.active === true)?.mode ??
+  state.backend?.display?.outputs?.[0]?.mode ??
+  null
 
 export const create_hooks = (overrides = {}) => ({
   create_input,
@@ -62,6 +69,7 @@ export const create_hooks = (overrides = {}) => ({
     drawable_image,
     mark_painted,
     notify_mapped,
+    scene_changed,
     window_background,
   },
   render: {
@@ -82,10 +90,12 @@ export const create_hooks = (overrides = {}) => ({
   input: {
     allow_events,
     keyboard_control,
+    pointer_window,
     set_focus,
     set_leds,
     state_mask,
     sync_pointer_cursor,
+    sync_pointer_focus,
     warp,
   },
   present: {
@@ -100,6 +110,7 @@ export const create_hooks = (overrides = {}) => ({
     dri3: { free_gpu: free_gpu_image, load_shim, modifiers: dri3_modifiers, read_gpu },
     glyphs: { ensure_atlas, glyph_rect, release_glyph, upload_glyph },
     input: {
+      allow_events,
       button,
       device_by_id,
       key,
@@ -110,11 +121,13 @@ export const create_hooks = (overrides = {}) => ({
       set_focus,
       set_repeat,
       sync_pointer_cursor,
+      sync_pointer_focus,
       warp,
     },
     randr: { configure: randr_configure, outputs: outputs_of, rescan: randr_rescan },
     shm: { load: load_shim },
     vblank: { current_msc, vblank_ust },
+    vidmode: { mode: active_mode },
   },
   ...overrides,
 })

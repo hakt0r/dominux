@@ -67,7 +67,7 @@ await test('the VT ioctl numbers match linux/vt.h and linux/kd.h', () => {
   assert.equal(VT.PROCESS, 1, 'VT_PROCESS, not VT_AUTO')
   assert.equal(VT.ACKACQ, 2, 'VT_ACKACQ')
   assert.equal(RELEASE_SWITCH, 1, 'VT_RELDISP 1 completes a switch away')
-  assert.equal(RELEASE_SIGNAL, 12, 'SIGUSR2 is the release and acquire signal')
+  assert.equal(RELEASE_SIGNAL, 34, 'SIGRTMIN is the release and acquire signal')
 })
 
 await test('vt_mode is 8 bytes: two chars then three native shorts', () => {

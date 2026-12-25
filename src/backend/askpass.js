@@ -4,6 +4,7 @@
 import { dlopen, writeMemory } from 'rt:ffi'
 import { readDir, readFile, remove, stat } from 'rt:io'
 import { keysym_for } from 'rt:x11/server/keymap.js'
+import { keysym_utf8 } from 'rt:x11/server/ext/xkb-compose.js'
 
 const ASK_DIR = '/run/systemd/ask-password'
 const LIBC = 'libc.so.6'
@@ -93,15 +94,26 @@ export const create_prompt = ({ message = 'Password required', socket = '', pid 
   }
 }
 
-const printable = (symbol) => (symbol >= 0x20 && symbol <= 0x7e) || (symbol >= 0xa0 && symbol <= 0xff)
+const level_of = ({ state, shift }) => {
+  if (Number.isInteger(state)) return ((state & 0x01) !== 0 ? 1 : 0) | ((state & 0x80) !== 0 ? 2 : 0)
+  return shift === true ? 1 : 0
+}
 
-export const apply_key = (prompt, { keycode, pressed, shift } = {}) => {
+const printable_text = (text) =>
+  [...String(text ?? '')].filter((character) => character >= ' ' && character !== '\u007f').join('')
+
+export const apply_key = (prompt, { keycode, pressed, shift, state, keyval, text } = {}) => {
   if (prompt.done !== null || pressed !== true) return prompt
   if (keycode === ESCAPE) return prompt.cancel()
   if (keycode === RETURN || keycode === KP_ENTER) return prompt.submit()
   if (keycode === BACKSPACE) return prompt.backspace()
-  const symbol = keysym_for(Number(keycode), shift === true ? 1 : 0)
-  if (printable(symbol)) prompt.type(String.fromCodePoint(symbol))
+  const provided = Number(keyval)
+  const symbol = Number.isInteger(provided) && provided !== 0
+    ? provided
+    : keysym_for(Number(keycode), level_of({ state, shift }))
+  const composed = typeof text === 'string' && text !== '' ? text : keysym_utf8(symbol)
+  const typed = printable_text(composed)
+  if (typed !== '') prompt.type(typed)
   return prompt
 }
 

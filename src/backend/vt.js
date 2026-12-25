@@ -31,7 +31,9 @@ export const RELEASE_SWITCH = 1
 export const VT_MODE_SIZE = 8
 export const VT_STAT_SIZE = 6
 
-export const RELEASE_SIGNAL = SIG.SIGUSR2
+// A realtime signal keeps the VT handshake clear of SIGUSR1/SIGUSR2, which the
+// runtime's trace toggle and ordinary `kill -USR2` reloads already own.
+export const RELEASE_SIGNAL = SIG.SIGRTMIN
 export const CONSOLE_PATHS = Object.freeze(['/dev/tty0', '/dev/console'])
 
 const O_RDWR = 2

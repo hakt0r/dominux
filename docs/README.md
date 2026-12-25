@@ -1,24 +1,43 @@
 # dominux documentation
 
-An index of the design and coverage pages in this directory.
+Reference pages and the hardware verification record.
+
+## Reference
 
 | File | What it answers |
 | --- | --- |
-| [`PROTOCOL.md`](./PROTOCOL.md) | Which core and extension requests are implemented, with wire opcodes and per-extension not-implemented lists. |
+| [`PROTOCOL.md`](./PROTOCOL.md) | Implemented core requests and extensions, with wire opcodes and per-extension gaps. |
 | [`CONSTANTS.md`](./CONSTANTS.md) | Every exported name and numeric value from `src/protocol/*.js`, including the extension registry. |
 | [`ARCHITECTURE.md`](./ARCHITECTURE.md) | How a tick flows through connection, dispatch, state and the backend, and which file owns what. |
 | [`BACKEND.md`](./BACKEND.md) | The C shim ABI, struct offsets, ioctl numbers, DRM/KMS flow and Vulkan entry points. |
-| [`RUNTIME-GAPS.md`](./RUNTIME-GAPS.md) | Runtime primitives dominux needs, which are resolved, and which are still required. |
+| [`XKB.md`](./XKB.md) | Keyboard layout compilation with libxkbcommon, configuration precedence, dead keys and state. |
+| [`VT.md`](./VT.md) | Console VT ownership, the `VT_PROCESS` handshake and DRM master handover. |
+| [`RELEASE.md`](./RELEASE.md) | Reproducible release build, output manifest and homepage publication. |
 | [`BUNDLES.md`](./BUNDLES.md) | Session profiles, the inherit → system → bundle policy, and the systemd display manager. |
-| [`BACKLOG.md`](./BACKLOG.md) | Open defects with live evidence, suspected cause and the intended fix. |
+| [`CLI.md`](./CLI.md) | The user-facing `dominux` CLI, config, systemd units, launcher keys and troubleshooting. |
+| [`BAR.md`](./BAR.md) | The status strip: compute-shader field, overlays, transport and layout. |
+| [`TRAY.md`](./TRAY.md), [`TRAY-*`](./TRAY.md) | Tray providers, menus, popups, networking, bluetooth and energy elements. |
+| [`NOTIFY.md`](./NOTIFY.md) | The `org.freedesktop.Notifications` provider, toasts, centre and prompt forms. |
+| [`LAUNCHER.md`](./LAUNCHER.md) | The Quicksilver launcher: model, keys, rendering and execution. |
+| [`DBUS.md`](./DBUS.md), [`XSETTINGS.md`](./XSETTINGS.md) | The bundled D-Bus client and XSETTINGS manager. |
+| [`WAYLAND.md`](./WAYLAND.md), [`MIGRATION.md`](./MIGRATION.md) | Native Wayland client protocol and live session migration. |
+| [`NETWORK.md`](./NETWORK.md), [`NOISE.md`](./NOISE.md), [`RANDR.md`](./RANDR.md) | TCP/xhost access, the baseline warning-noise inventory and output configuration. |
 
-Related top-level pages:
+## Verification
 
 | File | What it answers |
 | --- | --- |
-| [`../README.md`](../README.md) | Project story, status table, smoke commands and layout. |
-| [`../ROADMAP.md`](../ROADMAP.md) | Bring-up checklist and planned work. |
+| [`DAILY-DRIVER.md`](./DAILY-DRIVER.md) | The eight-scenario harness: video, gaming, browsing, vsync, fencing/updates, artifacts, input and fd stability. Build/deploy, KMS vs nested, procedures, failure signatures and the test → code-path map. |
+| [`DAILY-RUN.md`](./DAILY-RUN.md) | Hardware evidence on `host2` (RTX 3060, HDMI-A-1): the initial audit and Fix passes 1–4, with commands, numbers and evidence paths. |
+
+## Related top-level pages
+
+| File | What it answers |
+| --- | --- |
+| [`../README.md`](../README.md) | Project overview, status and layout. |
+| [`../ROADMAP.md`](../ROADMAP.md) | Current milestones and remaining open work. |
 | [`../AGENTS.md`](../AGENTS.md) | Local coding rules for protocol, server, extension and backend code. |
 | [`../src/ext/README.md`](../src/ext/README.md) | The extension handler contract. |
 | [`../src/server/core/README.md`](../src/server/core/README.md) | The core handler map and per-family files. |
 | [`../native/README.md`](../native/README.md) | The native shim and its build. |
+| [`../site/README.md`](../site/README.md) | The homepage and release installer. |

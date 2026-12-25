@@ -4,6 +4,7 @@
 
 import { absolute_position } from 'rt:x11/server/windows.js'
 import { get_property } from 'rt:x11/server/properties.js'
+import { render_shaped } from 'rt:x11/server/shapes.js'
 
 const INPUT_ONLY = 2
 const SCANOUT_DEPTH = 24
@@ -129,12 +130,22 @@ const pixmap_guard = (state, window, pixmap) => {
   return depth_scannable(state, window, pixmap) ? 'pixmap' : 'alpha'
 }
 
+const shaped_chain = (state, window) => {
+  for (let current = window; current !== null && current !== undefined; ) {
+    if (render_shaped(current)) return true
+    if (current.parent === 0) break
+    current = state.resources.get(current.parent)
+  }
+  return false
+}
+
 const reject_guard = (state, window, pixmap) => {
   const backend = state.backend
   if (backend?.directEnabled !== true) return 'disabled'
   if (backend.headless === true || backend.nested === true) return 'headless'
   if (typeof backend.presentDirect !== 'function') return 'no-hook'
   if (visible(window) !== true) return 'invisible'
+  if (shaped_chain(state, window)) return 'shape'
   if (!depth_eligible(window)) return 'depth'
   if ((window.borderWidth ?? 0) !== 0) return 'border'
   if (visible_children(state, window).length > 0) return 'children'

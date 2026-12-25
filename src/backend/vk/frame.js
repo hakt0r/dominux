@@ -64,18 +64,53 @@ export const transition = async (renderer, cmd, image, layout) => {
   image.layout = layout
 }
 
+const upload_bounds = (op, image) => {
+  const originX = Math.trunc(op.x)
+  const originY = Math.trunc(op.y)
+  const left = Math.max(0, originX)
+  const top = Math.max(0, originY)
+  const right = Math.min(image.width, originX + op.width)
+  const bottom = Math.min(image.height, originY + op.height)
+  return right > left && bottom > top ? { left, top, right, bottom } : null
+}
+
+export const crop_upload = (op, image, bpp) => {
+  const bounds = upload_bounds(op, image)
+  if (bounds === null) return null
+  const width = bounds.right - bounds.left
+  const height = bounds.bottom - bounds.top
+  const x = bounds.left
+  const y = bounds.top
+  const bytes = op.bytes instanceof Uint8Array ? op.bytes : new Uint8Array(op.bytes)
+  const stride = op.stride ?? op.width * bpp
+  const originX = Math.trunc(op.x)
+  const originY = Math.trunc(op.y)
+  if (x === originX && y === originY && width === op.width && height === op.height) {
+    return { x, y, width, height, stride, bytes }
+  }
+  const rowBytes = width * bpp
+  const out = new Uint8Array(rowBytes * height)
+  const dx = (x - originX) * bpp
+  const dy = y - originY
+  for (let row = 0; row < height; row++) {
+    const start = (dy + row) * stride + dx
+    out.set(bytes.subarray(start, start + rowBytes), row * rowBytes)
+  }
+  return { x, y, width, height, stride: rowBytes, bytes: out }
+}
+
 export const record_upload = async (renderer, cmd, op, cleanup) => {
   const ctx = renderer.ctx
   const image = op.image
   const bpp = bytes_per_pixel(image.format)
-  const stride = op.stride ?? op.width * bpp
-  const bytes = op.bytes instanceof Uint8Array ? op.bytes : new Uint8Array(op.bytes)
-  const buffer = await create_buffer(renderer, bytes.length, USAGE_TRANSFER_SRC)
-  await write_buffer(buffer, bytes)
+  const upload = crop_upload(op, image, bpp)
+  if (upload === null) return
+  const buffer = await create_buffer(renderer, upload.bytes.length, USAGE_TRANSFER_SRC)
+  await write_buffer(buffer, upload.bytes)
   await transition(renderer, cmd, image, LAYOUT_TRANSFER_DST_OPTIMAL)
   await write_buffer_image_copy(renderer.scratch.region, {
-    rowLength: stride === op.width * bpp ? 0 : stride / bpp,
-    x: op.x, y: op.y, width: op.width, height: op.height,
+    rowLength: upload.stride === upload.width * bpp ? 0 : upload.stride / bpp,
+    x: upload.x, y: upload.y, width: upload.width, height: upload.height,
   })
   const copy = await entry(ctx, 'vkCmdCopyBufferToImage', 'void(i64, i64, i64, i32, i32, ptr)')
   await copy(cmd, buffer.handle, image.handle, LAYOUT_TRANSFER_DST_OPTIMAL, 1, renderer.scratch.region)

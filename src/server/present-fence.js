@@ -3,13 +3,24 @@
 // rendering.
 
 import { load_shim } from '../backend/shim.js'
+import { fence_pointer, fence_query } from 'rt:x11/server/ext/sync-fence.js'
+
+export {
+  fence_pointer,
+  fence_query,
+  fence_trigger,
+  fence_reset,
+  map_fence_page,
+  open_fence_page,
+  release_fence_page,
+} from 'rt:x11/server/ext/sync-fence.js'
 
 const FENCE_BYTES = 8
-const EXPORT_SYNC_FILE = 0xC0086203
+const EXPORT_SYNC_FILE = 0xC0086202
 const EXPORT_BYTES = 8
 const EXPORT_FLAGS_AT = 0
 const EXPORT_FD_AT = 4
-const DMA_BUF_SYNC_READ = 2
+const DMA_BUF_SYNC_READ = 1
 const POLLIN = 1
 const POLLFD_BYTES = 8
 const the_null = () => null
@@ -29,13 +40,11 @@ export const read_fence_value = (shim, pointer) => {
 }
 
 export const fence_done = async (fence) => {
-  if (fence === null || fence === undefined || fence.triggered === true) return true
-  const pointer = await Promise.resolve(fence.ready ?? fence.pointer).catch(the_null)
-  if (pointer === null || pointer === undefined) return true
-  const current = await read_fence_value(fence.shim, pointer)
-  if (current === null) return true
-  const imported = fence.fenceValue
-  return imported === null || imported === undefined ? true : current > imported
+  if (fence === null || fence === undefined) return true
+  const pointer = await fence_pointer(fence)
+  const shim = fence.shim ?? null
+  if (pointer === null || pointer === undefined || shim === null) return true
+  return fence_query(fence)
 }
 
 const timeout_ms = (timeout_us) => Math.max(1, Math.ceil(timeout_us / 1000))

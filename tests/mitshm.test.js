@@ -46,12 +46,12 @@ const attach_fd_body = (shmseg, readOnly = 0) => [...u32(shmseg), readOnly, 0, 0
 const detach_body = (shmseg) => [...u32(shmseg)]
 const create_segment_body = (shmseg, size) => [...u32(shmseg), ...u32(size), 0, 0, 0, 0]
 
-const put_body = (drawable, width, height, shmseg, offset, depth = 24, sendEvent = 0) => [
+const put_body = (drawable, width, height, shmseg, offset, depth = 24, sendEvent = 0, format = 2) => [
   ...u32(drawable), ...u32(0),
   ...u16(width), ...u16(height),
   ...u16(0), ...u16(0), ...u16(width), ...u16(height),
   ...i16(0), ...i16(0),
-  ...u8(depth), 2, sendEvent ? 1 : 0, 0,
+  ...u8(depth), format, sendEvent ? 1 : 0, 0,
   ...u32(shmseg), ...u32(offset),
 ]
 
@@ -511,5 +511,87 @@ await test('ShmGetImage reads the composed frame, not the last scanout', async (
   assert.equal(reply.bytes[0], 1, 'the root is readable')
   assert.deepEqual([...(await read_segment(shim, shmid, 0, 4))], [0xff, 0xff, 0xff, 0x00],
     'the capture sees the window the compositor would show')
+  await shim.shm_free(shmid)
+})
+
+const clipped_put_body = (drawable, gc, totalWidth, totalHeight, srcX, srcY, srcWidth, srcHeight, dstX, dstY, shmseg, offset, depth = 24, format = 2) => [
+  ...u32(drawable), ...u32(gc),
+  ...u16(totalWidth), ...u16(totalHeight),
+  ...u16(srcX), ...u16(srcY), ...u16(srcWidth), ...u16(srcHeight),
+  ...i16(dstX), ...i16(dstY),
+  ...u8(depth), format, 0, 0,
+  ...u32(shmseg), ...u32(offset),
+]
+
+await test('ShmGetImage reports the copied pixel length in its size field', async () => {
+  const { state, client, shmid, shmseg, drawable } = await seeded(2, 1, new Uint8Array(8))
+  const reply = await deliver(state, client, packet(state, MIT_SHM.GetImage, get_body(drawable, 2, 1, shmseg, 512)))
+  assert.equal(reply_field(reply.bytes, 12, 4), 8, '2x1 depth-24 ZPixmap is eight bytes')
+  const bits = await deliver(state, client, packet(state, MIT_SHM.GetImage, get_body(drawable, 3, 2, shmseg, 512, 1)))
+  assert.equal(reply_field(bits.bytes, 12, 4), 8, '3x2 XYBITMAP is two 32-bit rows')
+  await shim.shm_free(shmid)
+})
+
+await test('ShmPutImage crops through the GC clip rectangles', async () => {
+  const { state, client } = open()
+  const shmid = await shim.shm_new(4096)
+  const shmseg = client.base | 0x1e0
+  const drawable = client.base | 0x1e1
+  const gc = client.base | 0x1e2
+  const source = new Uint8Array([
+    1, 1, 1, 0xff, 2, 2, 2, 0xff, 3, 3, 3, 0xff, 4, 4, 4, 0xff,
+    5, 5, 5, 0xff, 6, 6, 6, 0xff, 7, 7, 7, 0xff, 8, 8, 8, 0xff,
+  ])
+  await write_segment(shim, shmid, 0, source)
+  await deliver(state, client, packet(state, MIT_SHM.Attach, attach_body(shmseg, shmid)))
+  add_drawable(state, client, drawable, 4, 2)
+  await deliver(state, client, request(CORE.CreateGC, 0, [...u32(gc), ...u32(drawable), ...u32(0)]))
+  await deliver(state, client, request(CORE.SetClipRectangles, 0, [
+    ...u32(gc), ...i16(1), ...i16(1), ...i16(0), ...i16(0), ...u16(2), ...u16(1),
+  ]))
+  assert.equal(await deliver(state, client, packet(state, MIT_SHM.PutImage,
+    clipped_put_body(drawable, gc, 4, 2, 0, 0, 4, 2, 0, 0, shmseg, 0))), null)
+  const image = drawable_image(state, state.resources.get(drawable))
+  const pixels = await renderer_of(state).readback(image, { x: 0, y: 0, width: 4, height: 2 })
+  const at = (x, y) => [...pixels.subarray((y * 4 + x) * 4, (y * 4 + x) * 4 + 4)]
+  assert.deepEqual(at(1, 1), [6, 6, 6, 0xff], 'source (1,1) lands inside the clip')
+  assert.deepEqual(at(2, 1), [7, 7, 7, 0xff], 'source (2,1) lands inside the clip')
+  assert.deepEqual(at(0, 1), [0, 0, 0, 0], 'outside the clip is untouched')
+  assert.deepEqual(at(3, 1), [0, 0, 0, 0], 'past the clip is untouched')
+  await shim.shm_free(shmid)
+})
+
+await test('ShmPutImage crops a negative destination to the drawable', async () => {
+  const { state, client } = open()
+  const shmid = await shim.shm_new(4096)
+  const shmseg = client.base | 0x1e3
+  const drawable = client.base | 0x1e4
+  const source = new Uint8Array(4 * 4 * 4)
+  for (let index = 0; index < 16; index++) source.set([index, index, index, 0xff], index * 4)
+  await write_segment(shim, shmid, 0, source)
+  await deliver(state, client, packet(state, MIT_SHM.Attach, attach_body(shmseg, shmid)))
+  add_drawable(state, client, drawable, 2, 2)
+  assert.equal(await deliver(state, client, packet(state, MIT_SHM.PutImage,
+    clipped_put_body(drawable, 0, 4, 4, 0, 0, 4, 4, -1, -1, shmseg, 0))), null)
+  const image = drawable_image(state, state.resources.get(drawable))
+  const pixels = await renderer_of(state).readback(image, { x: 0, y: 0, width: 2, height: 2 })
+  assert.deepEqual([...pixels.subarray(0, 4)], [5, 5, 5, 0xff], 'source (1,1) lands at (0,0)')
+  assert.deepEqual([...pixels.subarray(4, 8)], [6, 6, 6, 0xff], 'source (2,1) lands at (1,0)')
+  assert.deepEqual([...pixels.subarray(8, 12)], [9, 9, 9, 0xff], 'source (1,2) lands at (0,1)')
+  await shim.shm_free(shmid)
+})
+
+await test('ShmPutImage accepts an XYBitmap format for a depth-1 pixmap', async () => {
+  const { state, client } = open()
+  const shmid = await shim.shm_new(4096)
+  const shmseg = client.base | 0x1e5
+  const drawable = client.base | 0x1e6
+  await write_segment(shim, shmid, 0, new Uint8Array([0x80, 0, 0, 0]))
+  await deliver(state, client, packet(state, MIT_SHM.Attach, attach_body(shmseg, shmid)))
+  add_drawable(state, client, drawable, 2, 1, 1)
+  assert.equal(await deliver(state, client, packet(state, MIT_SHM.PutImage,
+    clipped_put_body(drawable, 0, 2, 1, 0, 0, 2, 1, 0, 0, shmseg, 0, 1, 1))), null)
+  const record = state.resources.get(drawable)
+  assert.deepEqual([...record.bitmap.subarray(0, 2)], [1, 0], 'XYBitmap bits reach the shadow')
   await shim.shm_free(shmid)
 })

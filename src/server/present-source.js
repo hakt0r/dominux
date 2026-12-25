@@ -43,10 +43,19 @@ const forget_window = (source, window) => {
 // A source is drawn in place of the window image; it must not mark the window
 // as painted, or dropping the source later would draw an image the client never
 // filled — a black rectangle where the menu used to be.
+const source_records = (source) => {
+  if (source === null || source === undefined) return []
+  if (Array.isArray(source.records)) return source.records
+  return source.record === null || source.record === undefined ? [] : [source.record]
+}
+
+export const records_of = source_records
+
 export const attach = (window, pixmap, image, record) => {
   const previous = window.presentSource ?? null
   const same = previous !== null && previous.pixmap === pixmap
-  window.presentSource = { pixmap, image, record, width: pixmap.width, height: pixmap.height }
+  const records = same ? [...source_records(previous), record] : [record]
+  window.presentSource = { pixmap, image, record, records, width: pixmap.width, height: pixmap.height }
   remember_window(pixmap, window)
   if (same) return null
   forget_window(previous, window)

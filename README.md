@@ -20,7 +20,7 @@ Something for real Unix gigachads who still believe:
 - the wire is the ABI, not a suggestion
 - a display server should own its DRM device instead of asking a session manager for permission
 - a GPU is a pipe with a memory model, not a religion
-- 102 core opcodes and 18 extensions beat a "modern" protocol that needs a portal to open a window
+- 102 core opcodes and 19 extensions beat a "modern" protocol that needs a portal to open a window
 - JavaScript is fine when JavaScript is not the hot path
 - one executable with a SHA-256 beats 400 transitive dependencies and a lockfile
 - evdev is input, not a daemon with a D-Bus interface
@@ -79,9 +79,12 @@ clients ── unix socket ──► x11 codec ──► server state ──► 
 
 ## Status
 
-This is a bring-up tree, not a 1.0. The wire layer, resource model, core request
-set and extension dispatch are in place. The renderer and KMS backends are
-deliberately separated so either can be replaced without touching the protocol.
+The server is tested as a daily driver on real KMS hardware (host2: Arch/CachyOS,
+RTX 3060, HDMI-A-1) across video, gaming, browsing, vsync, fencing, artifacts,
+input and fd stability — see [`docs/DAILY-DRIVER.md`](./docs/DAILY-DRIVER.md)
+and [`docs/DAILY-RUN.md`](./docs/DAILY-RUN.md). The wire layer, resource model,
+core requests and extension dispatch are in place; the renderer and KMS
+backends stay separated so either can be replaced without touching the protocol.
 
 | Area | State |
 | --- | --- |
@@ -89,30 +92,30 @@ deliberately separated so either can be replaced without touching the protocol.
 | Core requests, replies, events, sequences | 102 opcodes implemented; see `docs/PROTOCOL.md` |
 | Resource / window / property / selection model | implemented |
 | BIG-REQUESTS | 1 minor opcode (`Enable`), framing in `connection.js` |
-| XFIXES | 35 minor opcodes |
+| XFIXES | 35 minor opcodes; cursor capture, save-set, region clips |
 | DAMAGE | 5 minor opcodes |
-| XInput2 | 25 minor opcodes (device model, selection, warp, grabs) |
-| XInput2 hierarchy | `AddMaster`/`RemoveMaster`/attach/detach tree; routing is still the core pair |
-| DRI3 | 9 minor opcodes (fd passing, pixmap records, fences, modifiers reply) |
-| RENDER | 26 minor opcodes; clip lists, repeat modes, linear/radial/conical gradients, glyphs and traps draw through the Vulkan pipeline |
-| PRESENT | 6 minor opcodes |
-| SHAPE | 9 minor opcodes |
-| Composite | 9 minor opcodes |
-| RANDR | 20 minor opcodes |
+| XInput2 | 25 minor opcodes plus hierarchy; real evdev slaves, hotplug, device classes (Scroll/Touch/Gesture), device-filtered selection, grabs/`AllowEvents` |
+| DRI3 | 12 minor opcodes (fd passing, pixmap records, fences, modifiers, syncobj) |
+| RENDER | filters, alpha maps, axis-aligned transforms, clip lists, repeat modes, gradients, glyphs, traps through the Vulkan pipeline |
+| PRESENT | 6 minor opcodes; flip/async/fence completions with kernel-anchored MSC |
+| SHAPE | 9 minor opcodes; bounding/clip/input shapes drive compositing and hit-testing, ShapeNotify |
+| Composite | 9 minor opcodes advertised; redirect/`NameWindowPixmap` are state stubs without backing storage (see `docs/ROADMAP.md`) |
+| RANDR | 20 minor opcodes; outputs, CRTCs, monitors, providers and rescan |
 | MIT-SHM | 8 minor opcodes |
-| SYNC | 20 minor opcodes |
-| XKEYBOARD | 9 minor opcodes; real keymap/modifier state, client overrides, StateNotify |
+| SYNC | 20 minor opcodes; xshmfence pages shared with Present/DRI3 fences |
+| XKEYBOARD | real layouts from libxkbcommon: groups, AltGr/Level3, dead keys, modifiers, actions, indicators, LEDs (`docs/XKB.md`) |
+| XFree86-VidModeExtension | 2.2 mode queries for Mesa/Chromium MSC rate |
 | GLX | 18 minor opcodes |
 | XTEST | 4 minor opcodes |
 | XC-MISC | 3 minor opcodes |
 | Xinerama | 6 minor opcodes |
 | X-Resource | 6 minor opcodes |
-| DRM/KMS output | `SETCRTC` modeset plus double-buffered page flips with vblank completion, hardware cursor plane, dmabuf scanout |
+| DRM/KMS output | `SETCRTC` modeset plus double-buffered page flips with vblank completion, hardware cursor plane, direct scanout, dmabuf scanout |
 | Transport | unix socket by default, TCP with `-listen tcp`; `xhost` access control; see `docs/NETWORK.md` |
 | Vulkan | SPIR-V shaders, blend pipelines (over/src/add/in/out/atop/xor), textures, A8 glyph masks, triangle path, dmabuf import/export, device entry points via `vkGetDeviceProcAddr` |
 | Text rasterisation | 8x8 core font plus an A8 RENDER glyph atlas |
-| Compositor | walks the window tree, clips to parents, draws borders and the software cursor into the scanout image |
-| evdev input | key/button/axis translation, XI2 events |
+| Compositor | walks the window tree, clips to parent and shape regions, draws borders and the cursor into the scanout image |
+| evdev input | hotplug rescan, hi-res/fractional scroll, touchpad gestures, XI2 slave devices and hierarchy events |
 | Software fallback | none: the CPU path only copies the Vulkan result to a dumb framebuffer when dmabuf export is unavailable |
 
 The backend `open_display` path wires DRM/KMS, Vulkan and evdev. The renderer
@@ -148,8 +151,8 @@ limited to the client's RENDER markers: QEMU's `egl-headless` backend cannot
 screendump, and the venus dmabuf is not mmappable from the guest. That is a
 verification gap, not a rendering gap. We will not pretend otherwise.
 
-The honest gaps are listed in [`docs/RUNTIME-GAPS.md`](./docs/RUNTIME-GAPS.md).
-Read them before you file the bug we already know about.
+Remaining open work is tracked in [`ROADMAP.md`](./ROADMAP.md); hardware results
+and known environment quirks live in [`docs/DAILY-RUN.md`](./docs/DAILY-RUN.md).
 
 ## Launch and update
 
@@ -177,7 +180,8 @@ native shim) are inside it. `--help` works on every command.
 See [`docs/CLI.md`](./docs/CLI.md) for the full surface, the session config, the
 systemd units, the launcher keys and troubleshooting,
 [`docs/BUNDLES.md`](./docs/BUNDLES.md) for the component policy and the display
-manager, and [`docs/RELEASE.md`](./docs/RELEASE.md) for the auditable build.
+manager, [`docs/XKB.md`](./docs/XKB.md) for layouts and dead keys, and
+[`docs/RELEASE.md`](./docs/RELEASE.md) for the auditable build and publication.
 
 ## Run
 
@@ -266,7 +270,7 @@ tools/          the dominux CLI: session profiles, components, dm, TUI
 contrib/        text-only theme assets and the bundle drop-in directory
 scripts/        build-kernel, make-initramfs, run-qemu, check
 site/           the homepage at dominux.hktr.de, logo included
-docs/           architecture, protocol, bundles, backend, runtime gaps
+docs/           architecture, protocol, bundles, backend, XKB, VT, release, verification
 tests/          codec and fixture tests
 ```
 
@@ -292,9 +296,12 @@ syscall would do, we will measure it, laugh, and close the PR.
 For serious contributors and implementers:
 
 - [ARCHITECTURE](docs/ARCHITECTURE.md) – one tick, one flush, and who owns what
-- [PROTOCOL](docs/PROTOCOL.md) – implemented opcodes and the not-implemented lists
+- [PROTOCOL](docs/PROTOCOL.md) – implemented opcodes and per-extension notes
 - [BACKEND](docs/BACKEND.md) – the C ABI, struct offsets, ioctl numbers, Vulkan entry points
-- [RUNTIME-GAPS](docs/RUNTIME-GAPS.md) – the honest list
+- [XKB](docs/XKB.md) – keyboard layouts, dead keys and state
+- [DAILY-DRIVER](docs/DAILY-DRIVER.md) – the eight-scenario hardware harness
+- [DAILY-RUN](docs/DAILY-RUN.md) – host2 hardware evidence and known quirks
+- [RELEASE](docs/RELEASE.md) – build, manifest and homepage publication
 - [NOISE](docs/NOISE.md) – making the server quiet by counting, not guessing
 
 Now [fork](https://strudel.cc/#c2V0Q3BtKDI0MC80KQoKJDogcygicm9sYW5kczUwX2JkIH4gfiB%2BIHJvbGFuZHM1MF9iZCB%2BIH4gfiIpLmdhaW4oMS41KQokOiBzKCJiZCB%2BIH4gfiBiZCB%2BIH4gfiIpLmdhaW4oMS41KS5lYXJseSgwLjAxKQokOiBzKCJ%2BIH4gfiByb2xhbmR0cjkwOV9zZDozIH4gfiByb2xhbmR0cjkwOV9zZDozIH4iKS5nYWluKDEuNSkKJDogcygic2luKjQiKS5uKCIzNiIpLmxhdGUoMC4wMSkuZGVjYXkoMC4xNSkuZ2FpbigyKQokOiBzKCJnbV9kaXN0b3J0aW9uX2d1aXRhcio0IikubigiWzY0IDYgNF0vMiAyIDIgWzQyXSIp), measure your gremlin, and get to work.

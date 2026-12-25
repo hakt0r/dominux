@@ -222,37 +222,76 @@ if (shim !== null) {
     assert.ok(record.pointer !== null && record.pointer !== undefined, 'the fence page is mapped')
     assert.equal(record.triggered, false, 'initially_triggered was false')
     await shim.munmap(shared, PAGE)
-    await shim.munmap(record.pointer, PAGE)
     free_resource(state, fence)
+    await settle()
   })
 
-  await test('FDFromFence is an honest BadImplementation', async () => {
+  await test('FDFromFence exports a shared fence page fd', async () => {
     const { state, client } = open()
-    const output = await deliver(state, client, packet(state, DRI3.FDFromFence, [...u32(state.screen.root), ...u32(0)]))
-    is_error(output, ERROR.Implementation)
+    const drawable = drawable_body(state, client, client.base | 0x162, 2, 2)
+    const fence = client.base | 0x163
+    const fd = await shim.memfd_create('dri3-fence', PAGE)
+    assert.ok(fd >= 0)
+    const shared = await shim.mmap(PAGE, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0)
+    await shim.write_bytes(shared, new Uint8Array([0, 0, 0, 0]))
+    assert.equal(await deliver(state, client, packet(state, DRI3.FenceFromFD, fence_body(drawable, fence)), [fd]), null)
+    const record = state.resources.get(fence)
+    await record.ready
+    const output = await deliver(state, client, packet(state, DRI3.FDFromFence, [...u32(drawable), ...u32(fence)]))
+    assert.equal(output.bytes[0], 1, 'FDFromFence replies')
+    assert.equal(output.bytes[1], 1, 'one fd')
+    assert.ok(output.fds[0] >= 0, 'the fd is open')
+    const mapping = await shim.mmap(PAGE, PROT_READ, MAP_SHARED, output.fds[0], 0)
+    assert.deepEqual([...(await shim.read_bytes(mapping, 4))], [0, 0, 0, 0], 'the page starts untriggered')
+    const sync_major = state.byName.get('SYNC').major
+    assert.equal(await deliver(state, client, request(sync_major, 15, u32(fence))), null, 'TriggerFence')
+    await settle()
+    assert.deepEqual([...(await shim.read_bytes(mapping, 4))], [1, 0, 0, 0], 'triggering signals the shared page')
+    await shim.munmap(mapping, PAGE)
+    await shim.close(output.fds[0])
+    await shim.munmap(shared, PAGE)
+    free_resource(state, fence)
+    await settle()
+  })
+
+  await test('FDFromFence validates the drawable and fence', async () => {
+    const { state, client } = open()
+    const output = await deliver(state, client, packet(state, DRI3.FDFromFence, [...u32(0x400000), ...u32(0)]))
+    is_error(output, ERROR.Drawable)
   })
 
   await test('GetSupportedModifiers reports the plane modifier set', async () => {
     const { state, client } = open()
     state.hooks.ext.dri3.modifiers = () => [0n, 0x0100000000000002n]
-    const body = [...u32(state.screen.root), ...u32(0x34325258), 1, 0, 0, 0]
+    const body = [...u32(state.screen.root), ...u8(24), ...u8(32), 0, 0]
     const output = await deliver(state, client, packet(state, DRI3.GetSupportedModifiers, body))
     const reply = view(output.bytes)
     assert.equal(output.bytes[0], 1, 'GetSupportedModifiers replies')
-    assert.equal(reply.getUint32(8, true), 2, 'two screen modifiers')
-    assert.equal(reply.getUint32(12, true), 0, 'linear, low half')
-    assert.equal(reply.getUint32(16, true), 0, 'linear, high half')
-    assert.equal(reply.getUint32(20, true), 2, 'the tiled modifier, low half')
-    assert.equal(reply.getUint32(24, true), 0x01000000, 'the tiled modifier, high half')
-    assert.equal(reply.getUint32(28, true), 2, 'the same set is reported as window modifiers')
+    assert.equal(reply.getUint32(8, true), 2, 'two window modifiers')
+    assert.equal(reply.getUint32(12, true), 2, 'two screen modifiers')
+    assert.equal(reply.getUint32(32, true), 0, 'linear, low half')
+    assert.equal(reply.getUint32(36, true), 0, 'linear, high half')
+    assert.equal(reply.getUint32(40, true), 2, 'the tiled modifier, low half')
+    assert.equal(reply.getUint32(44, true), 0x01000000, 'the tiled modifier, high half')
+    assert.equal(reply.getUint32(48, true), 0, 'screen linear, low half')
+    assert.equal(reply.getUint32(56, true), 2, 'screen tiled, low half')
+    assert.equal(output.bytes.length, 64, 'fixed header plus two modifier lists')
   })
 
   await test('GetSupportedModifiers is empty without a plane', async () => {
     const { state, client } = open()
-    const body = [...u32(state.screen.root), ...u32(0x34325258), 1, 0, 0, 0]
+    const body = [...u32(state.screen.root), ...u8(24), ...u8(32), 0, 0]
     const output = await deliver(state, client, packet(state, DRI3.GetSupportedModifiers, body))
     assert.equal(output.bytes[0], 1, 'GetSupportedModifiers replies')
-    assert.equal(view(output.bytes).getUint32(8, true), 0, 'no modifiers')
-    assert.equal(view(output.bytes).getUint32(12, true), 0, 'no window modifiers')
+    assert.equal(view(output.bytes).getUint32(8, true), 0, 'no window modifiers')
+    assert.equal(view(output.bytes).getUint32(12, true), 0, 'no screen modifiers')
+    assert.equal(output.bytes.length, 32, 'header only')
+  })
+
+  await test('GetSupportedModifiers rejects an unknown window', async () => {
+    const { state, client } = open()
+    const body = [...u32(0x400000), ...u8(24), ...u8(32), 0, 0]
+    const output = await deliver(state, client, packet(state, DRI3.GetSupportedModifiers, body))
+    is_error(output, ERROR.Window)
   })
 }

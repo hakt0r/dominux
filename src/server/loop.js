@@ -3,11 +3,11 @@
 import { mkdir, chmod, readFile, writeFile, remove } from 'rt:io'
 import { onSignal, SIG, expectBlock } from 'rt:os'
 import { FOCUS } from 'rt:x11/server/protocol/opcodes.js'
-import { create_log } from '../log.js'
+import { open_log } from '../log.js'
 import { create_client, receive, take_output, keep_remainder, close_client, release_client_id } from './connection.js'
 import { free_resource } from 'rt:x11/server/resources.js'
 import { absolute_position, destroy_subtree } from 'rt:x11/server/windows.js'
-import { drawable_destroy } from './drawables.js'
+import { drawable_destroy, scene_changed } from './drawables.js'
 import { mark_damage } from 'rt:x11/server/damage.js'
 import { notify_destroy } from 'rt:x11/server/events.js'
 import { load_shim } from '../backend/shim.js'
@@ -142,6 +142,7 @@ const destroy_window = (state, window, silent = false) => {
   drawable_destroy(state, window)
   free_resource(state, window.id)
   mark_damage(state, state.screen.root, box.x, box.y, box.width, box.height)
+  scene_changed(state)
 }
 
 const socket_path = (display) => `/tmp/.X11-unix/X${display}`
@@ -286,7 +287,10 @@ const maybe_read = async (state, shim, client, buffer, fd_block) => {
 }
 
 const close_fds = async (shim, fds) => {
-  for (const fd of fds) await shim.close(fd).catch(noop)
+  for (const fd of fds ?? []) {
+    if (!(fd >= 0)) continue
+    await Promise.resolve().then(() => shim.close(fd)).catch(noop)
+  }
 }
 
 const pump_repeat = (state, now) => {
@@ -302,7 +306,7 @@ const pump_repeat = (state, now) => {
       continue
     }
     if (now < due) continue
-    repeat_key(state, keycode)
+    repeat_key(state, keycode, now)
     state.input.repeatTimers.set(keycode, now + interval)
   }
 }
@@ -327,7 +331,9 @@ const stall_check = async (client, output, sent, shim, log) => {
   const waited = Date.now() - client.stalledSince
   if (client.pending.length <= CLIENT_OUTPUT_LIMIT && waited < CLIENT_STALL_MS) return
   await close_fds(shim, client.outFds)
+  await close_fds(shim, client.fds)
   client.outFds = []
+  client.fds = []
   client.pending = new Uint8Array(0)
   client.closed = true
   log.warn('client', 'output stalled, closing', { id: client.id, pending: output.bytes.length, ms: waited })
@@ -409,13 +415,17 @@ const free_client = (state, client) => {
   }
 }
 
-const reap = async (state, shim, log) => {
+export const reap = async (state, shim, log) => {
   const closed = state.clients.filter((client) => client.closed)
   for (const client of closed) {
     release_client_id(state, client.id)
     release_client_grabs(state, client)
     free_client(state, client)
-    await shim.close(client.fd).catch(noop)
+    await close_fds(shim, client.outFds)
+    await close_fds(shim, client.fds)
+    client.outFds = []
+    client.fds = []
+    await Promise.resolve().then(() => shim.close(client.fd)).catch(noop)
     state.clients = state.clients.filter((other) => other !== client)
     log.debug('client', 'closed', { id: client.id })
   }
@@ -499,7 +509,7 @@ export const build_phases = (state, display, wayland) => {
 }
 
 export const serve = async (state, display, config) => {
-  const log = create_log(config.logLevel)
+  const log = open_log(config.logLevel, config.logFile)
   const report_tick_error = tick_error_reporter(log)
   const shim = await load_shim()
   const wayland = await open_wayland(state, config).catch(no_wayland)

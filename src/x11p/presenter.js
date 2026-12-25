@@ -17,6 +17,8 @@ const DRI3_NAME = 'DRI3'
 export const PRESENT_NAME = 'Present'
 const PIXMAP_FIRST = 4
 const FREE_PIXMAP = 54
+const DESTROY_FENCE = 17
+const SYNC_NAME = 'SYNC'
 const PAGE = 4096
 const PROT_RW = 3
 const MAP_SHARED = 1
@@ -25,6 +27,7 @@ const IDLE_POLL_MS = 4
 const IDLE_LIMIT_MS = 500
 const FENCE_ZERO = new Uint8Array(FENCE_BYTES)
 const the_error = (error) => error
+const the_null = () => null
 const tracing = env('DOMINUX_BAR_TRACE') === '1'
 const trace = (label) => { if (tracing) console.error(`dominux present: ${label}`) }
 const sleep_ms = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
@@ -51,6 +54,13 @@ const extension_major = async (connection, name) => {
   return info.major
 }
 
+const extension_major_or_null = async (connection, name) => {
+  const reply = await connection.roundtrip(query_extension(name)).catch(the_null)
+  if (reply === null) return null
+  const info = query_extension_reply(reply)
+  return info.present ? info.major : null
+}
+
 const negotiate = async (connection) => {
   trace('negotiate dri3')
   const dri3_major = await extension_major(connection, DRI3_NAME)
@@ -62,7 +72,8 @@ const negotiate = async (connection) => {
   await connection.roundtrip(dri3.open(dri3_major, connection.root))
   trace('negotiate present version')
   await connection.roundtrip(present_wire.query_version(present_major))
-  return { dri3: dri3_major, present: present_major }
+  const sync_major = await extension_major_or_null(connection, SYNC_NAME)
+  return { dri3: dri3_major, present: present_major, sync: sync_major }
 }
 
 const slot_of = (state, index) => {
@@ -128,7 +139,10 @@ const open_fence = async (state, slot) => {
   const packet = dri3.fence_from_fd(state.dri3, { drawable: state.window, fence, triggered: false })
   const passed = await dri3.send_with_fds(state.connection, packet, [fd]).catch(the_error)
   await state.shim.close(fd).catch(the_error)
-  if (passed instanceof Error) return null
+  if (passed instanceof Error) {
+    await state.shim.munmap(pointer, PAGE).catch(the_error)
+    return null
+  }
   slot.fence = { id: fence, pointer }
   return slot.fence
 }
@@ -199,13 +213,23 @@ const present_frame = async (state) => {
   return true
 }
 
-const close_slots = async (state) => {
+const destroy_fence = async (state, slot) => {
+  if (slot.fence === null) return null
+  const fence = slot.fence
+  slot.fence = null
+  if (state.shim !== null) await state.shim.munmap(fence.pointer, PAGE).catch(the_error)
+  if (state.sync !== null && state.sync !== undefined) {
+    await state.connection.send(request(state.sync, DESTROY_FENCE, u32(fence.id))).catch(the_error)
+  }
+  return null
+}
+
+export const close_slots = async (state) => {
   for (const slot of state.slots) {
     if (slot === undefined) continue
     await wait_idle(state, slot)
     await release_slot(state, slot)
-    if (slot.fence !== null && state.shim !== null) await state.shim.munmap(slot.fence.pointer, PAGE).catch(the_error)
-    slot.fence = null
+    await destroy_fence(state, slot)
   }
   return null
 }
@@ -223,6 +247,7 @@ const create_dri3_presenter = async ({
     depth,
     dri3: majors.dri3,
     present: majors.present,
+    sync: majors.sync ?? null,
     id_base: connection.id_base,
     shim: connection.shim ?? null,
     surface,

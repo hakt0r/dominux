@@ -50,7 +50,7 @@ else
 fi
 
 if [ "$NUDGE" -eq 1 ]; then
-    echo "VTCHECK WARN: the kernel's process-directed SIGUSR2 did not reach the server's signalfd"
+    echo "VTCHECK WARN: the kernel's process-directed VT release signal did not reach the server's signalfd"
     echo "VTCHECK WARN: the probe re-sent relsig to the VT-owning thread; the handshake below is"
     echo "VTCHECK WARN: real, but runtime signal ownership is still broken (see the thread masks)."
 elif grep -Fq 'VTPROBE relay off' "$CONSOLE"; then

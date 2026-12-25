@@ -59,6 +59,11 @@ long dx_send_fds(int fd, const void *buf, size_t count, const int *fds, int fd_c
 
 int dx_poll(void *fds, unsigned long nfds, int timeout_ms);
 
+int dx_dup(int fd);
+int dx_shmfence_trigger(void *addr);
+int dx_shmfence_reset(void *addr);
+int dx_shmfence_query(void *addr);
+
 int dx_getpid(void);
 int dx_errno(void);
 const char *dx_strerror(int err);

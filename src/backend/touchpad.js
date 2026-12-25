@@ -13,9 +13,9 @@ const TAP_SLOP_MIN = 4
 
 export const SCROLL_FINGERS = 2
 export const SWIPE_FINGERS = 3
-export const SCROLL_PIXELS_PER_DETENT = 80
-export const SWIPE_PIXELS_PER_DETENT = 180
-export const PINCH_PIXELS_PER_DETENT = 60
+export const SCROLL_UNITS_PER_DETENT = 80
+export const SWIPE_UNITS_PER_DETENT = 180
+export const PINCH_UNITS_PER_DETENT = 60
 const PINCH_DOMINANCE = 1.4
 const GESTURE_TAP_SLOP = 4
 
@@ -87,12 +87,12 @@ export const live_count = (device) =>
   device.toolFingers > 0 ? device.toolFingers : live_slots(device).length
 
 const centroid = (slots) => ({
-  x: slots.reduce((sum, slot) => sum + slot.px, 0) / slots.length,
-  y: slots.reduce((sum, slot) => sum + slot.py, 0) / slots.length,
+  x: slots.reduce((sum, slot) => sum + slot.x, 0) / slots.length,
+  y: slots.reduce((sum, slot) => sum + slot.y, 0) / slots.length,
 })
 
 const spread_of = (slots, center) =>
-  slots.reduce((sum, slot) => sum + Math.hypot(slot.px - center.x, slot.py - center.y), 0) / slots.length
+  slots.reduce((sum, slot) => sum + Math.hypot(slot.x - center.x, slot.y - center.y), 0) / slots.length
 
 const clear_gesture = (device) => {
   const state = device.gesture
@@ -100,40 +100,43 @@ const clear_gesture = (device) => {
   return []
 }
 
-const wheel_update = (device, horizontal, vertical, step) => {
-  if (horizontal === 0 && vertical === 0) return []
+const wheel_update = (device, horizontal, vertical, scrollX = 0, scrollY = 0) => {
+  if (horizontal === 0 && vertical === 0 && scrollX === 0 && scrollY === 0) return []
+  if (horizontal !== 0 || vertical !== 0) tap_cancel(device)
+  return [{ type: 'gesture', horizontal, vertical, scrollX, scrollY }]
+}
+
+const accumulate = (device, axis, delta, units) => {
   const state = device.gesture
-  state.scrollX -= horizontal * step
-  state.scrollY -= vertical * step
-  tap_cancel(device)
-  return [{ type: 'wheel', horizontal, vertical }]
+  state[axis] += delta
+  const steps = Math.trunc(state[axis] / units)
+  state[axis] -= steps * units
+  return steps
 }
 
 const scroll = (device, dx, dy) => {
-  const state = device.gesture
-  state.scrollX += dx * TOUCHPAD_SENSITIVITY
-  state.scrollY += dy * TOUCHPAD_SENSITIVITY
-  const horizontal = Math.trunc(state.scrollX / SCROLL_PIXELS_PER_DETENT)
-  const vertical = Math.trunc(state.scrollY / SCROLL_PIXELS_PER_DETENT)
-  return wheel_update(device, horizontal, vertical, SCROLL_PIXELS_PER_DETENT)
+  const sx = dx * TOUCHPAD_SENSITIVITY
+  const sy = dy * TOUCHPAD_SENSITIVITY
+  const horizontal = accumulate(device, 'scrollX', sx, SCROLL_UNITS_PER_DETENT)
+  const vertical = accumulate(device, 'scrollY', sy, SCROLL_UNITS_PER_DETENT)
+  return wheel_update(device, horizontal, vertical, -sx, sy)
 }
 
 const swipe = (device, dx, dy) => {
   const horizontal = Math.abs(dx) >= Math.abs(dy)
-  const state = device.gesture
-  state.scrollX += horizontal ? dx * TOUCHPAD_SENSITIVITY : 0
-  state.scrollY += horizontal ? 0 : dy * TOUCHPAD_SENSITIVITY
-  const side = horizontal ? Math.trunc(state.scrollX / SWIPE_PIXELS_PER_DETENT) : 0
-  const forward = horizontal ? 0 : Math.trunc(state.scrollY / SWIPE_PIXELS_PER_DETENT)
-  return wheel_update(device, side, forward, SWIPE_PIXELS_PER_DETENT)
+  const sx = horizontal ? dx * TOUCHPAD_SENSITIVITY : 0
+  const sy = horizontal ? 0 : dy * TOUCHPAD_SENSITIVITY
+  const side = accumulate(device, 'scrollX', sx, SWIPE_UNITS_PER_DETENT)
+  const forward = accumulate(device, 'scrollY', sy, SWIPE_UNITS_PER_DETENT)
+  return wheel_update(device, side, forward)
 }
 
 const pinch = (device, delta) => {
   const state = device.gesture
   state.pinch += delta * TOUCHPAD_SENSITIVITY
-  const detents = Math.trunc(state.pinch / PINCH_PIXELS_PER_DETENT)
+  const detents = Math.trunc(state.pinch / PINCH_UNITS_PER_DETENT)
   if (detents === 0) return []
-  state.pinch -= detents * PINCH_PIXELS_PER_DETENT
+  state.pinch -= detents * PINCH_UNITS_PER_DETENT
   tap_cancel(device)
   return [{ type: 'pinch', detents }]
 }

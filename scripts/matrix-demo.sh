@@ -4,7 +4,7 @@
 #
 #   scripts/matrix-demo.sh [--display N] [--skip-browser] [--keep]
 #
-# Screenshots land in docs/screens/. The server log, per-capture GetImage
+# Screenshots land in $DOMINUX_SCREENS (default /tmp/dominux-screens). The server log, per-capture GetImage
 # histograms and the generated wallpaper/page/terminal stay under
 # /tmp/vq-matrix-demo-N. Requires podman, localhost/dominux-apps:latest,
 # python3 with Pillow and a host DISPLAY the nested window can open on (:0).
@@ -14,7 +14,7 @@ set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 JSREX="$ROOT/../../target/release/jsrex"
 IMAGE=localhost/dominux-apps:latest
-SCREENS="$ROOT/docs/screens"
+SCREENS=${DOMINUX_SCREENS:-/tmp/dominux-screens}
 HOST_DISPLAY=${DISPLAY:-:0}
 DISPLAY_NUM=
 BROWSER=1
@@ -73,7 +73,7 @@ import sys
 from PIL import Image
 Image.open(sys.argv[1]).save(sys.argv[2])
 PY
-    note "captured docs/screens/$1.png"
+    note "captured $SCREENS/$1.png"
 }
 cleanup() {
     [ "$KEEP" -eq 1 ] && { note "keeping :$DISPLAY_NUM pid $SERVER_PID"; return 0; } || true

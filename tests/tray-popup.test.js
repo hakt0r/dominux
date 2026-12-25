@@ -149,6 +149,24 @@ test('popup opens once and sequences update, move, poll and close', async () => 
   assert.equal(await handle.poll(), null)
 })
 
+test('closing a popup handle closes its frame pipe', async () => {
+  const native = fake_native()
+  let closed = 0
+  const frames = {
+    warm: async () => null,
+    reset: () => {},
+    deliver: async () => null,
+    async close() {
+      closed += 1
+      return null
+    },
+  }
+  const popup = create_popup({ native, frames })
+  const handle = await popup.open({ document: 'x', x: 0, y: 0, width: 10, height: 10 })
+  assert.equal(await handle.close(), true)
+  assert.equal(closed, 1, 'the frame pipe and its owned connection close with the popup')
+})
+
 test('only one popup exists at a time', async () => {
   const native = fake_native()
   const popup = create_popup({ native })

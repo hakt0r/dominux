@@ -561,8 +561,10 @@ await test('a pen hovers with the pointer while the tip is up', () => {
   report(tablet, EV_KEY, BTN_TOOL_PEN, 1)
   abs_report(tablet, ABS_X, 1800)
   abs_report(tablet, ABS_Y, 1200)
+  const x = scale(1800, 0, 3000, 1280)
+  const y = scale(1200, 0, 2000, 800)
   assert.deepEqual(motion_event(tablet, { x: 0, y: 0 }, 5), {
-    type: 'motion', x: scale(1800, 0, 3000, 1280), y: scale(1200, 0, 2000, 800), time: 5,
+    type: 'motion', x, y, dx: x, dy: y, time: 5,
   })
 })
 

@@ -22,7 +22,9 @@ Two independent handovers happen on every switch:
   server must `drmDropMaster` so the next master can take the card, and
   `drmSetMaster` when it comes back.
 
-Both signals are `SIGUSR2` (Linux `SIGUSR2` is 12), the value Xorg uses.
+Both signals are `SIGRTMIN` (34 on glibc), chosen so the handshake cannot be
+confused with the runtime's trace toggles (`SIGUSR1`/`SIGUSR2`) or an
+operator's `kill -USR2`.
 `rt:os`'s `onSignal` installs one process-wide handler that only bumps a
 counter (and wakes an eventfd), so the handler never runs in the middle of an
 ioctl and the delivery cannot land on a bystander thread. The control compares
@@ -36,7 +38,7 @@ that counter with what it has seen on the next `display.present` tick.
    and `VT_WAITACTIVE` and reopen the console — the old fd would still address
    the old VT.
 3. Save the current `vt_mode` with `VT_GETMODE`.
-4. `VT_SETMODE` with `VT_PROCESS`, `relsig = acqsig = SIGUSR2`.
+4. `VT_SETMODE` with `VT_PROCESS`, `relsig = acqsig = SIGRTMIN`.
 5. Activate the VT if a switch happened during setup.
 6. `KDSETMODE(KD_GRAPHICS)`, so fbcon stops drawing over the scanout.
 
@@ -51,8 +53,8 @@ no code in `src/server/**` changed.
 | Delivery | State | Transition | `tick()` |
 | --- | --- | --- | --- |
 | — | active | nothing | `true` |
-| `SIGUSR2` | active | release | `false` |
-| `SIGUSR2` | released | acquire | `true` when master, else `false` |
+| `SIGRTMIN` | active | release | `false` |
+| `SIGRTMIN` | released | acquire | `true` when master, else `false` |
 | — | released | nothing | `false` |
 
 Release, in order: `drmDropMaster`, `KDSETMODE(KD_TEXT)`, `VT_RELDISP(1)`
@@ -124,10 +126,7 @@ Three of them differ from what a first reading of the ioctl names suggests:
   server still wakes at least every 250 ms (the scale check), so a switch is
   handled within a tick or two rather than instantly.
 
-- `SIGUSR2` is also the jsrex runtime's "disable tracing" signal. Both the VT
-  control and the trace toggle register on the same process-wide dispatcher, so
-  one delivery runs both handlers; neither shadows the other. Tracing can still
-  be turned on with `SIGUSR1`.
+
 - `dx_ioctl` passes its third argument as a pointer, which is wrong for
   `VT_ACTIVATE`, `VT_WAITACTIVE`, `VT_RELDISP` and `KDSETMODE` — those take the
   value in that register slot. `vt.js` calls libc's `ioctl` through `rt:ffi`
@@ -146,10 +145,14 @@ running".
 
 Proven by `scripts/bootcheck.sh`: the real ioctl calls under
 `CAP_SYS_TTY_CONFIG`, libc's variadic `ioctl` ABI under `rt:ffi`,
-`VT_WAITACTIVE` at startup, the kernel's `SIGUSR2` delivery through the
+`VT_WAITACTIVE` at startup, the kernel's `SIGRTMIN` delivery through the
 process-wide handler, Ctrl+Alt+F1/F2 release and re-acquire with no relay, and
 the re-acquire modeset against the virtio driver.
 
-Still unproven: a real display manager switching to the VT before spawning the
-server (the rig starts the DM and the server in the same boot), and DRM master
-handover between two independent masters on bare metal.
+Proven live on host2 (RTX 3060, KMS, Fix pass 3): `chvt` away and back logged
+`dominux: VT released` then `dominux: VT acquired`, and the post-switch cadence
+ran at 16353.8 µs mean with zero drops/late frames.
+
+Still unproven: DRM master handover between two independent masters on bare
+metal, and a display manager that switches to the VT before spawning the server
+in a separate boot stage.

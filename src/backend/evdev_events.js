@@ -46,6 +46,8 @@ export const REL_X = 0
 export const REL_Y = 1
 export const REL_HWHEEL = 6
 export const REL_WHEEL = 8
+export const REL_WHEEL_HI_RES = 11
+export const REL_HWHEEL_HI_RES = 12
 export const ABS_X = 0
 export const ABS_Y = 1
 export const ABS_MT_POSITION_X = 0x35
@@ -54,6 +56,8 @@ const ABS_MT_SLOT = 0x2f
 export const ABS_MT_TRACKING_ID = 0x39
 
 const KEYCODE_LIMIT = KEYCODE_MAX - 8
+export const HI_RES_PER_DETENT = 120
+const WHEEL_LIMIT = 32
 
 const BTN_TOOL_FINGER = 0x145
 const BTN_TOOL_DOUBLETAP = 0x14d
@@ -102,13 +106,13 @@ export const create_device = (fields = {}) => {
   const leds = fields.leds ?? 0
   return {
     fd: fields.fd ?? -1, path: fields.path ?? '', name: fields.name ?? '', phys: fields.phys ?? '',
-    props, abs, caps, keys: fields.keys ?? new Set(), rep: fields.rep ?? null,
-    direct, buttonpad, pen: caps.pen === true,
+    props, abs, caps, keys: fields.keys ?? new Set(), keyCodes: fields.keyCodes ?? caps.keyCodes ?? [],
+    rep: fields.rep ?? null, direct, buttonpad, pen: caps.pen === true,
     width: fields.width ?? 1280, height: fields.height ?? 800,
     useAbs: abs.x !== null && abs.y !== null && (direct || caps.relative !== true),
     dx: 0, dy: 0, absX: abs.x?.value ?? 0, absY: abs.y?.value ?? 0,
     moved: false, lastX: null, lastY: null, slot: 0, mtSlot: null,
-    dropped: false, applied: false, leds, lastLeds: leds,
+    dropped: false, applied: false, leds, lastLeds: leds, wheelV: 0, wheelH: 0,
     active: new Set(), slots: [], tap: null, touching: false, tools: new Set(), toolFingers: 0,
     gesture: create_gesture(), clickButton: null, penMode: null, penButtons: new Set(),
   }
@@ -118,11 +122,11 @@ const tracks_touch = (device) => device.caps.touch || device.abs.mt || device.ab
 const touch_active = (device) => device.touching || device.active.size > 0
 const in_range = (axis, value) => value >= axis.minimum && value <= axis.maximum
 
-const wheel_events = (event, time) => {
-  const wheel = WHEEL_BUTTONS.get(event.code)
-  const count = Math.min(Math.abs(event.value), 32)
-  if (count === 0) return []
-  const number = event.value > 0 ? wheel.positive : wheel.negative
+const detent_events = (code, value, time) => {
+  if (value === 0) return []
+  const wheel = WHEEL_BUTTONS.get(code)
+  const count = Math.min(Math.abs(value), WHEEL_LIMIT)
+  const number = value > 0 ? wheel.positive : wheel.negative
   const pair = [
     { type: 'button', button: number, pressed: true, time },
     { type: 'button', button: number, pressed: false, time },
@@ -130,7 +134,16 @@ const wheel_events = (event, time) => {
   return Array.from({ length: count }, () => pair).flat()
 }
 
-const detent_events = (code, value, time) => (value === 0 ? [] : wheel_events({ code, value }, time))
+const scroll_event = (horizontal, vertical, time) =>
+  horizontal === 0 && vertical === 0 ? [] : [{ type: 'scroll', horizontal, vertical, time }]
+
+const hi_res_detents = (device, axis, value) => {
+  const field = axis === 'vertical' ? 'wheelV' : 'wheelH'
+  const total = device[field] + value
+  const detents = Math.trunc(total / HI_RES_PER_DETENT)
+  device[field] = total - detents * HI_RES_PER_DETENT
+  return detents
+}
 
 const pinch_events = (detents, time) => {
   if (detents === 0) return []
@@ -144,6 +157,7 @@ const pinch_events = (detents, time) => {
 const update_events = (update, time) => {
   if (update.type === 'pinch') return pinch_events(update.detents, time)
   return [
+    ...scroll_event(update.scrollX ?? 0, update.scrollY ?? 0, time),
     ...detent_events(REL_HWHEEL, -update.horizontal, time),
     ...detent_events(REL_WHEEL, update.vertical, time),
   ]
@@ -330,7 +344,24 @@ const touch_tracking = (device, event, time) =>
   (event.value >= 0 ? touch_down(device, event.value, time) : touch_up(device, time))
 
 const translate_rel = (device, event, time) => {
-  if (WHEEL_BUTTONS.has(event.code)) return wheel_events(event, time)
+  if (event.code === REL_WHEEL_HI_RES) {
+    const detents = hi_res_detents(device, 'vertical', event.value)
+    return [...scroll_event(0, event.value, time), ...detent_events(REL_WHEEL, detents, time)]
+  }
+  if (event.code === REL_HWHEEL_HI_RES) {
+    const detents = hi_res_detents(device, 'horizontal', event.value)
+    return [...scroll_event(event.value, 0, time), ...detent_events(REL_HWHEEL, detents, time)]
+  }
+  if (event.code === REL_WHEEL) {
+    if (device.caps.wheelHiRes === true) return []
+    const scroll = device.caps.wheel === true ? scroll_event(0, event.value * HI_RES_PER_DETENT, time) : []
+    return [...scroll, ...detent_events(REL_WHEEL, event.value, time)]
+  }
+  if (event.code === REL_HWHEEL) {
+    if (device.caps.hwheelHiRes === true) return []
+    const scroll = device.caps.hwheel === true ? scroll_event(event.value * HI_RES_PER_DETENT, 0, time) : []
+    return [...scroll, ...detent_events(REL_HWHEEL, event.value, time)]
+  }
   if (device.useAbs) return []
   if (event.code === REL_X) device.dx += event.value
   if (event.code === REL_Y) device.dy += event.value
@@ -389,10 +420,67 @@ export const translate = (device, event) => {
   return []
 }
 
-const direct_motion = (device, time) => {
+const release_code = (device, code, time) => {
+  if (code === BTN_TOUCH) return touch_button(device, false, time)
+  if (TOOL_FINGERS.has(code)) return update_tools(device, code, false) ?? []
+  if (code === BTN_TOOL_PEN || code === BTN_TOOL_RUBBER) return pen_proximity(device, { code, value: 0 }, time)
+  if (device.pen === true && PEN_BUTTONS.has(code)) {
+    const button = PEN_BUTTONS.get(code)
+    if (!device.penButtons.delete(button)) return []
+    return [{ type: 'button', button, pressed: false, time }]
+  }
+  if (BUTTONS.has(code)) return pointer_button(device, { code, value: 0 }, time)
+  const keycode = x_keycode(code)
+  return keycode === null ? [] : [{ type: 'key', keycode, pressed: false, time }]
+}
+
+const press_code = (device, code, time) => {
+  if (code === BTN_TOUCH) return touch_button(device, true, time)
+  if (TOOL_FINGERS.has(code)) return update_tools(device, code, true) ?? []
+  if (code === BTN_TOOL_PEN || code === BTN_TOOL_RUBBER) return pen_proximity(device, { code, value: 1 }, time)
+  if (device.pen === true && PEN_BUTTONS.has(code)) return pen_button(device, { code, value: 1 }, time)
+  if (BUTTONS.has(code)) return pointer_button(device, { code, value: 1 }, time)
+  const keycode = x_keycode(code)
+  return keycode === null ? [] : [{ type: 'key', keycode, pressed: true, time }]
+}
+
+export const sync_events = (device, previous, current, time, previous_active = false) => {
+  const events = []
+  if (device.pen === true) {
+    for (const code of previous) if (PEN_BUTTONS.has(code)) device.penButtons.add(PEN_BUTTONS.get(code))
+  }
+  for (const code of [...previous].sort((left, right) => left - right))
+    if (!current.has(code)) events.push(...release_code(device, code, time))
+  for (const code of [...current].sort((left, right) => left - right))
+    if (!previous.has(code)) events.push(...press_code(device, code, time))
+  if (previous_active && !current.has(BTN_TOUCH) && !previous.has(BTN_TOUCH) && device.direct === true)
+    events.push(...touch_button(device, false, time))
+  return events
+}
+
+export const release_events = (device, time) => {
+  const codes = new Set([...device.keys, ...device.tools])
+  const events = []
+  for (const code of [...codes].sort((left, right) => left - right))
+    events.push(...release_code(device, code, time))
+  if ((device.touching || device.active.size > 0) && device.direct === true && !device.keys.has(BTN_TOUCH))
+    events.push(...touch_button(device, false, time))
+  device.dx = 0
+  device.dy = 0
+  device.moved = false
+  clear_contacts(device)
+  gesture_reset(device)
+  device.tools.clear()
+  device.toolFingers = 0
+  device.penMode = null
+  device.penButtons.clear()
+  return events
+}
+
+const direct_motion = (device, pointer, time) => {
   const x = clamp(scale(device.absX, device.abs.x.minimum, device.abs.x.maximum, device.width), 0, device.width - 1)
   const y = clamp(scale(device.absY, device.abs.y.minimum, device.abs.y.maximum, device.height), 0, device.height - 1)
-  return { type: 'motion', x, y, time }
+  return { type: 'motion', x, y, dx: x - pointer.x, dy: y - pointer.y, time }
 }
 
 const seed_anchor = (device, x, y) => {
@@ -413,14 +501,14 @@ const touchpad_motion = (device, pointer, time) => {
   if (jumped || (dx === 0 && dy === 0)) return null
   const px = clamp(pointer.x + dx, 0, device.width - 1)
   const py = clamp(pointer.y + dy, 0, device.height - 1)
-  return { type: 'motion', x: px, y: py, time }
+  return { type: 'motion', x: px, y: py, dx, dy, time }
 }
 
 const absolute_motion = (device, pointer, time) => {
   device.moved = false
   if (!device.direct) return touchpad_motion(device, pointer, time)
   if (tracks_touch(device) && device.pen !== true && !touch_active(device)) return null
-  return direct_motion(device, time)
+  return direct_motion(device, pointer, time)
 }
 
 export const motion_event = (device, pointer, time) => {
@@ -430,9 +518,11 @@ export const motion_event = (device, pointer, time) => {
   }
   if (device.useAbs && device.moved) return absolute_motion(device, pointer, time)
   if (device.dx === 0 && device.dy === 0) return null
-  const x = clamp(pointer.x + device.dx, 0, device.width - 1)
-  const y = clamp(pointer.y + device.dy, 0, device.height - 1)
+  const dx = device.dx
+  const dy = device.dy
+  const x = clamp(pointer.x + dx, 0, device.width - 1)
+  const y = clamp(pointer.y + dy, 0, device.height - 1)
   device.dx = 0
   device.dy = 0
-  return { type: 'motion', x, y, time }
+  return { type: 'motion', x, y, dx, dy, time }
 }

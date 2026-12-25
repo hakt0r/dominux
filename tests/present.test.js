@@ -245,7 +245,7 @@ if (shim !== null) {
     free_resource(state, pixmap)
   })
 
-  await test('PresentPixmapSynced parses syncobjs and copies the pixmap', async () => {
+  await test('PresentPixmapSynced is rejected without the syncobj capability', async () => {
     const { state, client } = open()
     const window = add_window(state, client, client.base | 0x108, 4, 4)
     const pixmap = client.base | 0x109
@@ -254,8 +254,8 @@ if (shim !== null) {
     await import_pixmap(state, client, shim, pixmap, window.id, Uint8Array.from([4, 3, 2, 1]), 1, 1)
     const body = present_synced_body(window.id, pixmap, 55)
     const output = await deliver(state, client, request(major(state, 'PRESENT'), PRESENT.PixmapSynced, body))
-    assert.deepEqual([...window.image.pixels.subarray(0, 4)], [4, 3, 2, 255], 'the synced copy lands')
-    is_complete(output.bytes, 0, major(state, 'PRESENT'), eid, window.id, 55)
+    assert.equal(output.bytes[0], 0, 'an Error packet')
+    assert.equal(output.bytes[1], ERROR.Value, 'Present 1.4 requires Value without Syncobj')
     free_resource(state, pixmap)
   })
 
@@ -535,6 +535,83 @@ if (shim !== null) {
     assert.equal(attempted, false, 'direct scanout was not attempted')
     is_complete(output.bytes, 0, major(state, 'PRESENT'), eid, window.id, 51, 0, 0)
     assert.equal(output.bytes.length, 72, 'Complete and Idle')
+  })
+
+  await test('a present whose window was destroyed is dropped and releases its idle fence', async () => {
+    const { state, client } = open()
+    const window = add_window(state, client, client.base | 0x270, 2, 2)
+    const pixmap = client.base | 0x271
+    const fence = client.base | 0x272
+    state.resources.set(pixmap, { type: 'pixmap', id: pixmap, owner: client.id, width: 2, height: 2, depth: 24 })
+    state.resources.set(fence, { type: 'fence', id: fence, owner: client.id, triggered: false })
+    await select_input(state, client, client.base | 0x273, window.id, MASK_ALL)
+    const messages = []
+    const original = console.error
+    console.error = (...args) => messages.push(args.map(String).join(' '))
+    try {
+      send_present(state, client, present_body(window.id, pixmap, 88, fence))
+      state.resources.delete(window.id)
+      await settle()
+      await pump(state)
+    } finally {
+      console.error = original
+    }
+    assert.equal(messages.some((line) => line.includes('present failed')), false, 'no copy error is logged')
+    assert.equal(state.resources.get(fence).triggered, true, 'the idle fence is released')
+    assert.equal(take_output(client), null, 'no event is sent for a destroyed window')
+  })
+
+  await test('a present whose pixmap was destroyed completes without a copy error', async () => {
+    const { state, client } = open()
+    const window = add_window(state, client, client.base | 0x280, 2, 2)
+    const pixmap = client.base | 0x281
+    const eid = client.base | 0x282
+    const fence = client.base | 0x283
+    state.resources.set(pixmap, { type: 'pixmap', id: pixmap, owner: client.id, width: 2, height: 2, depth: 24 })
+    state.resources.set(fence, { type: 'fence', id: fence, owner: client.id, triggered: false })
+    await select_input(state, client, eid, window.id, MASK_COMPLETE)
+    const messages = []
+    const original = console.error
+    console.error = (...args) => messages.push(args.map(String).join(' '))
+    try {
+      send_present(state, client, present_body(window.id, pixmap, 89, fence))
+      state.resources.delete(pixmap)
+      await settle()
+      await pump(state)
+    } finally {
+      console.error = original
+    }
+    assert.equal(messages.some((line) => line.includes('present failed')), false, 'no copy error is logged')
+    assert.equal(state.resources.get(fence).triggered, true, 'the idle fence is released')
+    const done = take_output(client)
+    assert.equal(done.bytes.length, 40, 'the live window still receives Complete')
+    is_complete(done.bytes, 0, major(state, 'PRESENT'), eid, window.id, 89, 0, 0)
+  })
+
+  await test('a direct present completes on the flip event that carried it', async () => {
+    const { state, client } = open()
+    const window = add_window(state, client, client.base | 0x290, 2, 2)
+    const pixmap = client.base | 0x291
+    const eid = client.base | 0x292
+    state.resources.set(pixmap, { type: 'pixmap', id: pixmap, owner: client.id, width: 2, height: 2, depth: 24 })
+    await select_input(state, client, eid, window.id, MASK_COMPLETE)
+    state.backend.presentDirect = async (target, win, pmp, record) => {
+      target.backend.direct = { pixmap: pmp.id, window: win.id, record }
+      target.backend.directPending = true
+      return true
+    }
+    send_present(state, client, present_body(window.id, pixmap, 61, 0))
+    await settle()
+    await pump(state)
+    assert.equal(state.presentFlips.length, 1, 'the direct present waits for its flip')
+    assert.equal(take_output(client), null, 'nothing is reported before the flip')
+    const record = state.presentFlips[0].record
+    state.directFlipDone(state, record, 77, 77000)
+    await settle()
+    const done = take_output(client)
+    is_complete(done.bytes, 0, major(state, 'PRESENT'), eid, window.id, 61, 0, 1)
+    assert.equal(complete_at(done.bytes, 0).msc, 77, 'the completion names the flipped MSC')
+    assert.equal(state.presentFlips.length, 0, 'the direct present queue is drained')
   })
 }
 

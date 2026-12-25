@@ -4,7 +4,7 @@
 
 import { test, assert } from 'test:runner'
 import { ROOT_WINDOW } from '../src/server/state.js'
-import { CORE, EVENT_MASK, NOTIFY_DETAIL, NOTIFY_MODE } from 'rt:x11/server/protocol/opcodes.js'
+import { CORE, ERROR, EVENT_MASK, FOCUS, NOTIFY_DETAIL, NOTIFY_MODE } from 'rt:x11/server/protocol/opcodes.js'
 import { create_client } from '../src/server/connection.js'
 import { named_body, open_client, request, send, u16, u32 } from './wire.js'
 
@@ -120,6 +120,26 @@ await test('SetInputFocus notifies the selecting ancestor and descendant', () =>
     { type: 10, detail: NOTIFY_DETAIL.Inferior, mode: NOTIFY_MODE.Normal, window: top },
     { type: 9, detail: NOTIFY_DETAIL.Ancestor, mode: NOTIFY_MODE.Normal, window: child },
   ], 'the parent sees FocusOut Inferior and the child FocusIn Ancestor')
+})
+
+await test('SetInputFocus rejects an unviewable window with BadMatch and an invalid revertTo with BadValue', () => {
+  const { state, client } = open_client()
+  const unmapped = client.base | 3
+  focus_tree(state, client, unmapped, ROOT_WINDOW)
+
+  const hidden = send(state, client, request(CORE.SetInputFocus, 0, [...u32(unmapped), ...u32(0)]))
+  assert.equal(hidden.bytes[1], ERROR.Match, 'an unmapped focus window is BadMatch')
+  assert.equal(state.input.keyboard.focus, FOCUS.PointerRoot, 'the focus did not move')
+
+  const mapped = client.base | 4
+  focus_tree(state, client, mapped, ROOT_WINDOW)
+  send(state, client, request(CORE.MapWindow, 0, [...u32(mapped)]))
+  const invalid = send(state, client, request(CORE.SetInputFocus, 9, [...u32(mapped), ...u32(0)]))
+  assert.equal(invalid.bytes[1], ERROR.Value, 'a revertTo outside None/PointerRoot/Parent is BadValue')
+  assert.equal(state.input.keyboard.focus, FOCUS.PointerRoot, 'the invalid request changed nothing')
+
+  const missing = send(state, client, request(CORE.SetInputFocus, 0, [...u32(client.base | 0x7f), ...u32(0)]))
+  assert.equal(missing.bytes[1], ERROR.Window, 'an unknown focus window is BadWindow')
 })
 
 await test('SendEvent reaches the client that created the destination window', () => {

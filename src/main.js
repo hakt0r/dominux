@@ -1,9 +1,9 @@
 // main — config, auth, state, backend, loop. Startup errors are fatal.
 
 import { args, exit } from 'rt:os'
-import { readFile } from 'rt:io'
-import { merge_config, config_path, defaults } from './config.js'
-import { create_log } from './log.js'
+import { env, readFile } from 'rt:io'
+import { merge_config, config_path, defaults, resolve_xkb } from './config.js'
+import { open_log } from './log.js'
 import { create_state } from './server/state.js'
 import { install_extensions } from './server/extensions.js'
 import { display_path, read_display } from './display.js'
@@ -17,6 +17,7 @@ import { hide_cursor, show_cursor } from './backend/cursor.js'
 import { apply_view } from 'rt:x11/server/view.js'
 import { parse_xauth } from 'rt:x11/server/protocol/xauth.js'
 import { open_display } from './backend/display.js'
+import { create_keyboard, install_keyboard, load_default_keyboard_file } from './backend/xkb.js'
 import { choose_display, report_displayfd } from './backend/displayfd.js'
 import { flush_readbacks } from './server/render_ops.js'
 import { serve } from './server/loop.js'
@@ -25,6 +26,18 @@ import { presentation } from './version.js'
 const SERVER_FLAG = '--server'
 
 const as_null = () => null
+const XKB_ENV = ['XKB_DEFAULT_RULES', 'XKB_DEFAULT_MODEL', 'XKB_DEFAULT_LAYOUT', 'XKB_DEFAULT_VARIANT', 'XKB_DEFAULT_OPTIONS']
+const xkb_environment = () => Object.fromEntries(XKB_ENV.map((name) => [name, env(name)]))
+
+const install_xkb = async (state, config, log) => {
+  const keyboard = await load_default_keyboard_file()
+  const rmlvo = resolve_xkb(config, xkb_environment(), keyboard)
+  const session = await create_keyboard(rmlvo)
+  install_keyboard(state, session)
+  if (session.native === true) log.info('xkb', 'keymap loaded', { ...rmlvo, groups: session.model.groups })
+  else log.warn('xkb', 'using builtin layout', { ...rmlvo, reason: session.reason })
+  return session
+}
 
 const without_marker = (argv) => (argv[0] === SERVER_FLAG ? argv.slice(1) : argv)
 
@@ -130,11 +143,11 @@ export async function main(argv) {
     return
   }
   if (config.help === true) {
-    console.log('dominux [flags] [:display]\n  -auth FILE  -noauth  -seat NAME  -card PATH  -output NAME\n  -listen TRANSPORT  -nolisten TRANSPORT  -port N  -input LIST\n  -headless  -nosplash  -displayfd N  -logfile PATH  -logverbose LEVEL  -config FILE')
+    console.log('dominux [flags] [:display]\n  -auth FILE  -noauth  -seat NAME  -card PATH  -output NAME\n  -listen TRANSPORT  -nolisten TRANSPORT  -port N  -input LIST\n  -xkb-rules NAME  -xkb-model NAME  -xkb-layout NAME  -xkb-variant NAME  -xkb-options LIST\n  -headless  -nosplash  -displayfd N  -logfile PATH  -logverbose LEVEL  -config FILE')
     return
   }
 
-  const log = create_log(config.logLevel)
+  const log = open_log(config.logLevel, config.logFile)
   config.noauth = config.noauth === true
   config.display = Number.isInteger(config.display) ? config.display : defaults().display
   if (config.displayfd !== null) config.display = await choose_display(config.display)
@@ -145,6 +158,7 @@ export async function main(argv) {
     height: config.height ?? 1080,
     config,
   })
+  await install_xkb(state, config, log)
   state.xauthEntries = await load_auth(config, log)
   state.flushReadbacks = (target) => flush_readbacks(target)
   install_extensions(state)
