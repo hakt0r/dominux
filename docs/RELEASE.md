@@ -34,9 +34,15 @@ Makefile targets delegate to the same script: `make release`, `make rig`,
 | `--allow-dirty` | build despite uncommitted changes in the dominux repo |
 
 The staged compile tree contains `src/`, `tools/`, `scripts/`, `systemd/`,
-`contrib/` (theme, wallpaper, apps, bundle), the built native shim and the
-Wayland host library. `kernel/`, `build/`, `dist/`, `tests/`, `docs/` and
-`.git/` are not embedded.
+`contrib/` (theme, wallpaper, apps, bundle), the built native shim, the Wayland
+host library and every `rt:*` native module (built with the same jsrex build
+id). `kernel/`, `build/`, `dist/`, `tests/`, `docs/` and `.git/` are not
+embedded.
+
+The artifact is still one executable: the module `.so` files live inside its
+embedded bundle and `dominux install` (run by `install.sh` and `dominux
+update`) materializes them into `versions/<version>/bin/modules/`, where the
+runtime loader expects them next to `bin/dominux`.
 
 ### Signing
 

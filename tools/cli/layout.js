@@ -118,6 +118,15 @@ export const lib_dir = async () => {
   return is_compiled() ? materialize_natives() : null
 }
 
+export const module_names = (text) => {
+  const names = new Set()
+  for (const line of String(text).split('\n')) {
+    const fields = line.trim().split(/\s+/)
+    if (fields.length >= 3 && fields[0].startsWith('rt:')) names.add(fields[1])
+  }
+  return [...names]
+}
+
 export const NATIVE_LIBS = Object.freeze([
   { name: 'libdominux.so.1', aliases: ['libdominux.so'] },
   { name: 'libdominux-wl.so.1', aliases: ['libdominux-wl.so'] },

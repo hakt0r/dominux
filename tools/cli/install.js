@@ -26,6 +26,7 @@ import {
   version_root,
   versions_dir,
   write_manifest,
+  module_names,
 } from './layout.js'
 
 const the_error = (error) => error
@@ -101,6 +102,25 @@ const copy_library = async (staging, flags) => {
     say(flags, `copy ${found.path} -> lib/${library.name}`)
     if (!flags.dryRun) await writeFile(`${staging}/lib/${library.name}`, found.bytes)
   }
+}
+
+const copy_modules = async (staging, flags) => {
+  const text = await readFile(`${SOURCE_SHARE}/modules/modules.manifest`, { encoding: 'utf8' }).catch(the_error)
+  if (text instanceof Error) return 0
+  const names = module_names(text)
+  say(flags, `copy modules -> bin/modules (${names.length})`)
+  if (flags.dryRun) return names.length
+  await mkdir(`${staging}/bin/modules`)
+  await writeFile(`${staging}/bin/modules/modules.manifest`, text)
+  let copied = 0
+  for (const name of names) {
+    const bytes = await readFile(`${SOURCE_SHARE}/modules/${name}`).catch(the_error)
+    if (bytes instanceof Error) continue
+    await writeFile(`${staging}/bin/modules/${name}`, bytes)
+    await chmod(`${staging}/bin/modules/${name}`, 0o755).catch(the_error)
+    copied += 1
+  }
+  return copied
 }
 
 const ensure_wrapper = async (staging, flags) => {
@@ -194,6 +214,7 @@ export const run_install = async (flags = {}) => {
   if (!is_compiled()) await copy_tree(staging, flags)
   await copy_binary(staging, flags)
   await copy_library(staging, flags)
+  await copy_modules(staging, flags)
   await ensure_wrapper(staging, flags)
 
   const needs_manifest = !is_compiled() && !flags.dryRun

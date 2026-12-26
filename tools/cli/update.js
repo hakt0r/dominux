@@ -343,6 +343,10 @@ const perform = async (argv, flags) => {
   }
   const target = await install_version(stage, version, flags)
   await remove(stage, { recursive: true }).catch(the_error)
+  const refresh = await spawn([`${target}/bin/dominux`, 'install', '--no-service', '--prefix', data_dir(flags)])
+  if (refresh === null || refresh instanceof Error || !refresh.success) {
+    throw new Error('the new binary could not finish its install')
+  }
   if (flags.json) {
     console.log(JSON.stringify({ ok: true, from: VERSION, to: version, installed: target, url }, null, 2))
   } else {

@@ -263,8 +263,19 @@ case $sde in
 esac
 built_at=$(date -u -d "@$sde" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -r "$sde" +%Y-%m-%dT%H:%M:%SZ)
 
+jsrex_commit=$(git -C "$JSREX_ROOT" rev-parse --short HEAD 2>/dev/null || printf dev)
+if [ -n "$(git -C "$JSREX_ROOT" status --porcelain 2>/dev/null)" ]; then
+    jsrex_dirty=1
+else
+    jsrex_dirty=0
+fi
+build_id=${JREX_BUILD_ID:-$jsrex_commit}
+export JREX_BUILD_ID="$build_id"
+
 audit "commit:           $commit"
 audit "dirty:            $dirty"
+audit "jsrexCommit:      $jsrex_commit (dirty=$jsrex_dirty)"
+audit "buildId:          $build_id"
 audit "sourceDateEpoch:  $sde"
 audit "builtAt:          $built_at"
 audit "tools:"
@@ -292,6 +303,14 @@ target_dir=${CARGO_TARGET_DIR:-$JSREX_ROOT/target}
 JSREX_BIN=$target_dir/release/jsrex
 [ -f "$JSREX_BIN" ] || die "cargo did not produce $JSREX_BIN"
 
+MODULES_STAGE=$OUT/.modules
+run rm -rf "$MODULES_STAGE"
+run sh -c 'cd "$1" && JREX_BUILD_ID="$2" sh scripts/modules.sh release "$3"' sh "$JSREX_ROOT" "$build_id" "$MODULES_STAGE"
+MODULES_DIR=$MODULES_STAGE/modules
+[ -f "$MODULES_DIR/modules.manifest" ] || die "modules.sh did not produce modules.manifest"
+module_count=$(grep -c '^rt:' "$MODULES_DIR/modules.manifest" || true)
+audit "modules:          $module_count native modules (build $build_id)"
+
 run make -C "$ROOT/native"
 
 shim_src=$ROOT/native/libdominux.so.1
@@ -316,6 +335,9 @@ audit "version:          embedded $VERSION"
 run install -m 0755 "$shim_real" "$COMPILE_TREE/native/libdominux.so.1"
 run install -m 0755 "$wl_real" "$COMPILE_TREE/native/libdominux-wl.so.1"
 run cp -a "$ROOT/LICENSE" "$ROOT/README.md" "$COMPILE_TREE/"
+run mkdir -p "$COMPILE_TREE/modules"
+run cp -a "$MODULES_DIR/." "$COMPILE_TREE/modules/"
+run find "$COMPILE_TREE/modules" -name '*.debug' -delete
 run install -m 0755 "$JSREX_BIN" "$OUT/.jsrex-compiler"
 
 if [ "$STRIP" -eq 1 ]; then
@@ -328,7 +350,7 @@ fi
 
 run "$OUT/.jsrex-compiler" compile "$COMPILE_TREE/scripts/standalone.js" --out "$ARTIFACT" --root "$COMPILE_TREE"
 run chmod 0755 "$ARTIFACT"
-run rm -rf "$COMPILE_TREE" "$OUT/.jsrex-compiler"
+run rm -rf "$COMPILE_TREE" "$OUT/.jsrex-compiler" "$MODULES_STAGE"
 [ -s "$ARTIFACT" ] || die "compile did not produce $ARTIFACT"
 embedded=$("$ARTIFACT" version </dev/null 2>/dev/null | sed -n '1p')
 [ "$embedded" = "$VERSION" ] || die "artifact reports '$embedded', expected '$VERSION'"
@@ -416,7 +438,8 @@ audit "latest:           $LATEST"
 audit "build log:        $OUT/build.log"
 audit ""
 audit "key commands:"
-audit "  $CARGO build --release --bin jsrex --manifest-path $JSREX_ROOT/Cargo.toml --locked"
+audit "  $CARGO build --release --bin jsrex --manifest-path $JSREX_ROOT/Cargo.toml --locked (JREX_BUILD_ID=$build_id)"
+audit "  sh scripts/modules.sh release $OUT/.modules (JREX_BUILD_ID=$build_id)"
 audit "  make -C $ROOT/native"
 audit "  strip -s $OUT/.jsrex-compiler before compile (payload must stay appended) ($STRIP)"
 audit "  $OUT/.jsrex-compiler compile scripts/standalone.js --out $ARTIFACT --root .compile-tree"
