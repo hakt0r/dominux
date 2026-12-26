@@ -13,6 +13,7 @@ import { coalesce_rects } from '../server/damage-frame.js'
 import { fill, image as paint_image, renderer_of, to_color } from '../server/render_ops.js'
 import { hash_export_rect } from './vk/hash.js'
 import { window_opaque } from './scanout.js'
+import { compose_and_present_heads } from './head-present.js'
 
 const INPUT_ONLY = 2
 const MAX_CLIP_RECTS = 8
@@ -281,7 +282,7 @@ const wallpaper_pixmap = (state, root) => {
 }
 
 const wallpaper_key = (state, root, pixmap) => [
-  state.screen.width, state.screen.height, root.attributes.backgroundPixel ?? 0,
+  state.screen.width, state.screen.height, state.backend?.layoutKey ?? '', root.attributes.backgroundPixel ?? 0,
   pixmap?.id ?? 0, pixmap?.image ?? null, pixmap?.width ?? 0, pixmap?.height ?? 0,
 ]
 
@@ -432,6 +433,7 @@ const trace_hash = async (backend, state, index) => {
 
 export const compose_and_present = async (state, rects) => {
   const backend = state.backend
+  if (backend?.multihead === true) return compose_and_present_heads(state, rects, compose_damage)
   const renderer = renderer_of(state)
   const bounds = { x: 0, y: 0, width: state.screen.width, height: state.screen.height }
   const current = coalesce_rects(rects, bounds)

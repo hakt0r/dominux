@@ -453,6 +453,35 @@ export const hide_hardware_cursor = async (state) => {
   return null
 }
 
+export const drop_hardware_cursor = async (state) => {
+  const backend = state.backend
+  if (backend === null || backend === undefined) return null
+  if (backend.cursorInHardware === true) await hide_hardware_cursor(state).catch(the_error)
+  backend.cursorPlane = null
+  backend.cursorState = null
+  backend.cursorInHardware = false
+  backend.cursorProxied = false
+  backend.cursorBox = null
+  backend.syncCursor = () => null
+  state.cursorVisible = state.cursorHidden !== true
+  return null
+}
+
+export const wrap_cursor_visibility = (state) => {
+  const backend = state.backend
+  const hide = backend.hide_cursor
+  const show = backend.show_cursor
+  backend.hide_cursor = () => {
+    state.cursorVisible = false
+    return typeof hide === 'function' ? hide() : null
+  }
+  backend.show_cursor = () => {
+    state.cursorVisible = true
+    return typeof show === 'function' ? show() : null
+  }
+  return null
+}
+
 export const install_hardware_cursor = (state, plane, caps = {}) => {
   const backend = state.backend
   if (backend === null || backend === undefined) return

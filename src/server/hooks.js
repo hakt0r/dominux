@@ -29,7 +29,7 @@ import {
 } from './input.js'
 import { notify_configure, notify_msc, present, queue_present, select_input } from './present.js'
 import { cursor_from_pixmaps, hide_cursor, set_cursor, show_cursor } from '../backend/cursor.js'
-import { randr_configure, randr_rescan } from '../backend/modeset.js'
+import { randr_configure, randr_primary, randr_rescan, randr_resize } from '../backend/modeset.js'
 import { sync_pointer_focus } from 'rt:x11/server/core/pointer-focus.js'
 
 const dri3_modifiers = (state) => state.backend?.planeModifiers ?? []
@@ -54,7 +54,13 @@ import {
   triangles,
 } from './render_ops.js'
 
-const outputs_of = (state) => state.backend?.outputs ?? null
+const outputs_of = (state) => {
+  const outputs = state.backend?.outputs ?? null
+  if (outputs === null) return null
+  const primary = state.randrPrimary
+  if (primary === undefined || primary === null || primary === 0) return outputs
+  return outputs.map((output) => ({ ...output, primary: output.id === primary }))
+}
 const active_mode = (state) =>
   state.backend?.kms?.mode ??
   state.backend?.outputs?.find((output) => output.active === true)?.mode ??
@@ -124,7 +130,13 @@ export const create_hooks = (overrides = {}) => ({
       sync_pointer_focus,
       warp,
     },
-    randr: { configure: randr_configure, outputs: outputs_of, rescan: randr_rescan },
+    randr: {
+      configure: randr_configure,
+      outputs: outputs_of,
+      primary: randr_primary,
+      rescan: randr_rescan,
+      resize: randr_resize,
+    },
     shm: { load: load_shim },
     vblank: { current_msc, vblank_ust },
     vidmode: { mode: active_mode },

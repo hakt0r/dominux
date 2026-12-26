@@ -20,6 +20,8 @@ const dispose_one = async (shim, fd, image, fbId) => {
   if (image?.dumb !== undefined && image.dumb !== null) {
     await shim.munmap(image.dumb.mapPtr, image.dumb.size).catch(the_error)
     await gem_close(fd, image.dumb.handle).catch(the_error)
+  } else if (image?.gemHandle > 0) {
+    await gem_close(fd, image.gemHandle).catch(the_error)
   }
   if (fbId > 0) await rm_fb(fd, fbId).catch(the_error)
 }

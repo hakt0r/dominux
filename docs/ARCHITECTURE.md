@@ -15,15 +15,22 @@ clients ── unix socket ──► connection.js ──► dispatch.js ──�
 
 One loop iteration (`server/loop.js`):
 
-1. `dx_poll` waits on the listening socket, every client, the DRM fd and every
-   evdev fd.
+1. `dx_poll` waits on the listening socket, every client, **every opened DRM
+   card fd** and every evdev fd.
 2. Readable clients are drained. A read may contain many requests; each is
    dispatched in order and its replies are appended to the client's output
    buffer.
-3. `display.drain` consumes DRM page-flip events and evdev input; XI2 events are
-   queued, never written straight to a socket.
-4. `display.present` fills damaged rectangles and submits one Vulkan command
-   buffer.
+3. `display.drain` reads DRM events from every card, routes flip completions by
+   `(cardIndex, crtcId)` to the matching scanout head, flushes pending renders
+   and consumes evdev input; XI2 events are queued, never written straight to a
+   socket. Hotplug events are collected per card and schedule a debounced RandR
+   rescan (plus one settle retry and the 5 s fallback), and the poll timeout
+   carries the next rescan deadline.
+4. `display.present` takes screen damage once per tick. In single-head mode it
+   composes directly into the free export buffer; in multi-head mode it
+   composes once into the virtual-root image, blits each head's crop into that
+   head's free export buffer, and submits one Vulkan command buffer per frame
+   before flipping each affected CRTC on its own.
 5. `state.damageFlush` emits DAMAGE notifications.
 6. Each client's output buffer is written once. A short write keeps the
    remainder for the next tick.
@@ -106,3 +113,8 @@ One file per extension. `index.js` is the ordered `MODULES` list that
 | `vkimage.js` · `vkrender.js` · `vulkan.js` | dmabuf import/export, fill/blit, instance/device |
 | `evdev.js` · `cursor.js` · `framebuffer.js` | input, cursor bitmaps, dirty regions, present queue |
 | `display.js` | the KMS + Vulkan + evdev contract `main.js` drives |
+| `head-model.js` · `head-layout.js` · `head-scanout.js` · `head-prime.js` | per-head records/aliases, virtual root layout and screen/input bounds, per-head plane/mode/buffer allocation |
+| `head-present.js` · `head-flip.js` · `kms-flip.js` · `render-wait.js` | virtual-root compose + per-head blit, frame tokens/flip completion, page-flip issue and serialized renderer waits |
+| `kms-present.js` · `kms-timeout.js` · `kms-reacquire.js` · `drm-drain.js` | single-head present path, poll deadlines, VT reacquire, event draining/routing |
+| `modeset.js` · `modeset-rescan.js` · `modeset-auto.js` | RandR configure/rescan contract over injectable KMS ops, hotplug auto-enable/remove |
+| `hotplug.js` · `randr-serial.js` · `head-mode.js` | debounce/retry scheduling, configure/rescan serialization, single/multi-head path transition |

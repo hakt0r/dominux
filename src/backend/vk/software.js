@@ -364,7 +364,7 @@ export const install_software = (state) => {
   const backend = state.backend
   if (backend === null || backend === undefined) return null
   const renderer = {
-    software: true, ctx: null, ops: [], images: new Set(),
+    software: true, ctx: null, ops: [], images: new Set(), serial: Promise.resolve(), pending: false,
   }
   renderer.image = (width, height, format) => create_image(renderer, width, height, format)
   renderer.view = () => null

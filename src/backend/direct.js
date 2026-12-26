@@ -16,6 +16,7 @@ import { export_dmabuf } from './vulkan.js'
 import { direct_scanout_eligible } from './scanout.js'
 import { drawable_image, image_for_pixmap } from '../server/drawables.js'
 import { refresh_of_mode } from './vblank.js'
+import { multihead_guard } from './head-model.js'
 import { with_pin } from './pixmap.js'
 import { load_shim } from './shim.js'
 import { detach } from '../server/present-source.js'
@@ -41,6 +42,7 @@ const destroy_pixmap_fb = (backend, entry) => {
 // while it is on screen. The fb may only be removed once the CRTC has flipped
 // away from it, which is exactly what scanoutFb tracks.
 export const reap_pixmap_fbs = (backend) => {
+  if (backend?.pixmapFbs === null || backend?.pixmapFbs === undefined) return null
   for (const entry of backend.pixmapFbs) {
     if (entry.retired !== true || entry.fbId === backend.scanoutFb) continue
     backend.pixmapFbs.delete(entry)
@@ -169,6 +171,7 @@ const queue_direct = (backend, entry, window, pixmap, record) => {
 export const present_direct = async (target, window, pixmap, record = null) => {
   const backend = target.backend
   if (backend === null || backend === undefined || backend.modeSet !== true) return false
+  if (multihead_guard(backend) === true) return false
   if (backend.primeAwait !== null && backend.primeAwait !== undefined) return false
   if (backend.primeStaged !== null && backend.primeStaged !== undefined) return false
   if (direct_scanout_eligible(target, window, pixmap) !== true) return false

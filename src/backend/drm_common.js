@@ -37,6 +37,7 @@ export const IOCTL = Object.freeze({
   OBJ_GET_PROPERTIES: drm_iowr(0xb9, S.OBJ_GET_PROPERTIES.size),
   ATOMIC: drm_iowr(0xbc, S.ATOMIC.size),
   CREATE_PROPBLOB: drm_iowr(0xbd, S.CREATE_BLOB.size),
+  DESTROY_PROPBLOB: drm_iowr(0xbe, 4),
   CURSOR2: drm_iowr(0xbb, S.CURSOR2.size),
   CURSOR: drm_iowr(0xb1, S.CURSOR.size),
   PRIME_FD_TO_HANDLE: drm_iowr(0x2e, S.PRIME_HANDLE.size),
@@ -67,6 +68,19 @@ export const DRM_MODE_ATOMIC_FLAGS = Object.freeze({ PAGE_FLIP_EVENT: 1, ALLOW_M
 export const DRM_MODE_CURSOR_FLAGS = Object.freeze({ BO: 1, MOVE: 2 })
 export const DRM_EVENT_VBLANK = 0x01
 export const DRM_EVENT_FLIP_COMPLETE = 0x02
+export const DRM_EVENT_HOTPLUG = 0x10
+
+// struct drm_event_vblank: type, length, user_data, tv_sec, tv_usec,
+// sequence, crtc_id. The sequence is 0 on drivers without a vblank counter
+// (nvidia-drm), so callers must not treat it as the only clock source.
+const VBLANK_EVENT = Object.freeze({
+  size: 32,
+  userData: 8,
+  tvSec: 16,
+  tvUsec: 20,
+  frame: 24,
+  crtcId: 28,
+})
 
 export const DRM_CAP_CURSOR_WIDTH = 0x8
 export const DRM_CAP_CURSOR_HEIGHT = 0x9
@@ -96,3 +110,73 @@ export const u64_array = async (ptr, count) => {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
   return Array.from({ length: count }, (_, i) => view.getBigUint64(i * 8, true))
 }
+
+export const parse_flip_event = (bytes, offset = 0) => {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  const header = event_header(view, bytes.length, offset)
+  if (header === null || header.type !== DRM_EVENT_FLIP_COMPLETE || header.length < VBLANK_EVENT.size) return null
+  return vblank_event(view, offset, header.type, header.length)
+}
+
+// A single read(2) on a DRM fd returns whole events; trailing partial bytes are
+// ignored so one truncated record cannot desynchronise the rest of a batch.
+export const parse_drm_events = (bytes, cardIndex = null) => {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  const events = []
+  let offset = 0
+  while (bytes.length - offset >= S.DRM_EVENT.size) {
+    const header = event_header(view, bytes.length, offset)
+    if (header === null) break
+    const event = event_at(view, offset, header)
+    if (event !== null) events.push(tag_card(event, cardIndex))
+    offset += header.length
+  }
+  return events
+}
+
+export const flip_crtc_id = (event) =>
+  event !== null && event !== undefined &&
+  (event.type === DRM_EVENT_FLIP_COMPLETE || event.type === DRM_EVENT_VBLANK)
+    ? event.crtcId ?? null
+    : null
+
+export const drm_event_key = (event, cardIndex = event?.cardIndex ?? 0) => {
+  const crtcId = flip_crtc_id(event)
+  if (crtcId !== null) return `crtc:${cardIndex}:${crtcId}`
+  if (event?.type === DRM_EVENT_HOTPLUG) return `hotplug:${cardIndex}`
+  return `event:${cardIndex}:${event?.type ?? 0}`
+}
+
+const event_header = (view, available, offset) => {
+  if (offset < 0 || available - offset < S.DRM_EVENT.size) return null
+  const type = view.getUint32(offset, true)
+  const length = view.getUint32(offset + S.DRM_EVENT.length, true)
+  if (length < S.DRM_EVENT.size || length > available - offset) return null
+  return { type, length }
+}
+
+const event_at = (view, offset, header) => {
+  if (header.type === DRM_EVENT_VBLANK || header.type === DRM_EVENT_FLIP_COMPLETE) {
+    if (header.length < VBLANK_EVENT.size) return null
+    return vblank_event(view, offset, header.type, header.length)
+  }
+  return { type: header.type, length: header.length }
+}
+
+const vblank_event = (view, offset, type, length) => {
+  const tvSec = view.getUint32(offset + VBLANK_EVENT.tvSec, true)
+  const tvUsec = view.getUint32(offset + VBLANK_EVENT.tvUsec, true)
+  return {
+    type,
+    length,
+    userData: view.getBigUint64(offset + VBLANK_EVENT.userData, true),
+    tvSec,
+    tvUsec,
+    ust: tvSec * 1000000 + tvUsec,
+    frame: view.getUint32(offset + VBLANK_EVENT.frame, true),
+    crtcId: view.getUint32(offset + VBLANK_EVENT.crtcId, true),
+  }
+}
+
+const tag_card = (event, cardIndex) =>
+  cardIndex === null || cardIndex === undefined ? event : { ...event, cardIndex }

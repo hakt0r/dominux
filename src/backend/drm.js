@@ -22,6 +22,7 @@ import {
   error_for,
   u32_array,
 } from './drm_common.js'
+import { invalidate_plane_cache } from './drm_atomic.js'
 
 export { IOCTL, PROT_READ, PROT_WRITE, MAP_SHARED, DRM_MODE_CONNECTED, DRM_MODE_TYPE_PREFERRED }
 export {
@@ -36,6 +37,7 @@ export {
   DRM_MODE_ATOMIC_FLAGS,
   DRM_EVENT_VBLANK,
   DRM_EVENT_FLIP_COMPLETE,
+  DRM_EVENT_HOTPLUG,
   DRM_FORMAT_XRGB8888,
   DRM_FORMAT_ARGB8888,
   CURSOR_FALLBACK_SIZE,
@@ -44,11 +46,17 @@ export {
   object_properties,
   find_primary_plane,
   find_cursor_plane,
+  cached_plane,
+  invalidate_plane_cache,
   atomic_commit,
   atomic_flip,
   wait_page_flip,
+  read_drm_events,
   read_page_flip_events,
   parse_flip_event,
+  parse_drm_events,
+  flip_crtc_id,
+  drm_event_key,
   page_flip,
   cursor_ioctl,
   cursor_ioctl_legacy,
@@ -282,6 +290,13 @@ export const refresh_drm = async (drm) => {
   return { ...drm, resources, encoders, connectors }
 }
 
+export const close_drm = async (fd) => {
+  invalidate_plane_cache(fd)
+  const shim = await load_shim()
+  await shim.close(fd)
+  return null
+}
+
 export const create_dumb = async (fd, width, height, bpp = 32) => {
   const shim = await load_shim()
   const ptr = await shim.alloc(S.CREATE_DUMB.size)
@@ -418,6 +433,18 @@ export const create_mode_blob = async (fd, mode) => {
   await shim.free(ptr)
   await shim.free(data)
   return blobId
+}
+
+export const destroy_mode_blob = async (fd, blobId) => {
+  const shim = await load_shim()
+  const ptr = await shim.alloc(4)
+  const bytes = new Uint8Array(4)
+  new DataView(bytes.buffer).setUint32(0, blobId, true)
+  await write_bytes(ptr, bytes)
+  const rc = await shim.ioctl(fd, IOCTL.DESTROY_PROPBLOB, ptr)
+  await shim.free(ptr)
+  if (rc < 0) throw await error_for(shim, `DESTROYPROPBLOB ${blobId}`)
+  return null
 }
 
 export const create_scanout_buffers = async (fd, width, height, bpp = 32) => {

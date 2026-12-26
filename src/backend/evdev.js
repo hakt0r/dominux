@@ -196,7 +196,12 @@ export const open_input = async ({
     }
   }
 
-  const open_raw = (path) => open_device(shim, path, screenWidth, screenHeight)
+  const open_raw = (path) => open_device(
+    shim,
+    path,
+    attached?.screen?.width ?? screenWidth,
+    attached?.screen?.height ?? screenHeight,
+  )
 
   const scan = async (state) => {
     const paths = await scan_paths()

@@ -15,10 +15,13 @@ import {
   DRM_EVENT_FLIP_COMPLETE,
   DRM_FORMAT_XRGB8888,
   DRM_FORMAT_ARGB8888,
+  parse_drm_events,
   error_for,
   u32_array,
   u64_array,
 } from './drm_common.js'
+
+export { parse_flip_event, parse_drm_events, flip_crtc_id, drm_event_key } from './drm_common.js'
 
 const property_name = async (fd, propId, shim) => {
   const ptr = await shim.alloc(S.GET_PROPERTY.size)
@@ -58,10 +61,38 @@ export const object_properties = async (fd, objId, objType) => {
   return properties
 }
 
-export const find_plane = async (fd, resources, crtcId, planeType) => {
+const plane_cache = new Map()
+
+export const cached_plane = async (fd, crtcId, planeType, lookup) => {
+  if (!plane_cache.has(fd)) plane_cache.set(fd, new Map())
+  const byCrtc = plane_cache.get(fd)
+  const planes = byCrtc.get(crtcId) ?? new Map()
+  if (!planes.has(planeType)) planes.set(planeType, await lookup())
+  byCrtc.set(crtcId, planes)
+  return planes.get(planeType)
+}
+
+export const invalidate_plane_cache = (fd = null) => {
+  if (fd === null || fd === undefined) plane_cache.clear()
+  else plane_cache.delete(fd)
+  return null
+}
+
+const read_plane = async (fd, id, shim) => {
+  const plane = await shim.alloc(S.GET_PLANE.size)
+  await S.write_get_plane(plane, { planeId: id })
+  const rc = await shim.ioctl(fd, IOCTL.GET_PLANE, plane)
+  if (rc < 0) {
+    await shim.free(plane)
+    return null
+  }
+  const info = await S.read_get_plane(plane)
+  await shim.free(plane)
+  return info
+}
+
+const lookup_plane = async (fd, crtcIndex, planeType) => {
   const shim = await load_shim()
-  const crtcIndex = resources.crtcs.indexOf(crtcId)
-  if (crtcIndex < 0) return null
   const res = await shim.alloc(S.PLANE_RES.size)
   await S.write_plane_res(res, {})
   const first_rc = await shim.ioctl(fd, IOCTL.GET_PLANE_RESOURCES, res)
@@ -75,17 +106,18 @@ export const find_plane = async (fd, resources, crtcId, planeType) => {
   await shim.free(idsBuf)
   await shim.free(res)
   for (const id of ids) {
-    const plane = await shim.alloc(S.GET_PLANE.size)
-    await S.write_get_plane(plane, { planeId: id })
-    const plane_rc = await shim.ioctl(fd, IOCTL.GET_PLANE, plane)
-    if (plane_rc < 0) continue
-    const info = await S.read_get_plane(plane)
-    await shim.free(plane)
-    if ((info.possibleCrtcs & (1 << crtcIndex)) === 0) continue
+    const info = await read_plane(fd, id, shim)
+    if (info === null || (info.possibleCrtcs & (1 << crtcIndex)) === 0) continue
     const properties = await object_properties(fd, id, DRM_MODE_OBJECT_PLANE)
     if (Number(properties.get('type')?.value ?? 0n) === planeType) return { id, properties }
   }
   return null
+}
+
+export const find_plane = async (fd, resources, crtcId, planeType) => {
+  const crtcIndex = resources.crtcs.indexOf(crtcId)
+  if (crtcIndex < 0) return null
+  return cached_plane(fd, crtcId, planeType, () => lookup_plane(fd, crtcIndex, planeType))
 }
 
 export const find_primary_plane = (fd, resources, crtcId) =>
@@ -204,51 +236,26 @@ export const atomic_flip = async (fd, options) => {
   return result
 }
 
-// struct drm_event_vblank: type, length, user_data, tv_sec, tv_usec,
-// sequence, crtc_id. The sequence is 0 on drivers without a vblank counter
-// (nvidia-drm), so callers must not treat it as the only clock source.
-export const parse_flip_event = (bytes, offset = 0) => {
-  if (bytes.length - offset < 32) return null
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
-  if (view.getUint32(offset, true) !== DRM_EVENT_FLIP_COMPLETE) return null
-  if (view.getUint32(offset + 4, true) < 32) return null
-  return {
-    type: DRM_EVENT_FLIP_COMPLETE,
-    frame: view.getUint32(offset + 24, true),
-    tvSec: view.getUint32(offset + 16, true),
-    tvUsec: view.getUint32(offset + 20, true),
-  }
-}
+const DRM_READ_BYTES = 1024
+const DRM_READ_LIMIT = 64
 
-const FLIP_READ_BYTES = 1024
-const FLIP_READ_LIMIT = 64
-
-const parse_flip_events = (bytes) => {
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+export const read_drm_events = async (fd, cardIndex = null) => {
+  const shim = await load_shim()
+  const buffer = await shim.alloc(DRM_READ_BYTES)
   const events = []
-  let offset = 0
-  while (offset + S.DRM_EVENT.size <= bytes.length) {
-    const event = S.read_drm_event(view, offset)
-    if (event.length < S.DRM_EVENT.size || offset + event.length > bytes.length) break
-    const flip = parse_flip_event(bytes, offset)
-    if (flip !== null) events.push(flip)
-    offset += event.length
+  while (events.length < DRM_READ_LIMIT) {
+    const got = await shim.read(fd, buffer, DRM_READ_BYTES)
+    if (got <= 0) break
+    const bytes = await read_bytes(buffer, got)
+    events.push(...parse_drm_events(bytes, cardIndex))
   }
+  await shim.free(buffer)
   return events
 }
 
 export const read_page_flip_events = async (fd) => {
-  const shim = await load_shim()
-  const buffer = await shim.alloc(FLIP_READ_BYTES)
-  const events = []
-  while (events.length < FLIP_READ_LIMIT) {
-    const got = await shim.read(fd, buffer, FLIP_READ_BYTES)
-    if (got <= 0) break
-    const bytes = await read_bytes(buffer, got)
-    events.push(...parse_flip_events(bytes))
-  }
-  await shim.free(buffer)
-  return events
+  const events = await read_drm_events(fd)
+  return events.filter((event) => event.type === DRM_EVENT_FLIP_COMPLETE)
 }
 
 export const wait_page_flip = async (fd) => {

@@ -88,6 +88,7 @@ Ioctl request numbers (`drm_common.js`, all `_IOWR('d', nr, size)`):
 | `OBJ_GET_PROPERTIES` | 0xB9 | 32 |
 | `ATOMIC` | 0xBC | 56 |
 | `CREATEPROPBLOB` | 0xBD | 16 |
+| `DESTROYPROPBLOB` | 0xBE | 4 |
 | `PRIME_FD_TO_HANDLE` | 0x2E | 12 |
 | `WAIT_VBLANK` | 0x3A | 24 |
 
@@ -142,6 +143,44 @@ Current compositor scope:
   (linear); it does not negotiate driver-specific modifiers.
 - `create_scanout_image` allocates a linear image, exports it as a dmabuf, and
   `display.js` turns that into a GEM handle, an FB2, and an atomic commit.
+
+## Multi-head scanout (M1)
+
+`display.js` builds one `head` record per usable connected output on the
+primary card (`backend.heads`). Each head owns a CRTC, primary plane, mode blob
+and per-head scanout targets (three dmabuf export buffers, or a CPU dumb-buffer
+pair). Legacy scalar fields on `backend` (`kms`, `drmFd`, `exportImages`,
+`scanoutImage`, flip counters, ...) are getter/setter aliases of the primary
+head, kept so single-output presentation and older fakes keep working.
+
+- **Single head**: composition still lands directly in the free export buffer
+  (prime path) or in the dedicated scanout image (CPU path), and direct
+  scanout remains available.
+- **Multiple heads**: `head-layout.js` keeps one virtual-root Vulkan image sized
+  to the layout bounds; `head-present.js` composes root damage once into it and
+  blits each damaged head's crop into a free per-head export buffer. Each head
+  tracks its own missed-buffer damage, residual damage and pending flip. One
+  composed frame binds presents to a token covering the heads that carry it;
+  the presents complete only after all of those heads flip. The MSC/UST clock
+  stays canonical and is anchored to the primary/first active head.
+- `drm-drain.js` reads events from every opened card fd with
+  `read_drm_events` and routes `DRM_EVENT_FLIP_COMPLETE` by
+  `(cardIndex, crtcId)`. `DRM_EVENT_HOTPLUG` events are collected and schedule a
+  per-card debounced rescan with one settle retry (`hotplug.js`); the poll
+  timeout carries that deadline (`kms-timeout.js`).
+- Direct scanout is refused while more than one head is active; multi-head
+  uses the composed per-head path. Hardware cursors are replaced by software
+  cursor composition into the virtual root in multi-head mode (single-head keeps
+  the hardware cursor plane). Input device bounds follow the virtual root size.
+- `modeset.js` implements `hooks.ext.randr.configure/rescan/outputs` over an
+  injectable KMS ops record: per-head enable/move/mode-change/disable with
+  rollback, layout/screen/millimetre/pointer/view updates, full-root damage on
+  layout or mode changes, and hotplug-safe rescan that preserves active heads.
+  `modeset-auto.js` auto-enables newly usable connectors on the driven card and
+  disables/removes lost heads with full resource cleanup; `head-mode.js`
+  switches between the single-head presenter/cursor/direct path and the
+  multi-head virtual root as the active head count crosses one;
+  `randr-serial.js` serializes configure against rescan.
 
 ## Presentation
 

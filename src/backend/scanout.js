@@ -5,6 +5,7 @@
 import { absolute_position } from 'rt:x11/server/windows.js'
 import { get_property } from 'rt:x11/server/properties.js'
 import { render_shaped } from 'rt:x11/server/shapes.js'
+import { multihead_guard } from './head-model.js'
 
 const INPUT_ONLY = 2
 const SCANOUT_DEPTH = 24
@@ -142,6 +143,7 @@ const shaped_chain = (state, window) => {
 const reject_guard = (state, window, pixmap) => {
   const backend = state.backend
   if (backend?.directEnabled !== true) return 'disabled'
+  if (multihead_guard(backend) === true) return 'multihead'
   if (backend.headless === true || backend.nested === true) return 'headless'
   if (typeof backend.presentDirect !== 'function') return 'no-hook'
   if (visible(window) !== true) return 'invisible'
