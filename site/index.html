@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>dominux — a Vulkan-only X11 server</title>
-  <meta name="description" content="dominux is a Vulkan-only X11 server: X11 wire protocol, DRM/KMS scanout, no Xorg. Install the latest build or audit it first.">
+  <meta name="description</title>" content="dominux is a Vulkan-only X11 server with its own bus, sound, Bluetooth, tray and mesh. DRM/KMS scanout. No Xorg. No compositor in the middle.">
   <meta name="color-scheme" content="dark">
   <meta name="theme-color" content="#06070a">
   <link rel="icon" href="/assets/logo_mono.svg" type="image/svg+xml">
@@ -35,8 +35,8 @@
       <img class="hero-logo" src="/assets/logo_plain.svg" width="200" height="200" alt="the dominux gremlin: a green troll with an X laptop">
       <p class="kicker">x11 / drm / vulkan</p>
       <h1 class="wordmark"><span>DOMINUX</span></h1>
-      <p class="pitch">a Vulkan-only X11 server. DRM/KMS. No Xorg.</p>
-      <p class="sub">The X11 wire protocol, a DRM master and a Vulkan renderer. No GLX fallback, no software rasteriser, no Wayland in the middle.</p>
+      <p class="pitch">a Vulkan-only X11 server. DRM/KMS. No Xorg. No compositor in the middle.</p>
+      <p class="sub">The X11 wire protocol, a DRM master and a Vulkan renderer — plus the rest of the desktop in the same binary: D-Bus, PulseAudio and PipeWire, Bluetooth, tray, notifications and mesh. Wayland clients are welcome too: they get a compatibility host, not a coup.</p>
 
       <div class="cta">
         <a class="button primary" href="#install">install</a>
@@ -96,7 +96,7 @@
             </svg>
           </span>
           <p class="emblem-value">waylandX</p>
-          <p class="emblem-label">legacy support</p>
+          <p class="emblem-label">guests only</p>
         </li>
         <li class="emblem">
           <span class="emblem-chip">
@@ -196,7 +196,7 @@
             </svg>
           </span>
           <p class="emblem-value">Screen Capture</p>
-          <p class="emblem-label">yours to keep</p>
+          <p class="emblem-label">no permission theatre</p>
         </li>
         <li class="emblem">
           <span class="emblem-chip">
@@ -205,7 +205,83 @@
             </svg>
           </span>
           <p class="emblem-value">File Picker</p>
-          <p class="emblem-label">no portal daemon</p>
+          <p class="emblem-label">our portal, our rules</p>
+        </li>
+        <li class="emblem">
+          <span class="emblem-chip">
+            <svg class="emblem-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="5" cy="12" r="2"/>
+              <circle cx="19" cy="6" r="2"/>
+              <circle cx="19" cy="18" r="2"/>
+              <path d="M7 12l10-5M7 12l10 5"/>
+            </svg>
+          </span>
+          <p class="emblem-value">D-Bus</p>
+          <p class="emblem-label">our bus, our rules</p>
+        </li>
+        <li class="emblem">
+          <span class="emblem-chip">
+            <svg class="emblem-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/>
+              <path d="M15.5 9a4.2 4.2 0 0 1 0 6"/>
+              <path d="M18 6.5a7.8 7.8 0 0 1 0 11"/>
+            </svg>
+          </span>
+          <p class="emblem-value">Sound</p>
+          <p class="emblem-label">pulse, pipewire, a2dp</p>
+        </li>
+        <li class="emblem">
+          <span class="emblem-chip">
+            <svg class="emblem-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M7 6.5l10 10-5 4.5V3l5 4.5-10 10"/>
+            </svg>
+          </span>
+          <p class="emblem-value">Bluetooth</p>
+          <p class="emblem-label">hid, hogp, a2dp</p>
+        </li>
+        <li class="emblem">
+          <span class="emblem-chip">
+            <svg class="emblem-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="2.5" y="4" width="19" height="4.5" rx="1.2"/>
+              <path d="M5.5 6.2h.01M8.5 6.2h.01"/>
+              <rect x="6" y="11.5" width="12" height="8.5" rx="1.5"/>
+              <path d="M8.5 14.5h7M8.5 17h4.5"/>
+            </svg>
+          </span>
+          <p class="emblem-value">Tray</p>
+          <p class="emblem-label">sni + xembed</p>
+        </li>
+        <li class="emblem">
+          <span class="emblem-chip">
+            <svg class="emblem-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 3.5l8.5 4.2L12 12 3.5 7.7z"/>
+              <path d="M4 12l8 4 8-4"/>
+              <path d="M4 16l8 4 8-4"/>
+              <path d="M3.5 3.5l17 17"/>
+            </svg>
+          </span>
+          <p class="emblem-value">Compositor</p>
+          <p class="emblem-label">not invited</p>
+        </li>
+        <li class="emblem">
+          <span class="emblem-chip">
+            <svg class="emblem-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M4.5 3.5l8.5 5.2-3.8 1 2.2 4.3-1.9 1-2.2-4.3-2.8 2.5z"/>
+              <path d="M15.5 12l6 3.7-2.7.7 1.6 3.1-1.4.7-1.6-3.1-2 1.8z"/>
+            </svg>
+          </span>
+          <p class="emblem-value">Multicursor</p>
+          <p class="emblem-label">one each</p>
+        </li>
+        <li class="emblem">
+          <span class="emblem-chip">
+            <svg class="emblem-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/>
+              <path d="M4 7.5l8 4.5 8-4.5M12 12v9"/>
+            </svg>
+          </span>
+          <p class="emblem-value">Single Binary</p>
+          <p class="emblem-label">no daemon zoo</p>
         </li>
       </ul>
     </section>
@@ -233,17 +309,19 @@
         <pre><code><span class="c"># 1. read the manifest</span>
 curl -fsSLO https://dominux.hktr.de/latest.json
 
-<span class="c"># 2. fetch the tarball it names</span>
+<span class="c"># 2. fetch the executable it names</span>
 url=$(sed -n 's/.*"url":"\([^"]*\)".*/\1/p' latest.json)
 sha=$(sed -n 's/.*"sha256":"\([^"]*\)".*/\1/p' latest.json)
 curl -fsSLO "$url"
 
-<span class="c"># 3. check the digest, then look inside</span>
+<span class="c"># 3. check the digest, then look at what it is</span>
 echo "$sha  $(basename "$url")" | sha256sum -c -
-tar -tzf "$(basename "$url")" | head</code></pre>
+gzip -dc "$(basename "$url")" > dominux
+file dominux
+./dominux --version</code></pre>
       </details>
 
-      <p class="note">Installs to <code>~/.local/share/dominux/versions/&lt;version&gt;</code>, swaps <code>current</code>, and links <code>~/.local/bin/dominux</code>. No root. <code>PREFIX</code>, <code>DOMINUX_VERSION</code> and <code>--dry-run</code> are honoured.</p>
+      <p class="note">Installs to <code>~/.local/share/dominux/versions/&lt;version&gt;</code>, swaps <code>current</code>, and links <code>~/.local/bin/dominux</code>. One gzipped executable, not a tarball, not an appimage, not a snap. No root. <code>PREFIX</code>, <code>DOMINUX_VERSION</code> and <code>--dry-run</code> are honoured.</p>
     </section>
 
     <section id="latest" class="section">
@@ -271,23 +349,55 @@ tar -tzf "$(basename "$url")" | head</code></pre>
         </article>
         <article class="card">
           <h3>Vulkan, not GLX</h3>
-          <p>SPIR-V pipelines, blend modes, textures, A8 glyph masks and dmabuf import/export through <code>vkGetDeviceProcAddr</code>.</p>
+          <p>SPIR-V pipelines, blend modes, textures, A8 glyph masks and dmabuf import/export through <code>vkGetDeviceProcAddr</code> — including tiled DRI3 modifiers, so RADV and NVK apps land as pixels instead of a blank window.</p>
         </article>
         <article class="card">
           <h3>hardware cursor</h3>
-          <p>Cursor ownership sits on its own KMS plane. No compositor software cursor unless the plane is unavailable.</p>
+          <p>Cursor ownership sits on its own KMS plane. Left- and right-handed arrows, real Xcursor themes snapshotted before libXcursor frees them, animated cursors, premultiplied alpha, and no white box around anything.</p>
         </article>
         <article class="card">
           <h3>refresh-paced</h3>
-          <p>Double-buffered page flips with vblank completion. Every client flushes once per tick, never one event at a time.</p>
+          <p>Double-buffered page flips with vblank completion. Every client flushes once per tick and the server owns the frame clock; nothing else has to have an opinion about vsync.</p>
         </article>
         <article class="card">
           <h3>MIT-SHM / DRI3 / Present</h3>
-          <p>Shared memory images, fd passing, pixmap records, fences and modifiers, plus the Present swap queue.</p>
+          <p>Shared-memory images, fd passing, pixmap records, fences and modifiers, and the Present swap queue. Copied presents wait for their own flip, not for the whole world.</p>
         </article>
         <article class="card">
           <h3>real apps</h3>
-          <p>i3, xterm, Chromium, Firefox, mpv with VA-API, Vulkan apps and the bundled bar run on real KMS hardware (NVIDIA RTX 3060) and in the QEMU rig.</p>
+          <p>i3, terminator, Chromium, Firefox, Zed, Ghostty, mpv with VA-API, vkcube, glxgears and the bundled bar on bare metal: an RTX 3060 and an RX 7900 XT driving three heads, one of them over a USB-C cable.</p>
+        </article>
+        <article class="card">
+          <h3>D-Bus, included</h3>
+          <p>A session bus that starts with the server. No dbus-daemon, no dbus-broker, no socket-activation archaeology: names, matches, fd passing, monitoring, activation and policy, plus workers you can run with <code>dominux service exec</code>.</p>
+        </article>
+        <article class="card">
+          <h3>sound, included</h3>
+          <p>PulseAudio playback and capture over ALSA, a PipeWire-native protocol subset, cards, routing and low-latency polish, with Bluetooth A2DP on top. The mixer is a client; no separate sound daemon runs the show.</p>
+        </article>
+        <article class="card">
+          <h3>Bluetooth, included</h3>
+          <p>Controller and discovery, pairing agents and bonds, Classic HID, BLE HOGP and GATT, A2DP/AVRCP. Your keyboard is an evdev device and your headphones are an audio sink — no bluez in between trying to help.</p>
+        </article>
+        <article class="card">
+          <h3>tray and notifications, finished</h3>
+          <p>SNI and XEmbed, dbusmenu to the bottom, icons through the vendored decoder, isolated notify and sni services, multi-output panels and menus that open the one you clicked. XEmbed still works, and no compositor had to be invented to draw a popup.</p>
+        </article>
+        <article class="card">
+          <h3>waylandX</h3>
+          <p>Wayland clients without a Wayland session. Our waylandX host speaks Wayland to the client and X11 to everything else: surfaces, input, cursor shapes, dmabuf, primary selection, DnD, IME, relative pointer, gestures, presentation and capture. The traffic goes one way; the server stays the server.</p>
+        </article>
+        <article class="card">
+          <h3>multicursor and multiseat</h3>
+          <p>Two live masters, MPX-compatible, a cursor per seat, hotplug and migration. Resource scoping per seat, a session per seat, VT modes and logind, and KMS leases so two seats can share one GPU without noticing each other.</p>
+        </article>
+        <article class="card">
+          <h3>mesh</h3>
+          <p>Your windows, over SSH. A mesh service proxies windows and input between dominux machines — move windows between peers, clipboard relay with INCR, multiple subscribers, optional mDNS discovery, and a proxy that needs no compositor on either end.</p>
+        </article>
+        <article class="card">
+          <h3>one binary, vendored, hashed</h3>
+          <p>Runtime, shim, popup and icon libraries and every native module are vendored, versioned and embedded in one executable; install materialises them beside it. Reproducible builds, hashed manifests and minisign when you ask for it.</p>
         </article>
       </div>
     </section>
@@ -303,6 +413,8 @@ tar -tzf "$(basename "$url")" | head</code></pre>
         <li><strong>manifest.</strong> <code>/latest.json</code> names the version, URL, size, commit and digest.</li>
         <li><strong>SHA-256.</strong> The installer refuses any artifact whose digest does not match.</li>
         <li><strong>minisign, optional.</strong> Detached signatures ship beside the tarball when available.</li>
+        <li><strong>own services.</strong> Bus, sound and Bluetooth ship inside the session; a desktop comes up without installing, enabling or trusting a third-party daemon zoo.</li>
+        <li><strong>no compositor in the trust chain.</strong> Clients talk to the server; the server talks to the kernel. Fewer moving parts, fewer middle managers.</li>
         <li><strong>no telemetry.</strong> No analytics, no fonts, no CDN, no third-party requests.</li>
         <li><strong>source.</strong> Everything is at <a href="https://github.com/hakt0r/dominux">github.com/hakt0r/dominux</a>.</li>
       </ul>
@@ -314,7 +426,8 @@ tar -tzf "$(basename "$url")" | head</code></pre>
     <span class="foot-brand"><img src="/assets/logo_plain.svg" width="18" height="18" alt=""> <a href="https://github.com/hakt0r/dominux">github.com/hakt0r/dominux</a></span>
     <span>MIT</span>
     <span>run it: <code>DISPLAY=:1 xeyes</code></span>
-    <span class="foot-end">no tracking. no external assets.</span>
+    <span>or if you insist: <code>WAYLAND_DISPLAY=wayland-0 foot</code></span>
+    <span class="foot-end">no tracking. no external assets. no compositor in the middle.</span>
   </footer>
 
   <script>
