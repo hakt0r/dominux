@@ -4,11 +4,13 @@
 // Super+Right reach the console as Alt+Left/Right (Decr_Console/Incr_Console)
 // and switch VT away from dominux.
 
-import { IOCTL, load_ioctl, open_tty, scalar_ioctl } from './console.js'
+import { IOCTL, load_ioctl, open_tty, pointer_ioctl, scalar_ioctl } from './console.js'
 
 const KDGKBMODE = 0x4b44
 const KDSKBMODE = 0x4b45
 const K_OFF = 0x04
+const K_XLATE = 0x01
+const INT_SIZE = 4
 const CTRL_CODES = [29, 97]
 const ALT_CODES = [56, 100]
 const FKEY_VTS = new Map([
@@ -33,6 +35,12 @@ export const vt_target = (keys, code) => {
   return FKEY_VTS.get(code)
 }
 
+const read_kbd_mode = async (shim, fd) => {
+  const bytes = await pointer_ioctl(shim, fd, KDGKBMODE, INT_SIZE).catch(the_error)
+  if (bytes instanceof Error) return -1
+  return new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getInt32(0, true)
+}
+
 const discard = async (shim, opened) => {
   await shim.close(opened.fd).catch(noop)
   return IDLE_VT
@@ -54,14 +62,15 @@ export const create_vt_control = async ({
   shim,
   opener = (device) => open_tty(TTY_PATHS, device),
   ioctl = load_ioctl,
+  read_mode = read_kbd_mode,
 } = {}) => {
   const opened = await Promise.resolve().then(() => opener(shim)).catch(the_error)
   if (!is_fd(opened)) return IDLE_VT
   const io = await Promise.resolve().then(() => ioctl()).catch(the_error)
   if (io instanceof Error) return discard(shim, opened)
-  const previous = await Promise.resolve().then(() => io(opened.fd, KDGKBMODE, 0)).catch(the_error)
-  if (previous instanceof Error || !(previous >= 0)) return discard(shim, opened)
+  const previous = await Promise.resolve().then(() => read_mode(shim, opened.fd)).catch(the_error)
+  const saved = previous instanceof Error || !(previous >= 0) ? K_XLATE : previous
   const off = await scalar_ioctl(shim, io, opened.fd, KDSKBMODE, K_OFF).catch(the_error)
   if (off instanceof Error) return discard(shim, opened)
-  return console_control(shim, io, opened, previous)
+  return console_control(shim, io, opened, saved)
 }

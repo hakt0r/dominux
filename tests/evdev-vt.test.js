@@ -74,18 +74,52 @@ await test('create_vt_control sets K_OFF, switches VTs and restores the saved mo
   const calls = []
   const io = async (fd, request, value) => {
     calls.push([request, value])
-    return request === KDGKBMODE ? K_UNICODE : 0
+    return 0
   }
   const shim = { close: async (fd) => (calls.push(['close', fd]), 0) }
   const control = await create_vt_control({
-    shim, opener: async () => ({ fd: 12, active: 1 }), ioctl: async () => io,
+    shim, opener: async () => ({ fd: 12, active: 1 }), ioctl: async () => io, read_mode: async () => K_UNICODE,
   })
   assert.equal(control.active, true, 'the console was taken over')
-  assert.deepEqual(calls, [[KDGKBMODE, 0], [KDSKBMODE, K_OFF]], 'the saved mode is read, then the keymap disabled')
+  assert.deepEqual(calls, [[KDSKBMODE, K_OFF]], 'the keymap is disabled on the VT')
   await control.switch_to(3)
   assert.deepEqual(calls.at(-1), [VT_ACTIVATE, 3], 'Ctrl+Alt+Fn asks the kernel for the target VT')
   await control.close()
   assert.deepEqual(calls.slice(-2), [[KDSKBMODE, K_UNICODE], ['close', 12]], 'the console mode and fd are restored')
+})
+
+await test('create_vt_control still sets K_OFF when the saved mode cannot be read', async () => {
+  const calls = []
+  const io = async (fd, request, value) => (calls.push([request, value]), 0)
+  const shim = { close: async (fd) => (calls.push(['close', fd]), 0) }
+  const control = await create_vt_control({
+    shim, opener: async () => ({ fd: 12, active: 1 }), ioctl: async () => io, read_mode: async () => -1,
+  })
+  assert.equal(control.active, true, 'a failed KDGKBMODE must not skip the K_OFF takeover')
+  assert.deepEqual(calls, [[KDSKBMODE, K_OFF]])
+  await control.close()
+  assert.deepEqual(calls.slice(-2), [[KDSKBMODE, 1], ['close', 12]], 'restores the default K_XLATE mode')
+})
+
+await test('the real mode reader reads KDGKBMODE through a pointer buffer', async () => {
+  const value = new Uint8Array(4)
+  new DataView(value.buffer).setInt32(0, K_UNICODE, true)
+  const ioctl_requests = []
+  const shim = {
+    alloc: async () => 0x1000,
+    free: async () => 0,
+    ioctl: async (_fd, request) => (ioctl_requests.push(request), 0),
+    read_bytes: async () => value,
+    errno: () => 0,
+    strerror: async () => 'ok',
+    close: async () => 0,
+  }
+  const control = await create_vt_control({
+    shim, opener: async () => ({ fd: 12, active: 1 }), ioctl: async () => async () => 0,
+  })
+  assert.equal(control.active, true, 'a readable mode lets the takeover proceed')
+  assert.equal(ioctl_requests[0], KDGKBMODE, 'the previous keyboard mode is read via a pointer argument')
+  await control.close()
 })
 
 await test('create_vt_control is inert without a console and when K_OFF fails', async () => {

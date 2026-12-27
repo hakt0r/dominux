@@ -250,7 +250,7 @@ const open_ioctl = async () => {
 const error_for = async (shim, request) =>
   new Error(`VT ioctl 0x${request.toString(16)}: ${await shim.strerror(await shim.errno())}`)
 
-const pointer_ioctl = async (shim, fd, request, size, fill) => {
+export const pointer_ioctl = async (shim, fd, request, size, fill) => {
   const ptr = await shim.alloc(size)
   if (fill !== undefined) await write_bytes(ptr, fill)
   const rc = await shim.ioctl(fd, request, ptr)
