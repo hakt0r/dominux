@@ -107,6 +107,14 @@ export const create_popup = ({ native = shim_native, device = null, frames = nul
   let expected = null
   let unmatched = 0
   let opened_at = 0
+  let open_seq = 0
+  let chain = Promise.resolve()
+
+  const serialize = (task) => {
+    const run = chain.then(task, task)
+    chain = run.catch(the_error)
+    return run
+  }
 
   const settled = (message) =>
     expected !== null && message.width === expected.width && message.height === expected.height
@@ -133,7 +141,7 @@ export const create_popup = ({ native = shim_native, device = null, frames = nul
     return outcome
   }
 
-  const make_handle = () => {
+  const make_handle = (seq) => {
     let closed = false
     const handle = {
       get closed() {
@@ -182,34 +190,48 @@ export const create_popup = ({ native = shim_native, device = null, frames = nul
         const value = await settle(() => native.alive())
         return value !== null && Number(value) !== 0
       },
-      async close() {
+      _close_now: async () => {
         if (closed) return true
         closed = true
         if (current === handle) current = null
         const code = await settle(() => native.close())
-        if (typeof pipe.close === 'function') await Promise.resolve().then(() => pipe.close()).catch(the_error)
+        if (seq === open_seq && typeof pipe.close === 'function') {
+          await Promise.resolve().then(() => pipe.close()).catch(the_error)
+        }
         return code !== null && Number(code) >= 0
+      },
+      close() {
+        if (closed) return Promise.resolve(true)
+        return serialize(() => handle._close_now())
       },
     }
     return handle
   }
 
-  const open = async ({ document, x, y, width, height }) => {
-    expected = { width, height }
-    unmatched = 0
-    opened_at = now()
-    if (current !== null) await current.close()
-    if (typeof native.frame === 'function') {
-      // A resident popup re-announces the frame it was showing; the first frame
-      // of a fresh open must be presented again even at the same sequence.
-      pipe.reset()
-      Promise.resolve().then(() => pipe.warm()).catch(the_error)
-    }
-    const code = await settle(() => native.open(document, x, y, width, height))
-    if (code === null || Number(code) < 0) return null
-    mark('open', `+${(now() - opened_at).toFixed(2)}ms`)
-    current = make_handle()
-    return current
+  const open = ({ document, x, y, width, height }) => {
+    open_seq += 1
+    const seq = open_seq
+    return serialize(async () => {
+      if (seq !== open_seq) return null
+      expected = { width, height }
+      unmatched = 0
+      opened_at = now()
+      if (current !== null) await current._close_now()
+      if (typeof native.frame === 'function') {
+        // A resident popup re-announces the frame it was showing; the first frame
+        // of a fresh open must be presented again even at the same sequence.
+        pipe.reset()
+        Promise.resolve().then(() => pipe.warm()).catch(the_error)
+      }
+      if (seq !== open_seq) return null
+      const code = await settle(() => native.open(document, x, y, width, height))
+      if (code === null || Number(code) < 0) return null
+      if (seq !== open_seq) return null
+      mark('open', `+${(now() - opened_at).toFixed(2)}ms`)
+      const handle = make_handle(seq)
+      current = handle
+      return handle
+    })
   }
 
   const prefetch = async (document, width, height) => {

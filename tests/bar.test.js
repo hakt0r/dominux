@@ -16,6 +16,7 @@ import {
   temperature_c,
 } from '../src/bar/sensors.js'
 import { bar_model } from '../src/bar/model.js'
+import { create_hover_warm } from '../src/bar/hover.js'
 import { create_history } from '../src/bar/history.js'
 import { gauge_pitch, gauge_zone } from '../src/bar/geometry.js'
 import { bar_draws, bar_layout, pack, MARQUEE_SPEED, MARQUEE_FADE } from '../src/bar/paint.js'
@@ -589,4 +590,41 @@ await test('a surface with no Vulkan adapter fails once, without a retry', async
   assert.equal(calls, 1)
   assert.equal(surface instanceof Error, true)
   assert.match(surface.message, /no Vulkan adapter/)
+})
+
+test('hover prewarm debounces a deliberate dwell and cancels on leave', () => {
+  const timers = new Map()
+  let next = 0
+  const warmed = []
+  let busy = false
+  const warm = create_hover_warm({
+    delay: 80,
+    hit: (x) => (x < 100 ? 'net' : 'bt'),
+    busy: () => busy,
+    warm: (id) => warmed.push(id),
+    setTimer: (fn) => {
+      next += 1
+      timers.set(next, fn)
+      return next
+    },
+    clearTimer: (id) => timers.delete(id),
+  })
+  warm.move(10, 5)
+  warm.move(20, 5)
+  assert.equal(timers.size, 1, 'the same provider keeps one pending warm')
+  warm.move(200, 5)
+  assert.equal(timers.size, 1, 'switching provider cancels the old dwell')
+  for (const [id, fn] of [...timers]) {
+    timers.delete(id)
+    fn()
+  }
+  assert.deepEqual(warmed, ['bt'])
+  warm.move(10, 5)
+  warm.leave()
+  assert.equal(timers.size, 0, 'leaving the bar cancels the pending warm')
+  warm.move(10, 5)
+  busy = true
+  warm.leave()
+  warm.move(10, 5)
+  assert.equal(timers.size, 0, 'an open menu suppresses hover warming')
 })

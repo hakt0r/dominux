@@ -44,7 +44,7 @@ const record = () => ({
   xOffset: 0, yOffset: 0, options: 0, targetMsc: 0, divisor: 0, remainder: 0, notifies: [],
 })
 
-await test('the source idle fence is held while a secondary head is still flipping', async () => {
+await test('a copied present idles on its own flip while a secondary head is still flipping', async () => {
   const { state, backend } = setup()
   assert.equal(heads_flipping(backend), true, 'head 1 is flipping while the primary is idle')
   present(state, record())
@@ -54,13 +54,21 @@ await test('the source idle fence is held while a secondary head is still flippi
   state.frameComposed(state, 0)
   state.flipDone(state, 0, 10, 10000)
   await settle()
-  assert.equal(state.resources.get(FENCE).triggered, false, 'the idle fence is not released early')
-  assert.equal(state.presentIdles.length, 1, 'the idle notification waits for the secondary flip')
+  assert.equal(state.resources.get(FENCE).triggered, true, 'the copy is complete, the pixmap is free')
+  assert.equal(state.presentIdles.length, 0, 'no idle is held behind an unrelated head')
   backend.heads[1].flipPending = false
-  assert.equal(heads_flipping(backend), false, 'all heads are idle')
+})
+
+await test('a held direct source still waits for every head to flip', async () => {
+  const { state, backend } = setup()
+  present(state, record())
+  await settle()
+  state.presentSourceHeld(state, { pixmap: { id: PIXMAP }, record: null, records: [] })
   await state.flushReadbacks(state)
-  assert.equal(state.resources.get(FENCE).triggered, true, 'the idle fence releases once every head is idle')
-  assert.equal(state.presentIdles.length, 0)
+  assert.equal(state.presentHeld.length, 1, 'the source stays held while head 1 flips')
+  backend.heads[1].flipPending = false
+  await state.flushReadbacks(state)
+  assert.equal(state.presentHeld.length, 0, 'the held source releases once every head is idle')
 })
 
 await test('a due multi-head frame wakes immediately instead of waiting four frames', () => {

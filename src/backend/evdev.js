@@ -30,6 +30,7 @@ import {
   x_keycode,
 } from './evdev_events.js'
 import { gesture_reset } from './touchpad.js'
+import { create_vt_control, vt_target } from './evdev_vt.js'
 
 const BATCH = 64
 const MAX_READS = 16
@@ -98,7 +99,7 @@ const resync = async (shim, device, time) => {
   Object.assign(device, {
     keys, dx: 0, dy: 0, moved: false, dropped: false, mtSlot: null, lastX: null, lastY: null,
     active: new Set(), slots: [], tap: null, touching: false, clickButton: null, penMode: null,
-    penButtons: new Set(), tools: new Set(), toolFingers: 0,
+    penButtons: new Set(), tools: new Set(), toolFingers: 0, vtKey: 0,
   })
   gesture_reset(device)
   if (device.abs.x !== null) {
@@ -136,7 +137,21 @@ const warn_no_input = (devices) => {
   console.error('dominux: a logind seat session grants the /dev/input ACL automatically')
 }
 
-const handle_event = async (shim, state, device, event, emit) => {
+const consume_vt_key = async (device, event, vt) => {
+  if (vt?.active !== true || event.type !== EV_KEY) return false
+  if (event.value === 1) {
+    const target = vt_target(device.keys, event.code)
+    if (target === 0) return false
+    device.vtKey = event.code
+    await vt.switch_to(target)
+    return true
+  }
+  if (event.value !== 0 || device.vtKey !== event.code) return false
+  device.vtKey = 0
+  return true
+}
+
+const handle_event = async (shim, state, device, event, emit, vt) => {
   if (event.type === EV_SYN && event.code === SYN_DROPPED) {
     device.dropped = true
     return
@@ -157,6 +172,7 @@ const handle_event = async (shim, state, device, event, emit) => {
     if (event.value !== 0) device.keys.add(event.code)
     else device.keys.delete(event.code)
   }
+  if (await consume_vt_key(device, event, vt)) return
   for (const translated of translate(device, event)) emit(translated)
 }
 
@@ -169,8 +185,10 @@ export const open_input = async ({
   rescan_ms = RESCAN_MS,
   now = Date.now,
   state: attached = null,
+  vt: vt_control = null,
 } = {}) => {
   const shim = provided ?? await load_shim()
+  const vt = vt_control ?? await create_vt_control({ shim })
   const scan_paths = list_paths ?? event_files
   const devices = []
   const activePaths = new Map()
@@ -288,7 +306,7 @@ export const open_input = async ({
         if (device.dead) break
         if (chunk.length === 0) break
         reads += 1
-        for (const event of chunk) await handle_event(shim, state, device, event, emit)
+        for (const event of chunk) await handle_event(shim, state, device, event, emit, vt)
       }
       if (device.dead) {
         await remove_active(state, device)
@@ -306,6 +324,7 @@ export const open_input = async ({
         device.fd = -1
       }
     }
+    await vt.close()
   }
 
   warn_no_input(devices)

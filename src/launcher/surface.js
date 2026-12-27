@@ -4,6 +4,7 @@
 // of a page render. Creating it costs nothing the user sees, so a resident
 // launcher keeps one ready, paints it hidden and only maps it when asked.
 
+import { expect_block } from 'rt:os'
 import { connect } from 'rt:x11'
 import {
   change_window_attributes,
@@ -111,5 +112,9 @@ export const open_surface = async ({
       return connection.close()
     },
     alive: () => connection.alive(),
+    wait: (ms) => {
+      expect_block(ms + 5)
+      return connection.wait(ms)
+    },
   }
 }

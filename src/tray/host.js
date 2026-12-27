@@ -13,9 +13,12 @@ const POPUP_WIDTH = 340
 const FIELD_KINDS = Object.freeze(['input', 'secret', 'select'])
 
 const the_error = (error) => error
+const the_true = () => true
+const the_false = () => false
 const tracing = env('DOMINUX_BAR_TRACE') === '1'
 const trace = (...args) => { if (tracing) console.error('dominux host:', ...args) }
 const noop = () => {}
+const menu_key = (model) => JSON.stringify(model)
 
 const row_count = (model) =>
   model.sections.reduce(
@@ -37,7 +40,11 @@ export const menu_height = (model, milli = 1000) => {
 }
 
 export const create_host = ({ registry, theme = {}, popup = create_popup(), anchor = { height: 24 }, milli = 1000, screen = null }) => {
-  const state = { id: null, x: 0, y: 0, width: 0, height: 0, handle: null, seq: 0, pending: null, warm: null }
+  const state = {
+    id: null, x: 0, y: 0, width: 0, height: 0, handle: null,
+    seq: 0, pending: null, warm: null, key: null, generation: 0, opening: null,
+  }
+  let chain = Promise.resolve()
   const metrics = menu_metrics(milli)
   // `screen.width` is the right edge of the panel's output, so a menu is
   // right-aligned to that display; `anchor.y` is the output's origin and
@@ -55,6 +62,20 @@ export const create_host = ({ registry, theme = {}, popup = create_popup(), anch
   // a click outside it and dismisses.
   const window_height = () => (Number.isFinite(screen_limit) ? screen_limit : null)
 
+  const serialize = (task) => {
+    const run = chain.then(task, task)
+    chain = run.catch(noop)
+    return run
+  }
+
+  const begin = () => {
+    state.generation += 1
+    return state.generation
+  }
+
+  const stale = (token) => token !== state.generation
+  const stale_message = (message) => message.seq !== undefined && Number(message.seq) !== state.seq
+
   // A page from a menu that has just been replaced can still report its size;
   // the sequence is what stops it from resizing the new menu to the old height.
   const document_of = (model, width) => {
@@ -63,8 +84,11 @@ export const create_host = ({ registry, theme = {}, popup = create_popup(), anch
   }
 
   const prefetch = async (document, width, height) => {
-    if (typeof popup.prefetch !== 'function') return
-    await Promise.resolve().then(() => popup.prefetch(document, width, height)).catch(noop)
+    if (typeof popup.prefetch !== 'function') return false
+    const done = await Promise.resolve()
+      .then(() => popup.prefetch(document, width, height))
+      .catch(the_false)
+    return done !== false
   }
 
   const clamp_x = (x, width) => {
@@ -84,6 +108,7 @@ export const create_host = ({ registry, theme = {}, popup = create_popup(), anch
     state.id = null
     state.handle = null
     state.pending = null
+    state.key = null
     state.x = 0
     state.y = 0
     state.width = 0
@@ -98,10 +123,18 @@ export const create_host = ({ registry, theme = {}, popup = create_popup(), anch
 
   // The last document is rendered hidden again after a close, so the next open
   // of the same menu is a map of an already-accepted frame.
-  const close = async () => {
+  const close_now = async (token) => {
     const warm = state.warm
+    const was_open = state.handle !== null
     await shutdown()
-    if (warm !== null) await prefetch(warm.document, warm.width, warm.height)
+    if (stale(token)) return null
+    if (was_open && warm !== null) await prefetch(warm.document, warm.width, warm.height)
+    return null
+  }
+
+  const close = () => {
+    const token = begin()
+    return serialize(() => close_now(token))
   }
 
   // Applied between the GPU upload and the Present request, so the window never
@@ -113,67 +146,116 @@ export const create_host = ({ registry, theme = {}, popup = create_popup(), anch
     await state.handle.move(next).catch(noop)
   }
 
-  const place = async (id, x, y) => {
-    if (typeof registry.refresh_one === 'function') await registry.refresh_one(id).catch(noop)
-    const model = registry.menu(id)
-    if (model === null) {
-      await close()
+  const show_document = async (document, box, token) => {
+    if (state.handle !== null) {
+      const written = await state.handle.update(document).catch(the_false)
+      if (stale(token)) return null
+      if (written) {
+        state.pending = box
+        return state.handle
+      }
+    }
+    await shutdown()
+    if (stale(token)) return null
+    await prefetch(document, box.width, box.height)
+    if (stale(token)) return null
+    const handle = await popup.open({ document, ...box })
+    if (handle === null) return null
+    if (stale(token)) {
+      await handle.close().catch(noop)
       return null
     }
+    state.handle = handle
+    return handle
+  }
+
+  const rerender = async (id, token) => {
+    const model = registry.menu(id)
+    if (model === null || state.handle === null) {
+      await close_now(begin())
+      return null
+    }
+    const document = document_of(model, POPUP_WIDTH)
+    const written = await state.handle.update(document).catch(the_false)
+    if (stale(token)) return null
+    if (!written) return null
+    state.key = menu_key(model)
+    if (state.warm !== null) state.warm = { ...state.warm, id, key: state.key, document }
+    return id
+  }
+
+  const refresh_of = (id) =>
+    typeof registry.refresh_one !== 'function'
+      ? null
+      : Promise.resolve().then(() => registry.refresh_one(id)).catch(noop)
+
+  const refresh_changed = async (id, token) => {
+    if (stale(token) || state.id !== id || state.handle === null) return null
+    const model = registry.menu(id)
+    if (model === null) return null
+    const key = menu_key(model)
+    if (key === state.key) return null
+    return rerender(id, token)
+  }
+
+  const place = async (id, x, y, token) => {
+    const model = registry.menu(id)
+    if (model === null) {
+      await close_now(begin())
+      return null
+    }
+    const refresh = refresh_of(id)
     const document = document_of(model, POPUP_WIDTH)
     const width = Math.round(POPUP_WIDTH * metrics.ratio)
     const height = window_height() ?? fit_height(menu_height(model, milli))
     const left = clamp_x(x, width)
     const top = top_of(y, height)
     mark('document', `${id} ${width}x${height}`)
-    // A resident window reloads in place: it keeps showing the previous menu
-    // until the new snapshot is ready, so switching never unmaps anything.
-    const written = state.handle === null ? false : await state.handle.update(document)
-    if (written) {
-      state.pending = { x: left, y: top, width, height }
-    } else {
-      await shutdown()
-      await prefetch(document, width, height)
-      const handle = await popup.open({ document, x: left, y: top, width, height })
-      if (handle === null) return null
-      state.handle = handle
-    }
+    const shown = await show_document(document, { x: left, y: top, width, height }, token)
+    if (shown === null || stale(token)) return null
     state.id = id
     state.x = left
     state.y = top
     state.width = width
     state.height = height
-    state.warm = { document, width, height }
+    state.key = menu_key(model)
+    state.warm = { id, key: state.key, document, width, height }
+    if (refresh !== null) refresh.then(() => serialize(() => refresh_changed(id, token))).catch(noop)
     return state.id
   }
 
-  const open = async (id, x, y) => {
+  const open = (id, x, y) => {
     mark('click', String(id))
-    const result = await place(id, x, y).catch(the_error)
-    return result instanceof Error ? null : result
+    const token = begin()
+    state.opening = token
+    return serialize(async () => {
+      try {
+        if (stale(token)) return null
+        const result = await place(id, x, y, token).catch(the_error)
+        return result instanceof Error || stale(token) ? null : result
+      } finally {
+        if (state.opening === token) state.opening = null
+      }
+    })
   }
 
-  const rerender = async (id) => {
-    const model = registry.menu(id)
-    if (model === null || state.handle === null) {
-      await close()
-      return null
-    }
-    const document = document_of(model, POPUP_WIDTH)
-    const written = await state.handle.update(document)
-    return written ? id : null
-  }
-
-  const act = async (action, fields = null) => {
+  const act_now = async (message) => {
+    if (stale_message(message)) return null
     const id = state.id
     if (id === null) return null
-    await registry.act(id, String(action), fields).catch(the_error)
-    return rerender(id)
+    if (message.action === DISMISS) {
+      await close_now(begin())
+      return null
+    }
+    const token = state.generation
+    await registry.act(id, String(message.action), message.fields ?? null).catch(the_error)
+    if (stale(token) || state.id !== id) return null
+    return rerender(id, token)
   }
 
-  const resize = async (message) => {
+  const resize_now = async (message) => {
     if (state.handle === null) return null
-    if (message.seq !== undefined && Number(message.seq) !== state.seq) return null
+    if (stale_message(message)) return null
     // The page's size supersedes the model estimate that was queued at open:
     // applying the stale estimate after this would move the window to a size
     // the frame was not laid out for.
@@ -189,19 +271,20 @@ export const create_host = ({ registry, theme = {}, popup = create_popup(), anch
   const dispatch = (message) => {
     switch (message.type) {
       case 'action':
-        return message.action === DISMISS ? close() : act(message.action, message.fields)
+        return serialize(() => act_now(message))
       case 'dismiss':
-        return close()
+        return serialize(() => (stale_message(message) ? null : close_now(begin())))
       case 'size':
-        return resize(message)
+        return serialize(() => resize_now(message))
       default:
         return null
     }
   }
 
   const poll = async () => {
-    if (state.handle === null) return null
-    const message = await state.handle.poll().catch(the_error)
+    const handle = state.handle
+    if (handle === null) return null
+    const message = await handle.poll().catch(the_error)
     if (message === null || message instanceof Error) return null
     await Promise.resolve(dispatch(message)).catch(the_error)
     return message
@@ -212,13 +295,20 @@ export const create_host = ({ registry, theme = {}, popup = create_popup(), anch
   // Renders one menu while the window is hidden. The bar can call this on
   // hover; on its own it warms the first registered menu and the WebKit view.
   const warm = async (id) => {
+    if (state.handle !== null || state.opening !== null) return false
     const model = id === null ? null : registry.menu(id)
     if (id !== null && model === null) return false
     const width = Math.round(POPUP_WIDTH * metrics.ratio)
     const height = window_height() ?? fit_height(model === null ? 200 : menu_height(model, milli))
+    const key = model === null ? null : menu_key(model)
+    const warm_state = state.warm
+    if (warm_state !== null && warm_state.id === id && warm_state.key === key &&
+        warm_state.width === width && warm_state.height === height) return the_true()
     const empty = '<!doctype html><html><body></body></html>'
     const document = model === null ? empty : menu_document(model, theme, 0, POPUP_WIDTH)
-    return prefetch(document, width, height)
+    const done = await prefetch(document, width, height)
+    if (id !== null && done) state.warm = { id, key, document, width, height }
+    return done
   }
 
   const warm_first = () => {

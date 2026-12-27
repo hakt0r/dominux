@@ -154,6 +154,22 @@ const modifier_chain = async (shim, explicit, modifierValue, stride, height, off
   return modifier
 }
 
+const import_chain = async (shim, spec) => {
+  if (!spec.modifierTiling) return null
+  if (spec.explicitLayout) return modifier_chain(shim, true, spec.modifierValue, spec.stride, spec.height, spec.offset)
+  return modifier_list_chain(shim, spec.modifierValue)
+}
+
+const modifier_list_chain = async (shim, modifierValue) => {
+  const modifiers = await shim.alloc(8)
+  const bytes = new Uint8Array(8)
+  new DataView(bytes.buffer).setBigUint64(0, BigInt(modifierValue), true)
+  await shim.write_bytes(modifiers, bytes)
+  const list = await shim.alloc(V.DRM_MODIFIER_LIST.size)
+  await V.write_drm_modifier_list(list, { count: 1, modifiers })
+  return list
+}
+
 const query_layout = async (ctx, shim, image) => {
   const subresource = await shim.alloc(V.IMAGE_SUBRESOURCE.size)
   await V.write_image_subresource(subresource, { aspect: 1 })
@@ -184,8 +200,9 @@ export const import_dmabuf = async (surface, fd, width, height, stride, format, 
   const ctx = surface
   const vkFormat = format_of(format)
   if (vkFormat === null) return new Error(`dominux: no VkFormat for DRM format 0x${Number(format).toString(16)}`)
-  const explicitLayout = options.tiling === IMAGE_TILING_DRM_MODIFIER || modifierValue !== 0n
-  const missing = external_memory_ready(ctx, explicitLayout)
+  const modifierTiling = options.tiling === IMAGE_TILING_DRM_MODIFIER || modifierValue !== 0n
+  const explicitLayout = modifierTiling && (options.explicitLayout ?? modifierValue === 0n)
+  const missing = external_memory_ready(ctx, modifierTiling)
   if (missing !== null) return missing
   const shim = await load_shim()
   // A successful Vulkan import takes ownership of the descriptor and the
@@ -193,8 +210,8 @@ export const import_dmabuf = async (surface, fd, width, height, stride, format, 
   const source_fd = await Promise.resolve().then(() => shim.dup(fd)).catch(the_minus_one)
   if (!(source_fd >= 0)) return new Error('dominux: cannot duplicate the dmabuf descriptor')
   const usage = options.usage ?? IMPORT_USAGE
-  const tiling = explicitLayout ? IMAGE_TILING_DRM_MODIFIER : (options.tiling ?? IMAGE_TILING_LINEAR)
-  const chain = await modifier_chain(shim, explicitLayout, modifierValue, stride, height, offset)
+  const tiling = modifierTiling ? IMAGE_TILING_DRM_MODIFIER : (options.tiling ?? IMAGE_TILING_LINEAR)
+  const chain = await import_chain(shim, { modifierTiling, explicitLayout, modifierValue, stride, height, offset })
   const external = await shim.alloc(V.EXTERNAL_MEMORY_IMAGE_CREATE.size)
   await V.write_external_memory_image_create(external, { handleTypes: HANDLE_TYPE_DMA_BUF, pNext: chain })
   const image = await create_image(ctx, shim, {

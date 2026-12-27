@@ -1,8 +1,8 @@
 // cursor — built-in shapes plus BGRA cursor images sourced from pixmaps.
 
-import { ARROW_WIDTH, ARROW_HEIGHT, arrow_bytes } from './cursor-art.js'
+import { BUILTIN_SHAPES } from './cursor-art.js'
 import { renderer_of } from '../server/render_ops.js'
-import { drawable_image, image_for_pixmap } from '../server/drawables.js'
+import { drawable_image } from '../server/drawables.js'
 import { mark_damage } from 'rt:x11/server/damage.js'
 import {
   create_dumb,
@@ -32,58 +32,7 @@ export const cursor_plane_size = (width, height, maxWidth = CURSOR_MIN, maxHeigh
   return size <= limit ? size : 0
 }
 
-const spans = (rows) => {
-  const bitmap = new Uint32Array(CURSOR_HEIGHT)
-  rows.forEach((row, y) => {
-    for (const [start, end] of row) {
-      for (let x = start; x <= end && x < CURSOR_WIDTH; x++) bitmap[y] |= 1 << x
-    }
-  })
-  return bitmap
-}
-
-
-const text_rows = () => {
-  const rows = []
-  for (let y = 0; y < 3; y++) rows.push([[9, 14]])
-  for (let y = 3; y < 21; y++) rows.push([[11, 12]])
-  for (let y = 21; y < CURSOR_HEIGHT; y++) rows.push([[9, 14]])
-  return rows
-}
-
-const wait_rows = () => {
-  const rows = []
-  for (let y = 0; y < CURSOR_HEIGHT; y++) {
-    const depth = y < 12 ? y : 23 - y
-    const grow = Math.floor((depth * 5) / 11)
-    rows.push([[4 + grow, 19 - grow]])
-  }
-  return rows
-}
-
-const crosshair_rows = () => {
-  const rows = []
-  for (let y = 0; y < CURSOR_HEIGHT; y++) {
-    rows.push(y === 11 || y === 12 ? [[0, CURSOR_WIDTH - 1]] : [[11, 12]])
-  }
-  return rows
-}
-
-
-// The bundled sprite points north-east: (24, 1) is its tip, so that pixel must
-// sit on the pointer.
-const ARROW = Object.freeze({ width: ARROW_WIDTH, height: ARROW_HEIGHT, hotspotX: 24, hotspotY: 1, bytes: arrow_bytes() })
-const BITMAP_SHAPE = (bitmap, hotspotX, hotspotY) => Object.freeze({ width: CURSOR_WIDTH, height: CURSOR_HEIGHT, hotspotX, hotspotY, bitmap })
-
-const BITMAPS = Object.freeze({
-  default: ARROW,
-  left_ptr: ARROW,
-  text: BITMAP_SHAPE(spans(text_rows()), 11, 12),
-  wait: BITMAP_SHAPE(spans(wait_rows()), 11, 11),
-  crosshair: BITMAP_SHAPE(spans(crosshair_rows()), 11, 11),
-})
-
-export const cursor_names = () => Object.keys(BITMAPS)
+export const cursor_names = () => Object.keys(BUILTIN_SHAPES)
 
 const PREMULTIPLIED = new WeakMap()
 const premultiply = (value, alpha) => Math.round((value * alpha) / FULL)
@@ -117,57 +66,40 @@ const upload_cursor = (state, bytes, width, height) => {
   return image
 }
 
-const BITMAP_BYTES = new WeakMap()
-const CORE_SHADE = 0xff
-const RIM_SHADE = 0x00
-
-const inked = (bitmap, x, y, width, height) =>
-  x >= 0 && y >= 0 && x < width && y < height && (bitmap[y] & (1 << x)) !== 0
-
-const beside_ink = (bitmap, x, y, width, height) =>
-  inked(bitmap, x - 1, y, width, height) || inked(bitmap, x + 1, y, width, height) ||
-  inked(bitmap, x, y - 1, width, height) || inked(bitmap, x, y + 1, width, height)
-
-// A one-colour sprite disappears whenever the pointer sits on a background of
-// that colour: the I-beam was opaque black, so it vanished on a dark terminal.
-// The lit pixels keep a white core and gain a black rim, which stays legible on
-// any backdrop the cursor plane can be over.
-const bitmap_bytes = (bitmap, width, height) => {
-  const cached = BITMAP_BYTES.get(bitmap)
-  if (cached !== undefined) return cached
-  const bytes = new Uint8Array(width * height * 4)
-  for (let y = 0; y < height; y++) {
-    for (let x = 0; x < width; x++) {
-      const core = inked(bitmap, x, y, width, height)
-      if (!core && !beside_ink(bitmap, x, y, width, height)) continue
-      const at = (y * width + x) * 4
-      bytes[at] = core ? CORE_SHADE : RIM_SHADE
-      bytes[at + 1] = bytes[at]
-      bytes[at + 2] = bytes[at]
-      bytes[at + 3] = FULL
-    }
-  }
-  BITMAP_BYTES.set(bitmap, bytes)
-  return bytes
-}
-
 const upload = (state) => {
   if (state.backend !== null && typeof state.backend?.set_cursor === 'function') state.backend.set_cursor(state.cursor)
 }
 
+const repaint_cursor = (state) => {
+  const backend = state.backend
+  if (backend === null || backend === undefined) return null
+  if (backend.headless !== true && (backend.cursorInHardware === true || backend.cursorProxied === true)) return null
+  if (state.cursorVisible === false || state.cursorHidden === true) return null
+  const pointer = state.input?.pointer
+  if (pointer === null || pointer === undefined) return null
+  const cursor = state.cursor ?? {}
+  const width = state.cursorImage?.width ?? cursor.width ?? 0
+  const height = state.cursorImage?.height ?? cursor.height ?? 0
+  if (!(width > 0) || !(height > 0)) return null
+  const x = Math.round(pointer.x ?? 0) - (cursor.hotspotX ?? 0)
+  const y = Math.round(pointer.y ?? 0) - (cursor.hotspotY ?? 0)
+  mark_damage(state, state.screen.root, x, y, width, height)
+  return null
+}
+
 const remember_builtin = (state, shape) => {
-  const bytes = shape.bytes ?? bitmap_bytes(shape.bitmap, shape.width, shape.height)
-  state.cursorImage = upload_cursor(state, bytes, shape.width, shape.height)
-  state.cursorPixels = bytes
+  state.cursorImage = upload_cursor(state, shape.bytes, shape.width, shape.height)
+  state.cursorPixels = shape.bytes
   state.cursorMask = null
   state.cursorHot = { x: shape.hotspotX, y: shape.hotspotY }
-  trace('cursor/builtin', () => ({ arrow: shape === ARROW, width: shape.width, height: shape.height }))
+  trace('cursor/builtin', () => ({ width: shape.width, height: shape.height }))
+  repaint_cursor(state)
 }
 
 export const set_cursor = (state, name = 'default') => {
-  const known = BITMAPS[name] ?? BITMAPS.default
+  const known = BUILTIN_SHAPES[name] ?? BUILTIN_SHAPES.default
   state.cursor = {
-    name: BITMAPS[name] === undefined ? 'default' : name,
+    name: BUILTIN_SHAPES[name] === undefined ? 'default' : name,
     width: known.width,
     height: known.height,
     hotspotX: known.hotspotX,
@@ -196,14 +128,8 @@ export const show_cursor = (state) => {
 const record_of = (state, value) => {
   if (value === null || value === undefined) return null
   if (typeof value === 'number') return state.resources.get(value) ?? null
-  if (value.type === 'picture') return state.resources.get(value.drawable) ?? null
+  if (value.type === 'picture') return value.drawableRecord ?? state.resources.get(value.drawable) ?? null
   return value
-}
-
-const image_of = (state, record) => {
-  if (record === null) return Promise.resolve(null)
-  if (record.type === 'pixmap') return Promise.resolve(image_for_pixmap(state, record)).catch(the_error)
-  return Promise.resolve(drawable_image(state, record))
 }
 
 const read_pixels = async (state, image, width, height) => {
@@ -214,10 +140,15 @@ const read_pixels = async (state, image, width, height) => {
 }
 
 const byte = (value) => Math.max(0, Math.min(FULL, Math.round((value ?? 0) / 0x101)))
-
 const rgb = (color) => ({ r: byte(color?.red), g: byte(color?.green), b: byte(color?.blue) })
-
-const lit = (pixels, offset) => pixels !== null && (pixels[offset] | pixels[offset + 1] | pixels[offset + 2]) !== 0
+const lit = (pixels, offset) => pixels !== null && pixels !== undefined &&
+  (pixels[offset] | pixels[offset + 1] | pixels[offset + 2]) !== 0
+const mask_lit = (pixels, offset, depth) => {
+  if (pixels === null || pixels === undefined) return false
+  return depth === 32
+    ? pixels[offset + 3] !== 0
+    : (pixels[offset] | pixels[offset + 1] | pixels[offset + 2]) !== 0
+}
 
 const ink_rows = (bytes) => {
   let ink = 0
@@ -225,14 +156,23 @@ const ink_rows = (bytes) => {
   return ink
 }
 
-// XRender ARGB32 pixmaps are premultiplied while state.cursorPixels stays
-// straight BGRA for XFixes: straighten the source here and let upload_cursor
-// premultiply for the renderer's over blend and the DRM cursor plane.
+// Xorg's AllocARGBCursor treats an ARGB cursor as straight alpha when a fully
+// transparent pixel still carries colour, then premultiplies the whole image.
+const looks_straight = (pixels) => {
+  if (pixels === null || pixels === undefined) return false
+  for (let offset = 0; offset < pixels.length; offset += 4) {
+    if (pixels[offset + 3] === 0 && (pixels[offset] | pixels[offset + 1] | pixels[offset + 2]) !== 0) return true
+  }
+  return false
+}
+
 const unpremultiply = (value, alpha) => Math.min(FULL, Math.round((value * FULL) / alpha))
 
-const straight_pixel = (source, offset) => {
+const straight_pixel = (source, offset, straight) => {
   const alpha = source[offset + 3]
-  return alpha === 0 ? null : {
+  if (alpha === 0) return null
+  if (straight) return { b: source[offset], g: source[offset + 1], r: source[offset + 2], a: alpha }
+  return {
     b: unpremultiply(source[offset], alpha),
     g: unpremultiply(source[offset + 1], alpha),
     r: unpremultiply(source[offset + 2], alpha),
@@ -240,14 +180,13 @@ const straight_pixel = (source, offset) => {
   }
 }
 
-// Depth 32 (and alpha-less depth >= 24) keeps its own coverage and colour.
-// A depth-32 mask narrows that coverage, exactly like a 1-bit mask does.
-const alpha_cursor_bytes = (source, mask, width, height) => {
+const alpha_cursor_bytes = (source, mask, width, height, straight, mask_depth) => {
+  if (source === null || source === undefined) return null
   const bytes = new Uint8Array(width * height * 4)
   for (let index = 0; index < width * height; index++) {
     const offset = index * 4
-    if (mask !== null && !lit(mask, offset)) continue
-    const pixel = straight_pixel(source, offset)
+    if (mask !== null && !mask_lit(mask, offset, mask_depth)) continue
+    const pixel = straight_pixel(source, offset, straight)
     if (pixel === null) continue
     bytes[offset] = pixel.b
     bytes[offset + 1] = pixel.g
@@ -257,19 +196,21 @@ const alpha_cursor_bytes = (source, mask, width, height) => {
   return bytes
 }
 
-// Depth 1/8 (and depth-24 colour pixmaps) resolve through a 1-bit mask to the
-// requested fore/back colours, which is the X cursor semantics these clients
-// expect.
-const masked_cursor_bytes = (source, mask, width, height, fore, back, full_color) => {
+const masked_cursor_bytes = (source, mask, width, height, fore, back, full_color, mask_depth) => {
+  if (source === null && mask === null) return null
   const bytes = new Uint8Array(width * height * 4)
   const foreground = rgb(fore)
   const background = rgb(back)
   for (let index = 0; index < width * height; index++) {
     const offset = index * 4
-    const covered = mask === null ? (source === null || lit(source, offset) || source[offset + 3] > 0) : lit(mask, offset)
+    const covered = mask !== null
+      ? mask_lit(mask, offset, mask_depth)
+      : source !== null && (lit(source, offset) || source[offset + 3] > 0)
     if (!covered) continue
-    const shape = lit(source, offset) ? foreground : background
-    const color = full_color && source !== null ? { r: source[offset + 2], g: source[offset + 1], b: source[offset] } : shape
+    const shape = source !== null && lit(source, offset) ? foreground : background
+    const color = full_color && source !== null
+      ? { b: source[offset], g: source[offset + 1], r: source[offset + 2] }
+      : shape
     bytes[offset] = color.b
     bytes[offset + 1] = color.g
     bytes[offset + 2] = color.r
@@ -278,33 +219,97 @@ const masked_cursor_bytes = (source, mask, width, height, fore, back, full_color
   return bytes
 }
 
-const cursor_bytes = (source, mask, width, height, fore, back, depth) =>
-  (mask === null ? depth >= 24 : depth >= 32)
-    ? alpha_cursor_bytes(source, mask, width, height)
-    : masked_cursor_bytes(source, mask, width, height, fore, back, depth >= 24)
+const cursor_bytes = (source, mask, width, height, fore, back, depth, mask_depth) => {
+  const straight = looks_straight(source)
+  return (mask === null ? depth >= 24 : depth >= 32)
+    ? alpha_cursor_bytes(source, mask, width, height, straight, mask_depth)
+    : masked_cursor_bytes(source, mask, width, height, fore, back, depth >= 24, mask_depth)
+}
 
-export const cursor_from_pixmaps = async (state, source, mask, fore, back, xhot = 0, yhot = 0) => {
+const copy_image = (renderer, image, width, height) => {
+  const copy = renderer.image(width, height)
+  if (copy === null || copy === undefined || copy instanceof Error) return null
+  renderer.queue({ kind: 'copy', target: copy, image, src: { x: 0, y: 0, width, height }, dst: { x: 0, y: 0, width, height }, op: 'src' })
+  return copy
+}
+
+const capture_image = (state, renderer, record, width, height) => {
+  if (record === null) return null
+  const image = drawable_image(state, record)
+  if (image === null || image === undefined) return null
+  return copy_image(renderer, image, width, height)
+}
+
+const release_copy = (renderer, image) => {
+  if (image !== null && image !== undefined && typeof renderer.free_image === 'function') renderer.free_image(image)
+  return null
+}
+
+const capture_pixels = (state, source_record, mask_record, width, height) => {
   const renderer = renderer_of(state)
-  if (renderer === null) return null
-  const source_record = record_of(state, source)
-  const mask_record = mask === 0 || mask === null || mask === undefined ? null : record_of(state, mask)
-  const width = source_record?.width > 0 ? source_record.width : (mask_record?.width > 0 ? mask_record.width : CURSOR_WIDTH)
-  const height = source_record?.height > 0 ? source_record.height : (mask_record?.height > 0 ? mask_record.height : CURSOR_HEIGHT)
-  const source_pixels = await read_pixels(state, await image_of(state, source_record), width, height)
-  const mask_pixels = mask_record === null ? null : await read_pixels(state, await image_of(state, mask_record), width, height)
-  const bytes = cursor_bytes(source_pixels, mask_pixels, width, height, fore, back, source_record?.depth ?? 0)
+  if (renderer === null) return Promise.resolve({ source: null, mask: null })
+  const source_copy = capture_image(state, renderer, source_record, width, height)
+  const mask_copy = capture_image(state, renderer, mask_record, width, height)
+  if (source_copy === null) return Promise.resolve({ source: null, mask: null })
+  const read = async () => {
+    const source = await read_pixels(state, source_copy, width, height)
+    const mask = mask_record === null ? null : await read_pixels(state, mask_copy, width, height)
+    release_copy(renderer, source_copy)
+    release_copy(renderer, mask_copy)
+    return { source, mask }
+  }
+  return read().catch(the_error)
+}
+
+const snapshot_pixels = async (state, source_record, mask_record, width, height, fore, back) => {
+  const captured = capture_pixels(state, source_record, mask_record, width, height)
+  const pixels = await captured
+  if (pixels instanceof Error || pixels.source === null) return null
+  return cursor_bytes(pixels.source, pixels.mask, width, height, fore, back,
+    source_record?.depth ?? 0, mask_record?.depth ?? 0)
+}
+
+const activate_bytes = (state, bytes, width, height, xhot, yhot) => {
   const image = upload_cursor(state, bytes, width, height)
-  trace('cursor/pixmaps', () => ({
-    width, height, source: source_record?.id ?? 0, mask: mask_record?.id ?? 0,
-    sourceDepth: source_record?.depth ?? 0, ink: ink_rows(bytes),
-  }))
+  trace('cursor/pixmaps', () => ({ width, height, ink: ink_rows(bytes), hotspotX: xhot, hotspotY: yhot }))
   state.cursorImage = image
   state.cursorPixels = bytes
   state.cursorMask = null
   state.cursorHot = { x: xhot, y: yhot }
   state.cursor = { ...(state.cursor ?? {}), width, height, hotspotX: xhot, hotspotY: yhot }
   upload(state)
+  repaint_cursor(state)
   return image
+}
+
+export const cursor_from_pixmaps = async (state, source, mask, fore, back, xhot = 0, yhot = 0, into = null) => {
+  const renderer = renderer_of(state)
+  if (renderer === null) return null
+  if (into === null && source !== null && source !== undefined && source.type === 'cursor' && source.pixels instanceof Uint8Array) {
+    const width = source.width ?? CURSOR_WIDTH
+    const height = source.height ?? CURSOR_HEIGHT
+    return activate_bytes(state, source.pixels, width, height, xhot, yhot)
+  }
+  const source_record = record_of(state, source)
+  const mask_record = mask === 0 || mask === null || mask === undefined ? null : record_of(state, mask)
+  const width = source_record?.width > 0 ? source_record.width : (mask_record?.width > 0 ? mask_record.width : CURSOR_WIDTH)
+  const height = source_record?.height > 0 ? source_record.height : (mask_record?.height > 0 ? mask_record.height : CURSOR_HEIGHT)
+  if (into !== null) {
+    into.width = width
+    into.height = height
+    into.hotspotX = xhot
+    into.hotspotY = yhot
+    into.pixels = undefined
+    const job = snapshot_pixels(state, source_record, mask_record, width, height, fore, back).then((bytes) => {
+      if (bytes instanceof Uint8Array) into.pixels = bytes
+      return bytes
+    })
+    into.snapshot = job
+    return job
+  }
+  const bytes = await snapshot_pixels(state, source_record, mask_record, width, height, fore, back)
+  if (bytes === null) return null
+  return activate_bytes(state, bytes, width, height, xhot, yhot)
 }
 
 const cursor_size = (state) => ({

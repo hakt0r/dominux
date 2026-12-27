@@ -1,8 +1,11 @@
 // dri3-gpu — reads a dma-buf whose descriptor refuses mmap through the
 // server's own Vulkan device, next to the software compositor.
 
+import { IMAGE_TILING_DRM_MODIFIER } from './vkimage.js'
+
 const DRM_XRGB8888 = 0x34325258
 const DRM_ARGB8888 = 0x34325241
+const DMABUF_IMPORT = Object.freeze({ tiling: IMAGE_TILING_DRM_MODIFIER, checkStride: true })
 const the_null = () => null
 const the_error = (error) => error
 
@@ -31,7 +34,9 @@ export const read_gpu = async (state, record, fd) => {
     const format = (record.depth ?? 24) === 32 ? DRM_ARGB8888 : DRM_XRGB8888
     const modifier = record.modifier ?? 0n
     const offset = BigInt(record.offsets?.[0] ?? 0)
-    const image = await context.module.import_dmabuf(context.vulkan, fd, record.width, record.height, stride, format, modifier, offset).catch(the_error)
+    const image = await context.module.import_dmabuf(
+      context.vulkan, fd, record.width, record.height, stride, format, modifier, offset, DMABUF_IMPORT,
+    ).catch(the_error)
     record.gpu = image instanceof Error ? null : image
   }
   if (record.gpu === null) return null

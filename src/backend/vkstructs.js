@@ -35,6 +35,8 @@ export const MEMORY_GET_FD = Object.freeze({ size: 32, sType: 0, pNext: 8, memor
 export const EXPORT_MEMORY_ALLOCATE = Object.freeze({ size: 24, sType: 0, pNext: 8, handleTypes: 16 })
 export const MEMORY_PROPERTIES = Object.freeze({ size: 520, typeCount: 0, types: 4, heapCount: 260, heaps: 264 })
 export const DRM_MODIFIER_EXPLICIT = Object.freeze({ size: 40, sType: 0, pNext: 8, modifier: 16, planeCount: 24, layouts: 32 })
+export const DRM_MODIFIER_LIST = Object.freeze({ size: 32, sType: 0, pNext: 8, count: 16, modifiers: 24 })
+const S_TYPE_DRM_MODIFIER_LIST = 1000158003
 export const SUBRESOURCE_LAYOUT = Object.freeze({ size: 40, offset: 0, bytes: 8, rowPitch: 16, arrayPitch: 24, depthPitch: 32 })
 export const EXTENSION_PROPERTIES = Object.freeze({ size: 260, name: 0, specVersion: 256 })
 export const QUEUE_FAMILY = Object.freeze({ size: 24, flags: 0, count: 4, timestampValid: 8, granularity: 12 })
@@ -159,6 +161,14 @@ export const write_drm_modifier_explicit = (ptr, info) =>
     ['u64', DRM_MODIFIER_EXPLICIT.modifier, info.modifier],
     ['u32', DRM_MODIFIER_EXPLICIT.planeCount, info.planeCount ?? 1],
     ['ptr', DRM_MODIFIER_EXPLICIT.layouts, info.layouts],
+  ])
+
+export const write_drm_modifier_list = (ptr, info) =>
+  write(ptr, DRM_MODIFIER_LIST.size, [
+    ['u32', DRM_MODIFIER_LIST.sType, S_TYPE_DRM_MODIFIER_LIST],
+    ['ptr', DRM_MODIFIER_LIST.pNext, null],
+    ['u32', DRM_MODIFIER_LIST.count, info.count ?? 1],
+    ['ptr', DRM_MODIFIER_LIST.modifiers, info.modifiers],
   ])
 
 export const write_subresource_layout = (ptr, layout) =>

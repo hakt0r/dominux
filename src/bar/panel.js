@@ -25,6 +25,7 @@ import { create_notifications } from '../notify/index.js'
 import { connect_i3 } from './i3.js'
 import { connect_surface, pixel_of } from './x11.js'
 import { create_presenter } from './present.js'
+import { create_hover_warm } from './hover.js'
 
 const SENSOR_MS = 250
 const RECONNECT_MS = 3000
@@ -292,6 +293,14 @@ export const create_panel = async ({
   let next_i3 = Date.now() + retry_ms
   let last_parent = 0
   let orphaned = false
+  const hover_warm = create_hover_warm({
+    hit: (x, y) => {
+      const hit = bar.hit_test(x, y)
+      return hit?.kind === 'provider' && hit.id !== 'notify' ? hit.id : null
+    },
+    busy: () => host === null || host.open_id !== null,
+    warm: (id) => Promise.resolve(host.warm(id)).catch(the_error),
+  })
 
   await bar.update()
   const dock = owns_dock ? await open_dock({ surface, config, bar }) : null
@@ -333,9 +342,16 @@ export const create_panel = async ({
       }
     }
     for (const event of await surface.pump()) {
-      if (event.type === MOTION_NOTIFY) bar.hover(event.x, event.y)
-      if (event.type === LEAVE_NOTIFY) bar.hover(-1, -1)
+      if (event.type === MOTION_NOTIFY) {
+        bar.hover(event.x, event.y)
+        hover_warm.move(event.x, event.y)
+      }
+      if (event.type === LEAVE_NOTIFY) {
+        bar.hover(-1, -1)
+        hover_warm.leave()
+      }
       if (event.type === BUTTON_PRESS) {
+        hover_warm.leave()
         const hit = bar.click(event.x, event.y, event.detail)
         trace('click', {
           x: event.x, y: event.y, button: event.detail, hit: hit?.id ?? null, kind: hit?.kind ?? null,

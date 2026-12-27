@@ -194,7 +194,8 @@ footer{display:flex;justify-content:space-between;gap:8px;padding:5px 10px;borde
 const CLIENT = `
 const send = (message) => {
   const bridge = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.dominux
-  const body = JSON.stringify(message)
+  const seq = window.__dominux_seq
+  const body = JSON.stringify(seq === undefined ? message : { ...message, seq })
   if (bridge) bridge.postMessage(body)
   else if (window.dominux_send) window.dominux_send(body)
 }

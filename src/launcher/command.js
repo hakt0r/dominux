@@ -58,14 +58,23 @@ export const command_key = ({ object, action, indirect }) =>
 export const create_command = ({ objects = EMPTY, actions = EMPTY, usage = null, clock = () => Date.now() } = {}) => {
   const base = Object.freeze([...objects])
   let state = Object.freeze({ ...INITIAL, entries: base })
+  let ranked = null
+  const hints = new WeakMap()
 
   const now = () => Number(clock()) || 0
   const options = () => ({ usage, now: now() })
 
+  const rank_rows = (current) => {
+    if (current.stage === 1) return actions_for(current.object, current.queries[1], actions, options())
+    if (current.stage === 2) return indirects_for(current.action, current.queries[2], base, options())
+    return objects_for(current.queries[0], current.entries, options())
+  }
+
   const rows = () => {
-    if (state.stage === 1) return actions_for(state.object, state.queries[1], actions, options())
-    if (state.stage === 2) return indirects_for(state.action, state.queries[2], base, options())
-    return objects_for(state.queries[0], state.entries, options())
+    if (ranked !== null && ranked.state === state) return ranked.rows
+    const list = rank_rows(state)
+    ranked = { state, rows: list }
+    return list
   }
 
   const cursor = () => clamp(state.cursors[state.stage], rows().length)
@@ -255,7 +264,15 @@ export const create_command = ({ objects = EMPTY, actions = EMPTY, usage = null,
     }
   }
 
-  const hint_of = (object) => default_for(object)?.label ?? ''
+  const hint_of = (object) => {
+    const known = hints.get(object)
+    if (known !== undefined) return known
+    const list = actions_for(object, '', actions, options())
+    const found = find_action(list, default_action(object.type))
+    const label = found?.label ?? list[0]?.label ?? ''
+    if (found !== null) hints.set(object, label)
+    return label
+  }
   const action_hint = (action) => (action.indirect === null ? '' : `with ${indirect_name(action.indirect)}`)
 
   const hints_for = (list) => {
@@ -286,9 +303,11 @@ export const create_command = ({ objects = EMPTY, actions = EMPTY, usage = null,
     return ''
   }
 
-  const pane = (stage) => {
+  const pane = (stage, row_limit) => {
     const active = stage === state.stage
-    const list = active ? rows() : EMPTY
+    const all = active ? rows() : EMPTY
+    const limit = Math.min(all.length, row_limit)
+    const list = limit === all.length ? all : all.slice(0, limit)
     const forming = stage === 1 && state.form !== null
     return Object.freeze({
       role: STAGES[stage],
@@ -296,21 +315,24 @@ export const create_command = ({ objects = EMPTY, actions = EMPTY, usage = null,
       pending: stage > state.stage,
       active,
       query: state.queries[stage],
-      cursor: active ? clamp(state.cursors[stage], list.length) : 0,
+      cursor: active ? clamp(state.cursors[stage], all.length) : 0,
       chosen: chosen_of(stage),
       rows: active && !forming ? row_models(list, hints_for(list)) : EMPTY,
       form: forming ? form_model(state.form) : null,
     })
   }
 
-  const view = () =>
-    Object.freeze({
+  const view = (options_view = {}) => {
+    const requested = Number(options_view.row_limit)
+    const row_limit = Number.isFinite(requested) && requested >= 0 ? Math.floor(requested) : Infinity
+    return Object.freeze({
       title: 'dominux launcher',
       subtitle: `${base.length} objects · ${actions.length} actions`,
       stage: state.stage,
       scope: state.scope.length,
-      panes: Object.freeze([0, 1, 2].map(pane)),
+      panes: Object.freeze([0, 1, 2].map((stage) => pane(stage, row_limit))),
     })
+  }
 
   const key = (event = {}) => {
     if (state.form !== null && state.stage === 1) return form_key(event)

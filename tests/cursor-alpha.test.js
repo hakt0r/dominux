@@ -73,5 +73,5 @@ await test('the default cursor has transparent corners and an opaque arrow body'
   const pixels = state.cursorPixels
   assert.equal(alpha_at(pixels, 32, 0, 0), 0, 'the top-left corner is a hole')
   assert.equal(alpha_at(pixels, 32, 31, 31), 0, 'the far corner is a hole')
-  assert.equal(alpha_at(pixels, 32, 16, 10), 255, 'the arrow body is opaque')
+  assert.equal(alpha_at(pixels, 32, 8, 9), 255, 'the arrow body is opaque')
 })

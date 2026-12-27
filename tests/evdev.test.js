@@ -222,13 +222,13 @@ await test('wheel values map to X buttons with a bounded repeat count', () => {
   const mouse = create_device({ caps: { pointer: true, buttons: 1, left: true } })
   const up = report(mouse, EV_REL, REL_WHEEL, 2)
   assert.equal(up.length, 4, 'one press/release pair per wheel detent')
-  assert.deepEqual(up.map((item) => item.button), [4, 4, 4, 4], 'positive vertical is button 4')
+  assert.deepEqual(up.map((item) => item.button), [4, 4, 4, 4], 'kernel wheel up is button 4')
   const down = report(mouse, EV_REL, REL_WHEEL, -1)
-  assert.deepEqual(down.map((item) => item.button), [5, 5], 'negative vertical is button 5')
+  assert.deepEqual(down.map((item) => item.button), [5, 5], 'kernel wheel down is button 5')
   const right = report(mouse, EV_REL, REL_HWHEEL, 1)
-  assert.deepEqual(right.map((item) => item.button), [7, 7], 'positive horizontal is button 7')
+  assert.deepEqual(right.map((item) => item.button), [7, 7], 'REL_HWHEEL positive (scroll right) is button 7')
   const left = report(mouse, EV_REL, REL_HWHEEL, -1)
-  assert.deepEqual(left.map((item) => item.button), [6, 6], 'negative horizontal is button 6')
+  assert.deepEqual(left.map((item) => item.button), [6, 6], 'REL_HWHEEL negative (scroll left) is button 6')
   assert.equal(report(mouse, EV_REL, REL_WHEEL, 1000).length, 64, 'a bogus value is capped at 32 detents')
 })
 
@@ -463,7 +463,7 @@ await test('two fingers scrolling emit wheel detents and suppress pointer motion
   assert.equal(motion_event(pad, pointer, 20), null, 'two fingers do not move the pointer')
   const events = gesture_events(pad, 20)
   assert.ok(events.length > 0, 'the scroll produces detents')
-  assert.deepEqual([...new Set(pressed_buttons(events))], [4], 'natural scrolling moves the view up for fingers moving down')
+  assert.deepEqual([...new Set(pressed_buttons(events))], [5], 'X default scrolling moves the view down for fingers moving down')
 })
 
 await test('two fingers scrolling sideways emit horizontal wheel detents', () => {
@@ -472,7 +472,10 @@ await test('two fingers scrolling sideways emit horizontal wheel detents', () =>
   contact(pad, 1, 2, 1000, 2000, 10)
   gesture_events(pad, 10)
   move(pad, [[0, 1600, 1000], [1, 1600, 2000]], 20)
-  assert.deepEqual([...new Set(pressed_buttons(gesture_events(pad, 20)))], [6], 'natural scrolling moves the view left for fingers moving right')
+  const events = gesture_events(pad, 20)
+  assert.deepEqual([...new Set(pressed_buttons(events))], [7], 'X default scrolling moves the view right for fingers moving right')
+  const scroll = events.find((item) => item.type === 'scroll')
+  assert.ok(scroll !== undefined && scroll.horizontal > 0, 'positive horizontal valuator is right in the X convention')
 })
 
 await test('one-finger motion works again after a scroll gesture', () => {
@@ -511,17 +514,17 @@ await test('a three-finger swipe uses the larger horizontal threshold', () => {
   contact(pad, 2, 3, 2000, 1000, 20)
   gesture_events(pad, 20)
   move(pad, [[0, 2500, 1000], [1, 3000, 1000], [2, 3500, 1000]], 30)
-  assert.deepEqual([...new Set(pressed_buttons(gesture_events(pad, 30)))], [6])
+  assert.deepEqual([...new Set(pressed_buttons(gesture_events(pad, 30)))], [7])
 })
 
-await test('a three-finger swipe downward emits natural wheel-up detents', () => {
+await test('a three-finger swipe downward emits wheel-down detents', () => {
   const pad = buttonpad()
   contact(pad, 0, 1, 1000, 500, 0)
   contact(pad, 1, 2, 1000, 1000, 10)
   contact(pad, 2, 3, 1000, 1500, 20)
   gesture_events(pad, 20)
   move(pad, [[0, 1000, 2000], [1, 1000, 2500], [2, 1000, 3000]], 30)
-  assert.deepEqual([...new Set(pressed_buttons(gesture_events(pad, 30)))], [4])
+  assert.deepEqual([...new Set(pressed_buttons(gesture_events(pad, 30)))], [5])
 })
 
 await test('a two-finger touchscreen keeps its first contact and never gestures', () => {
@@ -667,7 +670,7 @@ await test('a SYN-framed two-finger gesture scrolls naturally and freezes the po
     syn(16),
   ], 16)
   assert.equal(scrolled.moved, null, 'two fingers do not move the pointer')
-  assert.deepEqual(wheel_buttons(scrolled.gestures), [4], 'fingers moving down scroll the view up naturally')
+  assert.deepEqual(wheel_buttons(scrolled.gestures), [5], 'fingers moving down scroll down on the X default')
   step(liftoff_frame(0, 24), 24)
   step(liftoff_frame(1, 28), 28)
   assert.equal(pad.active.size, 0)
@@ -678,7 +681,7 @@ await test('a SYN-framed two-finger gesture scrolls naturally and freezes the po
   assert.deepEqual(wheel_buttons(moved.gestures), [])
 })
 
-await test('a SYN-framed three-finger swipe uses the larger threshold and natural direction', () => {
+await test('a SYN-framed three-finger swipe uses the larger threshold and X direction', () => {
   const pad = real_pad()
   const { step } = session(pad)
   step(down(0, 1, 400, 400, 0), 0)
@@ -699,7 +702,7 @@ await test('a SYN-framed three-finger swipe uses the larger threshold and natura
     syn(16),
   ], 16)
   assert.equal(swiped.moved, null, 'three fingers do not move the pointer')
-  assert.deepEqual(wheel_buttons(swiped.gestures), [6], 'fingers moving right swipe the view left naturally')
+  assert.deepEqual(wheel_buttons(swiped.gestures), [7], 'fingers moving right swipe the view right on the X default')
   step(liftoff_frame(0, 24), 24)
   step(liftoff_frame(1, 28), 28)
   step(liftoff_frame(2, 32), 32)
@@ -810,5 +813,5 @@ await test('DOUBLETAP prunes to two fingers and two-finger scroll still works', 
     syn(16),
   ], 16)
   assert.equal(scrolled.moved, null, 'two fingers do not move the pointer')
-  assert.deepEqual(wheel_buttons(scrolled.gestures), [4], 'two fingers scroll')
+  assert.deepEqual(wheel_buttons(scrolled.gestures), [5], 'two fingers scroll down while moving down')
 })

@@ -7,6 +7,7 @@
 
 const SEPARATOR = /[\s._\-/:,;()[\]{}]+/
 const MARKS = /\p{M}/gu
+const ASCII = /^[\x00-\x7f]*$/
 const DAY_MS = 86400000
 const HALF_LIFE_DAYS = 14
 const MATCH_WEIGHT = 0.55
@@ -21,8 +22,11 @@ const DETAIL_WEIGHT = 0.8
 
 const prepared = new WeakMap()
 
-export const fold = (value) =>
-  String(value ?? '').normalize('NFKD').replace(MARKS, '').toLowerCase()
+export const fold = (value) => {
+  const text = String(value ?? '')
+  if (ASCII.test(text)) return text.toLowerCase()
+  return text.normalize('NFKD').replace(MARKS, '').toLowerCase()
+}
 
 const is_separator = (character) => SEPARATOR.test(character)
 
@@ -80,13 +84,24 @@ export const score_text = (query, text) => {
 const entry_of = (object) => {
   let entry = prepared.get(object)
   if (entry !== undefined) return entry
-  entry = Object.freeze({
-    label: prepare(object.label),
-    keywords: Object.freeze((object.keywords ?? []).map(prepare)),
-    detail: prepare(object.detail ?? ''),
-  })
+  entry = { label: null, keywords: null, detail: null }
   prepared.set(object, entry)
   return entry
+}
+
+const label_of = (object, entry) => {
+  if (entry.label === null) entry.label = prepare(object.label)
+  return entry.label
+}
+
+const keywords_of = (object, entry) => {
+  if (entry.keywords === null) entry.keywords = Object.freeze((object.keywords ?? []).map(prepare))
+  return entry.keywords
+}
+
+const detail_of = (object, entry) => {
+  if (entry.detail === null) entry.detail = prepare(object.detail ?? '')
+  return entry.detail
 }
 
 const best_keyword = (needle, keywords) =>
@@ -100,10 +115,12 @@ export const score_object = (query, object) => {
 
 const score_object_folded = (needle, object) => {
   const entry = entry_of(object)
-  const label = score_prepared(needle, entry.label)
-  const keyword = best_keyword(needle, entry.keywords) * KEYWORD_WEIGHT
-  const detail = score_prepared(needle, entry.detail) * DETAIL_WEIGHT
-  return Math.max(label, keyword, detail)
+  const label = score_prepared(needle, label_of(object, entry))
+  if (label >= PREFIX) return label
+  const keyword = best_keyword(needle, keywords_of(object, entry)) * KEYWORD_WEIGHT
+  const best = Math.max(label, keyword)
+  if (best >= DETAIL_WEIGHT) return best
+  return Math.max(best, score_prepared(needle, detail_of(object, entry)) * DETAIL_WEIGHT)
 }
 
 export const decay = (age_ms) => 0.5 ** (Math.max(0, age_ms) / (DAY_MS * HALF_LIFE_DAYS))

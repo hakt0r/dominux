@@ -48,19 +48,15 @@ const blank_pane = (role) => ({
 // still paints the pending panes instead of a flat list.
 const panes_of = (view) => STAGES.map((role, at) => view.panes?.[at] ?? blank_pane(role))
 
-const write_pixel = (frame, width, height, x, y, color) => {
-  if (x < 0 || y < 0 || x >= width || y >= height) return
-  const at = (y * width + x) * 4
-  frame[at] = color[2]
-  frame[at + 1] = color[1]
-  frame[at + 2] = color[0]
-  frame[at + 3] = 0xff
-}
-
 const fill_rect = (frame, width, height, x, y, w, h, color) => {
-  for (let row = y; row < y + h; row += 1) {
-    for (let column = x; column < x + w; column += 1) write_pixel(frame, width, height, column, row, color)
-  }
+  const left = Math.max(0, x)
+  const right = Math.min(width, x + w)
+  const top = Math.max(0, y)
+  const bottom = Math.min(height, y + h)
+  if (right <= left || bottom <= top) return
+  const pixels = new Uint32Array(frame.buffer, frame.byteOffset, width * height)
+  const word = (color[2] | (color[1] << 8) | (color[0] << 16) | 0xff000000) >>> 0
+  for (let row = top; row < bottom; row += 1) pixels.fill(word, row * width + left, row * width + right)
 }
 
 const stroke_rect = (frame, width, height, x, y, w, h, color) => {

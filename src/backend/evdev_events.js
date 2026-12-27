@@ -70,8 +70,10 @@ const BTN_STYLUS = 0x14b
 const BTN_STYLUS2 = 0x14c
 
 const PEN_BUTTONS = new Map([[BTN_STYLUS, 3], [BTN_STYLUS2, 2]])
+// X convention (libinput/Xorg): positive scroll is down or right, which is
+// button 5 and button 7; negative is up or left (buttons 4 and 6).
 const WHEEL_BUTTONS = new Map([
-  [REL_WHEEL, { positive: 4, negative: 5 }],
+  [REL_WHEEL, { positive: 5, negative: 4 }],
   [REL_HWHEEL, { positive: 7, negative: 6 }],
 ])
 
@@ -114,7 +116,7 @@ export const create_device = (fields = {}) => {
     moved: false, lastX: null, lastY: null, slot: 0, mtSlot: null,
     dropped: false, applied: false, leds, lastLeds: leds, wheelV: 0, wheelH: 0,
     active: new Set(), slots: [], tap: null, touching: false, tools: new Set(), toolFingers: 0,
-    gesture: create_gesture(), clickButton: null, penMode: null, penButtons: new Set(),
+    gesture: create_gesture(), clickButton: null, penMode: null, penButtons: new Set(), vtKey: 0,
   }
 }
 
@@ -149,16 +151,19 @@ const pinch_events = (detents, time) => {
   if (detents === 0) return []
   return [
     { type: 'key', keycode: CONTROL_KEYCODE, pressed: true, time },
-    ...detent_events(REL_WHEEL, detents, time),
+    ...detent_events(REL_WHEEL, -detents, time),
     { type: 'key', keycode: CONTROL_KEYCODE, pressed: false, time },
   ]
 }
 
 const update_events = (update, time) => {
   if (update.type === 'pinch') return pinch_events(update.detents, time)
+  // touchpad.js gives its horizontal valuator fraction the opposite sign to
+  // its detent; flip it to the X convention (positive scroll is right).
+  const scrollX = -(update.scrollX ?? 0)
   return [
-    ...scroll_event(update.scrollX ?? 0, update.scrollY ?? 0, time),
-    ...detent_events(REL_HWHEEL, -update.horizontal, time),
+    ...scroll_event(scrollX, update.scrollY ?? 0, time),
+    ...detent_events(REL_HWHEEL, update.horizontal, time),
     ...detent_events(REL_WHEEL, update.vertical, time),
   ]
 }
@@ -343,10 +348,13 @@ const touch_up = (device, time) => {
 const touch_tracking = (device, event, time) =>
   (event.value >= 0 ? touch_down(device, event.value, time) : touch_up(device, time))
 
+// Kernel REL_WHEEL is positive for wheel up; X scroll deltas are positive for
+// down (and negative for up), so the vertical sign flips here.
 const translate_rel = (device, event, time) => {
   if (event.code === REL_WHEEL_HI_RES) {
-    const detents = hi_res_detents(device, 'vertical', event.value)
-    return [...scroll_event(0, event.value, time), ...detent_events(REL_WHEEL, detents, time)]
+    const delta = -event.value
+    const detents = hi_res_detents(device, 'vertical', delta)
+    return [...scroll_event(0, delta, time), ...detent_events(REL_WHEEL, detents, time)]
   }
   if (event.code === REL_HWHEEL_HI_RES) {
     const detents = hi_res_detents(device, 'horizontal', event.value)
@@ -354,8 +362,9 @@ const translate_rel = (device, event, time) => {
   }
   if (event.code === REL_WHEEL) {
     if (device.caps.wheelHiRes === true) return []
-    const scroll = device.caps.wheel === true ? scroll_event(0, event.value * HI_RES_PER_DETENT, time) : []
-    return [...scroll, ...detent_events(REL_WHEEL, event.value, time)]
+    const delta = -event.value
+    const scroll = device.caps.wheel === true ? scroll_event(0, delta * HI_RES_PER_DETENT, time) : []
+    return [...scroll, ...detent_events(REL_WHEEL, delta, time)]
   }
   if (event.code === REL_HWHEEL) {
     if (device.caps.hwheelHiRes === true) return []

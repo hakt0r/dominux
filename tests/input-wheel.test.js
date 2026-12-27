@@ -184,7 +184,7 @@ await test('a GTK-style XI2 client sees the scroll valuator motion and the wheel
   assert.equal(m.getUint16(52, true), 6, 'sourceid is the evdev slave')
   assert.equal(m.getUint32(24, true), window.id, 'the event window is the window under the pointer')
   assert.equal(m.getUint32(84, true), 1 << 2, 'the valuator mask names vertical scroll valuator 2')
-  assert.equal(valuator_values(motion).get(2), 120, 'one notch is 120 hi-res units')
+  assert.equal(valuator_values(motion).get(2), -120, 'wheel up is -120: positive vertical scroll is down as in Xorg')
   const buttons = xi_events(client, XINPUT_EVENT.ButtonPress)
     .map((bytes) => view(bytes).getUint32(16, true))
   assert.deepEqual(buttons, [4], 'the legacy wheel button press is also delivered')
@@ -193,7 +193,7 @@ await test('a GTK-style XI2 client sees the scroll valuator motion and the wheel
   client.out.length = 0
   frame(node, [rel(REL_WHEEL_HI_RES, 120)])
   await input.drain(state)
-  assert.equal(valuator_values(xi_motion(client)).get(2), 240, 'the scroll valuator accumulates absolute position')
+  assert.equal(valuator_values(xi_motion(client)).get(2), -240, 'the scroll valuator accumulates absolute position')
   assert.equal(state.input.pointer.buttons, 0, 'no stuck wheel button')
 })
 
@@ -206,7 +206,25 @@ await test('horizontal hi-res wheel updates valuator 3 and emits button 7', asyn
   const motion = xi_motion(client)
   assert.ok(motion !== undefined, 'a horizontal Motion is delivered')
   assert.equal(view(motion).getUint32(84, true), 1 << 3, 'the mask names horizontal valuator 3')
-  assert.equal(valuator_values(motion).get(3), 120, 'horizontal scroll accumulates in 120ths')
+  assert.equal(valuator_values(motion).get(3), 120, 'REL_HWHEEL + is scroll right, positive as in Xorg')
   assert.deepEqual(xi_events(client, XINPUT_EVENT.ButtonPress)
     .map((bytes) => view(bytes).getUint32(16, true)), [7], 'positive horizontal is button 7')
+  client.out.length = 0
+  frame(node, [rel(REL_HWHEEL_HI_RES, -120)])
+  await input.drain(state)
+  assert.equal(valuator_values(xi_motion(client)).get(3), 0, 'scrolling left returns to the origin')
+  assert.deepEqual(xi_events(client, XINPUT_EVENT.ButtonPress)
+    .map((bytes) => view(bytes).getUint32(16, true)), [6], 'negative horizontal is button 6')
+})
+
+await test('wheel down gives button 5 and a positive vertical valuator', async () => {
+  const { node, input, state, client, window } = await setup()
+  const major = send(state, client, request(CORE.QueryExtension, 0, named_body('XInputExtension'))).bytes[9]
+  select_master_events(state, client, major, window)
+  frame(node, [rel(REL_WHEEL_HI_RES, -120)])
+  await input.drain(state)
+  assert.equal(valuator_values(xi_motion(client)).get(2), 120, 'positive vertical scroll is down as in Xorg')
+  assert.deepEqual(xi_events(client, XINPUT_EVENT.ButtonPress)
+    .map((bytes) => view(bytes).getUint32(16, true)), [5], 'wheel down is button 5')
+  assert.equal(xi_events(client, XINPUT_EVENT.ButtonRelease).length, 1)
 })

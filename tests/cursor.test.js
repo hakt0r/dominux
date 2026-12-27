@@ -76,10 +76,11 @@ await test('the default pointer is the bundled 32x32 arrow with its tip on the h
   const pixels = state.cursorPixels
   assert.equal(state.cursor.width, 32, 'the sprite keeps its own size')
   assert.equal(state.cursor.height, 32, 'the sprite keeps its own size')
-  assert.equal(state.cursor.hotspotX, 24, 'the hotspot sits on the tip')
+  assert.equal(state.cursor.hotspotX, 7, 'the hotspot sits on the left-pointing tip')
   assert.equal(state.cursor.hotspotY, 1, 'the hotspot sits on the tip')
   assert.equal(pixels.length, 32 * 32 * 4, 'the sprite is a straight-alpha BGRA image')
-  assert.ok(pixels[(1 * 32 + 24) * 4 + 3] > 0, 'the tip is painted')
+  assert.ok(pixels[(1 * 32 + 7) * 4 + 3] > 0, 'the tip is painted')
+  assert.equal(pixels[(1 * 32 + 24) * 4 + 3], 0, 'the right-handed tip corner stays transparent')
   assert.equal(pixels[(31 * 32 + 31) * 4 + 3], 0, 'the far corner stays transparent')
 })
 
@@ -94,8 +95,8 @@ await test('the default pointer paints the bundled arrow with its tip on the poi
   await renderer.flush({ wait: true })
   const tip = await renderer.readback(state.backend.scanoutImage, { x: 100, y: 100, width: 1, height: 1 })
   assert.ok(tip[0] + tip[1] + tip[2] > 0, 'the arrow tip lands on the pointer')
-  const body = await renderer.readback(state.backend.scanoutImage, { x: 92, y: 109, width: 1, height: 1 })
-  assert.ok(body[0] + body[1] + body[2] > 0, 'the body is drawn down-left of the tip')
+  const body = await renderer.readback(state.backend.scanoutImage, { x: 108, y: 109, width: 1, height: 1 })
+  assert.ok(body[0] + body[1] + body[2] > 0, 'the body is drawn down-right of the tip')
 })
 
 await test('the I-beam glyph is a beam with serifs, not a block', () => {
@@ -105,10 +106,10 @@ await test('the I-beam glyph is a beam with serifs, not a block', () => {
   assert.equal(state.cursor.hotspotX, 11, 'the I-beam hotspot sits on the stem')
   assert.equal(state.cursor.hotspotY, 12, 'the I-beam hotspot sits mid-height')
   assert.equal(alpha_at(pixels, 11, 12), 255, 'the stem is lit')
-  assert.equal(alpha_at(pixels, 9, 0), 255, 'the top serif is lit')
-  assert.equal(alpha_at(pixels, 14, 23), 255, 'the bottom serif is lit')
+  assert.equal(alpha_at(pixels, 10, 2), 255, 'the top serif is lit')
+  assert.equal(alpha_at(pixels, 14, 21), 255, 'the bottom serif is lit')
   assert.equal(alpha_at(pixels, 0, 0), 0, 'the corner stays transparent')
-  assert.equal(alpha_at(pixels, 9, 12), 0, 'the gap beside the stem stays transparent')
+  assert.equal(alpha_at(pixels, 8, 12), 0, 'the gap beside the rim stays transparent')
 })
 
 // A one-colour I-beam vanished over a terminal whose background matched it. The
@@ -121,7 +122,7 @@ await test('the built-in glyph cursors carry a contrasting rim', () => {
   const rim = pixels[(12 * CURSOR_WIDTH + 10) * 4]
   assert.equal(core, 255, 'the stem is white')
   assert.equal(alpha_at(pixels, 11, 12), 255, 'the core is opaque')
-  assert.equal(rim, 0, 'the pixel beside the stem is the dark rim')
+  assert.ok(rim < core, 'the pixel beside the stem is the dark rim')
   assert.equal(alpha_at(pixels, 10, 12), 255, 'the rim is opaque, not a hole')
   assert.notEqual(core, rim, 'core and rim keep their contrast')
 })

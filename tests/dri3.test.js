@@ -174,6 +174,27 @@ if (shim !== null) {
     free_resource(state, pixmap)
   })
 
+  await test('PixmapFromBuffers keeps the modifier and plane layout', async () => {
+    const { state, client } = open()
+    const drawable = drawable_body(state, client, client.base | 0x180, 3, 2)
+    const pixmap = client.base | 0x181
+    const fd = await make_buffer(shim, new Uint8Array(24))
+    const modifier = 0x0200000028a01b04n
+    const body = pixmap_from_buffers_body(pixmap, drawable, 3, 2, 12)
+    const modifier_at = 52
+    const view_of_body = new DataView(new Uint8Array(body).buffer)
+    view_of_body.setUint32(modifier_at, Number(modifier & 0xffffffffn), true)
+    view_of_body.setUint32(modifier_at + 4, Number(modifier >> 32n), true)
+    const with_modifier = [...new Uint8Array(view_of_body.buffer)]
+    assert.equal(await deliver(state, client, packet(state, DRI3.PixmapFromBuffers, with_modifier), [fd]), null)
+    const record = state.resources.get(pixmap)
+    assert.ok(record !== undefined, 'the pixmap is a resource')
+    assert.equal(record.modifier, modifier, 'the 64-bit tiled modifier is recorded')
+    assert.equal(record.stride, 12, 'the first plane stride is recorded')
+    assert.equal(record.offsets[0], 0, 'the first plane offset is recorded')
+    free_resource(state, pixmap)
+  })
+
   await test('BufferFromPixmap reopens the dma-buf without stealing it', async () => {
     const { state, client } = open()
     const drawable = drawable_body(state, client, client.base | 0x140, 2, 2)
@@ -276,6 +297,37 @@ if (shim !== null) {
     assert.equal(reply.getUint32(48, true), 0, 'screen linear, low half')
     assert.equal(reply.getUint32(56, true), 2, 'screen tiled, low half')
     assert.equal(output.bytes.length, 64, 'fixed header plus two modifier lists')
+  })
+
+  await test('GetSupportedModifiers drops AMD DCC modifiers and duplicates', async () => {
+    const { state, client } = open()
+    const dcc_retile = 0x0200000028a67f04n
+    const dcc_plain = 0x0200000028a63f04n
+    const amd_tiled = 0x200000028a01f04n
+    state.hooks.ext.dri3.modifiers = () => [0n, amd_tiled, dcc_retile, dcc_plain, 0n]
+    const body = [...u32(state.screen.root), ...u8(32), ...u8(32), 0, 0]
+    const output = await deliver(state, client, packet(state, DRI3.GetSupportedModifiers, body))
+    const reply = view(output.bytes)
+    assert.equal(output.bytes[0], 1, 'GetSupportedModifiers replies')
+    assert.equal(reply.getUint32(8, true), 2, 'two importable window modifiers')
+    assert.equal(reply.getUint32(12, true), 2, 'two importable screen modifiers')
+    assert.equal(reply.getUint32(32, true), 0, 'linear kept')
+    assert.equal(reply.getUint32(40, true), 0x28a01f04, 'AMD tiled kept, low half')
+    assert.equal(reply.getUint32(44, true), 0x02000000, 'AMD tiled kept, high half')
+    assert.equal(output.bytes.length, 64, 'only the kept modifiers are written')
+  })
+
+  await test('GetSupportedModifiers falls back to linear when only DCC modifiers are offered', async () => {
+    const { state, client } = open()
+    state.hooks.ext.dri3.modifiers = () => [0x0200000028a67f04n, 0x0200000028a63f04n]
+    const body = [...u32(state.screen.root), ...u8(24), ...u8(32), 0, 0]
+    const output = await deliver(state, client, packet(state, DRI3.GetSupportedModifiers, body))
+    const reply = view(output.bytes)
+    assert.equal(output.bytes[0], 1, 'GetSupportedModifiers replies')
+    assert.equal(reply.getUint32(8, true), 1, 'linear is the single window modifier')
+    assert.equal(reply.getUint32(12, true), 1, 'linear is the single screen modifier')
+    assert.equal(reply.getUint32(32, true), 0, 'linear, low half')
+    assert.equal(reply.getUint32(36, true), 0, 'linear, high half')
   })
 
   await test('GetSupportedModifiers is empty without a plane', async () => {

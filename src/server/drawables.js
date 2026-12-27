@@ -2,7 +2,7 @@
 
 import { EVENT_MASK } from 'rt:x11/server/protocol/opcodes.js'
 import { expose_event } from 'rt:x11/server/protocol/events.js'
-import { import_dmabuf } from '../backend/vkimage.js'
+import { IMAGE_TILING_DRM_MODIFIER, import_dmabuf } from '../backend/vkimage.js'
 import { DRM_FORMAT_ARGB8888, DRM_FORMAT_XRGB8888 } from '../backend/drm.js'
 import { mark_damage } from 'rt:x11/server/damage.js'
 import { deliver_masked } from 'rt:x11/server/events.js'
@@ -15,6 +15,7 @@ export const FILL_TILE_LIMIT = 65536
 const the_error = (error) => error
 
 const IMAGES = new WeakMap()
+const DMABUF_IMPORT = Object.freeze({ tiling: IMAGE_TILING_DRM_MODIFIER, checkStride: true })
 const cached = (record) => record?.image ?? IMAGES.get(record) ?? null
 
 const release = (renderer, record, current) => {
@@ -101,7 +102,7 @@ const import_pixmap_image = async (state, pixmap) => {
   const modifier = pixmap.modifier ?? 0n
   const offset = BigInt(pixmap.offsets?.[0] ?? 0)
   const imported = await Promise.resolve(import_dmabuf(
-    ctx, pixmap.fd, pixmap.width, pixmap.height, stride, format, modifier, offset,
+    ctx, pixmap.fd, pixmap.width, pixmap.height, stride, format, modifier, offset, DMABUF_IMPORT,
   )).catch(the_error)
   return imported instanceof Error ? null : imported
 }

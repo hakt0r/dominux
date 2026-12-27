@@ -510,3 +510,18 @@ test('reset returns the whole sentence and the scope to a fresh pane', () => {
   )
   assert.equal(view.panes[0].rows.length, OBJECTS.length)
 })
+
+test('view row_limit trims the rows the painter builds without changing cursor clamp', () => {
+  const command = harness()
+  command.key({ type: 'select', index: OBJECTS.length - 1 })
+  const view = command.view({ row_limit: 2 })
+  assert.equal(view.panes[0].rows.length, 2)
+  assert.equal(view.panes[0].cursor, OBJECTS.length - 1)
+  assert.equal(command.view().panes[0].rows.length, OBJECTS.length)
+})
+
+test('a row_limit below zero falls back to every row and zero returns none', () => {
+  const command = harness()
+  assert.equal(command.view({ row_limit: -1 }).panes[0].rows.length, OBJECTS.length)
+  assert.equal(command.view({ row_limit: 0 }).panes[0].rows.length, 0)
+})

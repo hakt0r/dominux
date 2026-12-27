@@ -489,14 +489,14 @@ const paint_present = async (state, record) => {
   return copied === MISSING ? MISSING : PRESENT_COMPLETE_MODE.Copy
 }
 
-// A flipped pixmap stays on screen until another flip replaces it. Reporting
-// idle earlier would invite the client to write into memory the CRTC is still
-// scanning, so the record waits for backend.direct to move off it.
+// A direct-scanned pixmap stays on screen until the CRTC moves off it, so its
+// idle waits for that. A copied pixmap was already read into the window image
+// by the frame that completed it; an unrelated head flipping must not hold it.
 const released = (state, pixmap) => {
   const backend = state.backend
   const direct = backend?.direct
   if (direct !== null && direct !== undefined && direct.pixmap === pixmap) return false
-  return backend?.directPending !== true && heads_flipping(backend) !== true
+  return backend?.directPending !== true
 }
 
 const drain_idles = async (state) => {

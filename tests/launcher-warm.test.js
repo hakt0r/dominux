@@ -324,3 +324,59 @@ test('a browse effect swaps in the folder children and repaints', async () => {
   )
   assert.equal(fake.calls.unmapped, 1)
 })
+
+test('a batch of key events paints one frame, not one per key', async () => {
+  const command = create_command({ objects: app, actions: verbs })
+  const fake = fake_surface()
+  const control = fake_control()
+  const views = []
+  let ticks = 0
+  const promise = run_warm({
+    command,
+    surface: fake.surface,
+    painter: { paint: (view) => (views.push(view), view) },
+    control,
+    perform: async () => true,
+    save: async () => true,
+    sleep: async () => {
+      ticks += 1
+    },
+    should_stop: () => ticks > 1,
+    now: () => 0,
+  })
+  fake.queue.push([key(0, 0, 'a'), key(0, 0, 'b'), key(0, 0, 'c')])
+  control.verbs.push('toggle')
+  await promise
+  assert.equal(views.length, 2, 'one show paint and one coalesced paint')
+  assert.equal(views[1].panes[0].query, 'abc')
+})
+
+test('a visible loop waits on the X descriptor instead of sleeping', async () => {
+  const command = create_command({ objects: app, actions: verbs })
+  const fake = fake_surface()
+  const waits = []
+  fake.surface.wait = async (ms) => {
+    waits.push(ms)
+    return true
+  }
+  const control = fake_control()
+  let sleeps = 0
+  const promise = run_warm({
+    command,
+    surface: fake.surface,
+    painter: { paint: (view) => view },
+    control,
+    perform: async () => true,
+    save: async () => true,
+    visible: true,
+    sleep: async () => {
+      sleeps += 1
+    },
+    should_stop: () => waits.length > 0,
+    now: () => 0,
+  })
+  await promise
+  assert.equal(waits.length, 1)
+  assert.ok(waits[0] > 0 && waits[0] <= 16)
+  assert.equal(sleeps, 0)
+})

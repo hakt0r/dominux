@@ -54,7 +54,7 @@ const upload_pixmap = async (state, width, height, bytes) => {
 }
 
 const hourglass_pixels = () => {
-  const clear = [255, 255, 255, 0]
+  const clear = [0, 0, 0, 0]
   const opaque = [0, 0, 255, 255]
   const half = [128, 128, 128, 128]
   return [
@@ -106,9 +106,9 @@ await test('the built-in hourglass keeps its transparent background and solid bo
   const backdrop = await read_pixel(state, renderer, 5, 5)
   const origin = origin_of(state)
   assert.deepEqual(await read_pixel(state, renderer, origin.x, origin.y), backdrop, 'the corner stays backdrop')
-  assert.deepEqual(await read_pixel(state, renderer, origin.x + 11, origin.y + 12), [255, 255, 255, 255],
+  assert.deepEqual(await read_pixel(state, renderer, origin.x + 11, origin.y + 2), [255, 255, 255, 255],
     'the hourglass core is white')
-  assert.deepEqual(await read_pixel(state, renderer, origin.x + 8, origin.y + 12), [0, 0, 0, 255],
+  assert.deepEqual(await read_pixel(state, renderer, origin.x + 11, origin.y + 1), [0, 0, 0, 255],
     'the hourglass rim is dark')
 })
 

@@ -460,3 +460,38 @@ test('a poll fails quietly but loudly when the frame cannot be presented', async
   assert.deepEqual(await handle.poll(), { type: 'frame', seq: 3, window: 42, width: 4, height: 3, stride: 16, depth: 32 })
   assert.equal(await handle.alive(), true)
 })
+
+test('two overlapping opens keep only the newest popup', async () => {
+  const native = fake_native()
+  const popup = create_popup({ native })
+  const first = popup.open({ document: 'old', x: 0, y: 24, width: 300, height: 100 })
+  const second = popup.open({ document: 'new', x: 0, y: 24, width: 300, height: 100 })
+  assert.equal(await first, null)
+  const handle = await second
+  assert.ok(handle !== null)
+  assert.deepEqual(kinds(native), ['open'])
+  assert.equal(open_call(native)[1], 'new')
+})
+
+test('closing after a newer open does not tear down the shared frame pipe', async () => {
+  const native = fake_native()
+  let closed = 0
+  const frames = {
+    warm: async () => null,
+    reset: () => {},
+    deliver: async () => null,
+    async close() {
+      closed += 1
+      return null
+    },
+  }
+  const popup = create_popup({ native, frames })
+  const first = await popup.open({ document: 'one', x: 0, y: 24, width: 300, height: 100 })
+  const first_close = first.close()
+  const second = await popup.open({ document: 'two', x: 0, y: 24, width: 300, height: 100 })
+  assert.ok(second !== null)
+  await first_close
+  assert.equal(closed, 0)
+  await second.close()
+  assert.equal(closed, 1)
+})

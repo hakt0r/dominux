@@ -57,11 +57,11 @@ await test('REL_WHEEL_HI_RES accumulates 40x3 into one detent and keeps the rema
   const first = rel(device, REL_WHEEL_HI_RES, 40)
   const second = rel(device, REL_WHEEL_HI_RES, 40)
   const third = rel(device, REL_WHEEL_HI_RES, 40)
-  assert.deepEqual([first, second, third].map(scroll_vertical), [40, 40, 40], 'fractional valuator deltas are preserved')
-  assert.deepEqual([...pressed_buttons([...first, ...second]), ...pressed_buttons(third)], [4], 'one detent after 120 units')
+  assert.deepEqual([first, second, third].map(scroll_vertical), [-40, -40, -40], 'fractional X-sign valuator deltas are preserved')
+  assert.deepEqual([...pressed_buttons([...first, ...second]), ...pressed_buttons(third)], [4], 'one detent after 120 wheel-up units')
   const fourth = rel(device, REL_WHEEL_HI_RES, 40)
   assert.deepEqual(pressed_buttons(fourth), [], '40 more units stay below the next detent')
-  assert.equal(device.wheelV, 40, 'the remainder is kept')
+  assert.equal(device.wheelV, -40, 'the remainder is kept in X-sign units')
   const fifth = rel(device, REL_WHEEL_HI_RES, 80)
   assert.deepEqual(pressed_buttons(fifth), [4], 'the remaining 120 units complete the next detent')
   assert.equal(rel(device, REL_WHEEL, 1).length, 0, 'legacy wheel events are ignored when hi-res is present')
@@ -117,7 +117,7 @@ const physical_scroll = (width, height) => {
   two_finger_move(device, 0, 300)
   const events = gesture_events(device, 20)
   return {
-    detents: events.filter((event) => event.type === 'button' && event.pressed && event.button === 4).length,
+    detents: events.filter((event) => event.type === 'button' && event.pressed && event.button === 5).length,
     vertical: events.filter((event) => event.type === 'scroll').reduce((sum, event) => sum + event.vertical, 0),
   }
 }
