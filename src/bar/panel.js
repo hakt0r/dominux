@@ -383,6 +383,8 @@ export const create_panel = async ({
   if (dock !== null) await dock.release()
   await presenter.close().catch(the_error)
   await surface.close()
+  stop.dispose?.()
+  interrupt.dispose?.()
   // WebKit's GTK thread can outlive the module; an orphan must not linger.
   if (orphaned) exit(0)
   return failed ? 1 : 0

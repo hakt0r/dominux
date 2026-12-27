@@ -244,3 +244,17 @@ await test('--list stays on the console picker even with DRM', async () => {
   const code = await run({ list: true }, fakes({ mode: async () => 'graphical', tui: async () => 4 }))
   assert.equal(code, 4)
 })
+
+await test('run disposes the signal watch on every graphical exit', async () => {
+  let disposed = 0
+  const counting = () => () => { disposed += 1 }
+  assert.equal(await run({}, fakes({ watch: counting })), 0)
+  assert.equal(disposed, 1, 'the watch is disposed after the loop')
+  const failed = await run({}, fakes({
+    watch: counting,
+    start_server: async () => new Error('no server'),
+    tui: async () => 5,
+  }))
+  assert.equal(failed, 5)
+  assert.equal(disposed, 2, 'the watch is disposed when the server fails to start')
+})

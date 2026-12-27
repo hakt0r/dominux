@@ -73,11 +73,16 @@ const track = (live, child) => {
 const watch = (live) => {
   const terminate = onSignal(SIG.SIGTERM)
   const interrupt = onSignal(SIG.SIGINT)
-  effect(() => {
+  const stop_effect = effect(() => {
     if (terminate.value === 0 && interrupt.value === 0) return
     live.stopped = true
     for (const child of live.children) kill_quietly(child)
   })
+  return () => {
+    stop_effect()
+    terminate.dispose?.()
+    interrupt.dispose?.()
+  }
 }
 
 const server_options = (state, cookie) => ({
@@ -228,6 +233,30 @@ const DEFAULTS = Object.freeze({
   prefix: command_prefix,
 })
 
+const graphical = async (io, flags, { display, cookie, state, profile, live }) => {
+  const server = await io.start_server({ display, cookie, state, live })
+  if (live.stopped) {
+    await io.stop_server({ server, live })
+    return 0
+  }
+  if (server instanceof Error) {
+    console.error(server.message)
+    return io.tui(flags)
+  }
+  const outcome = await io.loop({ io, display, cookie, profile, live }).catch(the_error)
+  await io.stop_server({ server, live })
+  if (outcome instanceof Error) {
+    console.error(`dominux: display manager: ${outcome.message}`)
+    return 1
+  }
+  if (outcome === null) return io.tui(flags)
+  if (typeof outcome === 'object') {
+    await io.systemctl(outcome.systemctl)
+    return 0
+  }
+  return outcome
+}
+
 export const run = async (flags = {}, overrides = {}) => {
   const io = { ...DEFAULTS, ...overrides }
   const state = await io.read_state(flags)
@@ -260,26 +289,10 @@ export const run = async (flags = {}, overrides = {}) => {
     return io.tui(flags)
   }
   const live = { stopped: false, children: new Set() }
-  io.watch(live)
-  const server = await io.start_server({ display, cookie, state, live })
-  if (live.stopped) {
-    await io.stop_server({ server, live })
-    return 0
+  const unwatch = io.watch(live)
+  try {
+    return await graphical(io, flags, { display, cookie, state, profile, live })
+  } finally {
+    if (typeof unwatch === 'function') unwatch()
   }
-  if (server instanceof Error) {
-    console.error(server.message)
-    return io.tui(flags)
-  }
-  const outcome = await io.loop({ io, display, cookie, profile, live }).catch(the_error)
-  await io.stop_server({ server, live })
-  if (outcome instanceof Error) {
-    console.error(`dominux: display manager: ${outcome.message}`)
-    return 1
-  }
-  if (outcome === null) return io.tui(flags)
-  if (typeof outcome === 'object') {
-    await io.systemctl(outcome.systemctl)
-    return 0
-  }
-  return outcome
 }

@@ -229,5 +229,7 @@ export const supervise = async ({
   }
   await shutdown(panels)
   await close(randr).catch(the_error)
+  terminate.dispose?.()
+  interrupt.dispose?.()
   return 0
 }

@@ -149,7 +149,7 @@ export const supervise = async (entries, service, { sweep = true } = {}) => {
   }
   const interrupt = onSignal(SIG.SIGINT)
   const terminate = onSignal(SIG.SIGTERM)
-  effect(() => {
+  const stop_effect = effect(() => {
     if (interrupt.value > 0) stop('SIGINT')
     if (terminate.value > 0) stop('SIGTERM')
   })
@@ -207,9 +207,15 @@ export const supervise = async (entries, service, { sweep = true } = {}) => {
     return null
   }
 
-  for (const entry of entries) track(entry)
-  await done
-  await stop_children(entries, observe_exit, sweep)
+  try {
+    for (const entry of entries) track(entry)
+    await done
+    await stop_children(entries, observe_exit, sweep)
+  } finally {
+    stop_effect()
+    interrupt.dispose?.()
+    terminate.dispose?.()
+  }
   if (stopped.signal !== null) return 0
   const detail = describe_status(ended.status)
   console.error(`dominux: session ended by ${ended.entry.id} (${detail})`)
