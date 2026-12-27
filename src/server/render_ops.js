@@ -299,11 +299,15 @@ const segment = (state, drawable, a, b, width, pixel) => {
   const length = Math.hypot(dx, dy) || 1
   const nx = (-dy / length) * (width / 2)
   const ny = (dx / length) * (width / 2)
+  const ax = a.x + 0.5
+  const ay = a.y + 0.5
+  const bx = b.x + 0.5
+  const by = b.y + 0.5
   const corners = [
-    { x: a.x + nx, y: a.y + ny },
-    { x: b.x + nx, y: b.y + ny },
-    { x: b.x - nx, y: b.y - ny },
-    { x: a.x - nx, y: a.y - ny },
+    { x: ax + nx, y: ay + ny },
+    { x: bx + nx, y: by + ny },
+    { x: bx - nx, y: by - ny },
+    { x: ax - nx, y: ay - ny },
   ]
   triangles(state, drawable, [corners[0], corners[1], corners[2], corners[0], corners[2], corners[3]], 'src', null, pixel)
 }

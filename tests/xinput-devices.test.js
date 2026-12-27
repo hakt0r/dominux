@@ -105,7 +105,7 @@ await test('XIQueryDevice exposes a mouse with real buttons, relative valuators 
   const scrolls = parsed.classes.filter((entry) => entry.type === 3)
   assert.deepEqual(scrolls.map((entry) => [entry.number, entry.scrollType]), [[2, 1], [3, 2]])
   assert.ok(scrolls.every((entry) => entry.flags === 2), 'preferred scroll direction')
-  assert.ok(scrolls.every((entry) => Math.abs(entry.increment - 1 / 120) < 1e-6), 'one wheel detent is 120 hi-res units')
+  assert.ok(scrolls.every((entry) => Math.abs(entry.increment - 120) < 1e-6), 'one wheel detent is 120 hi-res units')
 })
 
 await test('XIQueryDevice exposes a keyboard with its real keycode set', () => {
@@ -151,7 +151,7 @@ await test('a touchpad advertises absolute valuators, touch, gesture and raw-uni
   assert.deepEqual(valuators.slice(0, 2).map((entry) => [entry.number, entry.min, entry.max, entry.mode]),
     [[0, 0, 1481, 1], [1, 0, 911, 1]], 'absolute ranges come from the ABS axes')
   const scrolls = parsed.classes.filter((entry) => entry.type === 3)
-  assert.ok(scrolls.every((entry) => Math.abs(entry.increment - 1 / 80) < 1e-6), 'touchpad scroll is in raw units')
+  assert.ok(scrolls.every((entry) => Math.abs(entry.increment - 80) < 1e-6), 'touchpad scroll is in raw units')
   const touch = parsed.classes.find((entry) => entry.type === 8)
   assert.deepEqual([touch.mode, touch.touches], [2, 10], 'dependent touch with a touch limit')
   assert.equal(parsed.classes.find((entry) => entry.type === 9).touches, 4, 'gesture class supports four fingers')

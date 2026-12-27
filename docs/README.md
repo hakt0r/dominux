@@ -23,6 +23,14 @@ Reference pages and the hardware verification record.
 | [`WAYLAND.md`](./WAYLAND.md), [`MIGRATION.md`](./MIGRATION.md) | Native Wayland client protocol and live session migration. |
 | [`NETWORK.md`](./NETWORK.md), [`NOISE.md`](./NOISE.md), [`RANDR.md`](./RANDR.md) | TCP/xhost access, the baseline warning-noise inventory and output configuration. |
 
+## Next round
+
+| File | What it answers |
+| --- | --- |
+| [`adr/README.md`](./adr/README.md) | Architecture decisions: subsystem isolation (0001), vendoring/bundling (0002), native ABI layering (0003). |
+| [`specs/README.md`](./specs/README.md) | Feature specs: service model, vendoring, D-Bus server, audio server, Bluetooth, tray, waylandX, multiseat/mesh. |
+| [`TODO.md`](./TODO.md) | Milestone checklist for the next feature round, assembled from the specs. |
+
 ## Verification
 
 | File | What it answers |

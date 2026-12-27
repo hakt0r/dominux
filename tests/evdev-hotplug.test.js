@@ -104,10 +104,11 @@ await test('a hotplugged mouse appears as a real XI2 slave with hierarchy and de
   const hierarchy = xi_events(client, XINPUT_EVENT.HierarchyChanged)
   assert.equal(hierarchy.length, 1, 'one HierarchyChanged event')
   const h = view(hierarchy[0])
-  assert.equal(h.getUint32(16, true), (1 << 2) | (1 << 4), 'SlaveAdded | SlaveAttached')
+  assert.equal(h.getUint32(16, true), (1 << 2) | (1 << 4) | (1 << 6), 'SlaveAdded | SlaveAttached | DeviceEnabled')
   assert.equal(h.getUint16(20, true), 1, 'one hierarchy info entry')
   assert.equal(h.getUint16(32, true), 6, 'info names the new slave')
   assert.equal(h.getUint16(34, true), 2, 'attached to the core pointer master')
+  assert.equal(h.getUint32(32 + 8, true), (1 << 2) | (1 << 4) | (1 << 6), 'the info entry carries DeviceEnabled')
 
   const changed = xi_events(client, XINPUT_EVENT.DeviceChanged)
   assert.equal(changed.length, 1, 'one DeviceChanged event')
@@ -157,11 +158,12 @@ await test('unplugging a device releases its held button, emits events and close
 
   const hierarchy = xi_events(client, XINPUT_EVENT.HierarchyChanged)
   assert.equal(hierarchy.length, 1)
-  assert.equal(view(hierarchy[0]).getUint32(16, true), (1 << 3) | (1 << 5), 'SlaveRemoved | SlaveDetached')
+  assert.equal(view(hierarchy[0]).getUint32(16, true), (1 << 3) | (1 << 5) | (1 << 7),
+    'SlaveRemoved | SlaveDetached | DeviceDisabled')
   assert.equal(xi_events(client, XINPUT_EVENT.DeviceChanged).length, 1, 'DeviceChanged accompanies removal')
 })
 
-await test('a read error removes the device, closes the fd and does not reopen a still-listed path', async () => {
+await test('a read error removes the device, closes the fd and reopens a replaced node at the same path', async () => {
   const { shim, paths, input, state } = await setup()
   const node = mouse_node()
   shim.add_node('/dev/input/event9', node)
@@ -174,9 +176,14 @@ await test('a read error removes the device, closes the fd and does not reopen a
   assert.equal(input.devices.length, 0, 'ENODEV removed the device')
   assert.equal(shim.openFds.size, 0, 'the fd was closed')
   assert.ok(shim.closed.includes(fd))
+
+  const replacement = mouse_node()
+  shim.add_node('/dev/input/event9', replacement)
   await input.drain(state)
-  assert.equal(input.devices.length, 0, 'the dead path is ignored until it disappears')
-  assert.equal(shim.openFds.size, 0, 'no reopen loop leaks fds')
+  assert.equal(input.devices.length, 1, 'a replacement node at the same path is picked up')
+  assert.equal(input.devices[0].name, 'USB Mouse', 'the reopened device is the new node')
+  assert.equal(input.devices[0].fd, replacement.fd, 'the reopened device holds the replacement descriptor')
+  assert.equal(shim.openFds.size, 1, 'no descriptor leaked')
 })
 
 await test('a node that cannot be opened is ignored without leaking a descriptor', async () => {

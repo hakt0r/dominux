@@ -56,29 +56,45 @@ const write_if_changed = async (path, text) => {
   return true
 }
 
+const dirname = (path) => path.replace(/\/[^/]*$/, '')
+
 const copy_face = async (source, target) => {
   const bytes = await readFile(source).catch(the_null)
-  if (bytes === null) return
+  if (bytes === null) return false
   const current = await readFile(target).catch(the_error)
-  if (!(current instanceof Error) && same_bytes(current, bytes)) return
+  if (!(current instanceof Error) && same_bytes(current, bytes)) return false
   await writeFile(target, bytes)
+  return true
 }
 
-const refresh_cache = (dir) => new Command('fc-cache', { args: ['-f', dir] }).status().catch(the_error)
+const default_refresh = (dir) => new Command('fc-cache', { args: ['-f', dir] }).status().catch(the_error)
 
-const install_config = async () => {
-  await mkdir(conf_dir())
-  await write_if_changed(conf_path(), FONT_CONF)
-  await mkdir(`${config_home()}/gtk-3.0`)
-  const settings = await readFile(gtk_path(), { encoding: 'utf8' }).catch(the_null)
-  if (settings === null || settings.includes(MARKER)) await write_if_changed(gtk_path(), GTK_SETTINGS)
+const install_config = async (paths) => {
+  await mkdir(dirname(paths.conf))
+  const conf = await write_if_changed(paths.conf, FONT_CONF)
+  await mkdir(dirname(paths.gtk))
+  const settings = await readFile(paths.gtk, { encoding: 'utf8' }).catch(the_null)
+  const gtk = settings === null || settings.includes(MARKER)
+    ? await write_if_changed(paths.gtk, GTK_SETTINGS)
+    : false
+  return conf || gtk
 }
 
-export const install_fonts = async (share) => {
-  const target = font_dir()
+const copy_faces = async (share, target) => {
+  let changed = false
+  for (const face of FACES) {
+    if (await copy_face(`${share}/contrib/bundle/fonts/${face}`, `${target}/${face}`)) changed = true
+  }
+  return changed
+}
+
+export const install_fonts = async (share, options = {}) => {
+  const target = options.target ?? font_dir()
+  const refresh = options.refresh ?? default_refresh
+  const config = options.config ?? { conf: conf_path(), gtk: gtk_path() }
   await mkdir(target)
-  for (const face of FACES) await copy_face(`${share}/contrib/bundle/fonts/${face}`, `${target}/${face}`)
-  await install_config()
-  await refresh_cache(target)
+  const faces_changed = await copy_faces(share, target)
+  const config_changed = await install_config(config)
+  if (faces_changed || config_changed) await refresh(target)
   return target
 }

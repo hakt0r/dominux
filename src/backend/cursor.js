@@ -85,13 +85,34 @@ const BITMAPS = Object.freeze({
 
 export const cursor_names = () => Object.keys(BITMAPS)
 
+const PREMULTIPLIED = new WeakMap()
+const premultiply = (value, alpha) => Math.round((value * alpha) / FULL)
+
+const write_premultiplied = (out, bytes, offset) => {
+  const alpha = bytes[offset + 3]
+  out[offset] = premultiply(bytes[offset], alpha)
+  out[offset + 1] = premultiply(bytes[offset + 1], alpha)
+  out[offset + 2] = premultiply(bytes[offset + 2], alpha)
+  out[offset + 3] = alpha
+}
+
+export const premultiplied_pixels = (bytes) => {
+  if (bytes === null || bytes === undefined) return null
+  const cached = PREMULTIPLIED.get(bytes)
+  if (cached !== undefined) return cached
+  const out = new Uint8Array(bytes.length)
+  for (let offset = 0; offset < bytes.length; offset += 4) write_premultiplied(out, bytes, offset)
+  PREMULTIPLIED.set(bytes, out)
+  return out
+}
+
 const upload_cursor = (state, bytes, width, height) => {
   const renderer = renderer_of(state)
   if (renderer === null) return null
   const image = renderer.image(width, height)
   if (image === null || image === undefined || image instanceof Error) return null
   Promise.resolve(renderer.upload(image, {
-    x: 0, y: 0, width, height, stride: width * 4, bytes,
+    x: 0, y: 0, width, height, stride: width * 4, bytes: premultiplied_pixels(bytes),
   })).catch(the_error)
   return image
 }
@@ -204,9 +225,9 @@ const ink_rows = (bytes) => {
   return ink
 }
 
-// XRender ARGB32 pixmaps are premultiplied, while the DRM cursor plane and the
-// nested host consume straight BGRA: an opaque source channel must be divided
-// back out by the stored alpha before the bytes leave the server.
+// XRender ARGB32 pixmaps are premultiplied while state.cursorPixels stays
+// straight BGRA for XFixes: straighten the source here and let upload_cursor
+// premultiply for the renderer's over blend and the DRM cursor plane.
 const unpremultiply = (value, alpha) => Math.min(FULL, Math.round((value * FULL) / alpha))
 
 const straight_pixel = (source, offset) => {

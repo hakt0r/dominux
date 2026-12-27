@@ -207,10 +207,7 @@ export const open_input = async ({
     const paths = await scan_paths()
     const listed = new Set(paths)
     for (const device of [...devices]) {
-      if (!listed.has(device.path) || device.dead) {
-        if (device.dead) ignored.add(device.path)
-        await remove_active(state, device)
-      }
+      if (!listed.has(device.path) || device.dead) await remove_active(state, device)
     }
     for (const path of [...ignored]) if (!listed.has(path)) ignored.delete(path)
     for (const path of paths) {
@@ -294,7 +291,6 @@ export const open_input = async ({
         for (const event of chunk) await handle_event(shim, state, device, event, emit)
       }
       if (device.dead) {
-        ignored.add(device.path)
         await remove_active(state, device)
         lastScan = stamp - rescan_ms
       }

@@ -44,20 +44,15 @@ const allocate = (atlas, width, height) => take_free(atlas, width, height) ?? sh
 
 const coverage = (glyph, x, y) => glyph.bitmap[y * glyph.stride + x] ?? 0
 
-// X Render glyph images are stored bottom-up (the first scanline is the bottom
-// of the glyph), unlike the ZPixmap data PutImage carries. The atlas is sampled
-// top-down by the compositor, so the rows are flipped on the way in; without
-// this every glyph renders vertically mirrored (xterm's Xft text was).
 const atlas_bytes = (rect, glyph) => {
   const bytes = new Uint8Array(rect.width * rect.height * 4)
   for (let y = 0; y < rect.height; y++) {
-    const source = rect.height - 1 - y
     for (let x = 0; x < rect.width; x++) {
       const offset = (y * rect.width + x) * 4
       bytes[offset] = WHITE
       bytes[offset + 1] = WHITE
       bytes[offset + 2] = WHITE
-      bytes[offset + 3] = coverage(glyph, x, source)
+      bytes[offset + 3] = coverage(glyph, x, y)
     }
   }
   return bytes

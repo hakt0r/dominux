@@ -25,7 +25,7 @@ const scroll_capable = (evdev) =>
 const touchpad_scroll = (evdev) => evdev.caps.touch === true && evdev.direct !== true && evdev.caps.wheel !== true
 
 const scroll_increment = (evdev) =>
-  touchpad_scroll(evdev) ? 1 / SCROLL_UNITS_PER_DETENT : 1 / HI_RES_PER_DETENT
+  touchpad_scroll(evdev) ? SCROLL_UNITS_PER_DETENT : HI_RES_PER_DETENT
 
 const build_valuators = (evdev, type) => {
   if (type !== 'pointer') return []
@@ -145,7 +145,8 @@ export const attach_evdev = (state, evdev) => {
   evdev.xiMasterId = masterId
   evdev.xiDevice = device
   state.input.devices.push(device)
-  const flags = XINPUT_HIERARCHY_FLAG.SlaveAdded | XINPUT_HIERARCHY_FLAG.SlaveAttached
+  const flags = XINPUT_HIERARCHY_FLAG.SlaveAdded | XINPUT_HIERARCHY_FLAG.SlaveAttached |
+    XINPUT_HIERARCHY_FLAG.DeviceEnabled
   deliver_xi_hierarchy(state, flags, [info_of(device, flags)])
   deliver_xi_device_changed(state, device, masterId)
   return device
@@ -156,7 +157,8 @@ export const detach_evdev = (state, evdev) => {
   if (device === null) return null
   state.input.devices = state.input.devices.filter((entry) => entry !== device)
   state.input.scrollValues?.delete(device.id)
-  const flags = XINPUT_HIERARCHY_FLAG.SlaveRemoved | XINPUT_HIERARCHY_FLAG.SlaveDetached
+  const flags = XINPUT_HIERARCHY_FLAG.SlaveRemoved | XINPUT_HIERARCHY_FLAG.SlaveDetached |
+    XINPUT_HIERARCHY_FLAG.DeviceDisabled
   deliver_xi_hierarchy(state, flags, [info_of(device, flags)])
   deliver_xi_device_changed(state, device, device.attachment ?? 2)
   delete evdev.xiDevice

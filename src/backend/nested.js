@@ -8,7 +8,7 @@ import { dlopen, isPointer, pointerHandle } from 'rt:ffi'
 import { env, writeFile } from 'rt:io'
 import { install_software } from './vk/software.js'
 import { compose } from './compositor.js'
-import { set_cursor } from './cursor.js'
+import { premultiplied_pixels, set_cursor } from './cursor.js'
 import { motion, button, key as key_event } from '../server/input.js'
 import { take_pending } from 'rt:x11/server/damage.js'
 import { scene_signature } from 'rt:x11/server/windows.js'
@@ -189,7 +189,7 @@ const cursor_request = (state) => {
   if (state.cursorVisible === false) {
     return { pixels: TRANSPARENT, width: 1, height: 1, hotspotX: 0, hotspotY: 0, hidden: true }
   }
-  const pixels = state.cursorPixels ?? null
+  const pixels = premultiplied_pixels(state.cursorPixels ?? null)
   const width = state.cursor?.width ?? 0
   const height = state.cursor?.height ?? 0
   if (pixels === null || !(width > 0) || !(height > 0)) return null

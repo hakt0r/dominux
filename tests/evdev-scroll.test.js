@@ -173,8 +173,8 @@ await test('XI2 Motion reports scroll valuators 2 and 3 matching the Scroll incr
   assert.equal(m.getInt32(96, true), 120, 'valuator 3 carries the accumulated horizontal scroll position')
   const vertical = classes.find((entry) => entry.number === 2)
   const horizontal = classes.find((entry) => entry.number === 3)
-  assert.ok(Math.abs(360 * vertical.increment - 3) < 1e-6, 'the vertical delta matches three scroll units')
-  assert.ok(Math.abs(120 * horizontal.increment - 1) < 1e-6, 'the horizontal delta matches one scroll unit')
+  assert.ok(Math.abs(360 / vertical.increment - 3) < 1e-6, 'the vertical delta matches three scroll units')
+  assert.ok(Math.abs(120 / horizontal.increment - 1) < 1e-6, 'the horizontal delta matches one scroll unit')
   client.out.length = 0
   scroll(state, 0, 360, { deviceid: 2, sourceid: device.id, master: true })
   const second = view(client.out.find((bytes) => bytes[0] === 35 && view(bytes).getUint16(8, true) === XINPUT_EVENT.Motion))
