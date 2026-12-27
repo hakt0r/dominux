@@ -110,7 +110,7 @@ backends stay separated so either can be replaced without touching the protocol.
 | XC-MISC | 3 minor opcodes |
 | Xinerama | 6 minor opcodes |
 | X-Resource | 6 minor opcodes |
-| DRM/KMS output | `SETCRTC` modeset plus double-buffered page flips with vblank completion, hardware cursor plane, direct scanout, dmabuf scanout |
+| DRM/KMS output | per-head `SETCRTC` modeset plus page flips with vblank completion, simultaneous multi-head with hotplug, hardware cursor plane, direct scanout, dmabuf scanout; VT ownership and DRM master handover |
 | Transport | unix socket by default, TCP with `-listen tcp`; `xhost` access control; see `docs/NETWORK.md` |
 | Vulkan | SPIR-V shaders, blend pipelines (over/src/add/in/out/atop/xor), textures, A8 glyph masks, triangle path, dmabuf import/export, device entry points via `vkGetDeviceProcAddr` |
 | Text rasterisation | 8x8 core font plus an A8 RENDER glyph atlas |

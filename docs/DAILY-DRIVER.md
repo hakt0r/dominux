@@ -28,10 +28,13 @@ DRM/KMS atomic commit + PAGE_FLIP (real KMS)   |   host X window + XPutImage (ne
 
 - **Present pipeline.** `PresentPixmap` enters `src/server/present.js`. A copy or
   sampling present is composed into an export buffer and completes when that frame
-  flips (`flipDone` → `complete_present`). A fullscreen 24-bit (or opaque-declared
-  32-bit) dma-buf pixmap may pass `present_direct` in `src/backend/direct.js` and
-  flip the primary plane directly (`Flip` completion mode, `directPending`). GLX
-  `SwapBuffers` and EGL/DRI3 swaps eventually issue the same Present/DRI3 path.
+  flips (`flipDone` → `complete_present`); in multi-head mode a frame token spans
+  every head carrying the frame, and source retention/idle-fence release waits on
+  `heads_flipping` so no head is still scanning the source. A fullscreen 24-bit (or
+  opaque-declared 32-bit) dma-buf pixmap may pass `present_direct` in
+  `src/backend/direct.js` and flip the primary plane directly (`Flip` completion
+  mode, `directPending`). GLX `SwapBuffers` and EGL/DRI3 swaps eventually issue the
+  same Present/DRI3 path.
 - **Clock.** `src/backend/vblank.js` anchors MSC/UST on real `DRM_EVENT_FLIP_COMPLETE`
   events and extrapolates by the mode's panel period between flips. `NotifyMSC`
   and `CompleteNotify` read that clock. In **nested** mode there is no DRM flip:
@@ -45,12 +48,17 @@ DRM/KMS atomic commit + PAGE_FLIP (real KMS)   |   host X window + XPutImage (ne
 - **Damage / repaint.** Protocol draws call `mark_damage`; `damage-frame.js` turns
   pending damage into screen rectangles; `compositor.js` recomposes only those
   rectangles and `display.js` flips them. Window move/resize/unmap must damage both
-  the vacated and the new region, and unmap must repaint what was underneath.
+  the vacated and the new region, and unmap must repaint what was underneath. In
+  multi-head, root damage is composed once into the virtual-root image and each
+  intersecting head blits its crop; the splash frame and splash-damage box are
+  sized to the primary head, while the wallpaper cache spans the root.
 - **Direct-scanout rules (`src/backend/scanout.js`).** Eligible only when KMS is live
   (`directEnabled`, not nested/headless), the window is mapped, depth 24 or opaque-
   32, borderless, has no mapped children or sibling above, covers the whole screen
   (or sits under full-screen ancestors), no software cursor is visible, and the
   pixmap depth/bpp/size/stride match. Any failure repaints through the compositor.
+  Direct scanout is also refused while more than one head is active; the layout
+  must return to a single active head first.
 - **Capture.** `GetImage` and MIT-SHM `ShmGetImage` are deferred to a readback queue;
   `compose_for_readback` syncs a direct-scanned surface first, so screenshots see the
   live picture. Hardware/proxied cursors are not part of the readback image.
@@ -457,10 +465,14 @@ DISPLAY=:1 ~/dominux-src/scripts/daily/build/xi2-probe query 99   # expect BadDe
   no longer does.
 - VT handshake: `chvt 2; sleep 1; chvt 1` as root; check
   `/sys/class/tty/tty0/active` (tty1 → tty2 → tty1) and **stderr**
-  (`/tmp/dominux-pass3.out`) for `dominux: VT released` then
-  `dominux: VT acquired`. The `-logfile` sink does not receive these two lines.
-  Run a `cadence-probe --frames 30 --refresh-hz 60.00` afterwards to prove
-  presentation resumed.
+  (`/tmp/dominux-pass3.out`). The startup line is `dominux: VT console <path>;
+  VT <n>; VT_PROCESS set|not set`. With `VT_PROCESS` set, expect
+  `dominux: VT released` then `dominux: VT acquired`; when the console could not
+  be opened or `VT_PROCESS` was refused, the sysfs active-VT watcher logs
+  `dominux: VT left; presentation paused` then `dominux: VT acquired` (or
+  `VT acquire: DRM master refused`). The `-logfile` sink does not receive these
+  lines (`open_vt` logs them to stderr). Run a `cadence-probe --frames 30
+  --refresh-hz 60.00` afterwards to prove presentation resumed.
 - `test-input.sh` runs standalone as `lea` against `:1` with `--log`; it covers
   XKB `de/deadacute`, Enter/Leave, XFixes 6.0 and VidMode 2.2. `test-fd.sh`
   standalone must run as root when the server is root-owned (it reads
@@ -476,7 +488,12 @@ Failure signatures: synthetic 2/4 advertising Scroll → `input.js create_input`
 scroll valuator jumps or missing legacy buttons → `input.js scroll()` /
 `evdev_events.js` hi-res detents; device not appearing/removing or held button
 stuck → `backend/evdev.js` scan/remove + `server/devices.js` attach/detach;
-no VT release/acquire → `backend/vt.js` `RELEASE_SIGNAL` / `ioctl` ABI.
+no VT release/acquire → `backend/console.js` candidate probe (`VT_GETSTATE`,
+`/dev/tty0` → `/dev/tty` → `/dev/console`), `backend/vt.js` `RELEASE_SIGNAL` /
+`ioctl` ABI, or the sysfs watcher (`read_active_vt`, `WATCH_MS`); frames while
+released → `attach_vt` / `drain_display` / `head-present` VT gating;
+fbcon cannot reclaim the CRTC → `vt.stop()` must drop DRM master before
+`KD_TEXT` and mode restore.
 
 ### 10. SHAPE 1.1: compositing, hit-testing and ShapeNotify (pass 4)
 
@@ -550,7 +567,7 @@ also logs `scanout:reject shape {...}` when a shaped window presents.
 | `test-fd.sh` `fd-probe.sh` | 8 | `rt:x11/server/fds.js`, `ext/dri3.js`, `ext/sync-fence.js`, `ext/mitshm.js`, `server/loop.js`, `backend/vkimage.js` |
 | `xi2-probe` devices/monitor | 9 (pass 3) | `server/devices.js`, `src/backend/evdev.js`, `src/backend/evdev_events.js`, `rt:x11/server/ext/xinput-device.js`, `ext/xinput-events.js`, `ext/xinput.js`, `server/input.js` |
 | `uinput-probe` + `xi2-probe monitor` | 9 (pass 3) | `src/backend/evdev.js` (hotplug scan), `server/devices.js` (`attach_evdev`/`detach_evdev`), `server/input.js` (`scroll`/`scrollValues`) |
-| VT `chvt` handshake | 9 (pass 3) | `backend/vt.js` (`RELEASE_SIGNAL`, `tick`, `release`/`acquire`), `backend/display.js` (`attach_vt`, `reacquired`) |
+| VT `chvt` handshake | 9 (pass 3) | `backend/console.js` (`open_tty`/`VT_GETSTATE`, `locate`, `activated_console`, `start`), `backend/vt.js` (`RELEASE_SIGNAL`, `tick`, `release`/`acquire`/`stop`, sysfs watcher), `backend/display.js` (`attach_vt`, `reacquired`) |
 | `shape-probe` (bounding/input/Notify/mask) | 10 (pass 4) | `js/rt/x11/server/shapes.js`, `ext/shape.js`, `ext/xfixes.js` (`SetWindowShapeRegion`), `server/input.js` (`deepest_at`/`input_contains`), `backend/compositor.js` (`shape_clips`/`occluders_of`), `backend/scanout.js` (`shape` guard), `server/core/draw.js` (depth-1 `PutImage`), `protocol/setup.js` (32-bit bitmap scanline) |
 | `sessionctl.sh` / `run-daily.sh` | all | `tools/cli/session.js` + `tools/session/*` (isolated profile), `backend/display.js` (KMS vs `backend/nested.js`), `tools/cli/doctor.js` checks |
 
@@ -580,8 +597,9 @@ also logs `scanout:reject shape {...}` when a shaped window presents.
   installed; use `xi2-probe`.
 - `GetKbdByName` remains a clean not-found reply; runtime layout changes use XKB
   `SetMap`/`SetCompatMap`/`SetControls`, not `setxkbmap`.
-- VT `dominux: VT released`/`VT acquired` messages go to stderr (the server's
-  startup redirect), not to the `-logfile` sink.
+- VT status messages (`VT console ...`, `VT released`/`VT left; presentation
+  paused`/`VT acquired`) go to stderr (the server's startup redirect), not to the
+  `-logfile` sink, because `open_vt` defaults its log to `console.error`.
 - SHAPE 1.1 parity notes: `ShapeInvert` uses the server's bounds-complement
   model (`invert(incoming, content_rect)`), while Xorg computes `src − dst` for
   an existing shape; `ShapeGetRectangles` replies ordering=0 vs Xorg's

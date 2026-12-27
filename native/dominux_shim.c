@@ -435,9 +435,9 @@ int dx_poll(void *fds, unsigned long nfds, int timeout_ms)
         errno = EINVAL;
         return -1;
     }
-    do {
-        rc = poll((struct pollfd *)fds, (nfds_t)nfds, timeout_ms);
-    } while (rc < 0 && errno == EINTR);
+    rc = poll((struct pollfd *)fds, (nfds_t)nfds, timeout_ms);
+    if (rc < 0 && errno == EINTR)
+        return -2;
     return rc;
 }
 

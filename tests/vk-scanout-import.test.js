@@ -75,9 +75,9 @@ await test('physical device selection rejects devices without dma-buf extensions
 
 await test('card identity reads vendor, device and PCI slot from sysfs', async () => {
   const files = {
-    '/dev/dri/card0/device/vendor': '0x1002\n',
-    '/dev/dri/card0/device/device': '0x744c\n',
-    '/dev/dri/card0/device/uevent': 'DRIVER=amdgpu\nPCI_SLOT_NAME=0000:03:00.0\n',
+    '/sys/class/drm/card0/device/vendor': '0x1002\n',
+    '/sys/class/drm/card0/device/device': '0x744c\n',
+    '/sys/class/drm/card0/device/uevent': 'DRIVER=amdgpu\nPCI_SLOT_NAME=0000:03:00.0\n',
   }
   const read = async (path) => {
     if (files[path] === undefined) throw new Error(`missing ${path}`)

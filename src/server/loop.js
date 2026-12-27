@@ -29,6 +29,7 @@ const IDLE_WAIT_MS = 60000
 // enough to notice a live scale change. Four wake-ups a second are free.
 const SCALE_WAIT_MS = 250
 const YIELD_MS = 250
+const POLL_INTERRUPTED = -2
 // One client may already send 3 ms per tick; the tick as a whole must not. Every
 // client still gets one 64 KiB slice first, so nobody starves behind a big reply.
 const TICK_FLUSH_MS = 6
@@ -528,6 +529,7 @@ export const serve = async (state, display, config) => {
   const stop = onSignal(SIG.SIGTERM)
   const interrupt = onSignal(SIG.SIGINT)
   state.running = true
+  let interrupted = false
 
   const poll_entries = []
   const revents = []
@@ -548,6 +550,7 @@ export const serve = async (state, display, config) => {
     expectBlock(timeout)
     const signalled = await shim.poll(poll_block, count, timeout)
     ready.clear()
+    if (signalled === POLL_INTERRUPTED) interrupted = true
     if (signalled <= 0) return ready
     if (revents.length < count) revents.length = count
     await read_revents(shim, poll_block, count, revents)
@@ -573,9 +576,14 @@ export const serve = async (state, display, config) => {
       const scale_wait = state.scaleTick === undefined ? IDLE_WAIT_MS : SCALE_WAIT_MS
       const timeout = Math.min(poll_timeout_of(display, state, tickStart), repeat_timeout(state, tickStart), scale_wait)
       const wait_started = Date.now()
+      interrupted = false
       await poll_once(poll_entries, count, timeout)
       phase_ms[PHASE.poll] = Date.now() - wait_started
       const busy = ready.size > 0
+      if (interrupted === true) {
+        lastYield = Date.now()
+        await yield_engine()
+      }
 
       let started = Date.now()
       for (const listener of listeners) {
@@ -631,12 +639,14 @@ export const serve = async (state, display, config) => {
         })
       }
 
-      if (busy && Date.now() - lastYield >= YIELD_MS) {
+      if (Date.now() - lastYield >= YIELD_MS) {
         lastYield = Date.now()
         await yield_engine()
       }
     }
   } finally {
+    stop.dispose?.()
+    interrupt.dispose?.()
     for (const client of [...state.clients]) close_client(state, client, destroy_window)
     await reap(state, shim, log)
     for (const listener of listeners) await shim.close(listener.fd).catch(noop)

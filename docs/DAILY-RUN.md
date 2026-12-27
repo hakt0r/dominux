@@ -3,7 +3,9 @@
 This is the hardware evidence record for the 0.9.0 audit and Fix passes 1–4 (all
 included in the 0.10.0 release). Commands and numbers are kept verbatim so later
 passes can be compared against the same baseline; see `DAILY-DRIVER.md` for the
-reproducible procedures.
+reproducible procedures. Later releases added simultaneous multi-head output
+(0.11.0) and reworked VT handback and scanout imports (0.11.2); see `RANDR.md`
+and `VT.md` for the current behaviour.
 
 Host: `host2` (CachyOS, kernel `7.3.9-1-cachyos-eac`, NVIDIA RTX 3060 open
 kernel module `620.85.02`, `nvidia-drm`), card `/dev/dri/card1`, render node
@@ -48,9 +50,10 @@ ssh root@host2 'setsid env DOMINUX_HW_CURSOR=0 /home/lea/.local/bin/dominux --se
   < /dev/null & sleep 1.5; chmod 666 /tmp/.X11-unix/X1'
 ```
 
-**`-logfile` is parsed but never used.** `src/config.js` maps `-logfile` to
-`config.logFile`, but `src/main.js` calls `create_log(config.logLevel)` and
-`src/log.js` has no sink/file parameter; all log output goes to stderr/stdout.
+**`-logfile` is parsed but never used (fixed in pass 2; see §6).**
+`src/config.js` maps `-logfile` to `config.logFile`, but `src/main.js` calls
+`create_log(config.logLevel)` and `src/log.js` has no sink/file parameter; all
+log output goes to stderr/stdout at the time of pass 1.
 Proof: starting with `-logfile /tmp/dominux-test.log` created no such file; the
 same lines appeared in the shell redirect file. Workaround used for the pass:
 redirect stdout+stderr to `/tmp/dominux-test.log` and pass that path to the
@@ -649,7 +652,7 @@ mode (`cursor-probe` PASS).
      integration; `src/server/present-fence.js` / `js/rt/x11/server/ext/sync-fence.js`
      (`fence_query`).
 
-7. **`-logfile PATH` is parsed but ignored.**
+7. **`-logfile PATH` is parsed but ignored (fixed in pass 2; see §6).**
    - Evidence: server started with `-logfile /tmp/dominux-test.log` created no
      file; logs went to the stdout/stderr redirect. `src/config.js:34` maps the
      flag to `logFile`; `src/main.js:137` calls `create_log(config.logLevel)`;

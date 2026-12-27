@@ -28,8 +28,29 @@ refreshes connectors through `hooks.ext.randr.rescan(state)`.
 At start-up the server enumerates every connected output with a usable mode on
 the **primary card** and assigns each one a distinct CRTC (`pick_crtc`, honouring
 `possibleCrtcs`) and a primary plane. One Vulkan device/renderer is shared by all
-heads; each head allocates its own scanout targets (one dmabuf export target per
-free buffer, or a CPU dumb-buffer pair when prime scanout is unavailable).
+heads, and it is selected for the driven card rather than by enumeration order:
+`create_vulkan` receives the card path, reads its vendor/device and PCI slot
+from sysfs (`device/vendor`, `device/device`, `device/uevent` `PCI_SLOT_NAME`;
+a caller-supplied `deviceUUID` is also honoured), requires a device with a
+GRAPHICS|COMPUTE queue that advertises `VK_EXT_external_memory_dma_buf` and
+`VK_KHR_external_memory_fd`, and matches vendor/device, PCI bus/device/function
+(when both sides report it) and normalised deviceUUID. It logs
+`dominux: Vulkan device <deviceName> (<vendor>:<device>) card <path>`; an
+unidentifiable card or unmatched device is an error.
+
+Each head allocates three scanout targets. The default target is a KMS dumb
+buffer exported through PRIME and imported into Vulkan with `SCANOUT_USAGE`
+(`TRANSFER_SRC | TRANSFER_DST | COLOR_ATTACHMENT`), an explicit LINEAR DRM
+modifier layout whose `rowPitch` is the dumb pitch, and a
+`vkGetImageSubresourceLayout` check that the imported rowPitch equals that
+stride. A failed import or a pitch mismatch destroys the imported image and
+falls back to an owned linear scanout image (`create_scanout_image`) exported
+as a dmabuf, imported to a GEM handle and wrapped in an FB2. If creating the
+targets fails outright, `head-prime` retries with three owned
+`create_scanout_image` exports; only if that also fails does `head-scanout`
+fall back to a CPU dumb-buffer pair. The renderer refuses a target whose format
+is not B8G8R8A8_UNORM or whose usage lacks `COLOR_ATTACHMENT`, so a mismatched
+import fails instead of scanning black.
 
 Per-head records live in `backend.heads` (`head-model.js` / `head-scanout.js`).
 Each head carries its KMS identity (`cardIndex`, `cardFd`, `connectorId`,
@@ -37,9 +58,16 @@ Each head carries its KMS identity (`cardIndex`, `cardFd`, `connectorId`,
 its own scanout buffers, flip state, missed-damage lists and residual damage.
 The original scalar fields (`backend.kms`, `drmFd`, `exportImages`, `exportFbs`,
 `primeFront`, `primeFlipTo`, `flipPending`, `modeSet`, ...) remain as aliases of
-the primary head so the single-output path and older helpers keep working. If a
-head cannot get a plane, target buffer or CRTC commit it is logged and skipped;
-the server only fails when zero heads can be enabled.
+the primary head so the single-output path and older helpers keep working.
+Attach allocates the primary plane (and the cursor plane for startup heads), mode
+blob and scanout targets but does not program the CRTC (`modeSet = false`,
+`firstFrame = true`). The first composed
+frame for a head issues `SETCRTC` with the composed framebuffer instead of a page
+flip; startup heads and hotplug/RandR-enabled heads all wait for that frame. A
+failed first commit is logged and the head stays pending with full residual
+coverage for a later retry. If a head cannot get a plane, scanout targets or a
+mode blob at attach, it is logged and skipped; the server only fails when zero
+heads can be enabled.
 
 The virtual root spans the layout bounding box (`layout_bounds`): for the usual
 left-to-right three-monitor case, 1920x1080 + 1920x1080 + 1680x1050 gives a
@@ -47,13 +75,18 @@ left-to-right three-monitor case, 1920x1080 + 1920x1080 + 1680x1050 gives a
 clamp, evdev device bounds / coordinate scaling, and the magnify view are all
 recomputed by `relayout_screen` whenever a head moves, changes mode, enables or
 disables. A layout or mode change carries full-root damage and invalidates the
-wallpaper cache.
+wallpaper cache. When the active layout shrinks back to one head, the root image
+is resized to that head and the old virtual-root image is freed.
 
 ### Presentation
 
 - Composed multi-head frames land in one virtual-root Vulkan image sized to
   `state.screen`. `compose_rects`/`compose_damage` still run unchanged against
   root coordinates (wallpaper, windows, borders, splash and software cursor).
+  The root wallpaper cache spans the virtual root, while the splash frame
+  (`splash.js`) is sized to the primary head and the box `splash_damage` pushes
+  is the primary head's rectangle (falling back to the root screen when no head
+  is known).
 - For each head whose local crop intersects the new root damage (or its own
   residual/first-frame damage), the server acquires a free export buffer, blits
   only that head's crop from the virtual root into the export image, and flips
@@ -70,7 +103,10 @@ wallpaper cache.
   `current_msc` on that clock. A composed frame binds the awaiting presents to a
   frame token containing every head that will carry it; the presents complete
   only after all of those heads have flipped (or the flip fails / the entry
-  expires).
+  expires). Present source retention and idle-fence release use `heads_flipping`
+  (every active head's pending flip/await/staged state, not just the primary
+  alias), so PresentIdleNotify and the source idle fence wait until every head
+  has stopped flipping.
 - Direct scanout is refused while more than one head is active
   (`scanout.js` guard and `present_direct`), and stays on the composed path for
   the multi-head virtual root. The single-head path keeps its direct-scanout
@@ -103,7 +139,9 @@ behaviour:
   heads are untouched; disabling the primary moves the primary flag to an
   active head.
 - **Re-enable**: an already-known inactive output can be enabled again on the
-  same or a free CRTC; its old record is replaced with fresh resources.
+  same or a free CRTC; its old record is replaced with fresh resources. The
+  fresh head defers its first `SETCRTC` until its first composed frame, like a
+  startup or hotplugged head.
 - **Validation**: cloning (`outputIds.length > 1`, or a CRTC already used by
   another active head), moving an active output off its bound CRTC, and any
   non-zero rotation/reflection are rejected with `Failed`; no KMS call is made.
@@ -131,15 +169,17 @@ output table and auto-syncs heads on the driven card. Hotplug is event-driven:
 no head and no explicit RandR disable gets its preferred mode (`pick_mode`;
 `config.mode` overrides only the configured primary output), a free CRTC and
 plane, and placement right of the existing layout (`auto_place`). The new head
-allocates scanout targets/mode blob, commits `SETCRTC`, updates layout, root,
-screen, millimetres, view, pointer clamp, input bounds and wallpaper, damages
-its full box and emits RandR events (`notify_hotplug` with added/changed
-produces `OutputChange`, `CrtcChange`, `ResourceChange`, `ScreenChangeNotify`).
-A failure (no CRTC/plane, allocation or `SETCRTC`) releases partial allocations
-and fds/mode blobs, leaves existing heads untouched, leaves the output
-connected but inactive, logs once and retries on a later rescan. A connector
-that appears before it reports modes is picked up by the settle retry or the
-5 s fallback once modes appear.
+allocates its plane/mode blob/scanout targets without committing the CRTC yet
+(`modeSet = false`), updates layout, root, screen, millimetres, view, pointer
+clamp, input bounds and wallpaper, damages its full box and emits RandR events
+(`notify_hotplug` with added/changed produces `OutputChange`, `CrtcChange`,
+`ResourceChange`, `ScreenChangeNotify`). The first composed frame commits its
+CRTC. A failure (no CRTC/plane, or target/mode-blob allocation) releases partial
+allocations and fds/mode blobs, leaves existing heads untouched, leaves the
+output connected but inactive, logs once and retries on a later rescan; a
+failed first commit is logged and retried with the next composed frame. A
+connector that appears before it reports modes is picked up by the settle retry
+or the 5 s fallback once modes appear.
 
 **Auto-disable.** An active head whose connector vanished, disconnected or
 became unusable has its CRTC disabled first, then pending flips and present
@@ -161,7 +201,8 @@ export image, GEM handle, fd and mode blob (`DESTROYPROPBLOB`). A previously
 disabled output (RandR `--off`) stays off across rescans until explicitly
 re-enabled. When the active layout shrinks back to one head, the sticky
 multi-head flag is cleared: the single-head presenter and hardware cursor are
-restored and direct scanout becomes eligible again.
+restored, the root image is resized to the remaining head (the old virtual-root
+image is freed), and direct scanout becomes eligible again.
 
 `SetScreenSize` is clamped to the active layout floor (it can grow the root
 framebuffer for a pending mode, never shrink below the heads) and updates the
@@ -179,8 +220,9 @@ flags, the canonical clock anchor and `state.randrPrimary` stay in sync.
   gamma.
 - **M3**: hotplug auto-enable/remove is limited to the driven primary card.
   Connectors on other cards stay enumerable inactive and enabling them is
-  rejected until multi-GPU support. The VT switch watcher remains attached to
-  the primary card.
+  rejected until multi-GPU support. VT ownership drops and re-takes DRM master
+  only on the driven card.
 - **M3**: a hotplugged head that becomes the only head is restored to the
   single-head path, but its hardware cursor plane is only installed when the
-  head already carried cursor-plane metadata from start-up.
+  head already carried cursor-plane metadata from start-up (the hotplug and
+  RandR re-enable paths do not query a cursor plane).

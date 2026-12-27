@@ -291,13 +291,17 @@ pointer/keyboard pair; Touch/Gesture events, pointer barriers and
 - Implemented: 0 `QueryVersion`, 1 `OldGetScreenInfo`, 2 `SetScreenConfig`,
   3 `OldScreenChangeSelectInput`, 4 `SelectInput`, 5 `GetScreenInfo`,
   6 `GetScreenSizeRange`, 7 `SetScreenSize`, 8 `GetScreenResources`,
-  9 `GetOutputInfo`, 20 `GetCrtcInfo`, 21 `SetCrtcConfig`,
-  22 `GetCrtcGammaSize`, 23 `GetCrtcGamma`, 24 `SetCrtcGamma`,
-  25 `GetScreenResourcesCurrent`, 30 `SetOutputPrimary`,
-  31 `GetOutputPrimary`, 32 `GetProviders`, 42 `GetMonitors`.
-- Not implemented: 10-19 (output properties and mode create/destroy),
-  26-29 (CRTC transforms and panning), 33-41 (provider properties),
-  43 `SetMonitor`, 44 `DeleteMonitor`, 45 `CreateLease`, 46 `FreeLease`.
+  9 `GetOutputInfo`, 10 `ListOutputProperties`, 11 `QueryOutputProperty`,
+  12 `ConfigureOutputProperty`, 13 `ChangeOutputProperty`,
+  14 `DeleteOutputProperty`, 15 `GetOutputProperty`, 20 `GetCrtcInfo`,
+  21 `SetCrtcConfig`, 22 `GetCrtcGammaSize`, 23 `GetCrtcGamma`, 24 `SetCrtcGamma`,
+  25 `GetScreenResourcesCurrent`, 27 `GetCrtcTransform`, 28 `GetPanning`,
+  30 `SetOutputPrimary`, 31 `GetOutputPrimary`, 32 `GetProviders`,
+  33 `GetProviderInfo`, 42 `GetMonitors` (12-14 accept the request as a no-op).
+- Not implemented: 16-19 (mode create/destroy and output mode add/delete),
+  26 `SetCrtcTransform`, 29 `SetPanning`, 34-41 (provider offload and property
+  mutation), 43 `SetMonitor`, 44 `DeleteMonitor`, 45 `CreateLease`,
+  46 `FreeLease`.
 
 ### MIT-SHM
 

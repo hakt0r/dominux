@@ -11,7 +11,7 @@ Reference pages and the hardware verification record.
 | [`ARCHITECTURE.md`](./ARCHITECTURE.md) | How a tick flows through connection, dispatch, state and the backend, and which file owns what. |
 | [`BACKEND.md`](./BACKEND.md) | The C shim ABI, struct offsets, ioctl numbers, DRM/KMS flow and Vulkan entry points. |
 | [`XKB.md`](./XKB.md) | Keyboard layout compilation with libxkbcommon, configuration precedence, dead keys and state. |
-| [`VT.md`](./VT.md) | Console VT ownership, the `VT_PROCESS` handshake and DRM master handover. |
+| [`VT.md`](./VT.md) | Console VT ownership, the `VT_PROCESS` handshake, sysfs active-VT watcher and DRM master handover. |
 | [`RELEASE.md`](./RELEASE.md) | Reproducible release build, output manifest and homepage publication. |
 | [`BUNDLES.md`](./BUNDLES.md) | Session profiles, the inherit → system → bundle policy, and the systemd display manager. |
 | [`CLI.md`](./CLI.md) | The user-facing `dominux` CLI, config, systemd units, launcher keys and troubleshooting. |

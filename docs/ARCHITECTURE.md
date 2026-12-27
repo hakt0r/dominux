@@ -112,7 +112,8 @@ One file per extension. `index.js` is the ordered `MODULES` list that
 | `vkbase.js` · `vkstructs.js` · `vkcmds.js` | Vulkan staging helpers and struct layouts |
 | `vkimage.js` · `vkrender.js` · `vulkan.js` | dmabuf import/export, fill/blit, instance/device |
 | `evdev.js` · `cursor.js` · `framebuffer.js` | input, cursor bitmaps, dirty regions, present queue |
-| `display.js` | the KMS + Vulkan + evdev contract `main.js` drives |
+| `display.js` | the KMS + Vulkan + evdev contract `main.js` drives, with VT gating of present/drain/flips |
+| `vt.js` · `console.js` | VT ownership, `VT_PROCESS`/`KD_GRAPHICS`, sysfs active-VT watcher, DRM master handover |
 | `head-model.js` · `head-layout.js` · `head-scanout.js` · `head-prime.js` | per-head records/aliases, virtual root layout and screen/input bounds, per-head plane/mode/buffer allocation |
 | `head-present.js` · `head-flip.js` · `kms-flip.js` · `render-wait.js` | virtual-root compose + per-head blit, frame tokens/flip completion, page-flip issue and serialized renderer waits |
 | `kms-present.js` · `kms-timeout.js` · `kms-reacquire.js` · `drm-drain.js` | single-head present path, poll deadlines, VT reacquire, event draining/routing |

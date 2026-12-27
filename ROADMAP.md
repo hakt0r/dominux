@@ -15,6 +15,11 @@ terminal, browser, video, games and the bundled bar/launcher/tray/notifier.
   hi-res/fractional scroll valuators, device-filtered selection.
 - SHAPE 1.1 consumed by the compositor and hit-testing; XFixes cursor capture,
   save-set and region clips; XFree86-VidModeExtension; DRI3/Present/Sync fences.
+- Simultaneous multi-head RandR outputs with hotplug auto-enable/disable,
+  per-head scanout and virtual-root compositing — see
+  [`docs/RANDR.md`](./docs/RANDR.md).
+- VT ownership with `VT_PROCESS`/`KD_GRAPHICS`, DRM master handover and a sysfs
+  active-VT watcher fallback — see [`docs/VT.md`](./docs/VT.md).
 - Eight-scenario daily-driver harness on real hardware — see
   [`docs/DAILY-DRIVER.md`](./docs/DAILY-DRIVER.md) and
   [`docs/DAILY-RUN.md`](./docs/DAILY-RUN.md).
@@ -30,8 +35,9 @@ terminal, browser, video, games and the bundled bar/launcher/tray/notifier.
   pointer barriers (`XFixes` barriers + `XIBarrierReleasePointer`).
 - **Runtime layout switching** through `XKB GetKbdByName` (`setxkbmap`); the
   startup layout and `SetMap`/`SetCompatMap` uploads already work.
-- **RANDR hotplug through udev** instead of the periodic rescan, and output
-  property/mode mutation requests.
+- **RANDR hotplug through udev** for output discovery beyond DRM hotplug events
+  (the current path is event-driven with an 80 ms debounce, one 350 ms retry
+  and a 5 s fallback), and output property/mode mutation requests.
 - **Multi-seat / per-master routing**: the device tree is real, but input still
   targets the core pointer/keyboard pair.
 - **Wayland** drag-and-drop and primary-selection protocols.

@@ -105,11 +105,17 @@ const parse_slot = (text) => {
 const card_attr = async (read, prefix, name) =>
   prefix ? parse_hex(await card_file(read, `${prefix}/device/${name}`)) : null
 
+const DRM_CARD = /\/dev\/dri\/(card\d+)$/
+const sysfs_prefix = (path) => {
+  const match = typeof path === 'string' ? DRM_CARD.exec(path) : null
+  return match === null ? path : `/sys/class/drm/${match[1]}`
+}
+
 export const read_card_identity = async (card, { read = readFile } = {}) => {
   if (card === null || card === undefined) return null
   const path = typeof card === 'string' ? card : card.path
   const given = typeof card === 'object' ? card : {}
-  const prefix = typeof path === 'string' ? path : null
+  const prefix = sysfs_prefix(typeof path === 'string' ? path : null)
   const vendor = given.vendor ?? given.vendorID ?? await card_attr(read, prefix, 'vendor')
   const device = given.device ?? given.deviceID ?? await card_attr(read, prefix, 'device')
   const slot = prefix && !present(given.pciBus) ? parse_slot(await card_file(read, `${prefix}/device/uevent`)) : {}

@@ -5,7 +5,7 @@ Four layers: syscall shim, struct staging, DRM/KMS, Vulkan. Each is replaceable.
 ## 1. `shim.js` — syscalls
 
 `native/dominux_shim.c` is the only compiled artifact in the project. Its ABI is
-`native/dominux_shim.h` exactly:
+`native/dominux_shim.h`; the core syscalls are:
 
 | C signature |
 | --- |
@@ -35,11 +35,11 @@ Four layers: syscall shim, struct staging, DRM/KMS, Vulkan. Each is replaceable.
 | `int dx_errno(void)` |
 | `const char *dx_strerror(int err)` |
 
-`src/backend/shim.js` binds every symbol above except `dx_connect_unix` and
-`dx_set_timeout`, which exist in the C ABI but are not yet in the `SYMBOLS`
-table. It exports `NULL`, `is_null`, `read_bytes`, `write_bytes`, `cstring` and
-`load_shim`. Bulk memory crosses the boundary with `read_bytes`/`write_bytes`,
-which call `rt:ffi`'s `readMemory`/`writeMemory`.
+`src/backend/shim.js` binds the symbols in its `SYMBOLS` table, including
+`dx_connect_unix` and `dx_set_timeout`. It exports `NULL`, `is_null`,
+`read_bytes`, `write_bytes`, `cstring` and `load_shim`. Bulk memory crosses the
+boundary with `read_bytes`/`write_bytes`, which call `rt:ffi`'s
+`readMemory`/`writeMemory`.
 
 ## 2. Struct staging
 
@@ -112,10 +112,24 @@ Backend entry points:
 ## 4. Vulkan
 
 `vulkan.js` loads `libvulkan.so.1`, resolves `vkGetInstanceProcAddr`, then every
-entry point by name. The instance requests only extensions the loader reports:
-`VK_KHR_external_memory_fd`, `VK_EXT_external_memory_dma_buf`,
-`VK_EXT_image_drm_format_modifier`, `VK_KHR_image_format_list`. A device must
-have a GRAPHICS|COMPUTE queue family.
+entry point by name. The instance requests the available subset of
+`VK_KHR_get_physical_device_properties2` and
+`VK_KHR_external_memory_capabilities`. Device creation requests the available
+subset of `VK_KHR_external_memory`, `VK_KHR_external_memory_fd`,
+`VK_EXT_external_memory_dma_buf`, `VK_KHR_image_format_list`,
+`VK_KHR_bind_memory2`, `VK_KHR_maintenance1`,
+`VK_KHR_get_memory_requirements2`, `VK_KHR_sampler_ycbcr_conversion` and
+`VK_EXT_image_drm_format_modifier`.
+
+Device selection follows the driven DRM card. `create_vulkan` reads the card's
+vendor/device and PCI slot from sysfs (`device/vendor`, `device/device`,
+`device/uevent` `PCI_SLOT_NAME`; a supplied `deviceUUID` is also honoured), then
+`select_device` picks a device with a GRAPHICS|COMPUTE queue that advertises
+`VK_EXT_external_memory_dma_buf` and `VK_KHR_external_memory_fd` and matches
+the card's vendor/device, PCI bus/device/function (when reported) and
+normalised deviceUUID. It logs
+`dominux: Vulkan device <deviceName> (<vendor>:<device>) card <path>`; no
+matching device or an unidentifiable card is an error.
 
 Entry points:
 
@@ -129,29 +143,43 @@ Entry points:
 | `vulkan.js` | `load_vulkan`, `create_vulkan`; re-exports the image and render functions |
 | `shim.js` | `NULL`, `is_null`, `read_bytes`, `write_bytes`, `cstring`, `load_shim` |
 | `display.js` | `open_display` |
+| `vt.js` · `console.js` | VT ownership, DRM master handover and VT ioctl plumbing |
 | `evdev.js` | `open_input` |
 | `cursor.js` | `CURSOR_WIDTH`, `CURSOR_HEIGHT`, `cursor_names`, `set_cursor`, `hide_cursor`, `show_cursor` |
 | `framebuffer.js` | `note_damage`, `dirty_for`, `clear_dirty`, `take_dirty`, `queue_present`, `take_present`, `complete_present` |
 
 Current compositor scope:
 
-- `vkrender.js` records solid fills and image blits into one command buffer per
-  tick. A fill is a 1x1 `VkImage` cleared to the colour, then blitted.
-- There is no text rasterisation. RENDER glyph handlers parse spans and record
-  damage, but no Vulkan glyph path exists.
-- `import_dmabuf` uses `VK_EXT_image_drm_format_modifier` with modifier `0`
-  (linear); it does not negotiate driver-specific modifiers.
-- `create_scanout_image` allocates a linear image, exports it as a dmabuf, and
-  `display.js` turns that into a GEM handle, an FB2, and an atomic commit.
+- `vkrender.js` and the `vk/` pipeline record solid fills and textured blits
+  into one command buffer per tick. A fill is a 1x1 `VkImage` cleared to the
+  colour, then blitted.
+- Text uses an 8x8 core-font glyph atlas (`server/render_ops.js`,
+  `backend/font8x8.js`) painted as mask draws; RENDER glyph sets share the
+  A8 atlas in `backend/glyphs.js`.
+- `import_dmabuf` takes an optional usage/tiling/stride check. Plain imports
+  default to `IMPORT_USAGE` (`TRANSFER_SRC | TRANSFER_DST | SAMPLED`) and linear
+  tiling; scanout imports request `SCANOUT_USAGE`
+  (`TRANSFER_SRC | TRANSFER_DST | COLOR_ATTACHMENT`) with an explicit LINEAR
+  `VK_EXT_image_drm_format_modifier` layout whose rowPitch is the source
+  stride, and optionally verify the imported rowPitch with
+  `vkGetImageSubresourceLayout`. Driver-specific modifiers are not negotiated.
+- `create_scanout_image` allocates a linear scanout image with `SCANOUT_USAGE`,
+  exports it as a dmabuf, and the head scanout path turns that into a GEM
+  handle and an FB2. It is also the fallback when a dumb-buffer import fails or
+  its pitch does not match. The renderer rejects any target without
+  `COLOR_ATTACHMENT` or with a non-B8G8R8A8_UNORM format (`vk/frame.js`).
 
 ## Multi-head scanout (M1)
 
 `display.js` builds one `head` record per usable connected output on the
 primary card (`backend.heads`). Each head owns a CRTC, primary plane, mode blob
 and per-head scanout targets (three dmabuf export buffers, or a CPU dumb-buffer
-pair). Legacy scalar fields on `backend` (`kms`, `drmFd`, `exportImages`,
-`scanoutImage`, flip counters, ...) are getter/setter aliases of the primary
-head, kept so single-output presentation and older fakes keep working.
+pair). Attach does not commit the CRTC (`modeSet = false`, `firstFrame = true`):
+the first composed frame issues `SETCRTC` with the composed framebuffer through
+`head-present.js`, including for hotplug- and RandR-added heads. Legacy scalar
+fields on `backend` (`kms`, `drmFd`, `exportImages`, `scanoutImage`, flip
+counters, ...) are getter/setter aliases of the primary head, kept so
+single-output presentation and older fakes keep working.
 
 - **Single head**: composition still lands directly in the free export buffer
   (prime path) or in the dedicated scanout image (CPU path), and direct
@@ -161,8 +189,12 @@ head, kept so single-output presentation and older fakes keep working.
   blits each damaged head's crop into a free per-head export buffer. Each head
   tracks its own missed-buffer damage, residual damage and pending flip. One
   composed frame binds presents to a token covering the heads that carry it;
-  the presents complete only after all of those heads flip. The MSC/UST clock
-  stays canonical and is anchored to the primary/first active head.
+  the presents complete only after all of those heads flip. Present source
+  retention and idle fences wait on `heads_flipping` across all heads. The
+  MSC/UST clock stays canonical and is anchored to the primary/first active
+  head. The splash frame and splash-damage box use the primary head bounds,
+  while the wallpaper cache spans the virtual root and a single-head shrink
+  frees the old root image.
 - `drm-drain.js` reads events from every opened card fd with
   `read_drm_events` and routes `DRM_EVENT_FLIP_COMPLETE` by
   `(cardIndex, crtcId)`. `DRM_EVENT_HOTPLUG` events are collected and schedule a
