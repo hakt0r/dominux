@@ -71,11 +71,11 @@ export const describe_status = (status) =>
 const settled = (entry) =>
   Promise.resolve(entry.child.status).then(as_status, () => ({ code: null, signal: null, success: false }))
 
-const settle_within = (entry, ms) =>
-  Promise.race([
-    settled(entry),
-    new Promise((resolve) => setTimeout(resolve, ms)).then(() => null),
-  ])
+const settle_within = (entry, ms) => {
+  let timer = null
+  const timeout = new Promise((resolve) => { timer = setTimeout(() => resolve(null), ms) })
+  return Promise.race([settled(entry), timeout]).finally(() => clearTimeout(timer))
+}
 
 const signal_entries = (entries, signal) => {
   for (const entry of entries) kill_quietly(entry.child, signal)

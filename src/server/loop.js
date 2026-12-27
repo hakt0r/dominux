@@ -658,6 +658,8 @@ export const serve = async (state, display, config) => {
     if (unixPath !== null) await remove(unixPath).catch(noop)
     if (lock !== null) await remove(lock).catch(noop)
     await display.close()
+    state.splash?.dismiss?.('shutdown')
+    state.bootfeed?.stop?.()
     log.info('server', 'stopped')
   }
 }

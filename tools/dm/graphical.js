@@ -30,10 +30,14 @@ const the_error = (error) => error
 const the_null = () => null
 const as_empty = () => []
 const as_true = () => true
-const as_false = () => false
+
 
 const exists = async (path) => !((await stat_of(path)) instanceof Error)
-const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+const within = (promise, ms, fallback) => {
+  let timer = null
+  const timeout = new Promise((resolve) => { timer = setTimeout(() => resolve(fallback), ms) })
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer))
+}
 
 const drm_available = async () => {
   const entries = await Promise.resolve().then(() => readDir(CARDS)).catch(as_empty)
@@ -121,7 +125,7 @@ const start_server = async ({ display, cookie, state, live }) => {
 const stop_server = async ({ server }) => {
   if (typeof server?.status?.then !== 'function') return
   kill_quietly(server, 'SIGTERM')
-  const settled = await Promise.race([server.status.then(as_true, as_true), delay(SETTLE_MS).then(as_false)])
+  const settled = await within(server.status.then(as_true, as_true), SETTLE_MS, false)
   if (!settled) kill_quietly(server, 'SIGKILL')
 }
 
