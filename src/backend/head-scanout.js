@@ -296,16 +296,6 @@ export const attach_head = async (state, output, card, mode, crtcId, options = {
     await destroy_head_mode(backend, fd, modeId, ops)
     return desc instanceof Error ? desc : new Error('dominux: cannot allocate scanout buffers')
   }
-  if (options.commit !== false) {
-    const committed = await Promise.resolve()
-      .then(() => ops.set_crtc(fd, { crtcId, fbId: desc.fbId, connectors: [output.connectorId], mode }))
-      .catch(the_error)
-    if (committed instanceof Error) {
-      await release_desc(backend, fd, desc, ops)
-      await destroy_head_mode(backend, fd, modeId, ops)
-      return committed
-    }
-  }
   const head = create_head({
     output,
     card,
@@ -317,11 +307,6 @@ export const attach_head = async (state, output, card, mode, crtcId, options = {
     scanout: desc,
     primary: options.primary === true,
   })
-  head.modeSet = options.commit !== false
-  if (head.modeSet) {
-    head.kms.fbId = desc.fbId
-    head.scanoutFb = desc.fbId
-  }
   head.cursorCaps = cursorCaps instanceof Error ? {} : cursorCaps ?? {}
   if (options.cursorCaps !== undefined) head.cursorCaps = options.cursorCaps
   if (plane.properties !== undefined) head.planeProperties = plane.properties

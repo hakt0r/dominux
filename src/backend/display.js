@@ -32,7 +32,7 @@ import { attach_head, merge_ops, release_scanout } from './head-scanout.js'
 import {
   flush_prime_await,
   present_cpu,
-  present_kms,
+  present_kms as kms_present,
   present_prime,
 } from './kms-present.js'
 import { kms_timeout } from './kms-timeout.js'
@@ -41,7 +41,7 @@ import { flush_head_renders } from './head-present.js'
 
 export { resolve_flip_msc } from './kms-flip.js'
 export { wait_renderer } from './render-wait.js'
-export { readback_pending, compose_for_readback, present_kms } from './kms-present.js'
+export { readback_pending, compose_for_readback } from './kms-present.js'
 export { kms_timeout } from './kms-timeout.js'
 export { drain_drm, route_drm_event } from './drm-drain.js'
 
@@ -49,6 +49,10 @@ const NO_DEADLINE = Infinity
 const FALLBACK_REFRESH = 60
 const the_error = (error) => error
 
+const vt_at = (state) => state?.backend?.vt ?? state?.backend?.display?.vt ?? null
+const vt_allows = (vt) => typeof vt?.active !== 'function' || vt.active() === true
+
+export const present_kms = (target) => (vt_allows(vt_at(target)) ? kms_present(target) : Promise.resolve(null))
 const sync_wait = (target, now) => {
   const deadline = target.syncDeadline
   if (deadline === undefined) return NO_DEADLINE
@@ -108,16 +112,22 @@ const headless_display = (config, state) => {
   return display
 }
 
+const wrap_hook = (hook, fallback, vt) =>
+  typeof hook === 'function' ? (...args) => (vt_allows(vt) ? hook(...args) : fallback) : hook
 
-const attach_vt = (display, vt) => {
-  const present = display.present
-  const close = display.close
+export const attach_vt = (display, vt, backend = null) => {
+  const { present, drain, close, poll_timeout: timeout } = display
   display.vt = vt
-  display.present = async (target) => ((await vt.tick()) === true ? present(target) : null)
-  display.close = async () => {
-    await vt.stop()
-    return close()
+  if (backend !== null && backend !== undefined) {
+    backend.vt = vt
+    backend.presentScanout = wrap_hook(backend.presentScanout, null, vt)
+    backend.presentDirect = wrap_hook(backend.presentDirect, false, vt)
   }
+  display.present = async (target) => ((await vt.tick()) === true ? present(target) : null)
+  display.drain = async (target, options) => ((await vt.tick()) === true ? drain(target, options) : null)
+  display.close = async () => (await vt.stop(), close())
+  const wait = typeof vt.wait_ms === 'function' ? vt.wait_ms() : 0
+  if (wait > 0) display.poll_timeout = (target, now) => Math.min(timeout?.(target, now) ?? wait, wait)
   return display
 }
 
@@ -138,6 +148,7 @@ export const display_poll_fds = (state, inputFds = []) => {
 }
 
 export const drain_display = async (state, input, options = {}) => {
+  if (!vt_allows(vt_at(state))) return null
   await drain_drm(state, options.drain)
   if (state.backend?.multihead === true) {
     await flush_head_renders(state, options.flip)
@@ -233,7 +244,10 @@ export const open_display = async (config = {}, state) => {
   const choice = choose_driven(cards, config)
   if (choice === null) throw new Error(`dominux: no card has a connected output (found ${cards.length})`)
   const candidates = candidates_of(choice, config)
-  const vulkan = await create_vulkan({ enableValidation: config.validation === true })
+  const vulkan = await create_vulkan({
+    enableValidation: config.validation === true,
+    card: { path: choice.card.path },
+  })
   const renderer = await create_renderer(vulkan)
   const forceCpu = config.scanout === 'cpu'
   const directEnabled = config.directScanout !== false && env('DOMINUX_DIRECT_SCANOUT') !== '0'
@@ -274,11 +288,14 @@ export const open_display = async (config = {}, state) => {
   install_aliases(backend)
   const ops = merge_ops()
   const records = merge_outputs(cards)
+  const opened_vt = await open_vt({ drm_fd: choice.card.drm.fd, on_acquired: () => reacquired(state) })
+    .catch(the_error)
+  const vt = opened_vt instanceof Error ? null : opened_vt
   const heads = []
   for (const candidate of candidates) {
     const record = output_record_for(records, choice.card, candidate.connector)
     const head = await attach_head(state, { ...record, x: 0, y: 0 }, choice.card, candidate.mode,
-      candidate.crtcId, { primary: candidate.primary, dedicated: false, cpu: forceCpu, commit: true, withCursor: true, ops })
+      candidate.crtcId, { primary: candidate.primary, dedicated: false, cpu: forceCpu, withCursor: true, ops })
       .catch(the_error)
     if (head instanceof Error || head === null || head === undefined) {
       const message = head instanceof Error ? head.message : 'setup failed'
@@ -288,6 +305,7 @@ export const open_display = async (config = {}, state) => {
     heads.push(head)
   }
   if (heads.length === 0) {
+    if (vt !== null) await vt.stop().catch(the_error)
     await renderer.destroy().catch(the_error)
     await vulkan.destroy().catch(the_error)
     throw new Error('dominux: no output could be enabled')
@@ -380,7 +398,6 @@ export const open_display = async (config = {}, state) => {
   install_hardware_cursor(state, cursorPlane, single.cursorCaps ?? {})
   wrap_cursor_visibility(state)
   set_cursor(state, 'default')
-  const vt = await open_vt({ drm_fd: single.cardFd, on_acquired: () => reacquired(state) }).catch(the_error)
-  if (vt !== null && !(vt instanceof Error)) attach_vt(display, vt)
+  if (vt !== null) attach_vt(display, vt, backend)
   return display
 }

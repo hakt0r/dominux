@@ -15,6 +15,7 @@ export const USAGE_COLOR_ATTACHMENT = 0x10
 // The export image is KMS-scanned, so it must stay linear and dma-buf
 // exportable; rendering directly into it also requires COLOR_ATTACHMENT.
 export const SCANOUT_USAGE = USAGE_TRANSFER_SRC | USAGE_TRANSFER_DST | USAGE_COLOR_ATTACHMENT
+export const IMPORT_USAGE = USAGE_TRANSFER_SRC | USAGE_TRANSFER_DST | USAGE_SAMPLED
 export const LAYOUT_UNDEFINED = 0
 export const LAYOUT_TRANSFER_SRC = 6
 export const LAYOUT_TRANSFER_DST = 7
@@ -80,6 +81,26 @@ const create_image = async (ctx, shim, info) => {
   return { handle, destroy }
 }
 
+const the_minus_one = () => -1
+const the_error = (error) => error
+const as_null = () => null
+
+const destroy_image = async (ctx, image) => {
+  if (typeof image?.destroy !== 'function') return null
+  await Promise.resolve().then(() => image.destroy(ctx.device, image.handle, NULL)).catch(the_error)
+  return null
+}
+
+const free_memory = async (ctx, memory) => {
+  const free = await Promise.resolve()
+    .then(() => ctx.loader.resolve(ctx.instance, 'vkFreeMemory', 'void(i64, i64, ptr)'))
+    .catch(as_null)
+  if (free !== null && free !== undefined) {
+    await Promise.resolve().then(() => free(ctx.device, memory, NULL)).catch(the_error)
+  }
+  return null
+}
+
 const allocate_image_memory = async (ctx, shim, image, pNext, required) => {
   const requirements = await shim.alloc(V.MEMORY_REQUIREMENTS.size)
   const getRequirements = await entry(ctx, 'vkGetImageMemoryRequirements', 'void(i64, i64, ptr)')
@@ -95,7 +116,10 @@ const allocate_image_memory = async (ctx, shim, image, pNext, required) => {
   if (result !== 0) return new Error(`dominux: vkAllocateMemory failed (VkResult ${result})`)
   const memory = await read_u64(out)
   const bind = await entry(ctx, 'vkBindImageMemory', 'i32(i64, i64, i64, i64)')
-  if ((await bind(ctx.device, image.handle, memory, 0n)) !== 0) return new Error('dominux: vkBindImageMemory failed')
+  if ((await bind(ctx.device, image.handle, memory, 0n)) !== 0) {
+    await free_memory(ctx, memory)
+    return new Error('dominux: vkBindImageMemory failed')
+  }
   return memory
 }
 
@@ -104,12 +128,15 @@ export const owned_image = async (ctx, info) => {
   const image = await create_image(ctx, shim, info)
   if (image instanceof Error) return image
   const memory = await allocate_image_memory(ctx, shim, image, NULL, MEMORY_DEVICE_LOCAL)
-  if (memory instanceof Error) return memory
-  return { ...image, memory, width: info.width, height: info.height, format: info.format, layout: LAYOUT_UNDEFINED, context: ctx }
+  if (memory instanceof Error) {
+    await destroy_image(ctx, image)
+    return memory
+  }
+  return {
+    ...image, memory, width: info.width, height: info.height, format: info.format, usage: info.usage,
+    layout: LAYOUT_UNDEFINED, context: ctx,
+  }
 }
-
-const the_minus_one = () => -1
-const the_error = (error) => error
 
 const close_unused = async (shim, fd) => {
   if (!(fd >= 0)) return null
@@ -118,45 +145,72 @@ const close_unused = async (shim, fd) => {
   return null
 }
 
-export const import_dmabuf = async (surface, fd, width, height, stride, format, modifierValue = 0n, offset = 0n) => {
+const modifier_chain = async (shim, explicit, modifierValue, stride, height, offset) => {
+  if (!explicit) return null
+  const layout = await shim.alloc(V.SUBRESOURCE_LAYOUT.size)
+  await V.write_subresource_layout(layout, { offset, bytes: BigInt(stride * height), rowPitch: BigInt(stride) })
+  const modifier = await shim.alloc(V.DRM_MODIFIER_EXPLICIT.size)
+  await V.write_drm_modifier_explicit(modifier, { modifier: BigInt(modifierValue), planeCount: 1, layouts: layout })
+  return modifier
+}
+
+const query_layout = async (ctx, shim, image) => {
+  const subresource = await shim.alloc(V.IMAGE_SUBRESOURCE.size)
+  await V.write_image_subresource(subresource, { aspect: 1 })
+  const layoutPtr = await shim.alloc(V.SUBRESOURCE_LAYOUT.size)
+  const getLayout = await ctx.loader.resolve(ctx.instance, 'vkGetImageSubresourceLayout', 'void(i64, i64, ptr, ptr)')
+  if (getLayout === null || getLayout === undefined) {
+    return new Error('dominux: vkGetImageSubresourceLayout is unavailable')
+  }
+  await getLayout(ctx.device, image.handle, subresource, layoutPtr)
+  return V.read_subresource_layout(layoutPtr)
+}
+
+const fail_import = async (ctx, shim, image, memory, source_fd, error) => {
+  if (image !== null) await destroy_image(ctx, image)
+  if (memory !== null && memory !== undefined) await free_memory(ctx, memory)
+  await close_unused(shim, source_fd)
+  return error
+}
+
+const stride_matches = async (ctx, shim, image, stride) => {
+  const layout = await query_layout(ctx, shim, image)
+  if (layout instanceof Error) return { error: layout }
+  if (layout.rowPitch === BigInt(stride)) return { layout }
+  return { error: new Error(`dominux: imported dmabuf rowPitch ${layout.rowPitch} does not match stride ${stride}`) }
+}
+
+export const import_dmabuf = async (surface, fd, width, height, stride, format, modifierValue = 0n, offset = 0n, options = {}) => {
   const ctx = surface
   const vkFormat = format_of(format)
   if (vkFormat === null) return new Error(`dominux: no VkFormat for DRM format 0x${Number(format).toString(16)}`)
-  const formatted = modifierValue !== 0n
-  const missing = external_memory_ready(ctx, formatted)
+  const explicitLayout = options.tiling === IMAGE_TILING_DRM_MODIFIER || modifierValue !== 0n
+  const missing = external_memory_ready(ctx, explicitLayout)
   if (missing !== null) return missing
   const shim = await load_shim()
   // A successful Vulkan import takes ownership of the descriptor and the
   // driver closes it, so the server keeps its own duplicate for later use.
   const source_fd = await Promise.resolve().then(() => shim.dup(fd)).catch(the_minus_one)
   if (!(source_fd >= 0)) return new Error('dominux: cannot duplicate the dmabuf descriptor')
+  const usage = options.usage ?? IMPORT_USAGE
+  const tiling = explicitLayout ? IMAGE_TILING_DRM_MODIFIER : (options.tiling ?? IMAGE_TILING_LINEAR)
+  const chain = await modifier_chain(shim, explicitLayout, modifierValue, stride, height, offset)
   const external = await shim.alloc(V.EXTERNAL_MEMORY_IMAGE_CREATE.size)
-  let pNext = null
-  let tiling = IMAGE_TILING_LINEAR
-  if (formatted) {
-    const layout = await shim.alloc(V.SUBRESOURCE_LAYOUT.size)
-    await V.write_subresource_layout(layout, { offset, bytes: BigInt(stride * height), rowPitch: BigInt(stride) })
-    const modifier = await shim.alloc(V.DRM_MODIFIER_EXPLICIT.size)
-    await V.write_drm_modifier_explicit(modifier, { modifier: modifierValue, planeCount: 1, layouts: layout })
-    pNext = modifier
-    tiling = IMAGE_TILING_DRM_MODIFIER
-  }
-  await V.write_external_memory_image_create(external, { handleTypes: HANDLE_TYPE_DMA_BUF, pNext })
+  await V.write_external_memory_image_create(external, { handleTypes: HANDLE_TYPE_DMA_BUF, pNext: chain })
   const image = await create_image(ctx, shim, {
-    width, height, format: vkFormat, tiling,
-    usage: USAGE_TRANSFER_SRC | USAGE_TRANSFER_DST | USAGE_SAMPLED, pNext: external, initialLayout: LAYOUT_UNDEFINED,
+    width, height, format: vkFormat, tiling, usage, pNext: external, initialLayout: LAYOUT_UNDEFINED,
   })
-  if (image instanceof Error) {
-    await close_unused(shim, source_fd)
-    return image
+  if (image instanceof Error) return fail_import(ctx, shim, null, null, source_fd, image)
+  if (options.checkStride === true) {
+    const checked = await stride_matches(ctx, shim, image, stride)
+    if (checked.error !== undefined) return fail_import(ctx, shim, image, null, source_fd, checked.error)
   }
   const fdProperties = await shim.alloc(V.MEMORY_FD_PROPERTIES.size)
   await V.write_memory_fd_properties(fdProperties)
   const getFdProperties = await entry(ctx, 'vkGetMemoryFdPropertiesKHR', 'i32(i64, i32, i32, ptr)')
   const fdResult = await getFdProperties(ctx.device, HANDLE_TYPE_DMA_BUF, source_fd, fdProperties)
   if (fdResult !== 0) {
-    await close_unused(shim, source_fd)
-    return new Error(`dominux: vkGetMemoryFdPropertiesKHR failed (VkResult ${fdResult})`)
+    return fail_import(ctx, shim, image, null, source_fd, new Error(`dominux: vkGetMemoryFdPropertiesKHR failed (VkResult ${fdResult})`))
   }
   const fdBits = await V.read_memory_fd_properties(fdProperties)
   const requirements = await shim.alloc(V.MEMORY_REQUIREMENTS.size)
@@ -165,8 +219,7 @@ export const import_dmabuf = async (surface, fd, width, height, stride, format, 
   const limits = await V.read_memory_requirements(requirements)
   const typeIndex = choose_memory_type(ctx.memoryProperties, limits.bits & fdBits, 0)
   if (typeIndex < 0) {
-    await close_unused(shim, source_fd)
-    return new Error('dominux: no memory type for the imported dmabuf')
+    return fail_import(ctx, shim, image, null, source_fd, new Error('dominux: no memory type for the imported dmabuf'))
   }
   const importInfo = await shim.alloc(V.IMPORT_MEMORY_FD.size)
   await V.write_import_memory_fd(importInfo, { handleType: HANDLE_TYPE_DMA_BUF, fd: source_fd })
@@ -176,15 +229,16 @@ export const import_dmabuf = async (surface, fd, width, height, stride, format, 
   const allocate = await entry(ctx, 'vkAllocateMemory', 'i32(i64, ptr, ptr, ptr)')
   const result = await allocate(ctx.device, allocateInfo, NULL, out)
   if (result !== 0) {
-    await close_unused(shim, source_fd)
-    return new Error(`dominux: vkAllocateMemory (import) failed (VkResult ${result})`)
+    return fail_import(ctx, shim, image, null, source_fd, new Error(`dominux: vkAllocateMemory (import) failed (VkResult ${result})`))
   }
   const memory = await read_u64(out)
   const bind = await entry(ctx, 'vkBindImageMemory', 'i32(i64, i64, i64, i64)')
-  if ((await bind(ctx.device, image.handle, memory, 0n)) !== 0) return new Error('dominux: vkBindImageMemory (import) failed')
+  if ((await bind(ctx.device, image.handle, memory, 0n)) !== 0) {
+    return fail_import(ctx, shim, image, memory, source_fd, new Error('dominux: vkBindImageMemory (import) failed'))
+  }
   return {
     handle: image.handle, destroy: image.destroy, memory, width, height, stride,
-    format: vkFormat, drmFormat: format, layout: LAYOUT_UNDEFINED, imported: true, context: ctx,
+    format: vkFormat, drmFormat: format, usage, tiling, layout: LAYOUT_UNDEFINED, imported: true, context: ctx,
   }
 }
 
@@ -211,18 +265,10 @@ export const create_scanout_image = async (surface, width, height, format, modif
   if (missing !== null) return missing
   const shim = await load_shim()
   const external = await shim.alloc(V.EXTERNAL_MEMORY_IMAGE_CREATE.size)
-  let pNext = null
-  let tiling = IMAGE_TILING_LINEAR
-  if (formatted) {
-    const stride = width * 4
-    const layout = await shim.alloc(V.SUBRESOURCE_LAYOUT.size)
-    await V.write_subresource_layout(layout, { offset: 0, bytes: BigInt(stride * height), rowPitch: BigInt(stride) })
-    const modifier = await shim.alloc(V.DRM_MODIFIER_EXPLICIT.size)
-    await V.write_drm_modifier_explicit(modifier, { modifier: BigInt(modifierValue), planeCount: 1, layouts: layout })
-    pNext = modifier
-    tiling = IMAGE_TILING_DRM_MODIFIER
-  }
-  await V.write_external_memory_image_create(external, { handleTypes: HANDLE_TYPE_DMA_BUF, pNext })
+  const stride = width * 4
+  const tiling = formatted ? IMAGE_TILING_DRM_MODIFIER : IMAGE_TILING_LINEAR
+  const chain = await modifier_chain(shim, formatted, modifierValue ?? 0n, stride, height, 0)
+  await V.write_external_memory_image_create(external, { handleTypes: HANDLE_TYPE_DMA_BUF, pNext: chain })
   const image = await create_image(ctx, shim, {
     width, height, format: vkFormat, tiling,
     usage: SCANOUT_USAGE,
@@ -232,7 +278,10 @@ export const create_scanout_image = async (surface, width, height, format, modif
   const exportInfo = await shim.alloc(V.EXPORT_MEMORY_ALLOCATE.size)
   await V.write_export_memory_allocate(exportInfo, HANDLE_TYPE_DMA_BUF)
   const memory = await allocate_image_memory(ctx, shim, image, exportInfo, 0)
-  if (memory instanceof Error) return memory
+  if (memory instanceof Error) {
+    await destroy_image(ctx, image)
+    return memory
+  }
   const subresource = await shim.alloc(V.IMAGE_SUBRESOURCE.size)
   await V.write_image_subresource(subresource, { aspect: 1 })
   const layoutPtr = await shim.alloc(V.SUBRESOURCE_LAYOUT.size)
@@ -240,7 +289,7 @@ export const create_scanout_image = async (surface, width, height, format, modif
   await getLayout(ctx.device, image.handle, subresource, layoutPtr)
   const layout = await V.read_subresource_layout(layoutPtr)
   const record = {
-    handle: image.handle, destroy: image.destroy, memory, width, height,
+    handle: image.handle, destroy: image.destroy, memory, width, height, usage: SCANOUT_USAGE,
     stride: Number(layout.rowPitch), bytes: Number(layout.bytes), format: vkFormat, drmFormat: format,
     layout: LAYOUT_UNDEFINED, scanout: true, context: ctx,
   }

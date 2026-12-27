@@ -55,19 +55,15 @@ export const bind_root_scanout = (state, image, width = state.screen.width, heig
   return null
 }
 
-export const ensure_virtual_root = (state) => {
+export const resize_root_image = (state, width, height) => {
   const backend = state.backend
-  if (backend === null || backend === undefined || backend.multihead !== true) return backend?.rootImage ?? null
-  const renderer = backend.renderer
-  const width = Math.max(1, state.screen.width)
-  const height = Math.max(1, state.screen.height)
-  const existing = backend.rootImage ?? null
-  if (existing !== null && existing.width === width && existing.height === height) {
+  const renderer = backend?.renderer
+  const existing = backend?.rootImage ?? null
+  if (existing !== null && existing !== undefined && existing.width === width && existing.height === height) {
     bind_root_scanout(state, existing, width, height)
-    for (const head of active_heads(backend)) head.scanoutImage = existing
     return existing
   }
-  if (renderer === null || renderer === undefined) return existing
+  if (renderer === null || renderer === undefined || typeof renderer.image !== 'function') return existing
   const image = renderer.image(width, height)
   if (image === null || image === undefined || image instanceof Error) return existing
   if (existing !== null && existing !== image && typeof renderer.free_image === 'function') {
@@ -75,11 +71,38 @@ export const ensure_virtual_root = (state) => {
   }
   backend.rootImage = image
   bind_root_scanout(state, image, width, height)
+  return image
+}
+
+export const bind_single_root = (state, head, width, height) => {
+  const backend = state.backend
+  if (head === null || head === undefined) return null
+  const has_root = backend.rootImage !== null && backend.rootImage !== undefined
+  const image = has_root ? resize_root_image(state, width, height) : head.scanoutImage ?? null
+  if (image === null || image === undefined) return null
+  if (has_root) {
+    head.scanoutImage = image
+    head.ownsScanoutImage = false
+    return image
+  }
+  if (head.ownsScanoutImage !== true && head.ownsScanoutImage !== false) head.ownsScanoutImage = true
+  bind_root_scanout(state, image, width, height)
+  return image
+}
+
+export const ensure_virtual_root = (state) => {
+  const backend = state.backend
+  if (backend === null || backend === undefined || backend.multihead !== true) return backend?.rootImage ?? null
+  const width = Math.max(1, state.screen.width)
+  const height = Math.max(1, state.screen.height)
+  const existing = backend.rootImage ?? null
+  const image = resize_root_image(state, width, height)
+  if (image === null || image === undefined) return existing
   for (const head of active_heads(backend)) {
     if (head.ownsScanoutImage === true) head.ownsScanoutImage = false
     head.scanoutImage = image
   }
-  backend.wallpaperDirty = true
+  if (image !== existing) backend.wallpaperDirty = true
   return image
 }
 
@@ -120,11 +143,7 @@ export const relayout_screen = (state, { damage = true } = {}) => {
   if (backend.multihead === true) {
     ensure_virtual_root(state)
   } else {
-    const head = primary
-    if (head?.scanoutImage !== null && head?.scanoutImage !== undefined) {
-      if (head.ownsScanoutImage !== true && head.ownsScanoutImage !== false) head.ownsScanoutImage = true
-      bind_root_scanout(state, head.scanoutImage, width, height)
-    }
+    bind_single_root(state, primary, width, height)
   }
   update_output_records(state)
   backend.layoutKey = `${head_origin(backend).x},${head_origin(backend).y},${width},${height}`

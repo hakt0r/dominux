@@ -4,6 +4,7 @@ import { load_font } from '../bar/font/index.js'
 import { mix, palette_of } from '../bar/theme.js'
 import { draw_text, text_width } from '../bar/bitmap.js'
 import { classify } from '../backend/journal.js'
+import { primary_head } from '../backend/head-model.js'
 import { VERSION } from '../version.js'
 import { ensure_session } from 'rt:x11/server/ext/xkb-state.js'
 
@@ -608,9 +609,16 @@ const render_frame = (frame, width, height, scale, content, faces, palette, text
   return null
 }
 
+const primary_bounds = (state) => {
+  const head = primary_head(state?.backend)
+  if (head !== null && head !== undefined && head.width > 0 && head.height > 0) {
+    return { width: head.width, height: head.height }
+  }
+  return { width: state?.screen?.width ?? 0, height: state?.screen?.height ?? 0 }
+}
+
 const view_of = (state) => {
-  const width = state?.screen?.width ?? 0
-  const height = state?.screen?.height ?? 0
+  const { width, height } = primary_bounds(state)
   const scale = state?.view?.active === true
     ? Number(state.view.scale) || 1
     : (Number(state?.scale?.milli ?? 1000) || 1000) / 1000

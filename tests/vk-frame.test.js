@@ -2,12 +2,13 @@
 // the layout actually changes, and the export image may be a render target.
 
 import { test, assert } from 'test:runner'
-import { render_area_of, transition } from '../src/backend/vk/frame.js'
+import { render_area_of, transition, validate_render_target } from '../src/backend/vk/frame.js'
 import { reset_pool } from '../src/backend/vk/submit.js'
 import {
-  SCANOUT_USAGE, USAGE_COLOR_ATTACHMENT, USAGE_TRANSFER_SRC, USAGE_TRANSFER_DST,
+  IMPORT_USAGE, SCANOUT_USAGE, USAGE_COLOR_ATTACHMENT, USAGE_TRANSFER_SRC, USAGE_TRANSFER_DST,
 } from '../src/backend/vkimage.js'
 import {
+  FORMAT_B8G8R8A8_UNORM,
   LAYOUT_UNDEFINED,
   LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
   LAYOUT_TRANSFER_SRC_OPTIMAL,
@@ -56,6 +57,18 @@ await test('the export image is a valid color attachment and stays transferable'
   assert.equal(SCANOUT_USAGE & USAGE_COLOR_ATTACHMENT, USAGE_COLOR_ATTACHMENT, 'render pass usage is declared')
   assert.equal(SCANOUT_USAGE & USAGE_TRANSFER_SRC, USAGE_TRANSFER_SRC, 'still the KMS export source')
   assert.equal(SCANOUT_USAGE & USAGE_TRANSFER_DST, USAGE_TRANSFER_DST, 'still a copy destination')
+})
+
+await test('a render target must declare COLOR_ATTACHMENT usage', () => {
+  assert.equal(validate_render_target({ format: FORMAT_B8G8R8A8_UNORM, usage: SCANOUT_USAGE }), null,
+    'scanout usage is accepted')
+  const imported = validate_render_target({ format: FORMAT_B8G8R8A8_UNORM, usage: IMPORT_USAGE })
+  assert.equal(imported instanceof Error, true, 'an imported texture without COLOR_ATTACHMENT is refused')
+  assert.ok(imported.message.includes('COLOR_ATTACHMENT'), 'the error names the missing usage')
+  const undeclared = validate_render_target({ format: FORMAT_B8G8R8A8_UNORM })
+  assert.equal(undeclared, null, 'renderer-owned images without an exposed usage stay allowed')
+  const wrong_format = validate_render_target({ format: 999, usage: SCANOUT_USAGE })
+  assert.equal(wrong_format instanceof Error, true, 'a non-BGRA format is refused')
 })
 
 await test('descriptor sets survive a flush until the pool is recycled', async () => {

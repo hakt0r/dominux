@@ -2,6 +2,7 @@
 // the multi-head virtual-root composition path.
 
 import { active_heads } from './head-model.js'
+import { bind_single_root } from './head-layout.js'
 import { leave_direct } from './direct.js'
 import { drop_hardware_cursor, install_hardware_cursor, wrap_cursor_visibility } from './cursor.js'
 import { present_cpu, present_prime } from './kms-present.js'
@@ -34,10 +35,9 @@ const restore_single = (state, head) => {
     backend.presentScanout = () => null
     return null
   }
-  if (backend.rootImage !== null && backend.rootImage !== undefined) {
-    head.scanoutImage = backend.rootImage
-    head.ownsScanoutImage = false
-  }
+  const width = Math.max(1, head.width ?? state.screen.width)
+  const height = Math.max(1, head.height ?? state.screen.height)
+  bind_single_root(state, head, width, height)
   backend.presentScanout = head.cpuScanout === true ? present_cpu : present_prime
   if (backend.hardwareCursor === true && head.cursorPlaneId > 0) {
     install_hardware_cursor(state, { id: head.cursorPlaneId }, head.cursorCaps ?? {})

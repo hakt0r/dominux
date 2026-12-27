@@ -200,7 +200,6 @@ const enable_one = async (state, record, card, ops) => {
     primary: isPrimary,
     dedicated,
     cpu: backend.cpuScanout === true,
-    commit: true,
     ops,
   }).catch(the_error)
   if (head instanceof Error || head === null || head === undefined) {

@@ -11,6 +11,7 @@ import { drawable_destroy, scene_changed } from './drawables.js'
 import { mark_damage } from 'rt:x11/server/damage.js'
 import { notify_destroy } from 'rt:x11/server/events.js'
 import { load_shim } from '../backend/shim.js'
+import { primary_head } from '../backend/head-model.js'
 import { open_wayland } from '../wayland/index.js'
 import { repeat_key, sync_pointer_cursor } from './input.js'
 import { release_client_grabs } from 'rt:x11/server/grabs.js'
@@ -448,7 +449,13 @@ const yield_engine = () => new Promise((resolve) => setTimeout(resolve, 0))
 
 const readback_pending = (state) => (state.pendingReadbacks?.length ?? 0) > 0
 
-const screen_box = (state) => ({ x: 0, y: 0, width: state.screen.width, height: state.screen.height })
+const screen_box = (state) => {
+  const head = primary_head(state.backend)
+  if (head !== null && head !== undefined && head.width > 0 && head.height > 0) {
+    return { x: head.x ?? 0, y: head.y ?? 0, width: head.width, height: head.height }
+  }
+  return { x: 0, y: 0, width: state.screen.width, height: state.screen.height }
+}
 
 const splash_damage = (state) => {
   const splash = state.splash

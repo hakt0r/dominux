@@ -26,6 +26,7 @@ import {
   ACCESS_TRANSFER_READ,
   ACCESS_TRANSFER_WRITE,
   USAGE_TRANSFER_SRC,
+  USAGE_COLOR_ATTACHMENT,
   FORMAT_B8G8R8A8_UNORM,
 } from './consts.js'
 import { ensure_view, ensure_framebuffer } from './images.js'
@@ -261,10 +262,19 @@ const end_pass = async (renderer, cmd) => {
   await end(cmd)
 }
 
-const prepare = async (renderer, cmd, target, ops) => {
+export const validate_render_target = (target) => {
   if (target.format !== FORMAT_B8G8R8A8_UNORM) {
-    throw new Error(`dominux: render target format ${target.format} is not B8G8R8A8_UNORM`)
+    return new Error(`dominux: render target format ${target.format} is not B8G8R8A8_UNORM`)
   }
+  if (typeof target.usage === 'number' && (target.usage & USAGE_COLOR_ATTACHMENT) === 0) {
+    return new Error(`dominux: render target lacks COLOR_ATTACHMENT usage (usage=${target.usage})`)
+  }
+  return null
+}
+
+const prepare = async (renderer, cmd, target, ops) => {
+  const invalid = validate_render_target(target)
+  if (invalid !== null) throw invalid
   await ensure_view(renderer, target)
   await transition(renderer, cmd, target, LAYOUT_COLOR_ATTACHMENT_OPTIMAL)
   const sources = collect_sources(ops, target)

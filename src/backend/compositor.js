@@ -229,10 +229,6 @@ const draw_cursor = (state, destination, clip) => {
   paint_image(state, destination, cursor, { x: 0, y: 0, width, height }, { x, y, width, height }, 'over', opts)
 }
 
-const splash_screen = (state) => state.view?.active === true
-  ? { x: 0, y: 0, width: state.view.width, height: state.view.height }
-  : { x: 0, y: 0, width: state.screen.width, height: state.screen.height }
-
 const drop_splash = (state) => {
   const backend = state.backend
   const cached = backend?.splash
@@ -269,9 +265,8 @@ const splash_image = (state) => {
 const draw_splash = (state, destination, clip) => {
   const image = splash_image(state)
   if (image === null) return
-  const screen = splash_screen(state)
-  paint_image(state, destination, image, { x: 0, y: 0, width: image.width, height: image.height },
-    to_physical(state, screen), 'src', { clip: to_physical(state, clip) })
+  const box = { x: 0, y: 0, width: image.width, height: image.height }
+  paint_image(state, destination, image, box, to_physical(state, box), 'src', { clip: to_physical(state, clip) })
 }
 
 const wallpaper_pixmap = (state, root) => {

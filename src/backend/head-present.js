@@ -13,7 +13,7 @@ import {
   head_origin,
 } from './head-model.js'
 import { prime_ready, wait_renderer } from './render-wait.js'
-import { default_flip_ops, flip_plane_head, frame_period_head } from './kms-flip.js'
+import { commit_plane_head, default_flip_ops, flip_plane_head, frame_period_head } from './kms-flip.js'
 import {
   cancel_head_token,
   clear_stale_head,
@@ -29,6 +29,7 @@ import { trace } from '../server/trace.js'
 
 const FLIP_WAIT_FRAMES = 4
 const the_error = (error) => error
+const vt_allows = (vt) => typeof vt?.active !== 'function' || vt.active() === true
 
 export { complete_head_flip, cancel_head_pending, cancel_head_token } from './head-flip.js'
 
@@ -48,11 +49,13 @@ const head_busy = (head) =>
   head.primeAwait !== null && head.primeAwait !== undefined ||
   head.primeStaged !== null && head.primeStaged !== undefined
 
+const first_needs_frame = (head) => head.firstFrame === true && head_busy(head) !== true
+
 const head_damage = (head, root_rects, full, origin) => {
   const bounds = full_head_rect(head)
   const local = head_local_rects(head, root_rects, origin)
   const combined = [...local, ...(head.residualDamage ?? [])]
-  if (full || head.firstFrame === true) combined.push(bounds)
+  if (full || first_needs_frame(head)) combined.push(bounds)
   head.residualDamage = []
   return coalesce_rects(combined, bounds)
 }
@@ -141,23 +144,29 @@ export const compose_and_present_heads = async (state, rects, compose_damage) =>
   }
   if (targets.length === 0) return null
   const token = { pending: new Set(targets.map((target) => target.head)), finished: false }
+  const startedAt = Date.now()
   for (const target of targets) {
     const { head, index } = target
     head.frameKey = token
     head.pendingFlip = { index, local: target.local, blit: target.blit }
     head.primeBack = index
+    head.renderStartedAt = startedAt
     if (head.cpuScanout !== true) record_missed(head, index, target.local)
   }
   state.frameComposed?.(state, token)
   trace('compose', () => ({ heads: targets.map((target) => target.head.name), rects: root_rects.length }))
+  const queued = Array.isArray(renderer.ops) ? renderer.ops.length : 0
   const flushed = await Promise.resolve(renderer.flush({ wait: false })).catch(the_error)
   if (flushed instanceof Error) {
     if (full) backend.needFullCompose = true
     carry_damage(state, root_rects.length > 0 ? root_rects : [screen])
     return abort_targets(state, targets, token, flushed)
   }
-  backend.headRenderPending = true
-  backend.headRenderAt = Date.now()
+  backend.headRenderPending = queued > 0
+  if (queued > 0) {
+    backend.headRenderAt = startedAt
+    backend.headRenderStallLogged = false
+  }
   return null
 }
 
@@ -176,13 +185,44 @@ const copy_cpu_head = async (head, pending, renderer) => {
   return written instanceof Error ? written : null
 }
 
+const render_age_ms = (head, backend, now) =>
+  now - (head.renderStartedAt ?? backend.headRenderAt ?? now)
+
+const stalled_heads = (heads, backend, now) =>
+  heads.filter((head) => render_age_ms(head, backend, now) >= Math.max(16, frame_period_head(head)) * FLIP_WAIT_FRAMES)
+
+const report_stall = (backend, heads, now) => {
+  if (backend.headRenderStallLogged === true) return null
+  backend.headRenderStallLogged = true
+  const ages = heads.map((head) => `${head.name} ${Math.round(render_age_ms(head, backend, now))}ms`)
+  console.error(`dominux: head render stalled on ${ages.join(', ')}`)
+  return null
+}
+
+const settle_first_frame = (head, index, fb) => {
+  if (head.cpuScanout === true) head.frontIndex = index
+  else {
+    head.primeFront = index
+    head.primeBack = index
+  }
+  head.kms.fbId = fb
+  head.scanoutFb = fb
+  head.modeSet = true
+  head.firstFrame = false
+  head.nextFrameAt = Date.now() + frame_period_head(head)
+  head.flipIssuedAt = Date.now()
+  return null
+}
+
 export const flush_head_renders = async (state, ops = null) => {
   const backend = state.backend
   if (backend === null || backend === undefined || backend.multihead !== true) return null
-  if (backend.headRenderPending !== true) return null
-  const pending_heads = active_heads(backend).filter((head) => head.pendingFlip !== null && head.pendingFlip !== undefined)
+  if (!vt_allows(backend.vt)) return null
+  const pending_heads = active_heads(backend)
+    .filter((head) => head.pendingFlip !== null && head.pendingFlip !== undefined)
   if (pending_heads.length === 0) {
     backend.headRenderPending = false
+    backend.headRenderStallLogged = false
     return null
   }
   const renderer = backend.renderer
@@ -193,22 +233,31 @@ export const flush_head_renders = async (state, ops = null) => {
   const ready = await prime_ready(renderer).catch(the_error)
   if (ready instanceof Error) return ready
   if (ready !== true) {
-    const period = Math.max(16, ...pending_heads.map(frame_period_head))
-    if (Date.now() - (backend.headRenderAt ?? 0) <= period * FLIP_WAIT_FRAMES) return null
+    const now = Date.now()
+    const stalled = stalled_heads(pending_heads, backend, now)
+    if (stalled.length === 0) return null
+    report_stall(backend, stalled, now)
     const waited = await wait_renderer(renderer).catch(the_error)
     if (waited instanceof Error) return waited
+    if (waited === false) return null
+    const settled = await prime_ready(renderer).catch(the_error)
+    if (settled instanceof Error) return settled
+    if (settled !== true) return null
   }
   backend.headRenderPending = false
+  backend.headRenderStallLogged = false
   const flip_ops = ops ?? backend.flipOps ?? default_flip_ops
+  const commit_first = flip_ops.commit_plane ?? commit_plane_head
   for (const head of pending_heads) {
     const pending = head.pendingFlip
     head.pendingFlip = null
+    head.renderStartedAt = null
     if (head.active === false) {
       cancel_head_token(state, head)
       continue
     }
     const index = pending.index
-    let result
+    const fb = head.cpuScanout === true ? head.buffers[index].fbId : head.exportFbs[index]
     if (head.cpuScanout === true) {
       const copied = await copy_cpu_head(head, pending, renderer).catch(the_error)
       if (copied instanceof Error) {
@@ -217,10 +266,22 @@ export const flush_head_renders = async (state, ops = null) => {
         cancel_head_token(state, head)
         continue
       }
-      result = await flip_plane_head(head, head.buffers[index].fbId, flip_ops)
-    } else {
-      result = await flip_plane_head(head, head.exportFbs[index], flip_ops)
     }
+    if (head.modeSet !== true) {
+      const committed = await Promise.resolve().then(() => commit_first(head, fb)).catch(the_error)
+      if (committed instanceof Error) {
+        console.error(`dominux: first frame commit failed on ${head.name}: ${committed.message}`)
+        restore_missed(head, pending.blit)
+        save_residual(head, pending.local)
+        cancel_head_token(state, head)
+        continue
+      }
+      settle_first_frame(head, index, fb)
+      const now = Date.now() * 1000
+      finish_token(state, head, current_msc(state, now), now)
+      continue
+    }
+    const result = await flip_plane_head(head, fb, flip_ops)
     if (result instanceof Error) {
       console.error(`dominux: flip failed on ${head.name}: ${result.message}`)
       restore_missed(head, pending.blit)
@@ -228,7 +289,6 @@ export const flush_head_renders = async (state, ops = null) => {
       cancel_head_token(state, head)
       continue
     }
-    const fb = head.cpuScanout === true ? head.buffers[index].fbId : head.exportFbs[index]
     head.scanoutFb = fb
     head.nextFrameAt = Date.now() + frame_period_head(head)
     head.flipIssuedAt = Date.now()
@@ -259,6 +319,7 @@ export const flush_head_renders = async (state, ops = null) => {
 
 export const present_kms_heads = async (state, compose_and_present) => {
   const backend = state.backend
+  if (!vt_allows(backend?.vt)) return null
   const heads = active_heads(backend)
   if (heads.length === 0) {
     take_screen_damage(state)
@@ -272,15 +333,16 @@ export const present_kms_heads = async (state, compose_and_present) => {
   }
   const now = Date.now()
   for (const head of heads) if (stale_head_flip(head, now)) clear_stale_head(state, head, now)
-  if (backend.headRenderPending === true) {
+  const has_render = (head) => head.pendingFlip !== null && head.pendingFlip !== undefined
+  if (heads.some(has_render)) {
     const flushed = await flush_head_renders(state)
     if (flushed instanceof Error) return flushed
-    if (backend.headRenderPending === true) return null
+    if (active_heads(backend).some(has_render)) return null
   }
   const damage = take_screen_damage(state)
   backend.sceneDirty = false
   const full = backend.needFullCompose === true
-  const head_pending = heads.some((head) => head.firstFrame === true || (head.residualDamage?.length ?? 0) > 0)
+  const head_pending = heads.some((head) => first_needs_frame(head) || (head.residualDamage?.length ?? 0) > 0)
   if (!full && damage.length === 0 && !head_pending) return null
   return compose_and_present(state, damage)
 }

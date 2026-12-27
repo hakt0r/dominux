@@ -4,11 +4,9 @@
 import { present_lead, present_wakeup } from '../server/present.js'
 import { active_heads } from './head-model.js'
 import { rescan_wait } from './hotplug.js'
-import { frame_period, frame_period_head } from './kms-flip.js'
 import { period_of } from './vblank.js'
 
 export const NO_DEADLINE = Infinity
-export const FLIP_WAIT_FRAMES = 4
 export const PRIME_POLL_MS = 1
 
 export const sync_wait = (target, now) => {
@@ -64,9 +62,8 @@ const multihead_timeout = (target, now) => {
     return cap(PRIME_POLL_MS)
   }
   if (heads.some((head) => head.flipPending === true)) {
-    const period = Math.max(16, ...heads.map(frame_period_head))
     const next = Math.max(...heads.map((head) => head.nextFrameAt ?? 0))
-    return cap(Math.max(remaining(next, now), period * FLIP_WAIT_FRAMES))
+    return cap(remaining(next, now))
   }
   if (backend.sceneDirty === true) return cap(0)
   if (heads.length === 0) return cap(NO_DEADLINE)
@@ -90,7 +87,7 @@ export const kms_timeout = (target, now) => {
     value = cap(PRIME_POLL_MS)
   }
   else if (backend.directPending === true || backend.flipPending === true) {
-    value = cap(Math.max(remaining(backend.nextFrameAt, now), frame_period(backend) * FLIP_WAIT_FRAMES))
+    value = cap(remaining(backend.nextFrameAt, now))
   }
   else if (backend.sceneDirty === true) value = cap(0)
   else if (backend.outputOff === true) value = cap(NO_DEADLINE)

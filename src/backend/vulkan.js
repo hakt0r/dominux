@@ -2,13 +2,17 @@
 // entry points are re-exported from vkimage.js and vkrender.js.
 
 import { dlopen, callPointer, isPointer, pointerHandle } from 'rt:ffi'
+import { readFile } from 'rt:io'
 import { load_shim, NULL, read_bytes, write_bytes } from './shim.js'
 import * as V from './vkstructs.js'
 
 const API_VERSION_1_0 = (1 << 22) | (0 << 12)
 const QUEUE_GRAPHICS = 0x1
 const QUEUE_COMPUTE = 0x2
-
+const REQUIRED_DEVICE_EXTENSIONS = Object.freeze([
+  'VK_EXT_external_memory_dma_buf',
+  'VK_KHR_external_memory_fd',
+])
 const INSTANCE_EXTENSIONS = Object.freeze([
   'VK_KHR_get_physical_device_properties2',
   'VK_KHR_external_memory_capabilities',
@@ -24,19 +28,109 @@ const DEVICE_EXTENSIONS = Object.freeze([
   'VK_KHR_sampler_ycbcr_conversion',
   'VK_EXT_image_drm_format_modifier',
 ])
+const PCI_SLOT = /^PCI_SLOT_NAME=([0-9a-fA-F]{4}):([0-9a-fA-F]{2}):([0-9a-fA-F]{2})\.([0-9a-fA-F])$/m
+
+const the_error = (error) => error
+const present = (value) => value !== undefined && value !== null
+const hex_id = (value) => (present(value) ? `0x${Number(value).toString(16)}` : '?')
+
+const extension_set = (device) => (device.extensions instanceof Set ? device.extensions : new Set(device.extensions ?? []))
+
+const normalize_uuid = (value) => {
+  if (typeof value !== 'string') return null
+  const clean = value.replace(/-/g, '').toLowerCase()
+  return clean.length > 0 ? clean : null
+}
+
+const card_matches = (device, card) => {
+  if (card === null || card === undefined) return true
+  if (present(card.vendor) && Number(device.vendorID) !== Number(card.vendor)) return false
+  if (present(card.device) && Number(device.deviceID) !== Number(card.device)) return false
+  if (present(card.pciBus) && present(device.pciBus)) {
+    if (Number(device.pciBus) !== Number(card.pciBus)) return false
+    if (present(card.pciDevice) && present(device.pciDevice) &&
+        Number(device.pciDevice) !== Number(card.pciDevice)) return false
+    if (present(card.pciFunction) && present(device.pciFunction) &&
+        Number(device.pciFunction) !== Number(card.pciFunction)) return false
+  }
+  const wanted = normalize_uuid(card.deviceUUID)
+  return wanted === null || normalize_uuid(device.deviceUUID) === wanted
+}
+
+const card_label = (card) => {
+  if (card === null || card === undefined) return 'any card'
+  const ids = present(card.vendor) || present(card.device) ? `${hex_id(card.vendor)}:${hex_id(card.device)}` : null
+  const pci = present(card.pciBus) ? `${card.pciBus}:${card.pciDevice ?? '?'}:${card.pciFunction ?? '?'}` : null
+  const parts = [card.path, ids, pci, card.deviceUUID].filter(present)
+  return parts.length > 0 ? parts.map(String).join(' ') : 'card'
+}
+
+export const select_device = (devices, card = null) => {
+  if (!Array.isArray(devices) || devices.length === 0) return new Error('dominux: Vulkan has no physical device')
+  let graphics = false
+  let dmabuf = false
+  for (let index = 0; index < devices.length; index++) {
+    const device = devices[index]
+    const flags = Number(device.queueFlags ?? 0)
+    if ((flags & QUEUE_GRAPHICS) === 0 || (flags & QUEUE_COMPUTE) === 0) continue
+    graphics = true
+    const extensions = extension_set(device)
+    if (!REQUIRED_DEVICE_EXTENSIONS.every((name) => extensions.has(name))) continue
+    dmabuf = true
+    if (!card_matches(device, card)) continue
+    return index
+  }
+  if (!graphics) return new Error('dominux: no Vulkan device has a GRAPHICS|COMPUTE queue family')
+  if (!dmabuf) return new Error(`dominux: no Vulkan device supports ${REQUIRED_DEVICE_EXTENSIONS.join(', ')}`)
+  return new Error(`dominux: no Vulkan device matches ${card_label(card)}`)
+}
+
+const parse_hex = (text) => {
+  if (typeof text !== 'string') return null
+  const value = Number.parseInt(text.trim(), 0)
+  return Number.isNaN(value) ? null : value
+}
+const card_file = async (read, path) => {
+  const value = await Promise.resolve().then(() => read(path, { encoding: 'utf8' })).catch(the_error)
+  return typeof value === 'string' ? value : null
+}
+const parse_slot = (text) => {
+  const match = typeof text === 'string' ? PCI_SLOT.exec(text) : null
+  if (match === null) return {}
+  return {
+    pciDomain: Number.parseInt(match[1], 16), pciBus: Number.parseInt(match[2], 16),
+    pciDevice: Number.parseInt(match[3], 16), pciFunction: Number.parseInt(match[4], 16),
+  }
+}
+const card_attr = async (read, prefix, name) =>
+  prefix ? parse_hex(await card_file(read, `${prefix}/device/${name}`)) : null
+
+export const read_card_identity = async (card, { read = readFile } = {}) => {
+  if (card === null || card === undefined) return null
+  const path = typeof card === 'string' ? card : card.path
+  const given = typeof card === 'object' ? card : {}
+  const prefix = typeof path === 'string' ? path : null
+  const vendor = given.vendor ?? given.vendorID ?? await card_attr(read, prefix, 'vendor')
+  const device = given.device ?? given.deviceID ?? await card_attr(read, prefix, 'device')
+  const slot = prefix && !present(given.pciBus) ? parse_slot(await card_file(read, `${prefix}/device/uevent`)) : {}
+  return {
+    ...given,
+    path: path ?? given.path,
+    vendor: vendor ?? undefined,
+    device: device ?? undefined,
+    pciBus: given.pciBus ?? slot.pciBus,
+    pciDevice: given.pciDevice ?? slot.pciDevice,
+    pciFunction: given.pciFunction ?? slot.pciFunction,
+  }
+}
 
 const to_handle = (value) => (typeof value === 'bigint' ? value : BigInt(value ?? 0))
-
-const read_u64 = async (ptr) => {
-  const bytes = await read_bytes(ptr, 8)
-  return new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getBigUint64(0, true)
+const read_view = async (ptr, size) => {
+  const bytes = await read_bytes(ptr, size)
+  return new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
 }
-
-const read_i32 = async (ptr) => {
-  const bytes = await read_bytes(ptr, 4)
-  return new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getInt32(0, true)
-}
-
+const read_u64 = async (ptr) => (await read_view(ptr, 8)).getBigUint64(0, true)
+const read_i32 = async (ptr) => (await read_view(ptr, 4)).getInt32(0, true)
 const put_ptr = async (shim, ptr, offset, value) => shim.poke_ptr(ptr, offset, value)
 
 const cstring_alloc = async (shim, text) => {
@@ -101,30 +195,26 @@ const must = async (loader, instance, name, signature) => {
   return callable
 }
 
-const instance_extensions = async (loader, shim) => {
-  const counter = await must(loader, null, 'vkEnumerateInstanceExtensionProperties', 'i32(ptr, ptr, ptr)')
+const extension_names = async (counter, shim, args) => {
   const countPtr = await shim.alloc(4)
-  await counter(NULL, countPtr, NULL)
+  await counter(...args, countPtr, NULL)
   const count = await read_i32(countPtr)
   if (count <= 0) return new Set()
   const list = await shim.alloc(count * V.EXTENSION_PROPERTIES.size)
-  await counter(NULL, countPtr, list)
+  await counter(...args, countPtr, list)
   const bytes = await read_bytes(list, count * V.EXTENSION_PROPERTIES.size)
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
   return new Set(Array.from({ length: count }, (_, i) => V.read_extension_at(view, i * V.EXTENSION_PROPERTIES.size).name))
 }
 
+const instance_extensions = async (loader, shim) => {
+  const counter = await must(loader, null, 'vkEnumerateInstanceExtensionProperties', 'i32(ptr, ptr, ptr)')
+  return extension_names(counter, shim, [NULL])
+}
+
 const device_extensions = async (loader, instance, shim, physicalDevice) => {
   const counter = await must(loader, instance, 'vkEnumerateDeviceExtensionProperties', 'i32(i64, ptr, ptr, ptr)')
-  const countPtr = await shim.alloc(4)
-  await counter(physicalDevice, NULL, countPtr, NULL)
-  const count = await read_i32(countPtr)
-  if (count <= 0) return new Set()
-  const list = await shim.alloc(count * V.EXTENSION_PROPERTIES.size)
-  await counter(physicalDevice, NULL, countPtr, list)
-  const bytes = await read_bytes(list, count * V.EXTENSION_PROPERTIES.size)
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
-  return new Set(Array.from({ length: count }, (_, i) => V.read_extension_at(view, i * V.EXTENSION_PROPERTIES.size).name))
+  return extension_names(counter, shim, [physicalDevice, NULL])
 }
 
 const physical_devices = async (loader, shim, instance) => {
@@ -164,9 +254,33 @@ const device_properties = async (loader, instance, shim, physicalDevice) => {
   return V.read_properties(ptr)
 }
 
-export const create_vulkan = async ({ enableValidation = false } = {}) => {
+const describe_devices = async (loader, instance, shim, devices) => {
+  const records = []
+  const families = []
+  const properties = []
+  for (const device of devices) {
+    const family = await queue_family_for(loader, instance, shim, device)
+    const props = await device_properties(loader, instance, shim, device)
+    const extensions = await device_extensions(loader, instance, shim, device)
+    families.push(family)
+    properties.push(props)
+    records.push({
+      ...props,
+      queueFlags: family === null ? 0 : (QUEUE_GRAPHICS | QUEUE_COMPUTE),
+      extensions,
+    })
+  }
+  return { records, families, properties }
+}
+
+export const create_vulkan = async ({ enableValidation = false, card = null, read = readFile } = {}) => {
   const loader = await load_vulkan()
   const shim = await load_shim()
+  const identity = await read_card_identity(card, { read })
+  if (identity !== null && !present(identity.vendor) && !present(identity.device) &&
+      !present(identity.pciBus) && normalize_uuid(identity.deviceUUID) === null) {
+    throw new Error(`dominux: cannot identify Vulkan card ${card_label(identity)}`)
+  }
   const available = await instance_extensions(loader, shim)
   const instanceExts = INSTANCE_EXTENSIONS.filter((name) => available.has(name))
   const extNames = await string_table(shim, instanceExts)
@@ -190,19 +304,15 @@ export const create_vulkan = async ({ enableValidation = false } = {}) => {
   const instance = await read_u64(instanceOut)
   const devices = await physical_devices(loader, shim, instance)
   if (devices.length === 0) throw new Error('dominux: Vulkan has no physical device')
-  let physicalDevice = null
-  let queueFamily = null
-  for (const device of devices) {
-    const family = await queue_family_for(loader, instance, shim, device)
-    if (family !== null) {
-      physicalDevice = device
-      queueFamily = family
-      break
-    }
-  }
-  if (physicalDevice === null) throw new Error('dominux: no Vulkan queue family supports GRAPHICS|COMPUTE')
-  const properties = await device_properties(loader, instance, shim, physicalDevice)
-  const extensions = await device_extensions(loader, instance, shim, physicalDevice)
+  const described = await describe_devices(loader, instance, shim, devices)
+  const chosen = select_device(described.records, identity)
+  if (chosen instanceof Error) throw chosen
+  const physicalDevice = devices[chosen]
+  const queueFamily = described.families[chosen]
+  const properties = described.properties[chosen]
+  const extensions = described.records[chosen].extensions
+  console.log(`dominux: Vulkan device ${properties.deviceName} ` +
+    `(${hex_id(properties.vendorID)}:${hex_id(properties.deviceID)}) card ${identity?.path ?? 'unspecified'}`)
   const deviceExts = DEVICE_EXTENSIONS.filter((name) => extensions.has(name))
   const deviceExtNames = await string_table(shim, deviceExts)
   const priority = await shim.alloc(4)

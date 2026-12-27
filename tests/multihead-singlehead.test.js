@@ -6,6 +6,7 @@ import { DRM_EVENT_HOTPLUG } from '../src/backend/drm_common.js'
 import { route_drm_event } from '../src/backend/drm-drain.js'
 import { randr_configure, randr_rescan } from '../src/backend/modeset.js'
 import { active_heads, multihead_guard } from '../src/backend/head-model.js'
+import { deactivate_multihead } from '../src/backend/head-mode.js'
 import { present_prime, present_cpu } from '../src/backend/kms-present.js'
 import { direct_scanout_eligible } from '../src/backend/scanout.js'
 import { ROOT_WINDOW } from '../src/server/state.js'
@@ -51,9 +52,11 @@ const two_heads = async () => {
 }
 
 await test('unplugging the extra monitor restores the single-head path and direct eligibility', async () => {
-  const { state, backend, ops, hooks, card } = await two_heads()
+  const { state, backend, ops, hooks, card, renderer } = await two_heads()
   assert.equal(backend.multihead, true)
   assert.equal(multihead_guard(backend), true)
+  assert.equal(backend.rootImage.width, 3840, 'the virtual root spans both heads')
+  const oldRoot = backend.rootImage
   const head = active_heads(backend).find((entry) => entry.connectorId === 10)
   hooks.drm = { ...card.drm, connectors: [card.drm.connectors[0]] }
   route_drm_event(state, { type: DRM_EVENT_HOTPLUG, cardIndex: 0 }, { now: () => 100 })
@@ -66,6 +69,10 @@ await test('unplugging the extra monitor restores the single-head path and direc
     'the single-head presenter was restored')
   assert.equal(head.ownsScanoutImage, false)
   assert.equal(head.scanoutImage, backend.rootImage, 'the single root image is bound to the head')
+  assert.equal(backend.rootImage.width, 1920, 'the root image shrinks to the remaining head')
+  assert.equal(backend.rootImage.height, 1080)
+  assert.notEqual(backend.rootImage, oldRoot, 'a head-sized root image replaced the virtual one')
+  assert.ok(renderer.freed.includes(oldRoot), 'the old virtual root image was freed')
   backend.presentDirect = () => false
   const { window, pixmap } = add_fullscreen(state)
   assert.equal(direct_scanout_eligible(state, window, pixmap), true,
@@ -83,7 +90,25 @@ await test('disabling the extra head through RandR also restores direct eligibil
   assert.equal(backend.multihead, false)
   assert.equal(multihead_guard(backend), false)
   assert.equal(backend.presentScanout, present_prime)
+  assert.equal(backend.rootImage.width, 1920, 'the root image shrinks to the remaining head')
+  assert.equal(backend.rootImage.height, 1080)
   backend.presentDirect = () => false
   const { window, pixmap } = add_fullscreen(state)
   assert.equal(direct_scanout_eligible(state, window, pixmap), true)
+})
+
+await test('restoring single-head resizes and frees the virtual root image', async () => {
+  const { state, backend, renderer } = await two_heads()
+  const oldRoot = backend.rootImage
+  const [kept, extra] = active_heads(backend)
+  extra.active = false
+  state.screen.width = 1920
+  state.screen.height = 1080
+  assert.equal(await deactivate_multihead(state), null)
+  assert.equal(backend.multihead, false)
+  assert.equal(backend.rootImage.width, 1920)
+  assert.equal(backend.rootImage.height, 1080)
+  assert.notEqual(backend.rootImage, oldRoot)
+  assert.ok(renderer.freed.includes(oldRoot), 'the full-root image was freed')
+  assert.equal(kept.scanoutImage, backend.rootImage)
 })

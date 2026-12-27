@@ -212,3 +212,90 @@ await test('the wallpaper cache is sized to the virtual root bounds', async () =
   assert.equal(backend.wallpaper.key[0], 40, 'the wallpaper key records the layout width')
   assert.equal(backend.wallpaper.key[1], 10, 'the wallpaper key records the layout height')
 })
+
+await test('a first frame already in flight does not schedule a second full compose', async () => {
+  const { state, backend, heads } = setup()
+  state.resources.get(ROOT_WINDOW).attributes.backgroundPixel = 0x00ffffff
+  backend.needFullCompose = true
+  for (const head of heads) head.firstFrame = true
+  assert.equal(await compose_and_present(state, []), null)
+  await flush_head_renders(state)
+  for (const head of heads) assert.equal(head.flipPending, true, 'the first flip is in flight')
+  const flips = backend.flips.length
+  assert.equal(await compose_and_present(state, []), null)
+  assert.equal(backend.flips.length, flips, 'no second flip was issued')
+  for (const head of heads) assert.equal(head.residualDamage.length, 0, 'no full residual was queued while busy')
+})
+
+const stuck_renderer = (wait_status) => {
+  const renderer = {
+    software: false, pending: false, pendingBuffers: [], ops: [], serial: Promise.resolve(), fence: 9n,
+    scratch: { fences: {}, commandBuffers: {} },
+    ctx: {
+      device: 1n,
+      instance: null,
+      loader: {
+        resolve: async (instance, name) =>
+          name === 'vkGetFenceStatus' ? async () => 1
+            : name === 'vkWaitForFences' ? async () => wait_status : async () => 0,
+      },
+    },
+    image: (width, height) => ({ width, height, handle: 1 }),
+    free_image: () => {},
+    queue: (op) => renderer.ops.push(op),
+    flush: async ({ wait = false } = {}) => {
+      renderer.ops = []
+      renderer.pending = !wait
+      return null
+    },
+  }
+  return renderer
+}
+
+const capture_errors = async (body) => {
+  const messages = []
+  const original = console.error
+  console.error = (...args) => messages.push(args.map(String).join(' '))
+  try {
+    await body()
+  } finally {
+    console.error = original
+  }
+  return messages
+}
+
+const stalled_setup = async (wait_status) => {
+  const { state, backend, heads } = setup()
+  state.resources.get(ROOT_WINDOW).attributes.backgroundPixel = 0x00ffffff
+  backend.needFullCompose = true
+  await present(state, [])
+  backend.renderer = stuck_renderer(wait_status)
+  assert.equal(await compose_and_present(state, [{ x: 0, y: 0, width: 20, height: 10 }]), null)
+  assert.equal(backend.headRenderPending, true, 'the renderer ops were actually flushed')
+  for (const head of heads) head.renderStartedAt = Date.now() - 1000
+  return { state, backend, heads }
+}
+
+await test('a stalled head render logs a diagnostic and completes after the wait', async () => {
+  const { state, backend, heads } = await stalled_setup(0)
+  const messages = await capture_errors(async () => {
+    assert.equal(await flush_head_renders(state), null)
+  })
+  assert.ok(messages.some((line) => line.includes('head render stalled') && line.includes(heads[0].name)),
+    'the stalled head was named')
+  assert.equal(backend.headRenderPending, false)
+  assert.equal(heads[0].flipPending, true, 'the frame flips once the wait completes')
+})
+
+await test('a failed wait_renderer is returned instead of flipping the frame', async () => {
+  const { state, backend, heads } = await stalled_setup(-1)
+  const flips = backend.flips.length
+  const messages = await capture_errors(async () => {
+    const result = await flush_head_renders(state)
+    assert.ok(result instanceof Error, 'the wait failure is an error value')
+  })
+  assert.ok(messages.some((line) => line.includes('head render stalled')), 'the stall was logged')
+  assert.equal(backend.flips.length, flips, 'no flip was issued')
+  assert.equal(heads[0].flipPending, false)
+  assert.notEqual(heads[0].pendingFlip, null, 'the frame stays pending for a retry')
+})

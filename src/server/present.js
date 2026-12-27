@@ -12,6 +12,7 @@ import { image as paint_image, renderer_of } from './render_ops.js'
 import { image_for_pixmap } from './drawables.js'
 import { mark_damage } from 'rt:x11/server/damage.js'
 import { align_msc, current_msc, period_of, vblank_ust } from '../backend/vblank.js'
+import { heads_flipping } from '../backend/head-model.js'
 import { with_pin } from '../backend/pixmap.js'
 import { fence_done, fence_trigger, pixmap_ready, wait_dmabuf_read } from './present-fence.js'
 import { attach, can_sample, records_of } from './present-source.js'
@@ -123,7 +124,7 @@ const release_held = (state) => {
   const keep = []
   for (const entry of queue) {
     const moved = (backend?.direct?.pixmap ?? 0) !== entry.pixmap
-    const idle = backend?.directPending !== true && backend?.flipPending !== true
+    const idle = backend?.directPending !== true && heads_flipping(backend) !== true
     if ((moved && idle) || now >= entry.until) {
       release_source(state, entry.source).catch(report)
       continue
@@ -141,7 +142,7 @@ const release_held = (state) => {
 const retire_source = (state, source) => {
   if (source === null || source === undefined || source.record === null) return null
   const backend = state.backend
-  const pending = backend?.flipPending === true || backend?.directPending === true
+  const pending = heads_flipping(backend) === true || backend?.directPending === true
   retired(state).push({ source, wait: pending ? 2 : 1, until: Date.now() + EXPIRY_MS })
   install_flip_hooks(state)
   return null
@@ -495,7 +496,7 @@ const released = (state, pixmap) => {
   const backend = state.backend
   const direct = backend?.direct
   if (direct !== null && direct !== undefined && direct.pixmap === pixmap) return false
-  return backend?.directPending !== true && backend?.flipPending !== true
+  return backend?.directPending !== true && heads_flipping(backend) !== true
 }
 
 const drain_idles = async (state) => {

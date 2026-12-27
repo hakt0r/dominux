@@ -114,10 +114,12 @@ await test('a newly connected connector auto-enables at its preferred mode right
   assert.equal(added.primary, false)
   assert.equal(state.randrPrimary, 10, 'the primary output did not change')
   assert.equal(before.exportImages, beforeImages, 'the existing head kept its buffers')
-  assert.equal(calls.set.at(-1).crtcId, 41, 'the free CRTC was used')
-  assert.deepEqual(calls.set.at(-1).connectors, [11])
-  assert.equal(calls.set.at(-1).mode.name, '2560x1440')
-  assert.equal(calls.set.at(-1).fbId, added.exportFbs[0])
+  assert.equal(calls.set.length, 0, 'no CRTC is committed before the first composed frame')
+  assert.equal(added.drmCrtcId, 41, 'the free CRTC was used')
+  assert.equal(added.connectorId, 11)
+  assert.equal(added.mode.name, '2560x1440')
+  assert.equal(added.modeSet, false, 'the new head waits for its first composed frame')
+  assert.equal(added.kms.fbId, added.exportFbs[0])
   assert.equal(calls.allocs.at(-1).width, 2560)
   assert.equal(calls.allocs.at(-1).height, 1440)
   assert.ok(calls.modes.includes('2560x1440'))
@@ -162,9 +164,10 @@ await test('a failed auto-enable rolls back, keeps existing heads and retries la
   const keptImages = kept.exportImages
   const beforeAllocs = calls.allocs.length
   const beforeDisposes = calls.disposes.length
+  const beforeModes = calls.modesDestroyed.length
   const second = connector(11, 'DP-2', [mode('1920x1080', 1920, 1080)])
   hooks.drm = { ...card.drm, connectors: [first, second] }
-  hooks.fail_set = (spec) => spec.connectors?.includes(11) === true
+  hooks.fail_plane = (crtcId) => crtcId === 41
   const errors = await capture_errors(async () => {
     state.randrRescanAt = undefined
     ops.now = () => 5000
@@ -179,10 +182,9 @@ await test('a failed auto-enable rolls back, keeps existing heads and retries la
   assert.equal(failed.connected, true, 'the output is still enumerated connected')
   assert.equal(failed.active, false, 'and inactive after the failed enable')
   assert.equal(failed.mode, null)
-  assert.equal(calls.allocs.length, beforeAllocs + 1, 'the new buffers were allocated then released')
-  assert.ok(calls.disposes.length > beforeDisposes, 'partial allocations were disposed')
-  assert.ok(calls.disposes.at(-1).fbs.includes(calls.allocs.at(-1).fbs[0]), 'the failed fbs were released')
-  assert.ok(calls.modesDestroyed.length >= 1, 'the partial mode blob was destroyed')
+  assert.equal(calls.allocs.length, beforeAllocs, 'no scanout buffers were allocated for the failed enable')
+  assert.equal(calls.disposes.length, beforeDisposes, 'nothing needed releasing')
+  assert.equal(calls.modesDestroyed.length, beforeModes, 'no mode blob was created')
   assert.ok(errors.some((line) => line.includes('cannot enable DP-2')), 'the failure was logged')
   assert.equal(errors.filter((line) => line.includes('cannot enable DP-2')).length, 1, 'logged once')
   const moreErrors = await capture_errors(async () => {
@@ -191,7 +193,7 @@ await test('a failed auto-enable rolls back, keeps existing heads and retries la
   })
   assert.equal(moreErrors.filter((line) => line.includes('cannot enable DP-2')).length, 0,
     'the same failure is not logged again')
-  hooks.fail_set = null
+  hooks.fail_plane = null
   state.randrRescanAt = 0
   assert.equal(await randr_rescan(state, ops), true, 'a later rescan retries and succeeds')
   assert.equal(active_heads(backend).length, 2)
@@ -302,6 +304,6 @@ await test('a wedged secondary card is isolated and never auto-managed', async (
   assert.ok(secondary !== undefined, 'the secondary connector appears in the table')
   assert.equal(secondary.connected, true)
   assert.equal(secondary.active, false, 'a secondary card output is never auto-enabled')
-  assert.equal(calls.set.length, setBefore + 1, 'only the card 0 connector committed a CRTC')
+  assert.equal(calls.set.length, setBefore, 'no CRTC is committed before the first composed frame')
   assert.ok(active_heads(backend).every((head) => head.cardIndex === 0))
 })

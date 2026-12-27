@@ -211,6 +211,18 @@ await test('a failing ioctl during a release is a value, not a crash', async () 
   assert.ok(calls.some(([name]) => name === 'drop_master'), 'and reaches the ioctl once it works')
 })
 
+await test('stop drops DRM master before text mode, restore and close', async () => {
+  const { calls, control } = harness()
+  assert.equal(await control.tick(), true, 'owns the VT and DRM master')
+  calls.length = 0
+  await control.stop()
+  assert.deepEqual(
+    calls,
+    [['drop_master'], ['kd', KD.TEXT], ['reldisp', VT.ACKACQ], ['restore'], ['close']],
+    'drop_master comes first so SIGTERM hands the console back at once',
+  )
+})
+
 await test('stop restores the console even after a release', async () => {
   const { calls, signal, control } = harness()
   signal.value = 1
@@ -230,25 +242,31 @@ await test('stop restores the console even after a release', async () => {
   assert.equal(calls.length, 4, 'stop is idempotent')
 })
 
-await test('no console means no control and the server keeps running', async () => {
+await test('no console still watches the active VT and drops DRM master', async () => {
   const logs = []
   const control = await open_vt({
     drm_fd: 0,
     open_console: async () => null,
+    read_active_vt: async () => 3,
     log: (message) => logs.push(message),
   })
-  assert.equal(control, null, 'the display carries no VT control')
+  assert.ok(control !== null, 'a watcher control keeps the display gated')
+  assert.equal(control.active(), true, 'starts holding the console and DRM master')
+  assert.equal(control.wait_ms(), 250, 'the poll loop wakes for the active-VT check')
   assert.equal(logs.length, 1, 'one line, not a traceback')
   assert.match(logs[0], /without VT control/, 'the line says what was skipped')
+  assert.match(logs[0], /VT_PROCESS not set/, 'and that VT_PROCESS was not set')
 })
 
-await test('a failing console open degrades to no control', async () => {
+await test('a failing console open degrades to the active-VT watcher', async () => {
   const logs = []
   const control = await open_vt({
     drm_fd: 7,
     open_console: async () => { throw new Error('ENOENT: /dev/tty0') },
+    read_active_vt: async () => 3,
     log: (message) => logs.push(message),
   })
-  assert.equal(control, null, 'the server continues without VT control')
+  assert.ok(control !== null, 'the server keeps watching the active VT')
+  assert.equal(control.active(), true, 'the DRM master is still owned initially')
   assert.equal(logs.length, 1, 'one line')
 })

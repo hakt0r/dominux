@@ -51,6 +51,21 @@ export const multihead_guard = (backend) => {
   return Array.isArray(heads) && heads.filter((head) => head.active !== false).length > 1
 }
 
+export const head_flipping = (head) =>
+  head?.flipPending === true ||
+  (head?.pendingFlip !== null && head?.pendingFlip !== undefined) ||
+  (head?.primeAwait !== null && head?.primeAwait !== undefined) ||
+  (head?.primeStaged !== null && head?.primeStaged !== undefined)
+
+export const heads_flipping = (backend) => {
+  if (backend === null || backend === undefined) return false
+  if (active_heads(backend).some(head_flipping)) return true
+  return backend.flipPending === true ||
+    (backend.pendingFlip !== null && backend.pendingFlip !== undefined) ||
+    (backend.primeAwait !== null && backend.primeAwait !== undefined) ||
+    (backend.primeStaged !== null && backend.primeStaged !== undefined)
+}
+
 export const head_origin = (backend) => backend?.layoutOrigin ?? { x: 0, y: 0 }
 
 export const head_root_box = (head, origin = { x: 0, y: 0 }) => ({

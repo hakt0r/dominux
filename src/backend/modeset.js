@@ -249,7 +249,6 @@ const enable_head = async (state, target, card, mode, change, ops) => {
     primary: isPrimary,
     dedicated: !multiheadNext,
     cpu: backend.cpuScanout === true,
-    commit: true,
     ops,
   }).catch(the_error)
   if (head instanceof Error || head === null || head === undefined) {
