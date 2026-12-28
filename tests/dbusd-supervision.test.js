@@ -1,4 +1,4 @@
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { mkdir, remove, stat, writeFile } from 'rt:io'
 import { run_dbus as run_bus } from '../src/subsystems/dbus/index.js'
 import { connect } from '../src/dbus/bus.js'
@@ -7,12 +7,7 @@ import { create_loopback_transport } from '../src/dbusd/loopback.js'
 import { create_control_server } from '../src/service/control.js'
 import { load_shim } from '../src/backend/shim.js'
 import * as sock from '../src/backend/sock.js'
-import {
-  DRIVER_INTERFACE,
-  DRIVER_NAME,
-  DRIVER_PATH,
-  ERROR_NAMES,
-} from '../src/dbusd/errors.js'
+import { DRIVER_INTERFACE, DRIVER_NAME, DRIVER_PATH, ERROR_NAMES } from '../src/dbusd/errors.js'
 
 const GUID = '0123456789abcdef0123456789abcdef'
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))

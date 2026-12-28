@@ -1,7 +1,7 @@
 // session-teardown — the session plan bounds bar/launcher stop time so a
 // lingering teardown timer cannot hold the wrapper open.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { remove } from 'rt:io'
 import { normalize } from '../src/service/definition.js'
 import { build_plan } from '../src/service/plan.js'
@@ -12,8 +12,12 @@ const the_error = (error) => error
 
 const definition = (name, extra = {}) => {
   const result = normalize({
-    name, scope: 'session', kind: 'daemon', ready: 'immediate',
-    exec: { binary: '/bin/true', args: [] }, ...extra,
+    name,
+    scope: 'session',
+    kind: 'daemon',
+    ready: 'immediate',
+    exec: { binary: '/bin/true', args: [] },
+    ...extra,
   })
   assert.equal(result.ok, true, JSON.stringify(result.errors))
   return result.definition

@@ -1,12 +1,11 @@
 // greeter — the sign-in state machine, the key map, the result protocol and the
 // card geometry at both preview sizes. No X server and no PAM.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { readFile, remove, writeFile } from 'rt:io'
 import { load_font } from '../src/bar/font/index.js'
-import { KEYVAL, key_event } from '../src/greeter/keys.js'
+import { key_event, KEYVAL } from '../src/greeter/keys.js'
 import {
-  MENU_ITEMS,
   apply_key,
   backspace,
   begin_submit,
@@ -14,6 +13,7 @@ import {
   current_user,
   finish_submit,
   masked_of,
+  MENU_ITEMS,
   submit,
   type_text,
 } from '../src/greeter/model.js'

@@ -1,6 +1,6 @@
 // plan — classification and the human-readable report.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { build_plan, format_report, LOST, MIGRATABLE, RECREATE } from '../../src/server/migrate/plan.js'
 
 const resource = (id, type, payload = {}) => ({ id, type, owner: 1, payload })

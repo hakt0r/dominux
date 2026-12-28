@@ -1,20 +1,24 @@
 // randr-outputs — multi-card enumeration, card-local id namespacing and the
 // mode selection the session uses when a connector has many modes.
 
-import { test, assert } from 'test:runner'
-import {
-  choose_driven,
-  list_card_paths,
-  merge_outputs,
-  namespaced_id,
-  open_cards,
-} from '../src/backend/outputs.js'
+import { assert, test } from 'test:runner'
+import { choose_driven, list_card_paths, merge_outputs, namespaced_id, open_cards } from '../src/backend/outputs.js'
 import { pick_mode } from '../src/backend/drm.js'
 
 const mode = (name, width, height, vrefresh = 60, flags = 0) => ({
-  name, clock: Math.round((width * height * vrefresh) / 1000), hdisplay: width, vdisplay: height,
-  htotal: width + 160, vtotal: height + 40, hsyncStart: width + 8, hsyncEnd: width + 16,
-  vsyncStart: height + 1, vsyncEnd: height + 4, vrefresh, flags, type: 0,
+  name,
+  clock: Math.round((width * height * vrefresh) / 1000),
+  hdisplay: width,
+  vdisplay: height,
+  htotal: width + 160,
+  vtotal: height + 40,
+  hsyncStart: width + 8,
+  hsyncEnd: width + 16,
+  vsyncStart: height + 1,
+  vsyncEnd: height + 4,
+  vrefresh,
+  flags,
+  type: 0,
 })
 
 const connector = (id, name, { connected = true, modes = [], crtcId = 0, possible = 0 } = {}) => ({
@@ -119,8 +123,11 @@ await test('config.mode forces a mode by name or by WxH', () => {
 await test('card paths are sorted and the configured card is always included', async () => {
   const read = async () => [{ name: 'card1' }, { name: 'card0' }, { name: 'renderD128' }]
   assert.deepEqual(await list_card_paths({ read }), ['/dev/dri/card0', '/dev/dri/card1'])
-  assert.deepEqual(await list_card_paths({ read, preferred: '/dev/dri/card5' }),
-    ['/dev/dri/card5', '/dev/dri/card0', '/dev/dri/card1'])
+  assert.deepEqual(await list_card_paths({ read, preferred: '/dev/dri/card5' }), [
+    '/dev/dri/card5',
+    '/dev/dri/card0',
+    '/dev/dri/card1',
+  ])
 })
 
 await test('open_cards keeps a failed card out of the table', async () => {

@@ -1,4 +1,4 @@
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { normalize } from '../src/service/definition.js'
 import { build_plan } from '../src/service/plan.js'
 
@@ -33,7 +33,9 @@ await test('socket units precede their service in the plan items', () => {
   ])
   assert.equal(plan.ok, true)
   assert.deepEqual(plan.items.map((item) => `${item.kind}:${item.name}`), [
-    'socket:dbus.socket', 'service:dbus', 'service:notify',
+    'socket:dbus.socket',
+    'service:dbus',
+    'service:notify',
   ])
   assert.deepEqual(plan.order, ['dbus', 'notify'])
 })
@@ -87,7 +89,12 @@ await test('requires on a known but inactive service fails; wants and after are 
 await test('cross-scope ordering edges are dropped and conflicts report errors', () => {
   const session_dbus = def('dbus')
   const mesh = normalize({
-    name: 'mesh', scope: 'user', exec: { binary: 'true' }, wants: ['dbus'], after: ['dbus'], ready: 'immediate',
+    name: 'mesh',
+    scope: 'user',
+    exec: { binary: 'true' },
+    wants: ['dbus'],
+    after: ['dbus'],
+    ready: 'immediate',
   }).definition
   const plan = build_plan([session_dbus, mesh])
   assert.equal(plan.ok, true, JSON.stringify(plan.errors))

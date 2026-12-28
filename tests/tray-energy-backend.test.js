@@ -1,7 +1,7 @@
 // tray energy backend — UPower, logind and the read-only sysfs fallbacks are
 // asserted as pure records and exact D-Bus requests.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { read_upower, watch_upower } from '../src/tray/energy/backend.js'
 import {
   acquire_inhibit,
@@ -11,18 +11,8 @@ import {
   release_inhibit,
   watch_sleep,
 } from '../src/tray/energy/logind.js'
-import {
-  battery_tone,
-  device_of,
-  external_power,
-  state_name,
-  summarize,
-  time_text,
-} from '../src/tray/energy/model.js'
-import {
-  read_charge_threshold,
-  read_platform_profile,
-} from '../src/tray/energy/sysfs.js'
+import { battery_tone, device_of, external_power, state_name, summarize, time_text } from '../src/tray/energy/model.js'
+import { read_charge_threshold, read_platform_profile } from '../src/tray/energy/sysfs.js'
 
 const UPOWER = 'org.freedesktop.UPower'
 const UPOWER_PATH = '/org/freedesktop/UPower'
@@ -58,48 +48,54 @@ const create_bus = ({ properties = new Map(), replies = new Map() } = {}) => {
 const properties_of = (entries) => new Map(Object.entries(entries))
 
 const battery = (overrides = {}) =>
-  device_of(BATTERY, properties_of({
-    Type: 2,
-    State: 2,
-    Percentage: 50,
-    Energy: 25,
-    EnergyFull: 50,
-    EnergyFullDesign: 60,
-    EnergyRate: -5,
-    Voltage: 10,
-    TimeToEmpty: 0,
-    TimeToFull: 0,
-    Capacity: 83.333,
-    CycleCount: 100,
-    WarningLevel: 1,
-    IsPresent: true,
-    ...overrides,
-  }))
+  device_of(
+    BATTERY,
+    properties_of({
+      Type: 2,
+      State: 2,
+      Percentage: 50,
+      Energy: 25,
+      EnergyFull: 50,
+      EnergyFullDesign: 60,
+      EnergyRate: -5,
+      Voltage: 10,
+      TimeToEmpty: 0,
+      TimeToFull: 0,
+      Capacity: 83.333,
+      CycleCount: 100,
+      WarningLevel: 1,
+      IsPresent: true,
+      ...overrides,
+    }),
+  )
 
 test('device_of reads every UPower property it documents', () => {
-  const device = device_of(BATTERY, properties_of({
-    Type: 2,
-    State: 1,
-    Percentage: 60,
-    Energy: 20,
-    EnergyFull: 50,
-    EnergyFullDesign: 60,
-    EnergyRate: 10,
-    Voltage: 12,
-    TimeToEmpty: 0,
-    TimeToFull: 10_800,
-    Capacity: 83,
-    CycleCount: 321,
-    HealthPercentage: 84,
-    WarningLevel: 2,
-    IsPresent: true,
-    IsRechargeable: true,
-    IconName: 'battery-good-charging',
-    Model: 'Pack',
-    NativePath: '/sys/class/power_supply/BAT0',
-    ChargeControlEndThreshold: 80,
-    Temperature: 31.5,
-  }))
+  const device = device_of(
+    BATTERY,
+    properties_of({
+      Type: 2,
+      State: 1,
+      Percentage: 60,
+      Energy: 20,
+      EnergyFull: 50,
+      EnergyFullDesign: 60,
+      EnergyRate: 10,
+      Voltage: 12,
+      TimeToEmpty: 0,
+      TimeToFull: 10_800,
+      Capacity: 83,
+      CycleCount: 321,
+      HealthPercentage: 84,
+      WarningLevel: 2,
+      IsPresent: true,
+      IsRechargeable: true,
+      IconName: 'battery-good-charging',
+      Model: 'Pack',
+      NativePath: '/sys/class/power_supply/BAT0',
+      ChargeControlEndThreshold: 80,
+      Temperature: 31.5,
+    }),
+  )
   assert.deepEqual(
     [
       device.state,
@@ -124,31 +120,52 @@ test('device_of reads every UPower property it documents', () => {
       device.temperature,
     ],
     [
-      1, 60, 20, 50, 60, 10, 12, null, 10_800, 83, 321, 84, 2, true, true,
-      'battery-good-charging', 'Pack', '/sys/class/power_supply/BAT0', 80, 31.5,
+      1,
+      60,
+      20,
+      50,
+      60,
+      10,
+      12,
+      null,
+      10_800,
+      83,
+      321,
+      84,
+      2,
+      true,
+      true,
+      'battery-good-charging',
+      'Pack',
+      '/sys/class/power_supply/BAT0',
+      80,
+      31.5,
     ],
   )
 })
 
 test('a display device supplies the aggregate truth', () => {
-  const display = device_of(DISPLAY, properties_of({
-    Type: 2,
-    State: 2,
-    Percentage: 87,
-    Energy: 45,
-    EnergyFull: 52,
-    EnergyFullDesign: 60,
-    EnergyRate: -12,
-    Voltage: 12,
-    TimeToEmpty: 13_500,
-    TimeToFull: 0,
-    Capacity: 86.6667,
-    CycleCount: 100,
-    HealthPercentage: 87,
-    WarningLevel: 1,
-    IsPresent: true,
-    NativePath: '/sys/class/power_supply/BAT0',
-  }))
+  const display = device_of(
+    DISPLAY,
+    properties_of({
+      Type: 2,
+      State: 2,
+      Percentage: 87,
+      Energy: 45,
+      EnergyFull: 52,
+      EnergyFullDesign: 60,
+      EnergyRate: -12,
+      Voltage: 12,
+      TimeToEmpty: 13_500,
+      TimeToFull: 0,
+      Capacity: 86.6667,
+      CycleCount: 100,
+      HealthPercentage: 87,
+      WarningLevel: 1,
+      IsPresent: true,
+      NativePath: '/sys/class/power_supply/BAT0',
+    }),
+  )
   const summary = summarize([battery(), display], display)
   assert.equal(summary.percent, 87)
   assert.equal(summary.state, 'discharging')
@@ -164,18 +181,21 @@ test('a display device supplies the aggregate truth', () => {
 })
 
 test('multiple batteries aggregate by full capacity when there is no display', () => {
-  const second = device_of(`${DEVICES}/battery_BAT1`, properties_of({
-    Type: 2,
-    State: 4,
-    Percentage: 100,
-    Energy: 30,
-    EnergyFull: 30,
-    EnergyFullDesign: 40,
-    EnergyRate: 0,
-    Voltage: 10,
-    CycleCount: 50,
-    IsPresent: true,
-  }))
+  const second = device_of(
+    `${DEVICES}/battery_BAT1`,
+    properties_of({
+      Type: 2,
+      State: 4,
+      Percentage: 100,
+      Energy: 30,
+      EnergyFull: 30,
+      EnergyFullDesign: 40,
+      EnergyRate: 0,
+      Voltage: 10,
+      CycleCount: 50,
+      IsPresent: true,
+    }),
+  )
   const summary = summarize([battery(), second], null)
   assert.equal(summary.count, 2)
   assert.equal(summary.percent, 69)

@@ -1,6 +1,6 @@
 // render-picture — filters, transforms, alpha maps and component-alpha sources.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { create_state, ROOT_WINDOW } from '../src/server/state.js'
 import { install_extensions } from '../src/server/extensions.js'
 import { create_client, receive, take_output } from '../src/server/connection.js'
@@ -9,7 +9,7 @@ import { renderer_of } from '../src/server/render_ops.js'
 import { picture_format } from 'rt:x11/server/pictures.js'
 import { CORE, ERROR } from 'rt:x11/server/protocol/opcodes.js'
 import { CP } from 'rt:x11/server/protocol/render.js'
-import { named_body, request, send, setup_request, u16, u32, i16 } from './wire.js'
+import { i16, named_body, request, send, setup_request, u16, u32 } from './wire.js'
 
 const WINDOW = 0x200020
 const PICTURE = 0x200021
@@ -38,34 +38,85 @@ const open = () => {
 }
 
 const create_window = (state, client, id) =>
-  send(state, client, request(CORE.CreateWindow, 0, [
-    ...u32(id), ...u32(ROOT_WINDOW), ...u16(0), ...u16(0), ...u16(8), ...u16(8),
-    ...u16(0), ...u16(1), ...u32(0), ...u32(0),
-  ]))
+  send(
+    state,
+    client,
+    request(CORE.CreateWindow, 0, [
+      ...u32(id),
+      ...u32(ROOT_WINDOW),
+      ...u16(0),
+      ...u16(0),
+      ...u16(8),
+      ...u16(8),
+      ...u16(0),
+      ...u16(1),
+      ...u32(0),
+      ...u32(0),
+    ]),
+  )
 
 const create_pixmap = (state, client, id, width, height, depth = 24) =>
-  send(state, client, request(CORE.CreatePixmap, depth, [...u32(id), ...u32(ROOT_WINDOW), ...u16(width), ...u16(height)]))
+  send(
+    state,
+    client,
+    request(CORE.CreatePixmap, depth, [...u32(id), ...u32(ROOT_WINDOW), ...u16(width), ...u16(height)]),
+  )
 
 const upload = (state, id, width, height, pixels) =>
   renderer_of(state).queue({
-    kind: 'upload', image: drawable_image(state, state.resources.get(id)),
-    x: 0, y: 0, width, height, stride: width * 4, bytes: new Uint8Array(pixels.flat()),
+    kind: 'upload',
+    image: drawable_image(state, state.resources.get(id)),
+    x: 0,
+    y: 0,
+    width,
+    height,
+    stride: width * 4,
+    bytes: new Uint8Array(pixels.flat()),
   })
 
 const create_picture = (state, client, render, id, drawable, depth, mask = 0, values = []) =>
-  send(state, client, request(render, 4, [
-    ...u32(id), ...u32(drawable), ...u32(picture_format(depth).id), ...u32(mask), ...values.flat(),
-  ]))
+  send(
+    state,
+    client,
+    request(render, 4, [
+      ...u32(id),
+      ...u32(drawable),
+      ...u32(picture_format(depth).id),
+      ...u32(mask),
+      ...values.flat(),
+    ]),
+  )
 
 const solid = (state, client, render, id, rgb) =>
   send(state, client, request(render, 33, [...u32(id), ...color(...rgb)]))
 
-const composite = (state, client, render, { op = 1, src, mask = 0, dst, srcX = 0, srcY = 0, maskX = 0, maskY = 0, dstX = 0, dstY = 0, width, height = 1 }) =>
-  send(state, client, request(render, 8, [
-    op, 0, 0, 0, ...u32(src), ...u32(mask), ...u32(dst),
-    ...i16(srcX), ...i16(srcY), ...i16(maskX), ...i16(maskY), ...i16(dstX), ...i16(dstY),
-    ...u16(width), ...u16(height),
-  ]))
+const composite = (
+  state,
+  client,
+  render,
+  { op = 1, src, mask = 0, dst, srcX = 0, srcY = 0, maskX = 0, maskY = 0, dstX = 0, dstY = 0, width, height = 1 },
+) =>
+  send(
+    state,
+    client,
+    request(render, 8, [
+      op,
+      0,
+      0,
+      0,
+      ...u32(src),
+      ...u32(mask),
+      ...u32(dst),
+      ...i16(srcX),
+      ...i16(srcY),
+      ...i16(maskX),
+      ...i16(maskY),
+      ...i16(dstX),
+      ...i16(dstY),
+      ...u16(width),
+      ...u16(height),
+    ]),
+  )
 
 const set_filter = (state, client, render, id, name) =>
   send(state, client, request(render, 30, [...u32(id), ...u16(name.length), 0, 0, ...new TextEncoder().encode(name)]))
@@ -146,7 +197,10 @@ await test('bilinear filtering interpolates a magnified source', async () => {
 })
 
 await test('SetPictureTransform applies an axis-aligned scale and translation', async () => {
-  const { state, client, render } = scene([pixel(255, 0, 0), pixel(0, 255, 0), pixel(0, 0, 255), pixel(255, 255, 255)], 2)
+  const { state, client, render } = scene(
+    [pixel(255, 0, 0), pixel(0, 255, 0), pixel(0, 0, 255), pixel(255, 255, 255)],
+    2,
+  )
   set_transform(state, client, render, SOURCE_PICTURE, [2, 0, 0, 0, 1, 0, 0, 0, 1])
   assert.equal(composite(state, client, render, { src: SOURCE_PICTURE, dst: TARGET_PICTURE, width: 2 }), null)
   const scaled = await read_pixels(state, TARGET_PIXMAP, 2)
@@ -166,14 +220,23 @@ await test('a mask picture transform scales mask sampling', async () => {
   const { state, client, render } = scene([pixel(255, 0, 0)], 2)
   create_pixmap(state, client, ALPHA_PIXMAP, 4, 1)
   upload(state, ALPHA_PIXMAP, 4, 1, [
-    pixel(0, 0, 0, 0), pixel(0, 0, 0, 0xff), pixel(0, 0, 0, 0), pixel(0, 0, 0, 0xff),
+    pixel(0, 0, 0, 0),
+    pixel(0, 0, 0, 0xff),
+    pixel(0, 0, 0, 0),
+    pixel(0, 0, 0, 0xff),
   ])
   create_picture(state, client, render, ALPHA_PICTURE, ALPHA_PIXMAP, 24)
   solid(state, client, render, SOLID, [0xffff, 0xffff, 0xffff])
   set_transform(state, client, render, ALPHA_PICTURE, [2, 0, 0, 0, 1, 0, 0, 0, 1])
-  assert.equal(composite(state, client, render, {
-    src: SOLID, mask: ALPHA_PICTURE, dst: TARGET_PICTURE, width: 2,
-  }), null)
+  assert.equal(
+    composite(state, client, render, {
+      src: SOLID,
+      mask: ALPHA_PICTURE,
+      dst: TARGET_PICTURE,
+      width: 2,
+    }),
+    null,
+  )
   const pixels = await read_pixels(state, TARGET_PIXMAP, 2)
   assert.deepEqual(at(pixels, 0, 2), [0xff, 0xff, 0xff, 0xff], 'dest x=0 sees mask x=1 (covered)')
   assert.deepEqual(at(pixels, 1, 2), [0xff, 0xff, 0xff, 0xff], 'dest x=1 sees mask x=3 (covered)')

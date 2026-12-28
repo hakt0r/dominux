@@ -1,6 +1,6 @@
 // splash — layout, BGRA frame production, prompt routing and key capture.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { create_splash, install_key_capture, parse_wordmark, splash_layout } from '../src/server/splash.js'
 import { palette_of } from '../src/bar/theme.js'
 
@@ -74,8 +74,7 @@ const create_test_splash = async (options = {}) =>
     },
   })
 
-const pixel = (frame, x, y) =>
-  [...frame.pixels.subarray((y * frame.width + x) * 4, (y * frame.width + x) * 4 + 4)]
+const pixel = (frame, x, y) => [...frame.pixels.subarray((y * frame.width + x) * 4, (y * frame.width + x) * 4 + 4)]
 
 await test('the contrib wordmark supplies the title and tagline', () => {
   assert.deepEqual(parse_wordmark(WORDMARK_HTML), { title: 'dominux', tagline: 'X11  ·  DRM  ·  VULKAN' })
@@ -127,8 +126,11 @@ await test('progress changes the bar and the version, an unchanged model is cach
   const splash = await create_test_splash({ boot })
   const layout = splash_layout({ width: 640, height: 400, scale: 1 })
   const empty = splash.frame(0)
-  assert.deepEqual(pixel(empty, layout.bar.x + layout.bar.width - 2, layout.bar.y + 1), [61, 42, 42, 255],
-    'the unfilled end of the track')
+  assert.deepEqual(
+    pixel(empty, layout.bar.x + layout.bar.width - 2, layout.bar.y + 1),
+    [61, 42, 42, 255],
+    'the unfilled end of the track',
+  )
   assert.equal(splash.frame(500), empty, 'an unchanged model reuses the frame')
   boot.set({ progress: 0.9, label: 'shell', state: 'synthetic' })
   const filled = splash.frame(1000)
@@ -187,6 +189,11 @@ await test('key capture diverts pressed and released keys away from the client s
   state.input.keysDown.add(38)
   assert.equal(state.input.keysDown.has(38), false, 'the client set never sees a captured key')
   assert.deepEqual(splash.keys[1], {
-    keycode: 38, pressed: true, shift: false, state: 0, keyval: 0x61, text: 'a',
+    keycode: 38,
+    pressed: true,
+    shift: false,
+    state: 0,
+    keyval: 0x61,
+    text: 'a',
   })
 })

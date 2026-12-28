@@ -3,7 +3,7 @@
 // device/hierarchy changes on all devices in two separate requests; dropping
 // the first selection is what makes a GTK4 window ignore every click.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { CORE } from 'rt:x11/server/protocol/opcodes.js'
 import { XINPUT, XINPUT_EVENT } from 'rt:x11/server/protocol/xinput.js'
 import { button } from '../src/server/input.js'
@@ -26,7 +26,11 @@ const extension_major = (state, client) => {
 const mask_entry = (deviceid, words) => [...u16(deviceid), ...u16(words.length), ...words.flatMap(u32)]
 
 const select = (state, client, major, window, entries) =>
-  send(state, client, request(major, XINPUT.XISelectEvents, [...u32(window), ...u16(entries.length), ...u16(0), ...entries.flat()]))
+  send(
+    state,
+    client,
+    request(major, XINPUT.XISelectEvents, [...u32(window), ...u16(entries.length), ...u16(0), ...entries.flat()]),
+  )
 
 const selected = (state, client, major, window) => {
   const reply = send(state, client, request(major, XINPUT.XIGetSelectedEvents, [...u32(window)]))
@@ -77,7 +81,12 @@ await test('a button press reaches a client that only selected XI2 events', () =
   assert.notEqual(output, null, 'the press is delivered')
   assert.equal(output.bytes.length, 84, 'exactly one device event, not a duplicate')
   assert.deepEqual(xi2_event(output.bytes), {
-    type: 35, extension: major, evtype: XINPUT_EVENT.ButtonPress, deviceid: 2, detail: 1, event: window,
+    type: 35,
+    extension: major,
+    evtype: XINPUT_EVENT.ButtonPress,
+    deviceid: 2,
+    detail: 1,
+    event: window,
   })
 })
 

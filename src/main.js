@@ -1,6 +1,6 @@
 import { args, exit } from 'rt:os'
 import { env, readFile } from 'rt:io'
-import { merge_config, config_path, defaults, resolve_xkb } from './config.js'
+import { config_path, defaults, merge_config, resolve_xkb } from './config.js'
 import { open_log } from './log.js'
 import { create_state } from './server/state.js'
 import { install_extensions } from './server/extensions.js'
@@ -20,16 +20,41 @@ import { choose_display, report_displayfd } from './backend/displayfd.js'
 import { flush_readbacks } from './server/render_ops.js'
 import { serve } from './server/loop.js'
 import { presentation } from './version.js'
-const SERVER_FLAG = '--server', as_null = () => null
-const XKB_ENV = ['XKB_DEFAULT_RULES', 'XKB_DEFAULT_MODEL', 'XKB_DEFAULT_LAYOUT', 'XKB_DEFAULT_VARIANT', 'XKB_DEFAULT_OPTIONS']
-const SEAT_ENV = ['DOMINUX_SEAT', 'XDG_SEAT', 'DOMINUX_SEAT_CARDS', 'DOMINUX_SEAT_OUTPUTS', 'DOMINUX_SEAT_INPUTS',
-  'DOMINUX_SEAT_AUTH_DIR', 'DOMINUX_VT', 'XDG_VTNR', 'DOMINUX_VT_MODE', 'DOMINUX_VT_ACTIVATE',
-  'DOMINUX_DISPLAY', 'DOMINUX_LEASE_FD', 'DOMINUX_LEASE_SOCKET', 'DOMINUX_SEAT_LEASE',]
+import { the_null } from './async.js'
+const SERVER_FLAG = '--server'
+const XKB_ENV = [
+  'XKB_DEFAULT_RULES',
+  'XKB_DEFAULT_MODEL',
+  'XKB_DEFAULT_LAYOUT',
+  'XKB_DEFAULT_VARIANT',
+  'XKB_DEFAULT_OPTIONS',
+]
+const SEAT_ENV = [
+  'DOMINUX_SEAT',
+  'XDG_SEAT',
+  'DOMINUX_SEAT_CARDS',
+  'DOMINUX_SEAT_OUTPUTS',
+  'DOMINUX_SEAT_INPUTS',
+  'DOMINUX_SEAT_AUTH_DIR',
+  'DOMINUX_VT',
+  'XDG_VTNR',
+  'DOMINUX_VT_MODE',
+  'DOMINUX_VT_ACTIVATE',
+  'DOMINUX_DISPLAY',
+  'DOMINUX_LEASE_FD',
+  'DOMINUX_LEASE_SOCKET',
+  'DOMINUX_SEAT_LEASE',
+]
 const read_env_map = (names) => Object.fromEntries(names.map((name) => [name, env(name)]))
-const without_marker = (argv) => (argv[0] === SERVER_FLAG ? argv.slice(1) : argv), is_entry = (argv0) => String(argv0 ?? '').endsWith('src/main.js')
-const display_scale = (state) => (state.view?.active === true ? Number(state.view.scale) || 1: (Number(state.scale?.milli ?? 1000) || 1000) / 1000)
+const without_marker = (argv) => (argv[0] === SERVER_FLAG ? argv.slice(1) : argv),
+  is_entry = (argv0) => String(argv0 ?? '').endsWith('src/main.js')
+const display_scale = (
+  state,
+) => (state.view?.active === true ? Number(state.view.scale) || 1 : (Number(state.scale?.milli ?? 1000) || 1000) / 1000)
 const install_xkb = async (state, config, log) => {
-  const keyboard = await load_default_keyboard_file(), rmlvo = resolve_xkb(config, read_env_map(XKB_ENV), keyboard), session = await create_keyboard(rmlvo)
+  const keyboard = await load_default_keyboard_file(),
+    rmlvo = resolve_xkb(config, read_env_map(XKB_ENV), keyboard),
+    session = await create_keyboard(rmlvo)
   install_keyboard(state, session)
   if (session.native === true) log.info('xkb', 'keymap loaded', { ...rmlvo, groups: session.model.groups })
   else log.warn('xkb', 'using builtin layout', { ...rmlvo, reason: session.reason })
@@ -37,10 +62,11 @@ const install_xkb = async (state, config, log) => {
 }
 const displayfd_reporter = (config, log) => {
   if (config.displayfd === null) return null
-  return () => report_displayfd(config, config.display).catch((error) => {
+  const on_error = (error) => {
     log.error('displayfd', 'cannot report the chosen display; exiting', { error: error.message })
     exit(1)
-  })
+  }
+  return () => report_displayfd(config, config.display).catch(on_error)
 }
 const watch_maps = (state) => {
   const notify_mapped = state.hooks.drawables.notify_mapped
@@ -58,7 +84,13 @@ const attach_splash = async (state, config, log) => {
     feed.stop()
     show_cursor(state)
   }
-  const assets = await load_splash_assets({ boot, askpass, scale: display_scale(state), on_tick: (t) => feed.tick(t), on_dismiss,})
+  const assets = await load_splash_assets({
+    boot,
+    askpass,
+    scale: display_scale(state),
+    on_tick: (t) => feed.tick(t),
+    on_dismiss,
+  })
   const splash = create_splash({ state, assets })
   hide_cursor(state)
   state.boot = boot
@@ -73,16 +105,19 @@ const attach_splash = async (state, config, log) => {
 const when_serving = (state, report) => {
   let running = state.running
   let reported = false
-  Object.defineProperty(state, 'running', { get: () => running, set: (value) => {
+  Object.defineProperty(state, 'running', {
+    get: () => running,
+    set: (value) => {
       running = value
       if (value !== true || reported) return
       reported = true
       report()
-    },})
+    },
+  })
 }
 const read_json = async (path) => {
   if (path === null) return null
-  const text = await readFile(path, { encoding: 'utf8' }).catch(as_null)
+  const text = await readFile(path, { encoding: 'utf8' }).catch(the_null)
   if (text === null) return null
   try {
     return JSON.parse(text)
@@ -92,15 +127,23 @@ const read_json = async (path) => {
 }
 const load_auth = async (config, log) => {
   if (config.noauth === true || config.authFile === null) return null
-  const bytes = await readFile(config.authFile).catch(as_null)
+  const bytes = await readFile(config.authFile).catch(the_null)
   if (bytes === null) {
     log.warn('auth', 'Xauthority not readable; only -noauth clients can connect', { path: config.authFile })
     return null
   }
   return parse_xauth(bytes)
 }
-const banner = (log, config) => log.info('dominux', presentation(), { display: config.display, card: config.card, cards: config.cards, seat: config.seat,
-  vt: config.vt, vtMode: config.vtMode, leaseFd: config.leaseFd,})
+const banner = (log, config) =>
+  log.info('dominux', presentation(), {
+    display: config.display,
+    card: config.card,
+    cards: config.cards,
+    seat: config.seat,
+    vt: config.vt,
+    vtMode: config.vtMode,
+    leaseFd: config.leaseFd,
+  })
 export async function main(argv) {
   const requested = config_path(without_marker(argv)), fileConfig = await read_json(requested ?? '/etc/dominux.json')
   const config = merge_config(fileConfig, without_marker(argv), read_env_map(SEAT_ENV))
@@ -109,7 +152,9 @@ export async function main(argv) {
     return
   }
   if (config.help === true) {
-    console.log('dominux [flags] [:display]\n  -auth FILE  -noauth  -seat NAME  -card PATH  -cards LIST  -output NAME  -outputs LIST\n  -input LIST  -vt N  -vt-mode handover|seat|none  -no-auto-activate  -lease-fd N\n  -listen TRANSPORT  -nolisten TRANSPORT  -port N\n  -xkb-rules NAME  -xkb-model NAME  -xkb-layout NAME  -xkb-variant NAME  -xkb-options LIST\n  -headless  -nosplash  -displayfd N  -logfile PATH  -logverbose LEVEL  -config FILE')
+    console.log(
+      'dominux [flags] [:display]\n  -auth FILE  -noauth  -seat NAME  -card PATH  -cards LIST  -output NAME  -outputs LIST\n  -input LIST  -vt N  -vt-mode handover|seat|none  -no-auto-activate  -lease-fd N\n  -listen TRANSPORT  -nolisten TRANSPORT  -port N\n  -xkb-rules NAME  -xkb-model NAME  -xkb-layout NAME  -xkb-variant NAME  -xkb-options LIST\n  -headless  -nosplash  -displayfd N  -logfile PATH  -logverbose LEVEL  -config FILE',
+    )
     return
   }
   const log = open_log(config.logLevel, config.logFile)

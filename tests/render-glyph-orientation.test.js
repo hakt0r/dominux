@@ -2,7 +2,7 @@
 // and a mask never paints outside its glyph box; core 1px lines stay on their
 // own pixel row.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { create_state, ROOT_WINDOW } from '../src/server/state.js'
 import { install_extensions } from '../src/server/extensions.js'
 import { create_client, receive, take_output } from '../src/server/connection.js'
@@ -12,7 +12,7 @@ import { picture_format } from 'rt:x11/server/pictures.js'
 import { CORE, GC } from 'rt:x11/server/protocol/opcodes.js'
 import { create_vulkan } from '../src/backend/vulkan.js'
 import { create_renderer } from '../src/backend/vk/renderer.js'
-import { named_body, request, send, setup_request, u16, u32, i16 } from './wire.js'
+import { i16, named_body, request, send, setup_request, u16, u32 } from './wire.js'
 
 const WIDTH = 8
 const HEIGHT = 6
@@ -58,17 +58,37 @@ const open = (use_vk, width = WIDTH, height = HEIGHT) => {
 const color = (red, green, blue, alpha = 0xffff) => [...u16(red), ...u16(green), ...u16(blue), ...u16(alpha)]
 
 const create_pixmap = (state, client, id, depth, width, height) =>
-  send(state, client, request(CORE.CreatePixmap, depth, [...u32(id), ...u32(ROOT_WINDOW), ...u16(width), ...u16(height)]))
+  send(
+    state,
+    client,
+    request(CORE.CreatePixmap, depth, [...u32(id), ...u32(ROOT_WINDOW), ...u16(width), ...u16(height)]),
+  )
 
 const create_picture = (state, client, render, id, drawable, depth) =>
   send(state, client, request(render, 4, [...u32(id), ...u32(drawable), ...u32(picture_format(depth).id), ...u32(0)]))
 
 const clear_target = (state, client, render, src, dst, width, height) =>
-  send(state, client, request(render, 8, [
-    0, 0, 0, 0, ...u32(src), ...u32(0), ...u32(dst),
-    ...i16(0), ...i16(0), ...i16(0), ...i16(0), ...i16(0), ...i16(0),
-    ...u16(width), ...u16(height),
-  ]))
+  send(
+    state,
+    client,
+    request(render, 8, [
+      0,
+      0,
+      0,
+      0,
+      ...u32(src),
+      ...u32(0),
+      ...u32(dst),
+      ...i16(0),
+      ...i16(0),
+      ...i16(0),
+      ...i16(0),
+      ...i16(0),
+      ...i16(0),
+      ...u16(width),
+      ...u16(height),
+    ]),
+  )
 
 const solid = (state, client, render, id, rgb, alpha = 0xffff) =>
   send(state, client, request(render, 33, [...u32(id), ...color(...rgb, alpha)]))
@@ -77,17 +97,50 @@ const create_glyph_set = (state, client, render, id, format) =>
   send(state, client, request(render, 17, [...u32(id), ...u32(format)]))
 
 const add_glyph = (state, client, render, { width, height, bytes }) =>
-  send(state, client, request(render, 20, [
-    ...u32(GLYPH_SET), ...u32(1), ...u32(1),
-    ...u16(width), ...u16(height), ...i16(0), ...i16(0), ...i16(width), ...i16(0),
-    ...bytes,
-  ]))
+  send(
+    state,
+    client,
+    request(render, 20, [
+      ...u32(GLYPH_SET),
+      ...u32(1),
+      ...u32(1),
+      ...u16(width),
+      ...u16(height),
+      ...i16(0),
+      ...i16(0),
+      ...i16(width),
+      ...i16(0),
+      ...bytes,
+    ]),
+  )
 
 const composite_glyph = (state, client, render, { x, y }) =>
-  send(state, client, request(render, 23, [
-    3, 0, 0, 0, ...u32(SOURCE), ...u32(PICTURE), ...u32(0), ...u32(GLYPH_SET), ...i16(0), ...i16(0),
-    1, 0, 0, 0, ...i16(x), ...i16(y), 1, 0, 0, 0,
-  ]))
+  send(
+    state,
+    client,
+    request(render, 23, [
+      3,
+      0,
+      0,
+      0,
+      ...u32(SOURCE),
+      ...u32(PICTURE),
+      ...u32(0),
+      ...u32(GLYPH_SET),
+      ...i16(0),
+      ...i16(0),
+      1,
+      0,
+      0,
+      0,
+      ...i16(x),
+      ...i16(y),
+      1,
+      0,
+      0,
+      0,
+    ]),
+  )
 
 const readback = async (state, id, width, height) => {
   const renderer = renderer_of(state)
@@ -102,7 +155,9 @@ const alpha_at = (pixels, width, x, y) => pixels[(y * width + x) * 4 + 3]
 const a8_row = (width, row) => {
   const stride = (width + 3) & ~3
   const out = new Array(stride).fill(0)
-  row.forEach((value, x) => { out[x] = value })
+  row.forEach((value, x) => {
+    out[x] = value
+  })
   return out
 }
 
@@ -156,7 +211,12 @@ const run_argb = async (use_vk) => {
   ]
   const rows = coverage.map((row) => argb_row(row))
   const pixels = await glyph_scene(use_vk, {
-    format: 32, width: 3, height: 3, rows, source: [0xffff, 0xffff, 0xffff], alpha: 0x8000,
+    format: 32,
+    width: 3,
+    height: 3,
+    rows,
+    source: [0xffff, 0xffff, 0xffff],
+    alpha: 0x8000,
   })
   check_outside(pixels, { x: 2, y: 1, width: 3, height: 3 }, WIDTH)
   const top_left = at(pixels, WIDTH, 2, 1)
@@ -190,8 +250,20 @@ if (vulkan !== null) {
 const line_scene = async (use_vk, points) => {
   const { state, client } = open(use_vk, 8, 8)
   create_pixmap(state, client, PIXMAP, 24, 8, 8)
-  send(state, client, request(CORE.CreateGC, 0, [...u32(GC_ID), ...u32(PIXMAP), ...u32(GC.Foreground), ...u32(0x00ffffff)]))
-  send(state, client, request(CORE.PolyLine, 0, [...u32(PIXMAP), ...u32(GC_ID), ...points.flatMap((point) => [...i16(point.x), ...i16(point.y)])]))
+  send(
+    state,
+    client,
+    request(CORE.CreateGC, 0, [...u32(GC_ID), ...u32(PIXMAP), ...u32(GC.Foreground), ...u32(0x00ffffff)]),
+  )
+  send(
+    state,
+    client,
+    request(CORE.PolyLine, 0, [
+      ...u32(PIXMAP),
+      ...u32(GC_ID),
+      ...points.flatMap((point) => [...i16(point.x), ...i16(point.y)]),
+    ]),
+  )
   return readback(state, PIXMAP, 8, 8)
 }
 

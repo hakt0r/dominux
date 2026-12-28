@@ -1,7 +1,7 @@
 // xinput-master-events — master deviceid / slave sourceid delivery, core-only
 // core events and dynamic slave reattachment.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { CORE, EVENT_MASK } from 'rt:x11/server/protocol/opcodes.js'
 import { XINPUT, XINPUT_EVENT, XINPUT_HIERARCHY } from 'rt:x11/server/protocol/xinput.js'
 import { create_device } from '../src/backend/evdev_events.js'
@@ -26,8 +26,15 @@ const add_master_body = (name) => {
   const bytes = [...new TextEncoder().encode(name)]
   const words = Math.ceil((8 + bytes.length) / 4)
   const padding = words * 4 - 8 - bytes.length
-  return [...u16(XINPUT_HIERARCHY.AddMaster), ...u16(words), ...u16(bytes.length), 0, 1,
-    ...bytes, ...new Array(padding).fill(0)]
+  return [
+    ...u16(XINPUT_HIERARCHY.AddMaster),
+    ...u16(words),
+    ...u16(bytes.length),
+    0,
+    1,
+    ...bytes,
+    ...new Array(padding).fill(0),
+  ]
 }
 const hierarchy = (changes) => [...u16(changes.length), 0, 0, ...changes.flat()]
 const attach_slave = (id, master) => [...u16(XINPUT_HIERARCHY.AttachSlave), ...u16(2), ...u16(id), ...u16(master)]
@@ -35,7 +42,8 @@ const detach_slave = (id) => [...u16(XINPUT_HIERARCHY.DetachSlave), ...u16(2), .
 
 const pointer_slave = (state, name, path) => {
   const evdev = create_device({
-    name, path,
+    name,
+    path,
     caps: { pointer: true, left: true, relative: true, buttonCount: 5 },
   })
   const record = attach_evdev(state, evdev)
@@ -43,8 +51,18 @@ const pointer_slave = (state, name, path) => {
 }
 
 const select = (state, client, major, deviceid, mask) =>
-  send(state, client, request(major, XINPUT.XISelectEvents,
-    [...u32(state.screen.root), ...u16(1), ...u16(0), ...u16(deviceid), ...u16(1), ...u32(mask)]))
+  send(
+    state,
+    client,
+    request(major, XINPUT.XISelectEvents, [
+      ...u32(state.screen.root),
+      ...u16(1),
+      ...u16(0),
+      ...u16(deviceid),
+      ...u16(1),
+      ...u32(mask),
+    ]),
+  )
 
 const xi_events = (client, type) => {
   const events = client.out.filter((bytes) => bytes[0] === 35 && view(bytes).getUint16(8, true) === type)
@@ -125,7 +143,9 @@ await test('raw selections keep the master deviceid and sourceid across masters'
   select(state, client, major, slave.id, RAW_BUTTON_PRESS)
   const source = device_source(evdev, state)
   button(state, 1, true, source)
-  const raw = client.out.find((bytes) => bytes[0] === 35 && view(bytes).getUint16(8, true) === XINPUT_EVENT.RawButtonPress)
+  const raw = client.out.find((bytes) =>
+    bytes[0] === 35 && view(bytes).getUint16(8, true) === XINPUT_EVENT.RawButtonPress
+  )
   assert.ok(raw !== undefined, 'the raw event was delivered')
   assert.equal(view(raw).getUint16(10, true), 6, 'raw deviceid names the master')
   assert.equal(view(raw).getUint16(20, true), slave.id, 'raw sourceid names the slave')

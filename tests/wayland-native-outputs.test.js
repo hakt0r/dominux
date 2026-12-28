@@ -2,7 +2,7 @@
 // zxdg_output_v1, surface enter/leave and output removal against the built
 // libdominux-wl.so.1. Skips cleanly when the library or libwayland is absent.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { dlopen, readMemory, writeMemory } from 'rt:ffi'
 import { mkdir, remove } from 'rt:io'
 
@@ -235,25 +235,33 @@ if (probed === null) {
       const manager_name = globals.get('zxdg_output_manager_v1').name
       const compositor_name = globals.get('wl_compositor').name
 
-      const bind = (name, iface, version, id) =>
-        request(2, 0, u32(name), text(iface), u32(version), u32(id))
-      await write_bytes(libc, client_fd, concat([
-        bind(output_name, 'wl_output', 4, 3),
-        bind(manager_name, 'zxdg_output_manager_v1', 3, 4),
-        bind(compositor_name, 'wl_compositor', 6, 5),
-      ]))
+      const bind = (name, iface, version, id) => request(2, 0, u32(name), text(iface), u32(version), u32(id))
+      await write_bytes(
+        libc,
+        client_fd,
+        concat([
+          bind(output_name, 'wl_output', 4, 3),
+          bind(manager_name, 'zxdg_output_manager_v1', 3, 4),
+          bind(compositor_name, 'wl_compositor', 6, 5),
+        ]),
+      )
       await reader.until((frames) => frames.some((frame) => frame.object === 3 && frame.opcode === 2))
       const output_frames = reader.frames.filter((frame) => frame.object === 3)
       const geometry = output_frames.find((frame) => frame.opcode === 0)
-      const geometry_view = new DataView(geometry.payload.buffer, geometry.payload.byteOffset,
-        geometry.payload.byteLength)
+      const geometry_view = new DataView(
+        geometry.payload.buffer,
+        geometry.payload.byteOffset,
+        geometry.payload.byteLength,
+      )
       const make = read_string(geometry.payload, 20)
       const model = read_string(geometry.payload, make.next)
-      const transform = new DataView(geometry.payload.buffer, geometry.payload.byteOffset,
-        geometry.payload.byteLength).getInt32(model.next, true)
+      const transform = new DataView(geometry.payload.buffer, geometry.payload.byteOffset, geometry.payload.byteLength)
+        .getInt32(model.next, true)
       assert.deepEqual([
-        geometry_view.getInt32(0, true), geometry_view.getInt32(4, true),
-        geometry_view.getInt32(8, true), geometry_view.getInt32(12, true),
+        geometry_view.getInt32(0, true),
+        geometry_view.getInt32(4, true),
+        geometry_view.getInt32(8, true),
+        geometry_view.getInt32(12, true),
       ], [100, 200, 600, 340])
       assert.equal(make.value, 'Dom')
       assert.equal(model.value, 'Panel')
@@ -262,7 +270,9 @@ if (probed === null) {
       const mode_view = new DataView(mode.payload.buffer, mode.payload.byteOffset, mode.payload.byteLength)
       assert.equal(mode_view.getUint32(0, true), WL_MODE_CURRENT | WL_MODE_PREFERRED)
       assert.deepEqual([
-        mode_view.getInt32(4, true), mode_view.getInt32(8, true), mode_view.getInt32(12, true),
+        mode_view.getInt32(4, true),
+        mode_view.getInt32(8, true),
+        mode_view.getInt32(12, true),
       ], [1280, 720, 75000])
       const scale = output_frames.find((frame) => frame.opcode === 3)
       assert.equal(new DataView(scale.payload.buffer, scale.payload.byteOffset, 4).getInt32(0, true), 2)
@@ -289,8 +299,10 @@ if (probed === null) {
       const last_pos = updates.filter((frame) => frame.opcode === 0).at(-1)
       const last_view = new DataView(last_pos.payload.buffer, last_pos.payload.byteOffset, 8)
       assert.deepEqual([last_view.getInt32(0, true), last_view.getInt32(4, true)], [60, 70])
-      assert.ok(reader.frames.some((frame) => frame.object === 3 && frame.opcode === 2),
-        'wl_output.done follows the xdg-output update')
+      assert.ok(
+        reader.frames.some((frame) => frame.object === 3 && frame.opcode === 2),
+        'wl_output.done follows the xdg-output update',
+      )
 
       await write_bytes(libc, client_fd, request(5, 0, u32(7)))
       await symbols.dispatch.call(0)
@@ -309,8 +321,7 @@ if (probed === null) {
       assert.equal(Number(await symbols.output_remove.call(0)), 0)
       await reader.until((frames) => frames.some((frame) => frame.object === 2 && frame.opcode === 1))
       const removed = reader.frames.find((frame) => frame.object === 2 && frame.opcode === 1)
-      assert.equal(new DataView(removed.payload.buffer, removed.payload.byteOffset, 4).getUint32(0, true),
-        output_name)
+      assert.equal(new DataView(removed.payload.buffer, removed.payload.byteOffset, 4).getUint32(0, true), output_name)
       const leaves = reader.frames.filter((frame) => frame.object === 7 && frame.opcode === 1)
       assert.ok(leaves.length >= 2, 'the removed output leaves the entered surface')
     } finally {

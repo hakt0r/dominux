@@ -1,8 +1,8 @@
 // splash-log — the boot log panel is the display list: sequence gutter, unit
 // tones, a highlighted newest line and a label that names the current unit.
 
-import { test, assert } from 'test:runner'
-import { EMPTY_LOG, create_splash, log_tail, splash_layout, splash_runs } from '../src/server/splash.js'
+import { assert, test } from 'test:runner'
+import { create_splash, EMPTY_LOG, log_tail, splash_layout, splash_runs } from '../src/server/splash.js'
 import { palette_of } from '../src/bar/theme.js'
 import { text_width } from '../src/bar/bitmap.js'
 
@@ -20,7 +20,10 @@ const CURRENT = 'Starting NetworkManager.service...'
 const VIEW = { width: 1920, height: 1080, scale: 2 }
 const FULL = Array.from({ length: 24 }, (_, index) => (index === 23 ? CURRENT : `boot line ${index + 1}`))
 const NARROW = { width: 956, height: 1011, scale: 1 }
-const NARROW_LINES = Array.from({ length: 26 }, (_, index) => (index === 25 ? CURRENT : `[    0.000000] console row ${index + 1}`))
+const NARROW_LINES = Array.from(
+  { length: 26 },
+  (_, index) => (index === 25 ? CURRENT : `[    0.000000] console row ${index + 1}`),
+)
 
 const content = (overrides = {}) => ({
   lines: LINES,
@@ -41,9 +44,11 @@ const content = (overrides = {}) => ({
 
 const line_runs = (runs) => runs.filter((run) => /^log:\d+$/.test(run.id))
 const gutter_runs = (runs) => runs.filter((run) => run.id.endsWith(':gutter'))
-const run_width = (run) => run.segments === undefined
-  ? text_width(run.text, Math.max(1, Math.round(run.size / 8)))
-  : run.segments.reduce((total, segment) => total + text_width(segment.text, Math.max(1, Math.round(run.size / 8))), 0)
+const run_width = (run) =>
+  run.segments === undefined ? text_width(run.text, Math.max(1, Math.round(run.size / 8))) : run.segments.reduce(
+    (total, segment) => total + text_width(segment.text, Math.max(1, Math.round(run.size / 8))),
+    0,
+  )
 const run_box = (run) => {
   const width = run_width(run)
   const left = run.right !== undefined ? run.right - width : run.center !== undefined ? run.center - width / 2 : run.x
@@ -222,8 +227,10 @@ await test('the 956x1011 console layout keeps every run inside the panel', () =>
   assert.ok(layout.title.limit <= layout.panel.x + layout.panel.width, 'the wordmark limit stays inside the panel')
   assert.ok(layout.title.x + titleWidth <= layout.title.limit, 'the measured wordmark fits its column')
   assert.equal(layout.log.lines, NARROW_LINES.length, 'all 26 console rows are visible')
-  assert.ok(layout.logPanel.height <= layout.log.lines * layout.log.lineHeight + layout.log.chrome + 1,
-    'the panel is sized to the rows it uses, with no empty tail')
+  assert.ok(
+    layout.logPanel.height <= layout.log.lines * layout.log.lineHeight + layout.log.chrome + 1,
+    'the panel is sized to the rows it uses, with no empty tail',
+  )
   for (const run of runs) {
     const box = run_box(run)
     assert.ok(box.left >= layout.panel.x, `run ${run.id} starts at or right of the panel: ${box.left}`)

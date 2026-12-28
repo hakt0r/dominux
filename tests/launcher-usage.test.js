@@ -1,6 +1,6 @@
 // launcher usage — the learning table: parse, prune, bump, round trip.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { create_usage, parse_usage, serialize_usage } from '../src/launcher/usage.js'
 
 const DAY = 86400000

@@ -1,15 +1,15 @@
 // boot — the log ring, systemd progress mapping, current-unit derivation and
 // the /proc identity block the splash masthead shows.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import {
-  SYSTEMD_CAP,
   create_boot,
   create_line_ring,
   label_of,
   normalise_line,
   parse_uptime,
   progress_of,
+  SYSTEMD_CAP,
 } from '../src/server/boot.js'
 
 const unit = (name, active) => ({ name, active })
@@ -101,7 +101,11 @@ await test('the last meaningful line is the fallback current line', () => {
   boot.push('Started systemd-udevd.service.')
   assert.equal(boot.update(0).current, 'Started systemd-udevd.service.')
   boot.push('[    1.204771] i915 0000:00:02.0: [drm] VT-d active for gfx access')
-  assert.equal(boot.update(0).current, 'Started systemd-udevd.service.', 'a trailing kernel line is not the current unit')
+  assert.equal(
+    boot.update(0).current,
+    'Started systemd-udevd.service.',
+    'a trailing kernel line is not the current unit',
+  )
 })
 
 await test('the console path uses the last line for the current state', () => {

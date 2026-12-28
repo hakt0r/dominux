@@ -1,4 +1,4 @@
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { build_message, parse_message } from '../src/dbus/message.js'
 import { canonical_match, format_match, matches, parse_match } from '../src/dbus/match.js'
 
@@ -31,7 +31,10 @@ await test('a match rule parses every key and formats canonically', () => {
 })
 
 await test('unquoted and spaced values are accepted and canonicalized', () => {
-  assert.equal(canonical_match("type=signal, interface = x.y , member = Changed"), "type='signal',interface='x.y',member='Changed'")
+  assert.equal(
+    canonical_match('type=signal, interface = x.y , member = Changed'),
+    "type='signal',interface='x.y',member='Changed'",
+  )
   assert.equal(format_match({}), '')
   assert.deepEqual(parse_match(''), {})
   assert.equal(format_match({ type: 'signal', member: undefined }), "type='signal'")
@@ -64,10 +67,10 @@ await test('invalid keys, duplicates and malformed syntax are Error values', () 
     "arg='a'",
     "unknown='x'",
     "type='signal',",
-    "type",
-    "type=",
+    'type',
+    'type=',
     "='signal'",
-    "type==signal",
+    'type==signal',
     "type='signal' extra",
     "type='bad'",
     "sender='single'",
@@ -114,11 +117,13 @@ await test('matching filters type, interface, member, path and destination', () 
 
 await test('path_namespace matches the path and its children only', () => {
   const nested = parsed("path_namespace='/org/example'")
-  for (const path of ['/org/example', '/org/example/Thing']) assert.ok(matches(nested, message('signal', { path })), path)
+  for (const path of ['/org/example', '/org/example/Thing']) {
+    assert.ok(matches(nested, message('signal', { path })), path)
+  }
   assert.ok(!matches(nested, message('signal', { path: '/org/exampleX' })))
   assert.ok(!matches(nested, message('signal', { path: '/org/other' })))
   assert.ok(!matches(nested, message('signal', {})))
-  const root = parsed("path_namespace='/'" )
+  const root = parsed("path_namespace='/'")
   for (const path of ['/', '/org/example', '/a/b']) assert.ok(matches(root, message('signal', { path })), path)
   assert.ok(!matches(root, message('signal', {})))
 })
@@ -128,7 +133,11 @@ await test('sender rules resolve well-known names through the supplied owner', (
   assert.ok(matches(parsed("sender=':1.9'"), signal))
   assert.ok(!matches(parsed("sender=':1.8'"), signal))
   assert.ok(!matches(parsed("sender='org.example.Service'"), signal))
-  assert.ok(matches(parsed("sender='org.example.Service'"), signal, { owner_of: (name) => (name === 'org.example.Service' ? ':1.9' : null) }))
+  assert.ok(
+    matches(parsed("sender='org.example.Service'"), signal, {
+      owner_of: (name) => (name === 'org.example.Service' ? ':1.9' : null),
+    }),
+  )
   assert.ok(matches(parsed("sender='org.example.Service'"), signal, { sender_owner: ':1.9' }))
   assert.ok(matches(parsed("sender='org.example.Service'"), signal, { sender_names: new Set(['org.example.Service']) }))
   assert.ok(matches(parsed("sender='org.example.Service'"), signal, { sender_names: ['org.example.Service'] }))

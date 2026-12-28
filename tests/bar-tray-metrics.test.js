@@ -1,4 +1,4 @@
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { bar_layout } from '../src/bar/paint.js'
 import { status_metrics } from '../src/tray/metrics.js'
 import { create_dock_model } from '../src/tray/xembed.js'

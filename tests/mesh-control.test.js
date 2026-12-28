@@ -1,4 +1,4 @@
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { mkdir, remove, stat } from 'rt:io'
 import {
   CONTROL_MAX_LINE_BYTES,
@@ -27,7 +27,16 @@ const cleanup_roots = async () => {
 }
 
 const fake_manager = (calls) => ({
-  status: () => ({ service: 'mesh', node: 'desktop-a', listen: '127.0.0.1:7444', bound: true, sessions: 1, shares: 0, views: 0, ready_peers: [] }),
+  status: () => ({
+    service: 'mesh',
+    node: 'desktop-a',
+    listen: '127.0.0.1:7444',
+    bound: true,
+    sessions: 1,
+    shares: 0,
+    views: 0,
+    ready_peers: [],
+  }),
   list: async () => ({ node: 'desktop-a', windows: [], shares: [], peers: [], views: [] }),
   share: async (request) => {
     calls.push(['share', request])
@@ -115,9 +124,19 @@ await test('handle_control_request routes ops, echoes ids and returns error valu
   const shared = await handle_control_request(manager, { id: 2, op: 'share', window: '0x400001', peers: ['laptop'] })
   assert.equal(shared.ok, true)
   assert.deepEqual(calls[0], ['share', { window: '0x400001', peers: ['laptop'], clipboard: undefined }])
-  const opened = await handle_control_request(manager, { id: 3, op: 'open', peer: 'laptop', window: 'desktop-a/1/0x400001' })
+  const opened = await handle_control_request(manager, {
+    id: 3,
+    op: 'open',
+    peer: 'laptop',
+    window: 'desktop-a/1/0x400001',
+  })
   assert.equal(opened.peer, 'laptop')
-  const moved = await handle_control_request(manager, { id: 4, op: 'move', window: 'desktop-a/1/0x400001', to: 'tablet' })
+  const moved = await handle_control_request(manager, {
+    id: 4,
+    op: 'move',
+    window: 'desktop-a/1/0x400001',
+    to: 'tablet',
+  })
   assert.equal(moved.to, 'tablet')
   const pinged = await handle_control_request(manager, { id: 5, op: 'ping' })
   assert.equal(pinged.ok, true)
@@ -127,10 +146,17 @@ await test('handle_control_request routes ops, echoes ids and returns error valu
   assert.ok(unknown.error.includes('unknown control op'))
   const missing = await handle_control_request(manager, { id: 7 })
   assert.equal(missing.ok, false)
-  const failed = await handle_control_request({ status: async () => { throw new Error('boom') } }, { id: 8, op: 'status' })
+  const failed = await handle_control_request({
+    status: async () => {
+      throw new Error('boom')
+    },
+  }, { id: 8, op: 'status' })
   assert.equal(failed.ok, false)
   assert.equal(failed.error, 'boom')
-  const rejected = await handle_control_request({ share: async () => ({ ok: false, errors: ['bad window'] }) }, { id: 9, op: 'share' })
+  const rejected = await handle_control_request({ share: async () => ({ ok: false, errors: ['bad window'] }) }, {
+    id: 9,
+    op: 'share',
+  })
   assert.equal(rejected.ok, false)
   assert.equal(rejected.error, 'bad window')
   const missing_manager = await handle_control_request(null, { id: 10, op: 'status' })

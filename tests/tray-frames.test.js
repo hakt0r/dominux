@@ -2,7 +2,7 @@
 // the one-upload-per-snapshot rule. Fake shim and presenter stand in for
 // libdominux.so and the GPU, so this file never opens a device or a socket.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { create_frame_pipe } from '../src/tray/frames.js'
 import { create_popup } from '../src/tray/popup.js'
 import { create_host } from '../src/tray/host.js'
@@ -144,7 +144,12 @@ test('the transfer buffer is allocated once and reused across frames', async () 
 test('closing the frame pipe frees its transfer buffers and closes the frames target', async () => {
   const shim = fake_shim()
   let closed = 0
-  const frames = { ...fake_frames(), async close() { closed += 1 } }
+  const frames = {
+    ...fake_frames(),
+    async close() {
+      closed += 1
+    },
+  }
   const pipe = create_frame_pipe({ native: fake_native(48), shim_of: async () => shim, frames })
   assert.equal(await pipe.deliver(frame_message()), true)
   assert.equal(shim.allocations(), 2)
@@ -261,8 +266,14 @@ test('opening a provider presents its menu frame and maps the popup', async () =
   assert.ok(document.includes('<title>Network</title>'))
   const box = native.box()
   native.inbox.push(JSON.stringify({
-    type: 'frame', seq: 7, window: 0x2a, width: box.width, height: box.height,
-    stride: 16, depth: 32, y: 0,
+    type: 'frame',
+    seq: 7,
+    window: 0x2a,
+    width: box.width,
+    height: box.height,
+    stride: 16,
+    depth: 32,
+    y: 0,
   }))
   await host.poll()
   assert.equal(opened.length, 1)

@@ -1,7 +1,7 @@
 // cursor-anim — RENDER CreateAnimCursor snapshots every frame at creation and
 // cycles them on each frame's delay, honouring serial, refresh and hide/show.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { CORE } from 'rt:x11/server/protocol/opcodes.js'
 import { RENDER } from 'rt:x11/server/protocol/render.js'
 import { apply_cursor, refresh_cursor } from 'rt:x11/server/core/cursor.js'
@@ -14,19 +14,44 @@ const make_pixmap = (state, client, id, gc, bytes) => {
   const root = state.screen.root
   send(state, client, request(CORE.CreatePixmap, 32, [...u32(id), ...u32(root), ...u16(2), ...u16(1)]))
   send(state, client, request(CORE.CreateGC, 0, [...u32(gc), ...u32(id), ...u32(0)]))
-  send(state, client, request(CORE.PutImage, 2, [
-    ...u32(id), ...u32(gc), ...u16(2), ...u16(1), ...u16(0), ...u16(0), 0, 32, ...u16(0), ...bytes,
-  ]))
+  send(
+    state,
+    client,
+    request(CORE.PutImage, 2, [
+      ...u32(id),
+      ...u32(gc),
+      ...u16(2),
+      ...u16(1),
+      ...u16(0),
+      ...u16(0),
+      0,
+      32,
+      ...u16(0),
+      ...bytes,
+    ]),
+  )
 }
 
 const make_cursor = (state, client, cursor_id, pixmap_id, hotspot_x = 0) => {
   const fore = { red: 0xffff, green: 0, blue: 0 }
   const back = { red: 0, green: 0, blue: 0xffff }
-  send(state, client, request(CORE.CreateCursor, 0, [
-    ...u32(cursor_id), ...u32(pixmap_id), ...u32(0),
-    ...u16(fore.red), ...u16(fore.green), ...u16(fore.blue),
-    ...u16(back.red), ...u16(back.green), ...u16(back.blue), ...u16(hotspot_x), ...u16(0),
-  ]))
+  send(
+    state,
+    client,
+    request(CORE.CreateCursor, 0, [
+      ...u32(cursor_id),
+      ...u32(pixmap_id),
+      ...u32(0),
+      ...u16(fore.red),
+      ...u16(fore.green),
+      ...u16(fore.blue),
+      ...u16(back.red),
+      ...u16(back.green),
+      ...u16(back.blue),
+      ...u16(hotspot_x),
+      ...u16(0),
+    ]),
+  )
 }
 
 const fake_clock = () => {
@@ -78,9 +103,17 @@ const anim_fixture = async () => {
   make_pixmap(state, client, pixmap_b, gc_b, green)
   make_cursor(state, client, cursor_a, pixmap_a, 1)
   make_cursor(state, client, cursor_b, pixmap_b, 0)
-  const reply = send(state, client, request(major, RENDER.CreateAnimCursor, [
-    ...u32(anim_id), ...u32(cursor_a), ...u32(100), ...u32(cursor_b), ...u32(250),
-  ]))
+  const reply = send(
+    state,
+    client,
+    request(major, RENDER.CreateAnimCursor, [
+      ...u32(anim_id),
+      ...u32(cursor_a),
+      ...u32(100),
+      ...u32(cursor_b),
+      ...u32(250),
+    ]),
+  )
   assert.equal(reply, null, 'CreateAnimCursor replies without an error')
   send(state, client, request(CORE.FreeCursor, 0, u32(cursor_a)))
   send(state, client, request(CORE.FreeCursor, 0, u32(cursor_b)))
@@ -174,9 +207,17 @@ await test('glyph frames cycle through the builtin shapes', async () => {
   const anim_id = client.base | 0xa2
   state.resources.set(first, { type: 'cursor', kind: 'glyph', id: first, owner: client.id, sourceChar: 68 })
   state.resources.set(second, { type: 'cursor', kind: 'glyph', id: second, owner: client.id, sourceChar: 152 })
-  const reply = send(state, client, request(major, RENDER.CreateAnimCursor, [
-    ...u32(anim_id), ...u32(first), ...u32(50), ...u32(second), ...u32(75),
-  ]))
+  const reply = send(
+    state,
+    client,
+    request(major, RENDER.CreateAnimCursor, [
+      ...u32(anim_id),
+      ...u32(first),
+      ...u32(50),
+      ...u32(second),
+      ...u32(75),
+    ]),
+  )
   assert.equal(reply, null)
   const clock = fake_clock()
   state.cursorClock = clock
@@ -197,9 +238,15 @@ await test('CreateAnimCursor rejects an unknown frame cursor', () => {
   const { state, client } = setup()
   const major = render_major(state, client)
   const anim_id = client.base | 0x97
-  const reply = send(state, client, request(major, RENDER.CreateAnimCursor, [
-    ...u32(anim_id), ...u32(client.base | 0x98), ...u32(100),
-  ]))
+  const reply = send(
+    state,
+    client,
+    request(major, RENDER.CreateAnimCursor, [
+      ...u32(anim_id),
+      ...u32(client.base | 0x98),
+      ...u32(100),
+    ]),
+  )
   assert.ok(reply !== null && reply.bytes.length > 0, 'the server returns a BadCursor error')
   assert.equal(state.resources.has(anim_id), false, 'the animated cursor is not installed')
 })

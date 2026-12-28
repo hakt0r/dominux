@@ -1,6 +1,6 @@
 // audio bt a2dp — endpoint registration, transport fd, nodes and route policy.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { create_fake_engine } from '../src/audio/engine.js'
 import { create_service } from '../src/audio/service.js'
 import { create_memory_transport } from '../src/audio/transport.js'
@@ -8,8 +8,8 @@ import { create_bt_a2dp } from '../src/audio/bt_a2dp.js'
 import {
   A2DP_SINK_UUID,
   A2DP_SOURCE_UUID,
-  DEFAULT_SBC_CAPABILITIES,
   address_from_transport_path,
+  DEFAULT_SBC_CAPABILITIES,
   endpoint_path,
   endpoint_properties,
   select_sbc_capabilities,

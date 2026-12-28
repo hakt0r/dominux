@@ -1,9 +1,9 @@
 // mesh-present — frame presentation into the CPU surface and through the
 // x11p PutImage presenter, plus mesh presenter error paths.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { u16_at, u32_at } from 'rt:x11/wire.js'
-import { write_frame_to_surface, create_frame_presenter } from '../src/mesh/present.js'
+import { create_frame_presenter, write_frame_to_surface } from '../src/mesh/present.js'
 
 const CREATE_GC = 55
 const FREE_GC = 60
@@ -123,7 +123,9 @@ await test('write_frame_to_surface defaults to the full rect and forwards partia
   assert.equal(writes[0][1].payload.length, 16)
   const partial = {
     metadata: {
-      width: 4, height: 4, full: false,
+      width: 4,
+      height: 4,
+      full: false,
       rects: [{ x: 1, y: 2, w: 2, h: 1 }],
     },
     payload: Uint8Array.from([1, 2, 3, 4, 5, 6, 7, 8]),
@@ -188,16 +190,31 @@ await test('a custom presenter receives begin/write/present in order and owns it
 })
 
 await test('presenter and surface failures come back as error values', async () => {
-  const base_surface = { resize: () => ({ ok: true }), async write() { return { ok: true } } }
+  const base_surface = {
+    resize: () => ({ ok: true }),
+    async write() {
+      return { ok: true }
+    },
+  }
   const make = (presenter, surface = base_surface) => create_frame_presenter({ surface, presenter })
   const resize_failure = await make(
     { begin: async () => 0, present: async () => true },
-    { resize: () => new Error('resize failed'), async write() { return { ok: true } } },
+    {
+      resize: () => new Error('resize failed'),
+      async write() {
+        return { ok: true }
+      },
+    },
   )
   assert.ok((await resize_failure.paint(frame_of(1, 1, new Array(4).fill(1)))).message.includes('resize failed'))
   const write_failure = await make(
     { begin: async () => 0, present: async () => true },
-    { resize: () => ({ ok: true }), async write() { return new Error('write failed') } },
+    {
+      resize: () => ({ ok: true }),
+      async write() {
+        return new Error('write failed')
+      },
+    },
   )
   assert.ok((await write_failure.paint(frame_of(1, 1, new Array(4).fill(1)))).message.includes('write failed'))
   const begin_failure = await make({ begin: async () => new Error('begin failed'), present: async () => true })
@@ -209,7 +226,11 @@ await test('presenter and surface failures come back as error values', async () 
   assert.equal((await ok_false.paint(frame_of(1, 1, new Array(4).fill(1)))).ok, false)
   const no_connection = await create_frame_presenter({})
   assert.ok(no_connection instanceof Error)
-  const thunk_presenter = await make({ async present(f) { return { ok: true, got: f.width } } })
+  const thunk_presenter = await make({
+    async present(f) {
+      return { ok: true, got: f.width }
+    },
+  })
   const direct = await thunk_presenter.paint(frame_of(3, 1, new Array(12).fill(1)))
   assert.equal(direct.ok, true)
   assert.equal(direct.ack, true)
@@ -219,7 +240,11 @@ await test('the PutImage path paints full and partial frames through the memfd s
   const shim = fake_shim()
   const connection = fake_connection({ shim })
   const handle = await create_frame_presenter({
-    connection, window: 0x200001, depth: 24, transport: 'putimage', gc: 0x2000ab,
+    connection,
+    window: 0x200001,
+    depth: 24,
+    transport: 'putimage',
+    gc: 0x2000ab,
   })
   assert.ok(!(handle instanceof Error), handle?.message)
   assert.equal(handle.transport, 'putimage')
@@ -249,7 +274,9 @@ await test('the PutImage path paints full and partial frames through the memfd s
 
   const patch = [200, 201, 202, 0xff]
   const second = await handle.paint(frame_of(4, 2, patch, {
-    full: false, serial: 2, rects: [{ x: 1, y: 0, w: 1, h: 1 }],
+    full: false,
+    serial: 2,
+    rects: [{ x: 1, y: 0, w: 1, h: 1 }],
   }))
   assert.equal(second.ok, true)
   const updated = images(connection)
@@ -275,7 +302,10 @@ await test('auto transport probes DRI3/Present and falls back to PutImage while 
   const shim = fake_shim()
   const connection = fake_connection({ shim })
   const handle = await create_frame_presenter({
-    connection, window: 0x200001, depth: 24, gc: 0x2000ac,
+    connection,
+    window: 0x200001,
+    depth: 24,
+    gc: 0x2000ac,
   })
   assert.ok(!(handle instanceof Error), handle?.message)
   assert.equal(handle.transport, 'putimage')
@@ -291,7 +321,10 @@ await test('auto transport probes DRI3/Present and falls back to PutImage while 
   await handle.close()
 
   const dri3_only = await create_frame_presenter({
-    connection: fake_connection({ shim: fake_shim() }), window: 0x200001, depth: 24, transport: 'dri3',
+    connection: fake_connection({ shim: fake_shim() }),
+    window: 0x200001,
+    depth: 24,
+    transport: 'dri3',
   })
   assert.ok(dri3_only instanceof Error)
   assert.ok(dri3_only.message.includes('DRI3'))
@@ -301,7 +334,11 @@ await test('the PutImage path reports connection and surface failures as values'
   const shim = fake_shim()
   const connection = fake_connection({ shim })
   const handle = await create_frame_presenter({
-    connection, window: 0x200001, depth: 24, transport: 'putimage', gc: 0x2000ac,
+    connection,
+    window: 0x200001,
+    depth: 24,
+    transport: 'putimage',
+    gc: 0x2000ac,
   })
   connection.fail_send = new Error('socket closed')
   const failed = await handle.paint(frame_of(1, 1, [1, 2, 3, 4]))
@@ -310,7 +347,10 @@ await test('the PutImage path reports connection and surface failures as values'
   await handle.close()
 
   const no_shim = await create_frame_presenter({
-    connection: fake_connection({ shim: null }), window: 1, depth: 24, transport: 'putimage',
+    connection: fake_connection({ shim: null }),
+    window: 1,
+    depth: 24,
+    transport: 'putimage',
   })
   assert.ok(no_shim instanceof Error)
   assert.ok(no_shim.message.includes('shim'))

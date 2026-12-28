@@ -1,7 +1,7 @@
 // bar-outputs — RANDR parsing, per-output panel geometry and the supervisor's
 // hotplug reconciliation. Replies are hand-built packets, no X server involved.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { u32_at } from 'rt:x11/wire.js'
 import {
   collect_outputs,
@@ -115,13 +115,20 @@ const fake_randr = (spec = {}) => {
   return async (packet) => {
     if (packet[0] === 98) return extension_reply(spec.present !== false, spec.opcode ?? 140)
     switch (packet[1]) {
-      case 0: return version_reply(1, spec.version ?? 6)
-      case 25: return resources_reply(spec.outputs ?? [])
-      case 9: return output_info_reply(infos.get(u32_at(packet, 4)))
-      case 20: return crtc_info_reply(crtcs.get(u32_at(packet, 4)))
-      case 31: return primary_reply(spec.primary ?? 0)
-      case 42: return monitors_reply(spec.monitors ?? [])
-      default: throw new Error(`unexpected RANDR minor ${packet[1]}`)
+      case 0:
+        return version_reply(1, spec.version ?? 6)
+      case 25:
+        return resources_reply(spec.outputs ?? [])
+      case 9:
+        return output_info_reply(infos.get(u32_at(packet, 4)))
+      case 20:
+        return crtc_info_reply(crtcs.get(u32_at(packet, 4)))
+      case 31:
+        return primary_reply(spec.primary ?? 0)
+      case 42:
+        return monitors_reply(spec.monitors ?? [])
+      default:
+        throw new Error(`unexpected RANDR minor ${packet[1]}`)
     }
   }
 }
@@ -188,10 +195,30 @@ await test('mirrored outputs collapse to one panel and keep the primary record',
 
 await test('panel geometry takes the output x, top or bottom y and its width', () => {
   assert.deepEqual(panel_geometry(laptop, { height: 24, position: 'top' }), { x: 0, y: 0, width: 1680, height: 24 })
-  assert.deepEqual(panel_geometry(monitor, { height: 32, position: 'bottom' }), { x: 1680, y: 1048, width: 1920, height: 32 })
-  assert.deepEqual(panel_geometry(laptop, { height: 24, position: 'bottom' }), { x: 0, y: 1026, width: 1680, height: 24 })
-  assert.deepEqual(panel_geometry(monitor, { height: 24, position: 'top', width: 1680 }), { x: 1680, y: 0, width: 1680, height: 24 })
-  assert.deepEqual(panel_geometry({ ...monitor, x: 0, y: 1080 }, { height: 24, position: 'bottom' }), { x: 0, y: 2136, width: 1920, height: 24 })
+  assert.deepEqual(panel_geometry(monitor, { height: 32, position: 'bottom' }), {
+    x: 1680,
+    y: 1048,
+    width: 1920,
+    height: 32,
+  })
+  assert.deepEqual(panel_geometry(laptop, { height: 24, position: 'bottom' }), {
+    x: 0,
+    y: 1026,
+    width: 1680,
+    height: 24,
+  })
+  assert.deepEqual(panel_geometry(monitor, { height: 24, position: 'top', width: 1680 }), {
+    x: 1680,
+    y: 0,
+    width: 1680,
+    height: 24,
+  })
+  assert.deepEqual(panel_geometry({ ...monitor, x: 0, y: 1080 }, { height: 24, position: 'bottom' }), {
+    x: 0,
+    y: 2136,
+    width: 1920,
+    height: 24,
+  })
 })
 
 await test('strut values span only this output and use its edge', () => {
@@ -206,27 +233,52 @@ await test('strut values span only this output and use its edge', () => {
 await test('a panel is spawned with the supervisor pid as its lease', () => {
   const command = ['dominux', 'bar', '--position', 'top']
   assert.deepEqual(panel_args(command, { ...laptop, primary: true }, 4242), [
-    'dominux', 'bar', '--position', 'top',
-    '--output', 'eDP-1', '--no-supervise', '--parent-pid', '4242',
+    'dominux',
+    'bar',
+    '--position',
+    'top',
+    '--output',
+    'eDP-1',
+    '--no-supervise',
+    '--parent-pid',
+    '4242',
   ])
 })
 
 await test('only the primary panel is spawned with the tray roles', () => {
   const command = ['jsrex', 'run', 'dominux.js', 'bar', '--display', ':0']
   assert.deepEqual(panel_args(command, { ...laptop, primary: true }), [
-    'jsrex', 'run', 'dominux.js', 'bar', '--display', ':0',
-    '--output', 'eDP-1', '--no-supervise',
+    'jsrex',
+    'run',
+    'dominux.js',
+    'bar',
+    '--display',
+    ':0',
+    '--output',
+    'eDP-1',
+    '--no-supervise',
   ])
   assert.deepEqual(panel_args(command, { ...monitor, primary: false }), [
-    'jsrex', 'run', 'dominux.js', 'bar', '--display', ':0',
-    '--output', 'HDMI-1', '--no-supervise',
-    '--no-dock', '--secondary', '--applets',
+    'jsrex',
+    'run',
+    'dominux.js',
+    'bar',
+    '--display',
+    ':0',
+    '--output',
+    'HDMI-1',
+    '--no-supervise',
+    '--no-dock',
+    '--secondary',
+    '--applets',
   ])
 })
 
 const fake_child = (args, spawns, killed) => {
   let settle = () => {}
-  const status = new Promise((resolve) => { settle = resolve })
+  const status = new Promise((resolve) => {
+    settle = resolve
+  })
   const child = {
     pid: spawns.length + 100,
     args,
@@ -313,6 +365,9 @@ await test('a single connected output is the primary panel', async () => {
   })
   assert.deepEqual(outputs, [{ id: 0x22, name: 'eDP-1', x: 0, y: 0, width: 1680, height: 1050, primary: true }])
   assert.deepEqual(panel_geometry(outputs[0], { height: 24, position: 'top', width: 0 }), {
-    x: 0, y: 0, width: 1680, height: 24,
+    x: 0,
+    y: 0,
+    width: 1680,
+    height: 24,
   })
 })

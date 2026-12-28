@@ -1,7 +1,7 @@
 // core-fontset — XLFD font names, XFontStruct replies and text extents that
 // Xlib's fontset loader can actually consume.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { CORE } from 'rt:x11/server/protocol/opcodes.js'
 import { open_client, request, send, u16, u32 } from './wire.js'
 
@@ -28,8 +28,7 @@ const list_body = (pattern, max = 100) => {
 const open_font = (state, client, name, fid = FONT) =>
   send(state, client, request(CORE.OpenFont, 0, [...u32(fid), ...name_body(name)]))
 
-const query_font = (state, client, fid = FONT) =>
-  send(state, client, request(CORE.QueryFont, 0, [...u32(fid)])).bytes
+const query_font = (state, client, fid = FONT) => send(state, client, request(CORE.QueryFont, 0, [...u32(fid)])).bytes
 
 const parse_strings = (bytes, count) => {
   const names = []

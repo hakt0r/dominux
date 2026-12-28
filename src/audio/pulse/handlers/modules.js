@@ -6,27 +6,35 @@ import { mark_dirty } from './stream_common.js'
 const failure_code = (error) => {
   if (/unsupported module|does not support null modules/.test(error.message)) return ERROR_NOTSUPPORTED
   if (/module not found|endpoint not found/.test(error.message)) return ERROR_NOENTITY
-  return ERROR_INVALID }
-export const get_module_info = (context, reader, tag) => { const parsed = read_request(reader, ['u32'])
+  return ERROR_INVALID
+}
+export const get_module_info = (context, reader, tag) => {
+  const parsed = read_request(reader, ['u32'])
   if (!parsed.ok) return protocol_error()
   const module = context.state.modules.get(parsed.values[0]) ?? null
   if (module === null) return command_error(ERROR_NOENTITY)
-  return reply_result(module_info_reply(tag, module, context.session.version)) }
+  return reply_result(module_info_reply(tag, module, context.session.version))
+}
 export const get_module_info_list = (context, reader, tag) => {
   if (!read_request(reader, []).ok) return protocol_error()
   const modules = [...context.state.modules.values()].sort((left, right) => left.index - right.index)
-  return reply_result(module_info_list_reply(tag, modules, context.session.version)) }
-export const load_module = async (context, reader, tag) => { const parsed = read_request(reader, ['string', 'string'])
+  return reply_result(module_info_list_reply(tag, modules, context.session.version))
+}
+export const load_module = async (context, reader, tag) => {
+  const parsed = read_request(reader, ['string', 'string'])
   if (!parsed.ok) return protocol_error()
   const [name, argument] = parsed.values
   if (typeof name !== 'string' || name === '' || name.includes('/')) return command_error(ERROR_INVALID)
   const loaded = await load_null_module(context.service, name, argument ?? '')
   if (loaded instanceof Error) return command_error(failure_code(loaded))
   mark_dirty(context)
-  return reply_result(module_id_reply(tag, loaded.module.index)) }
-export const unload_module = async (context, reader, tag) => { const parsed = read_request(reader, ['u32'])
+  return reply_result(module_id_reply(tag, loaded.module.index))
+}
+export const unload_module = async (context, reader, tag) => {
+  const parsed = read_request(reader, ['u32'])
   if (!parsed.ok) return protocol_error()
   const unloaded = await unload_null_module(context.service, parsed.values[0])
   if (unloaded instanceof Error) return command_error(failure_code(unloaded))
   mark_dirty(context)
-  return reply_result(simple_ack(tag)) }
+  return reply_result(simple_ack(tag))
+}

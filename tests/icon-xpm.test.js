@@ -1,8 +1,9 @@
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { parse_xpm } from '../src/icon/xpm.js'
 import { sniff } from '../src/icon/format.js'
 
-const fixture = (rows) => `/* XPM */
+const fixture = (rows) =>
+  `/* XPM */
 static char * icon_xpm[] = {
 "2 2 3 1",
 "  c None",

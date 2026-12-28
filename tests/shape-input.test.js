@@ -1,13 +1,13 @@
 // shape-input — hit testing and pointer crossings follow the effective input
 // shape (explicit input, else bounding, else the content rectangle).
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { EVENT, EVENT_MASK, NOTIFY_DETAIL } from 'rt:x11/server/protocol/opcodes.js'
 import { SHAPE, SHAPE_KIND, SHAPE_OP } from 'rt:x11/server/protocol/shape.js'
 import { create_window, set_event_mask } from 'rt:x11/server/windows.js'
 import { pointer_window } from '../src/server/input.js'
 import { create_client } from '../src/server/connection.js'
-import { open_client, request, send, u16, u32, i16 } from './wire.js'
+import { i16, open_client, request, send, u16, u32 } from './wire.js'
 
 const CROSS_MASK = EVENT_MASK.EnterWindow | EVENT_MASK.LeaveWindow
 
@@ -15,20 +15,44 @@ const view_of = (bytes) => new DataView(bytes.buffer, bytes.byteOffset, bytes.by
 
 const major_of = (state) => state.byName.get('SHAPE').major
 
-const add_window = (state, client, parent, id, box, { mapped = true, borderWidth = 0, windowClass = 1, attributes = {} } = {}) => {
+const add_window = (
+  state,
+  client,
+  parent,
+  id,
+  box,
+  { mapped = true, borderWidth = 0, windowClass = 1, attributes = {} } = {},
+) => {
   const record = create_window(state, client, parent, id, {
-    x: box.x, y: box.y, width: box.width, height: box.height, borderWidth,
-    depth: 24, windowClass, visual: state.screen.rootVisual, attributes,
+    x: box.x,
+    y: box.y,
+    width: box.width,
+    height: box.height,
+    borderWidth,
+    depth: 24,
+    windowClass,
+    visual: state.screen.rootVisual,
+    attributes,
   })
   record.mapped = mapped
   return record
 }
 
 const shape_rects = (state, client, window, kind, op, rects, x = 0, y = 0) =>
-  send(state, client, request(major_of(state), SHAPE.Rectangles, [
-    op, kind, 0, 0, ...u32(window), ...i16(x), ...i16(y),
-    ...rects.flatMap((box) => [...i16(box.x), ...i16(box.y), ...u16(box.width), ...u16(box.height)]),
-  ]))
+  send(
+    state,
+    client,
+    request(major_of(state), SHAPE.Rectangles, [
+      op,
+      kind,
+      0,
+      0,
+      ...u32(window),
+      ...i16(x),
+      ...i16(y),
+      ...rects.flatMap((box) => [...i16(box.x), ...i16(box.y), ...u16(box.width), ...u16(box.height)]),
+    ]),
+  )
 
 const place = (state, x, y) => {
   state.input.pointer.x = x

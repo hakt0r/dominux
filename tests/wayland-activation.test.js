@@ -1,19 +1,42 @@
 // wayland-activation — xdg_activation_v1 token validation and focus/raise mapping.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { EVENT_MASK } from 'rt:x11/server/protocol/opcodes.js'
 import { root_window } from 'rt:x11/server/windows.js'
 import { create_state } from '../src/server/state.js'
-import { create_activation_bridge, activation_token } from '../src/wayland/activation.js'
+import { activation_token, create_activation_bridge } from '../src/wayland/activation.js'
 import { EVENT_TYPES } from '../src/wayland/events.js'
 
-const event = (type, fields = {}) => ({ type, a: 0, b: 0, c: 0, d: 0, width: 0, height: 0, stride: 0, format: 0, fd: -1, text: '', ...fields })
+const event = (type, fields = {}) => ({
+  type,
+  a: 0,
+  b: 0,
+  c: 0,
+  d: 0,
+  width: 0,
+  height: 0,
+  stride: 0,
+  format: 0,
+  fd: -1,
+  text: '',
+  ...fields,
+})
 
 const make_window = (state, id) => {
   const root = root_window(state)
   const window = {
-    type: 'window', id, parent: root.id, children: [], x: 0, y: 0, width: 100, height: 100,
-    borderWidth: 0, mapped: true, owner: 1, properties: new Map(),
+    type: 'window',
+    id,
+    parent: root.id,
+    children: [],
+    x: 0,
+    y: 0,
+    width: 100,
+    height: 100,
+    borderWidth: 0,
+    mapped: true,
+    owner: 1,
+    properties: new Map(),
     attributes: { overrideRedirect: false, eventMasks: new Map() },
   }
   state.resources.set(id, window)
@@ -30,7 +53,8 @@ const setup = (options = {}) => {
   return { state, bridge, first }
 }
 
-const token_event = (a, appId = 'org.test') => event(EVENT_TYPES.ACTIVATION_TOKEN, { a, b: 42, c: 7, d: 1, text: appId })
+const token_event = (a, appId = 'org.test') =>
+  event(EVENT_TYPES.ACTIVATION_TOKEN, { a, b: 42, c: 7, d: 1, text: appId })
 
 await test('a committed token activates its target surface once and raises/focuses the X window', () => {
   const { state, bridge } = setup()

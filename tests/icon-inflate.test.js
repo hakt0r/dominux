@@ -1,4 +1,4 @@
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { adler32, crc32 } from '../src/icon/checksum.js'
 import { inflate, inflate_raw, inflate_zlib } from '../src/icon/inflate.js'
 
@@ -61,7 +61,15 @@ const bit_writer = () => {
     align()
     for (const byte of input) bytes.push(byte)
   }
-  return { write_bits, write_bytes, align, finish: () => { align(); return Uint8Array.from(bytes) } }
+  return {
+    write_bits,
+    write_bytes,
+    align,
+    finish: () => {
+      align()
+      return Uint8Array.from(bytes)
+    },
+  }
 }
 
 const canonical_codes = (lengths) => {
@@ -116,7 +124,10 @@ const stored_stream = (parts) => {
     writer.align()
     const length = part.length
     writer.write_bytes(Uint8Array.from([
-      length & 0xff, (length >> 8) & 0xff, ~length & 0xff, (~length >> 8) & 0xff,
+      length & 0xff,
+      (length >> 8) & 0xff,
+      ~length & 0xff,
+      (~length >> 8) & 0xff,
     ]))
     writer.write_bytes(part)
   })

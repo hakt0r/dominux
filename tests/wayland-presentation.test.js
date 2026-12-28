@@ -1,7 +1,7 @@
 // wayland-presentation — per-output refresh, sync_output/discarded, superseded
 // feedback and deferred dmabuf release at presentation.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { create_state } from '../src/server/state.js'
 import { create_frame_clock } from '../src/wayland/frames.js'
 import {
@@ -18,8 +18,16 @@ const NOW = 10000000
 const TARGET = NOW + PERIOD_US
 
 const head = (over = {}) => ({
-  name: 'eDP-1', outputId: 1, active: true, primary: false,
-  x: 0, y: 0, width: 1920, height: 1080, mmWidth: 300, mmHeight: 190,
+  name: 'eDP-1',
+  outputId: 1,
+  active: true,
+  primary: false,
+  x: 0,
+  y: 0,
+  width: 1920,
+  height: 1080,
+  mmWidth: 300,
+  mmHeight: 190,
   mode: { hdisplay: 1920, vdisplay: 1080, vrefresh: 60 },
   ...over,
 })
@@ -101,8 +109,11 @@ await test('a superseded commit discards the old feedback and presents only the 
   clock.commit(7)
   clock.feedback(7, 602)
   clock.commit(7)
-  assert.equal(calls.some(([name, id]) => name === 'presentation_discarded' && id === 601), true,
-    'the superseded frame was discarded')
+  assert.equal(
+    calls.some(([name, id]) => name === 'presentation_discarded' && id === 601),
+    true,
+    'the superseded frame was discarded',
+  )
   assert.equal(calls.some(([name, id]) => name === 'presentation_discarded' && id === 602), false)
   now = TARGET
   await clock.present()
@@ -120,7 +131,10 @@ await test('deferred dmabuf release waits for presentation and releases supersed
   assert.deepEqual(calls, [['release_buffer', 42]], 'the superseded buffer is released immediately')
   now = TARGET
   await clock.present()
-  assert.deepEqual(calls.filter(([name]) => name === 'release_buffer'), [['release_buffer', 42], ['release_buffer', 43]])
+  assert.deepEqual(calls.filter(([name]) => name === 'release_buffer'), [['release_buffer', 42], [
+    'release_buffer',
+    43,
+  ]])
 })
 
 await test('forgetting a surface discards active feedback and releases its pending buffer', async () => {

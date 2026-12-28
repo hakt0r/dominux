@@ -1,31 +1,31 @@
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import {
-  CAPABILITIES,
-  ENCODING_DEFLATE_RAW,
-  ENCODING_RAW,
-  FRAME_FORMATS,
-  INPUT_KINDS,
-  MESSAGE_TYPES,
-  PROTOCOL_VERSION,
-  SELECTIONS,
-  TEXT_MIMES,
-  TYPE_NAMES,
   auth,
+  CAPABILITIES,
   challenge,
   clipboard_data,
   clipboard_offer,
   clipboard_request,
+  ENCODING_DEFLATE_RAW,
+  ENCODING_RAW,
   error_message,
   frame,
+  FRAME_FORMATS,
   frame_payload_bytes,
   hello,
   input,
+  INPUT_KINDS,
   message_type_name,
+  MESSAGE_TYPES,
   paint_ack,
   parse_message,
   ping,
   pong,
+  PROTOCOL_VERSION,
+  SELECTIONS,
   subscribe,
+  TEXT_MIMES,
+  TYPE_NAMES,
   unsubscribe,
   validate_frame_meta,
   validate_input,
@@ -111,21 +111,47 @@ await test('WindowMeta rejects bad window ids, geometry and hints', () => {
     parent: 'bad',
   }))
   assert.equal(bad.ok, false)
-  for (const needle of ['window', 'title', 'class', 'geometry.x', 'geometry.width', 'geometry.height', 'geometry.border', 'override_redirect', 'transient_for', 'wm_type', 'size_hints.min_w', 'size_hints.max_w', 'parent']) {
+  for (
+    const needle of [
+      'window',
+      'title',
+      'class',
+      'geometry.x',
+      'geometry.width',
+      'geometry.height',
+      'geometry.border',
+      'override_redirect',
+      'transient_for',
+      'wm_type',
+      'size_hints.min_w',
+      'size_hints.max_w',
+      'parent',
+    ]
+  ) {
     assert.ok(bad.errors.some((error) => error.includes(needle)), `${needle} error present`)
   }
 })
 
 await test('handshake and control messages round-trip', () => {
   assert.deepEqual(roundtrip(hello({ id: 'desktop-a', display: ':1', nonce: 'cnonce', caps: CAPABILITIES })).metadata, {
-    proto: 1, id: 'desktop-a', display: ':1', nonce: 'cnonce', caps: [...CAPABILITIES],
+    proto: 1,
+    id: 'desktop-a',
+    display: ':1',
+    nonce: 'cnonce',
+    caps: [...CAPABILITIES],
   })
   assert.deepEqual(roundtrip(challenge({ nonce: 'snonce', proof: 'ab' })).metadata, { nonce: 'snonce', proof: 'ab' })
   assert.deepEqual(roundtrip(auth({ nonce: 'snonce', proof: 'cd' })).metadata, { nonce: 'snonce', proof: 'cd' })
   assert.deepEqual(roundtrip(welcome({ id: 'laptop', display: ':1', caps: ['dirty'] })).metadata, {
-    proto: 1, id: 'laptop', display: ':1', caps: ['dirty'],
+    proto: 1,
+    id: 'laptop',
+    display: ':1',
+    caps: ['dirty'],
   })
-  assert.deepEqual(roundtrip(error_message({ code: 'bad', message: 'nope' })).metadata, { code: 'bad', message: 'nope' })
+  assert.deepEqual(roundtrip(error_message({ code: 'bad', message: 'nope' })).metadata, {
+    code: 'bad',
+    message: 'nope',
+  })
   assert.deepEqual(roundtrip(error_message({ message: 'nope' })).metadata, { code: 'error', message: 'nope' })
   assert.deepEqual(roundtrip(ping({ id: 5 })).metadata, { id: 5 })
   assert.deepEqual(roundtrip(pong()).metadata, { id: 0 })
@@ -139,7 +165,9 @@ await test('window list and window change messages validate their WindowMeta', (
   assert.equal(change.metadata.action, 'add')
   const bad = parse_message(window_message({ action: 'move', window: { window: 'bad' } }))
   assert.equal(bad.ok, false)
-  const bad_list = parse_message(window_list({ windows: [meta({ geometry: { x: 0, y: 0, width: 1, height: 1, border: 0 } }), { window: 'bad' }] }))
+  const bad_list = parse_message(
+    window_list({ windows: [meta({ geometry: { x: 0, y: 0, width: 1, height: 1, border: 0 } }), { window: 'bad' }] }),
+  )
   assert.equal(bad_list.ok, false)
   assert.ok(bad_list.errors[0].includes('windows[1]'))
 })
@@ -162,16 +190,39 @@ await test('frame metadata round-trips and validates rect bounds', () => {
   assert.equal(full.metadata.format, 'bgra8888')
   assert.equal(full.payload.length, 48)
   assert.equal(validate_frame_meta({ window: WINDOW, serial: 0, width: 4, height: 4, rects: [] }).ok, true)
-  assert.equal(validate_frame_meta({ window: WINDOW, serial: 0, width: 4, height: 4, rects: [{ x: 3, y: 0, w: 2, h: 1 }] }).ok, false)
+  assert.equal(
+    validate_frame_meta({ window: WINDOW, serial: 0, width: 4, height: 4, rects: [{ x: 3, y: 0, w: 2, h: 1 }] }).ok,
+    false,
+  )
   assert.equal(validate_frame_meta({ window: WINDOW, serial: -1, width: 4, height: 4, rects: [] }).ok, false)
-  assert.equal(validate_frame_meta({ window: WINDOW, serial: 0, width: 4, height: 4, format: 'rgb24', rects: [] }).ok, false)
-  assert.equal(validate_frame_meta({ window: WINDOW, serial: 0, width: 4, height: 4, rects: [{ x: 0, y: 0, w: 0, h: 1 }] }).ok, false)
+  assert.equal(
+    validate_frame_meta({ window: WINDOW, serial: 0, width: 4, height: 4, format: 'rgb24', rects: [] }).ok,
+    false,
+  )
+  assert.equal(
+    validate_frame_meta({ window: WINDOW, serial: 0, width: 4, height: 4, rects: [{ x: 0, y: 0, w: 0, h: 1 }] }).ok,
+    false,
+  )
 })
 
 await test('frame payload size must match raw rects and deflate payloads are accepted', () => {
-  const small = frame({ window: WINDOW, serial: 1, width: 2, height: 2, rects: [{ x: 0, y: 0, w: 1, h: 1 }], payload: new Uint8Array(3) })
+  const small = frame({
+    window: WINDOW,
+    serial: 1,
+    width: 2,
+    height: 2,
+    rects: [{ x: 0, y: 0, w: 1, h: 1 }],
+    payload: new Uint8Array(3),
+  })
   assert.equal(parse_message(small).ok, false)
-  const ok = frame({ window: WINDOW, serial: 1, width: 2, height: 2, rects: [{ x: 0, y: 0, w: 1, h: 1 }], payload: new Uint8Array(4) })
+  const ok = frame({
+    window: WINDOW,
+    serial: 1,
+    width: 2,
+    height: 2,
+    rects: [{ x: 0, y: 0, w: 1, h: 1 }],
+    payload: new Uint8Array(4),
+  })
   assert.equal(parse_message(ok).ok, true)
   const deflated = frame({
     window: WINDOW,
@@ -185,7 +236,15 @@ await test('frame payload size must match raw rects and deflate payloads are acc
   const parsed = parse_message(deflated)
   assert.ok(parsed.ok)
   assert.equal(parsed.message.encoding, ENCODING_DEFLATE_RAW)
-  const empty_deflated = frame({ window: WINDOW, serial: 3, width: 2, height: 2, rects: [], payload: Uint8Array.of(1), encoding: ENCODING_DEFLATE_RAW })
+  const empty_deflated = frame({
+    window: WINDOW,
+    serial: 3,
+    width: 2,
+    height: 2,
+    rects: [],
+    payload: Uint8Array.of(1),
+    encoding: ENCODING_DEFLATE_RAW,
+  })
   assert.equal(parse_message(empty_deflated).ok, false)
 })
 
@@ -218,10 +277,13 @@ await test('clipboard offer, request and data round-trip', () => {
   assert.equal(offer.metadata.selection, 'CLIPBOARD')
   assert.deepEqual(offer.metadata.mimes, [...TEXT_MIMES])
   assert.deepEqual(roundtrip(clipboard_request({ selection: 'PRIMARY', mime: 'UTF8_STRING' })).metadata, {
-    selection: 'PRIMARY', mime: 'UTF8_STRING',
+    selection: 'PRIMARY',
+    mime: 'UTF8_STRING',
   })
   assert.deepEqual(roundtrip(clipboard_data({ data: 'hello' })).metadata, {
-    selection: 'CLIPBOARD', mime: 'UTF8_STRING', data: 'hello',
+    selection: 'CLIPBOARD',
+    mime: 'UTF8_STRING',
+    data: 'hello',
   })
   assert.equal(parse_message(clipboard_offer({ selection: 'CLIP', mimes: [] })).ok, false)
   assert.equal(parse_message(clipboard_data({ data: 5 })).ok, false)

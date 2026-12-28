@@ -1,7 +1,7 @@
 // input-query — XIQueryPointer reports coordinates relative to the whole
 // ancestor chain and names the child under the pointer.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { CORE } from 'rt:x11/server/protocol/opcodes.js'
 import { XINPUT } from 'rt:x11/server/protocol/xinput.js'
 import { create_window } from 'rt:x11/server/windows.js'
@@ -17,8 +17,15 @@ const major_of = (state, client) =>
 
 const add_window = (state, client, parent, id, box) => {
   const record = create_window(state, client, parent, id, {
-    x: box.x, y: box.y, width: box.width, height: box.height, borderWidth: 0,
-    depth: 24, windowClass: 1, visual: state.screen.rootVisual, attributes: {},
+    x: box.x,
+    y: box.y,
+    width: box.width,
+    height: box.height,
+    borderWidth: 0,
+    depth: 24,
+    windowClass: 1,
+    visual: state.screen.rootVisual,
+    attributes: {},
   })
   record.mapped = true
   return record
@@ -33,15 +40,17 @@ await test('XIQueryPointer subtracts every ancestor origin and returns the child
   state.input.pointer.x = 75
   state.input.pointer.y = 65
 
-  const parentReply = send(state, client, request(major, XINPUT.XIQueryPointer,
-    [...u32(parent.id), ...u16(MASTER_POINTER), ...u16(0)])).bytes
+  const parentReply =
+    send(state, client, request(major, XINPUT.XIQueryPointer, [...u32(parent.id), ...u16(MASTER_POINTER), ...u16(0)]))
+      .bytes
   const p = view(parentReply)
   assert.equal(p.getUint32(12, true), child.id, 'the child below the parent is reported')
   assert.equal(p.getInt32(24, true), 25 * SLOT, 'window x subtracts the parent origin')
   assert.equal(p.getInt32(28, true), 25 * SLOT, 'window y subtracts the parent origin')
 
-  const childReply = send(state, client, request(major, XINPUT.XIQueryPointer,
-    [...u32(child.id), ...u16(MASTER_POINTER), ...u16(0)])).bytes
+  const childReply =
+    send(state, client, request(major, XINPUT.XIQueryPointer, [...u32(child.id), ...u16(MASTER_POINTER), ...u16(0)]))
+      .bytes
   const c = view(childReply)
   assert.equal(c.getUint32(12, true), 0, 'the leaf has no child')
   assert.equal(c.getInt32(24, true), 15 * SLOT, 'window x subtracts the nested ancestor chain')

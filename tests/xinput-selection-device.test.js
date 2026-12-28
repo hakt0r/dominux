@@ -1,7 +1,7 @@
 // xinput-selection-device — XISelectEvents is keyed by device id and sourceid,
 // supports the two wildcards and rejects bad windows/devices.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { CORE, ERROR, EVENT_MASK } from 'rt:x11/server/protocol/opcodes.js'
 import { XINPUT, XINPUT_ERROR, XINPUT_EVENT } from 'rt:x11/server/protocol/xinput.js'
 import { create_device } from '../src/backend/evdev_events.js'
@@ -27,15 +27,28 @@ const major_of = (state, client) =>
   send(state, client, request(CORE.QueryExtension, 0, named_body('XInputExtension'))).bytes[9]
 
 const select = (state, client, major, deviceid, words) =>
-  send(state, client, request(major, XINPUT.XISelectEvents,
-    [...u32(state.screen.root), ...u16(1), ...u16(0), ...u16(deviceid), ...u16(words.length),
-      ...words.flatMap(u32)]))
+  send(
+    state,
+    client,
+    request(major, XINPUT.XISelectEvents, [
+      ...u32(state.screen.root),
+      ...u16(1),
+      ...u16(0),
+      ...u16(deviceid),
+      ...u16(words.length),
+      ...words.flatMap(u32),
+    ]),
+  )
 
-const attach_pointer = (state, name) => attach_evdev(state, create_device({
-  name,
-  path: `/dev/input/${name}`,
-  caps: { pointer: true, left: true, relative: true, buttonCount: 5 },
-}))
+const attach_pointer = (state, name) =>
+  attach_evdev(
+    state,
+    create_device({
+      name,
+      path: `/dev/input/${name}`,
+      caps: { pointer: true, left: true, relative: true, buttonCount: 5 },
+    }),
+  )
 
 const scene = () => {
   const { state, client } = open_client()
@@ -97,8 +110,18 @@ await test('XISelectEvents validates the window and device id', () => {
   assert.equal(badDevice[0], 0, 'an Error packet')
   assert.equal(badDevice[1], firstError + XINPUT_ERROR.BadDevice, 'BadDevice')
 
-  const badWindow = send(state, client, request(major, XINPUT.XISelectEvents,
-    [...u32(0xdead), ...u16(1), ...u16(0), ...u16(first.id), ...u16(1), ...u32(BUTTON_PRESS)])).bytes
+  const badWindow = send(
+    state,
+    client,
+    request(major, XINPUT.XISelectEvents, [
+      ...u32(0xdead),
+      ...u16(1),
+      ...u16(0),
+      ...u16(first.id),
+      ...u16(1),
+      ...u32(BUTTON_PRESS),
+    ]),
+  ).bytes
   assert.equal(badWindow[0], 0, 'an Error packet')
   assert.equal(badWindow[1], ERROR.Window, 'BadWindow')
 
@@ -148,12 +171,29 @@ await test('selections are removed when their window is destroyed or their clien
   const first = attach_pointer(state, 'mouse-a')
   const id = client.base | 0x700
   const window = create_window(state, client, state.resources.get(state.screen.root), id, {
-    x: 0, y: 0, width: 10, height: 10, borderWidth: 0, depth: 24, windowClass: 1,
-    visual: state.screen.rootVisual, attributes: {},
+    x: 0,
+    y: 0,
+    width: 10,
+    height: 10,
+    borderWidth: 0,
+    depth: 24,
+    windowClass: 1,
+    visual: state.screen.rootVisual,
+    attributes: {},
   })
   window.mapped = true
-  send(state, client, request(major, XINPUT.XISelectEvents,
-    [...u32(window.id), ...u16(1), ...u16(0), ...u16(ALL_DEVICES), ...u16(1), ...u32(BUTTON_PRESS)]))
+  send(
+    state,
+    client,
+    request(major, XINPUT.XISelectEvents, [
+      ...u32(window.id),
+      ...u16(1),
+      ...u16(0),
+      ...u16(ALL_DEVICES),
+      ...u16(1),
+      ...u32(BUTTON_PRESS),
+    ]),
+  )
   assert.ok(state.xiSelections.has(`${client.id}:${window.id}`), 'the selection is stored')
   send(state, client, request(CORE.DestroyWindow, 0, [...u32(window.id)]))
   assert.equal(state.xiSelections.has(`${client.id}:${window.id}`), false, 'destroying the window drops its selection')
@@ -162,6 +202,9 @@ await test('selections are removed when their window is destroyed or their clien
   select(state, client, major, ALL_DEVICES, [BUTTON_PRESS])
   assert.ok([...state.xiSelections.keys()].some((key) => key.startsWith(`${client.id}:`)))
   free_client_resources(state, client, () => {})
-  assert.equal([...state.xiSelections.keys()].some((key) => key.startsWith(`${client.id}:`)), false,
-    'closing the client drops all of its selections')
+  assert.equal(
+    [...state.xiSelections.keys()].some((key) => key.startsWith(`${client.id}:`)),
+    false,
+    'closing the client drops all of its selections',
+  )
 })

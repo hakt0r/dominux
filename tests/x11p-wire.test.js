@@ -1,11 +1,8 @@
 // x11p-wire — the client wire helpers mesh relies on: ConfigureWindow packing,
 // Damage/GetImage/XI2/XTEST requests and the event/reply decoders.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import {
-  EVENT_MASK,
-  IMAGE_FORMAT,
-  XTEST_FAKE_INPUT,
   change_property_bytes,
   change_property_string,
   change_property_u32,
@@ -17,9 +14,11 @@ import {
   damage_query_version_reply,
   damage_select,
   damage_subtract,
+  EVENT_MASK,
   get_image,
   get_property,
   i16,
+  IMAGE_FORMAT,
   parse_event,
   parse_get_image,
   parse_property,
@@ -32,7 +31,9 @@ import {
   query_tree,
   send_event,
   u16,
+  u16_at,
   u32,
+  u32_at,
   xi_add_master,
   xi_allow_events,
   xi_change_hierarchy,
@@ -42,10 +43,9 @@ import {
   xi_set_focus,
   xi_ungrab_device,
   xi_warp_pointer,
+  XTEST_FAKE_INPUT,
   xtest_fake_input,
   xtest_query_version,
-  u16_at,
-  u32_at,
 } from 'rt:x11/wire.js'
 
 const view = (bytes) => new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
@@ -127,7 +127,9 @@ await test('QueryTree, properties and SendEvent encode and decode their fields',
   tree_reply.set(u32(0x400001), 32)
   tree_reply.set(u32(0x400002), 36)
   assert.deepEqual(parse_query_tree(tree_reply), {
-    root: 0x7b, parent: 0, children: [0x400001, 0x400002],
+    root: 0x7b,
+    parent: 0,
+    children: [0x400001, 0x400002],
   })
 
   const request = get_property({ window: 0x42, property: 0x10, type: 0, offset: 2, length: 4, delete: true })
@@ -148,7 +150,13 @@ await test('QueryTree, properties and SendEvent encode and decode their fields',
   assert.equal(u32_property[16], 32)
   assert.equal(u32_at(u32_property, 20), 3)
   assert.equal(u32_at(u32_property, 32), 9)
-  const bytes = change_property_bytes({ window: 0x42, property: 0x10, type: 0x11, format: 8, data: bytes_of([1, 2, 3, 4, 5]) })
+  const bytes = change_property_bytes({
+    window: 0x42,
+    property: 0x10,
+    type: 0x11,
+    format: 8,
+    data: bytes_of([1, 2, 3, 4, 5]),
+  })
   assert.equal(u32_at(bytes, 20), 5)
   assert.equal(bytes.length, 4 + 20 + 8)
 
@@ -256,7 +264,13 @@ await test('Damage, Configure, Map, Unmap and Property events decode as needed',
 
 await test('XTest and XI2 injection helpers encode request bodies', () => {
   const fake = xtest_fake_input(2, {
-    type: XTEST_FAKE_INPUT.ButtonPress, detail: 1, time: 5, root: 0x7b, x: 10, y: -4, deviceid: 9,
+    type: XTEST_FAKE_INPUT.ButtonPress,
+    detail: 1,
+    time: 5,
+    root: 0x7b,
+    x: 10,
+    y: -4,
+    deviceid: 9,
   })
   assert.equal(fake[0], 2)
   assert.equal(fake[1], 2, 'FakeInput')

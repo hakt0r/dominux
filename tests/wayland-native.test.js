@@ -1,7 +1,7 @@
 // wayland-native — opt-in integration check against the real libdominux-wl.so.1
 // and libwayland-server.so.0. Skips cleanly when either is unavailable.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { dlopen, readMemory, writeMemory } from 'rt:ffi'
 import { mkdir, remove } from 'rt:io'
 
@@ -53,7 +53,9 @@ const poll_readable = async (libc, fd, timeout) => {
   await writeMemory(memory, bytes)
   const ready = Number(await libc.poll.call(memory, 1, timeout))
   const bytes_out = ready > 0 ? await readMemory(memory, 8) : null
-  const revents = bytes_out === null ? 0 : new DataView(bytes_out.buffer, bytes_out.byteOffset, bytes_out.byteLength).getInt16(6, true)
+  const revents = bytes_out === null
+    ? 0
+    : new DataView(bytes_out.buffer, bytes_out.byteOffset, bytes_out.byteLength).getInt16(6, true)
   await libc.free.call(memory)
   return (revents & POLLIN) !== 0
 }

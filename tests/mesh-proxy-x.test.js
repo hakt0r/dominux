@@ -1,10 +1,10 @@
 // mesh-proxy-x — real proxy window backend: window creation, titles/classes,
 // override-redirect popup placement, updates, PutImage frames and teardown.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { u16_at, u32_at } from 'rt:x11/wire.js'
 import { create_proxy } from '../src/mesh/proxy.js'
-import { PROXY_EVENT_MASK, create_x_proxy_backend } from '../src/mesh/proxy-x.js'
+import { create_x_proxy_backend, PROXY_EVENT_MASK } from '../src/mesh/proxy-x.js'
 
 const ROOT = 0x7b
 const NORMAL = 'desktop-a/1/0x400001'
@@ -185,8 +185,10 @@ await test('opening a normal proxy creates a mapped window with properties and a
   assert.equal(u32_at(create, 40), PROXY_EVENT_MASK, 'input events are captured')
 
   const properties = connection.properties()
-  const title = properties.find((entry) => entry.window === 0x401000 &&
-    entry.property === connection.atom_of('_NET_WM_NAME'))
+  const title = properties.find((entry) =>
+    entry.window === 0x401000 &&
+    entry.property === connection.atom_of('_NET_WM_NAME')
+  )
   assert.equal(decoder.decode(title.data), 'Terminal')
   assert.equal(title.type, connection.atom_of('UTF8_STRING'))
   const wm_name = properties.find((entry) => entry.property === connection.atom_of('WM_NAME'))
@@ -206,7 +208,11 @@ await test('opening a normal proxy creates a mapped window with properties and a
   assert.equal(u32_at(gc, 8), ROOT)
   const [mapped] = connection.packets(MAP_WINDOW)
   assert.equal(u32_at(mapped, 4), 0x401000)
-  assert.equal(await backend.open({ window: NORMAL, meta: meta_of() }) instanceof Error, true, 'duplicate opens are rejected')
+  assert.equal(
+    await backend.open({ window: NORMAL, meta: meta_of() }) instanceof Error,
+    true,
+    'duplicate opens are rejected',
+  )
 })
 
 await test('override-redirect popups parent to the proxy parent and use relative placement', async () => {
@@ -236,11 +242,15 @@ await test('override-redirect popups parent to the proxy parent and use relative
   assert.equal(i16_at(create, 14), 20, 'y is relative to the parent proxy')
   assert.equal(u32_at(create, 36), 1, 'override-redirect is set')
   const properties = connection.properties()
-  const transient = properties.find((entry) => entry.window === 0x401002 &&
-    entry.property === connection.atom_of('WM_TRANSIENT_FOR'))
+  const transient = properties.find((entry) =>
+    entry.window === 0x401002 &&
+    entry.property === connection.atom_of('WM_TRANSIENT_FOR')
+  )
   assert.deepEqual(transient.u32s, [0x401000])
-  const type = properties.find((entry) => entry.window === 0x401002 &&
-    entry.property === connection.atom_of('_NET_WM_WINDOW_TYPE'))
+  const type = properties.find((entry) =>
+    entry.window === 0x401002 &&
+    entry.property === connection.atom_of('_NET_WM_WINDOW_TYPE')
+  )
   assert.deepEqual(type.u32s, [connection.atom_of('_NET_WM_WINDOW_TYPE_MENU')])
 
   const moved = await backend.update({
@@ -292,7 +302,9 @@ await test('updates mirror title and size changes, and present paints through th
   assert.equal(connection.roundtrips.at(-1)[0], GET_INPUT_FOCUS)
 
   const partial = await backend.present(frame_of(NORMAL, 4, 2, [9, 8, 7, 0xff], {
-    full: false, serial: 2, rects: [{ x: 2, y: 1, w: 1, h: 1 }],
+    full: false,
+    serial: 2,
+    rects: [{ x: 2, y: 1, w: 1, h: 1 }],
   }))
   assert.equal(partial.ok, true)
   const images = connection.packets(PUT_IMAGE)
@@ -307,7 +319,11 @@ await test('closing destroys child windows, frees presenters and handles errors 
   await backend.open({ window: NORMAL, meta: meta_of() })
   await backend.open({
     window: POPUP,
-    meta: meta_of(POPUP, { parent: NORMAL, override_redirect: true, geometry: { x: 30, y: 40, width: 60, height: 30, border: 0 } }),
+    meta: meta_of(POPUP, {
+      parent: NORMAL,
+      override_redirect: true,
+      geometry: { x: 30, y: 40, width: 60, height: 30, border: 0 },
+    }),
   })
   const closed = await backend.close({ window: NORMAL })
   assert.equal(closed.ok, true)
@@ -319,7 +335,10 @@ await test('closing destroys child windows, frees presenters and handles errors 
   assert.equal(connection.shim.mappings.size, 0)
   assert.deepEqual(backend.proxies(), [])
   assert.deepEqual(await backend.close({ window: NORMAL }), { ok: true, window: NORMAL, closed: false })
-  assert.ok((await backend.present({ window: NORMAL, width: 1, height: 1, rects: [], payload: new Uint8Array(0) })) instanceof Error)
+  assert.ok(
+    (await backend.present({ window: NORMAL, width: 1, height: 1, rects: [], payload: new Uint8Array(0) })) instanceof
+      Error,
+  )
 
   const invalid = create_x_proxy_backend({})
   assert.ok(invalid instanceof Error)
@@ -331,7 +350,12 @@ await test('closing destroys child windows, frees presenters and handles errors 
   failing.fail_send = new Error('window failed')
   assert.ok((await failing_backend.open({ window: NORMAL, meta: meta_of() })) instanceof Error)
   failing.fail_send = null
-  assert.ok((await failing_backend.open({ window: NORMAL, meta: meta_of(NORMAL, { geometry: { x: 0, y: 0, width: 0, height: 0, border: 0 } }) })) instanceof Error)
+  assert.ok(
+    (await failing_backend.open({
+      window: NORMAL,
+      meta: meta_of(NORMAL, { geometry: { x: 0, y: 0, width: 0, height: 0, border: 0 } }),
+    })) instanceof Error,
+  )
   assert.ok((await failing_backend.open({ window: NORMAL })) instanceof Error)
   const started = await failing_backend.open({ window: NORMAL, meta: meta_of() })
   assert.ok(started.ok, JSON.stringify(started.errors ?? started.message))

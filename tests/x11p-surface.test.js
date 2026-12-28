@@ -1,7 +1,7 @@
 // x11p-surface — the memfd-backed CPU frame surface used by mesh: full and
 // partial rect writes, payload validation, resizing and cleanup.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { create_surface_bytes, write_frame } from '../src/x11p/surface-bytes.js'
 
 const fake_shim = () => {
@@ -59,7 +59,10 @@ const fake_shim = () => {
 }
 
 const frame = (width, height, rects, payload) => ({
-  width, height, rects, payload: Uint8Array.from(payload),
+  width,
+  height,
+  rects,
+  payload: Uint8Array.from(payload),
 })
 
 await test('a full frame writes the whole slot and exports its geometry', async () => {
@@ -101,7 +104,10 @@ await test('partial rects preserve the rest of the slot and accept width/height 
 })
 
 await test('surface writes reject invalid dimensions, rects, payloads and shim errors as values', async () => {
-  const missing = await create_surface_bytes().write(0, frame(2, 2, [{ x: 0, y: 0, w: 2, h: 2 }], new Array(16).fill(0)))
+  const missing = await create_surface_bytes().write(
+    0,
+    frame(2, 2, [{ x: 0, y: 0, w: 2, h: 2 }], new Array(16).fill(0)),
+  )
   assert.ok(missing instanceof Error)
   const shim = fake_shim()
   const surface = create_surface_bytes({ shim })
@@ -117,7 +123,10 @@ await test('surface writes reject invalid dimensions, rects, payloads and shim e
   const no_offset = fake_shim()
   delete no_offset.ptr_offset
   const no_offset_surface = create_surface_bytes({ shim: no_offset })
-  assert.equal((await no_offset_surface.write(0, frame(2, 1, [{ x: 0, y: 0, w: 2, h: 1 }], new Array(8).fill(1)))).ok, true)
+  assert.equal(
+    (await no_offset_surface.write(0, frame(2, 1, [{ x: 0, y: 0, w: 2, h: 1 }], new Array(8).fill(1)))).ok,
+    true,
+  )
   const partial = await no_offset_surface.write(0, frame(2, 1, [{ x: 1, y: 0, w: 1, h: 1 }], [2, 3, 4, 5]))
   assert.ok(partial instanceof Error)
   assert.ok(partial.message.includes('ptr_offset'))

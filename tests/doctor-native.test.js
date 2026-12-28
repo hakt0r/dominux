@@ -1,14 +1,9 @@
 // doctor-native — native library, module, third-party and optional dependency rows.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { mkdir, remove, writeFile } from 'rt:io'
 import { sha256 } from '../tools/cli/manifest.js'
-import {
-  modules_check,
-  native_libs_check,
-  optional_deps_check,
-  third_party_check,
-} from '../tools/cli/doctor.js'
+import { modules_check, native_libs_check, optional_deps_check, third_party_check } from '../tools/cli/doctor.js'
 
 let serial = 0
 

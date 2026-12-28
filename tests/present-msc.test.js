@@ -2,7 +2,7 @@
 // timeout, or a client fence that signals without a socket write waits for the
 // idle tick (up to the 250 ms fence fallback).
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { notify_msc, present_wakeup, select_input } from '../src/server/present.js'
 import { kms_timeout } from '../src/backend/display.js'
 import { create_state } from '../src/server/state.js'

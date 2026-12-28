@@ -1,4 +1,11 @@
-export const DRIVER_NAME = 'org.freedesktop.DBus'; export const DRIVER_PATH = '/org/freedesktop/DBus'; export const DRIVER_INTERFACE = 'org.freedesktop.DBus'; export const PROPERTIES_INTERFACE = 'org.freedesktop.DBus.Properties'; export const INTROSPECTABLE_INTERFACE = 'org.freedesktop.DBus.Introspectable'; export const PEER_INTERFACE = 'org.freedesktop.DBus.Peer'; export const MONITORING_INTERFACE = 'org.freedesktop.DBus.Monitoring'; export const ERROR_NAMES = Object.freeze({
+export const DRIVER_NAME = 'org.freedesktop.DBus'
+export const DRIVER_PATH = '/org/freedesktop/DBus'
+export const DRIVER_INTERFACE = 'org.freedesktop.DBus'
+export const PROPERTIES_INTERFACE = 'org.freedesktop.DBus.Properties'
+export const INTROSPECTABLE_INTERFACE = 'org.freedesktop.DBus.Introspectable'
+export const PEER_INTERFACE = 'org.freedesktop.DBus.Peer'
+export const MONITORING_INTERFACE = 'org.freedesktop.DBus.Monitoring'
+export const ERROR_NAMES = Object.freeze({
   ServiceUnknown: 'org.freedesktop.DBus.Error.ServiceUnknown',
   NameHasNoOwner: 'org.freedesktop.DBus.Error.NameHasNoOwner',
   NameExists: 'org.freedesktop.DBus.Error.NameExists',
@@ -22,4 +29,5 @@ export const DRIVER_NAME = 'org.freedesktop.DBus'; export const DRIVER_PATH = '/
   SpawnServiceNotFound: 'org.freedesktop.DBus.Error.Spawn.ServiceNotFound',
   SpawnServiceNotValid: 'org.freedesktop.DBus.Error.Spawn.ServiceNotValid',
   SpawnPermissionsInvalid: 'org.freedesktop.DBus.Error.Spawn.PermissionsInvalid',
-  SpawnFileInvalid: 'org.freedesktop.DBus.Error.Spawn.FileInvalid', })
+  SpawnFileInvalid: 'org.freedesktop.DBus.Error.Spawn.FileInvalid',
+})

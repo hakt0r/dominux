@@ -1,7 +1,7 @@
 // tray energy menu — pure row budgets over a plain state. No bus, no daemon:
 // the menu must stay glanceable, and every expansion is capped.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { menu_of } from '../src/tray/energy/menu.js'
 
 const PROFILES = Object.freeze({
@@ -143,9 +143,16 @@ test('temperature is a fourth metric when it is present and nothing competes', (
 test('active inhibitors are capped at three and stay inside the five-row budget', () => {
   const inhibitors = [1, 2, 3, 4, 5].map((id) => ['sleep', `who${id}`, `why${id}`, 'block', 1000, id])
   const base = flat(menu_of(state())).length
-  const rows = flat(menu_of(state({ expanded: 'details', inhibitors: inhibitors.map((row) => ({
-    what: row[0], who: row[1], why: row[2], mode: row[3], pid: row[5],
-  })) })))
+  const rows = flat(menu_of(state({
+    expanded: 'details',
+    inhibitors: inhibitors.map((row) => ({
+      what: row[0],
+      who: row[1],
+      why: row[2],
+      mode: row[3],
+      pid: row[5],
+    })),
+  })))
   assert.ok(rows.length - base <= 5, `details expansion, got ${rows.length - base} rows`)
   assert.deepEqual(rows.filter((entry) => entry.tone === 'warn').map((entry) => entry.label), ['who1', 'who2', 'who3'])
   assert.equal(rows.find((entry) => entry.label === 'who4'), undefined)

@@ -1,6 +1,6 @@
 // launcher document — the page shell and the renderer that ships to WebKit.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { apply_script, client_render, launcher_document, monogram } from '../src/launcher/document.js'
 
 const row = (label, detail = '', kind = '', extra = {}) => ({ label, detail, icon: '', kind, hint: '', ...extra })
@@ -118,12 +118,15 @@ test('a locked pane shows its chosen value and a pending pane its placeholder', 
 })
 
 test('the cursor row is marked and rows carry their index and chips', () => {
-  const html = client_render({ ...VIEW, panes: VIEW.panes.map((pane) => ({
-    ...pane,
-    rows: pane.role === 'action'
-      ? [row('Open', '', 'file', { hint: 'Open' }), row('Play', 'video/mp4', 'media', { hint: 'Play' })]
-      : pane.rows,
-  })) })
+  const html = client_render({
+    ...VIEW,
+    panes: VIEW.panes.map((pane) => ({
+      ...pane,
+      rows: pane.role === 'action'
+        ? [row('Open', '', 'file', { hint: 'Open' }), row('Play', 'video/mp4', 'media', { hint: 'Play' })]
+        : pane.rows,
+    })),
+  })
   assert.ok(html.includes('<li class="row" data-index="0">'))
   assert.ok(html.includes('<li class="row is-on" data-index="1">'))
   assert.ok(html.includes('<span class="chip">file</span>'))
@@ -135,7 +138,7 @@ test('a row prefers the semantic icon over the monogram', () => {
   const icon = client_render({
     ...VIEW,
     panes: VIEW.panes.map((pane) =>
-      pane.role === 'action' ? { ...pane, rows: [row('Terminal', '', 'application', { icon: '\uf120' })] } : pane,
+      pane.role === 'action' ? { ...pane, rows: [row('Terminal', '', 'application', { icon: '\uf120' })] } : pane
     ),
   })
   assert.ok(icon.includes('\uf120'))

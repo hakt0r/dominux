@@ -1,4 +1,4 @@
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { readFile, remove } from 'rt:io'
 import { BY_NAME } from '../tools/service/catalog/index.js'
 import { install_units, uninstall_units } from '../tools/service/install.js'
@@ -38,19 +38,45 @@ await test('user scope install writes enabled units, target, enables and starts 
     print: (line) => printed.push(line),
   })
   assert.equal(code, 0)
-  for (const name of ['dominux-dbus.service', 'dominux-dbus.socket', 'dominux-audio.service', 'dominux-audio.socket', 'dominux-session.target']) {
+  for (
+    const name of [
+      'dominux-dbus.service',
+      'dominux-dbus.socket',
+      'dominux-audio.service',
+      'dominux-audio.socket',
+      'dominux-session.target',
+    ]
+  ) {
     assert.equal(await exists(`${unit_dir}/${name}`), true, `${name} written`)
   }
   const dbus = await readFile(`${unit_dir}/dominux-dbus.service`, { encoding: 'utf8' })
   assert.ok(dbus.includes('ExecStart=/opt/dominux/current/bin/dominux service exec dbus'))
   const target = await readFile(`${unit_dir}/dominux-session.target`, { encoding: 'utf8' })
-  assert.ok(target.includes('Wants=dominux-dbus.service dominux-dbus.socket dominux-audio.service dominux-audio.socket'))
+  assert.ok(
+    target.includes('Wants=dominux-dbus.service dominux-dbus.socket dominux-audio.service dominux-audio.socket'),
+  )
   const daemon = runner.calls.find((argv) => argv.includes('daemon-reload'))
   assert.deepEqual(daemon, ['systemctl', '--user', 'daemon-reload'])
   const enable = runner.calls.find((argv) => argv.includes('enable'))
-  assert.deepEqual(enable, ['systemctl', '--user', 'enable', 'dominux-dbus.service', 'dominux-dbus.socket', 'dominux-audio.service', 'dominux-audio.socket'])
+  assert.deepEqual(enable, [
+    'systemctl',
+    '--user',
+    'enable',
+    'dominux-dbus.service',
+    'dominux-dbus.socket',
+    'dominux-audio.service',
+    'dominux-audio.socket',
+  ])
   const start = runner.calls.find((argv) => argv.includes('start'))
-  assert.deepEqual(start, ['systemctl', '--user', 'start', 'dominux-dbus.service', 'dominux-dbus.socket', 'dominux-audio.service', 'dominux-audio.socket'])
+  assert.deepEqual(start, [
+    'systemctl',
+    '--user',
+    'start',
+    'dominux-dbus.service',
+    'dominux-dbus.socket',
+    'dominux-audio.service',
+    'dominux-audio.socket',
+  ])
   await remove(root, { recursive: true })
 })
 
@@ -130,7 +156,11 @@ await test('uninstall disables, removes the rendered unit files and reloads', as
   const runner = fake_runner()
   const code = await uninstall_units({ definitions, scope: 'user', unit_dir, uid: 0, run: runner })
   assert.equal(code, 0)
-  assert.ok(runner.calls.some((argv) => argv.join(' ') === 'systemctl --user disable --now dominux-dbus.service dominux-dbus.socket'))
+  assert.ok(
+    runner.calls.some((argv) =>
+      argv.join(' ') === 'systemctl --user disable --now dominux-dbus.service dominux-dbus.socket'
+    ),
+  )
   assert.equal(await exists(`${unit_dir}/dominux-dbus.service`), false)
   assert.equal(await exists(`${unit_dir}/dominux-dbus.socket`), false)
   assert.equal(await exists(`${unit_dir}/dominux-session.target`), false)

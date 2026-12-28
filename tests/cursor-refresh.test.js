@@ -2,7 +2,7 @@
 // when the replacement shares its pixels, advancing the serial without a new
 // upload/readback.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { CORE } from 'rt:x11/server/protocol/opcodes.js'
 import { apply_cursor, refresh_cursor } from 'rt:x11/server/core/cursor.js'
 import { change_cursor } from '../../../js/rt/x11/server/ext/xfixes-cursor.js'
@@ -35,16 +35,41 @@ const pixmap_cursor = (state, client, pixmap, gc, cursor, hotspot_x) => {
   const root = state.screen.root
   send(state, client, request(CORE.CreatePixmap, 32, [...u32(pixmap), ...u32(root), ...u16(2), ...u16(1)]))
   send(state, client, request(CORE.CreateGC, 0, [...u32(gc), ...u32(pixmap), ...u32(0)]))
-  send(state, client, request(CORE.PutImage, 2, [
-    ...u32(pixmap), ...u32(gc), ...u16(2), ...u16(1), ...u16(0), ...u16(0), 0, 32, ...u16(0), ...pixels,
-  ]))
+  send(
+    state,
+    client,
+    request(CORE.PutImage, 2, [
+      ...u32(pixmap),
+      ...u32(gc),
+      ...u16(2),
+      ...u16(1),
+      ...u16(0),
+      ...u16(0),
+      0,
+      32,
+      ...u16(0),
+      ...pixels,
+    ]),
+  )
   const fore = { red: 0xffff, green: 0, blue: 0 }
   const back = { red: 0, green: 0, blue: 0xffff }
-  send(state, client, request(CORE.CreateCursor, 0, [
-    ...u32(cursor), ...u32(pixmap), ...u32(0),
-    ...u16(fore.red), ...u16(fore.green), ...u16(fore.blue),
-    ...u16(back.red), ...u16(back.green), ...u16(back.blue), ...u16(hotspot_x), ...u16(0),
-  ]))
+  send(
+    state,
+    client,
+    request(CORE.CreateCursor, 0, [
+      ...u32(cursor),
+      ...u32(pixmap),
+      ...u32(0),
+      ...u16(fore.red),
+      ...u16(fore.green),
+      ...u16(fore.blue),
+      ...u16(back.red),
+      ...u16(back.green),
+      ...u16(back.blue),
+      ...u16(hotspot_x),
+      ...u16(0),
+    ]),
+  )
 }
 
 const two_cursors = async () => {
@@ -52,8 +77,12 @@ const two_cursors = async () => {
   const { state, client } = opened
   const base = client.base
   const ids = {
-    pm_a: base | 0x80, pm_b: base | 0x81, gc_a: base | 0x82, gc_b: base | 0x83,
-    cursor_a: base | 0x84, cursor_b: base | 0x85,
+    pm_a: base | 0x80,
+    pm_b: base | 0x81,
+    gc_a: base | 0x82,
+    gc_b: base | 0x83,
+    cursor_a: base | 0x84,
+    cursor_b: base | 0x85,
   }
   pixmap_cursor(state, client, ids.pm_a, ids.gc_a, ids.cursor_a, 1)
   pixmap_cursor(state, client, ids.pm_b, ids.gc_b, ids.cursor_b, 0)

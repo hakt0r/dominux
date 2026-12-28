@@ -2,8 +2,8 @@
 // rebuilding the font cache when nothing changed, so startup does not pay for
 // fc-cache on every launch.
 
-import { test, assert } from 'test:runner'
-import { mkdir, writeFile, readFile, remove } from 'rt:io'
+import { assert, test } from 'test:runner'
+import { mkdir, readFile, remove, writeFile } from 'rt:io'
 import { install_fonts } from '../tools/session/fonts.js'
 
 const FACES = Object.freeze([
@@ -46,7 +46,10 @@ await test('the first install copies every face and builds the cache once', asyn
   assert.equal(target, options.target)
   assert.equal(calls.length, 1, 'fc-cache runs for a fresh install')
   assert.equal(calls[0], options.target)
-  assert.equal(await readFile(`${target}/SauceCodeProNerdFontMono-Bold.ttf`, { encoding: 'utf8' }), 'face:SauceCodeProNerdFontMono-Bold.ttf')
+  assert.equal(
+    await readFile(`${target}/SauceCodeProNerdFontMono-Bold.ttf`, { encoding: 'utf8' }),
+    'face:SauceCodeProNerdFontMono-Bold.ttf',
+  )
   assert.ok((await readFile(options.config.conf, { encoding: 'utf8' })).includes('SauceCodePro Nerd Font Mono'))
   assert.ok((await readFile(options.config.gtk, { encoding: 'utf8' })).includes('gtk-font-name='))
   await remove(root, { recursive: true })
@@ -70,7 +73,10 @@ await test('a changed font face is recopied and refreshes the cache', async () =
   await writeFile(`${share}/contrib/bundle/fonts/SauceCodeProNerdFontMono-Regular.ttf`, 'updated')
   await install_fonts(share, options)
   assert.equal(calls.length, 2, 'a font update rebuilds the cache')
-  assert.equal(await readFile(`${options.target}/SauceCodeProNerdFontMono-Regular.ttf`, { encoding: 'utf8' }), 'updated')
+  assert.equal(
+    await readFile(`${options.target}/SauceCodeProNerdFontMono-Regular.ttf`, { encoding: 'utf8' }),
+    'updated',
+  )
   await remove(root, { recursive: true })
 })
 

@@ -1,12 +1,9 @@
 // mesh-clipboard-bridge — X selection window adapter and peer/session relay
 // bridging for opt-in text clipboard.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { u32_at } from 'rt:x11/wire.js'
-import {
-  create_clipboard_bridge,
-  create_x_clipboard_adapter,
-} from '../src/mesh/clipboard-bridge.js'
+import { create_clipboard_bridge, create_x_clipboard_adapter } from '../src/mesh/clipboard-bridge.js'
 import { CAP_CLIPBOARD } from '../src/mesh/protocol.js'
 
 const WINDOW = 0x401000
@@ -120,7 +117,10 @@ await test('peer offers trigger requests and data claims the local X selection',
   assert.equal(offer.requested, true)
   assert.deepEqual(session.calls[0], ['request', { selection: 'CLIPBOARD', mime: 'UTF8_STRING' }])
   const data = await bridge.on_data({
-    peer: 'laptop', selection: 'CLIPBOARD', mime: 'UTF8_STRING', data: 'from-remote',
+    peer: 'laptop',
+    selection: 'CLIPBOARD',
+    mime: 'UTF8_STRING',
+    data: 'from-remote',
   })
   assert.equal(data.ok, true)
   assert.equal(data.published, true)

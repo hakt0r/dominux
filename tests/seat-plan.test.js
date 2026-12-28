@@ -1,4 +1,4 @@
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { build_plan } from '../src/seat/plan.js'
 
 const card = (path, connectors = [], shared = false) => ({ path, connectors, shared })
@@ -54,9 +54,12 @@ await test('build_plan produces deterministic per-seat paths and hints', () => {
 })
 
 await test('plan carries cards, connectors, inputs, profile and lease hints', () => {
-  const result = build_plan(config({
-    seat0: { cards: [card('/dev/dri/card0', ['DP-1', 'HDMI-A-1'], true)], lease: true },
-  }), { roots })
+  const result = build_plan(
+    config({
+      seat0: { cards: [card('/dev/dri/card0', ['DP-1', 'HDMI-A-1'], true)], lease: true },
+    }),
+    { roots },
+  )
   assert.ok(result.ok)
   const plan = result.plans[0]
   assert.equal(plan.profile, 'dominux')
@@ -68,7 +71,16 @@ await test('plan carries cards, connectors, inputs, profile and lease hints', ()
   assert.equal(plan.leaseRequired, true)
   assert.deepEqual(plan.lease, { enabled: true })
   assert.deepEqual(plan.server.argv, [
-    '--', ':1', '-seat', 'seat0', '-card', '/dev/dri/card0', '-output', 'DP-1', '-output', 'HDMI-A-1',
+    '--',
+    ':1',
+    '-seat',
+    'seat0',
+    '-card',
+    '/dev/dri/card0',
+    '-output',
+    'DP-1',
+    '-output',
+    'HDMI-A-1',
   ])
   assert.equal(plan.server.env.DISPLAY, ':1')
   assert.equal(plan.server.env.XDG_SEAT, 'seat0')

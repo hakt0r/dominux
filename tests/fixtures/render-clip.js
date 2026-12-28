@@ -7,7 +7,7 @@ import { drawable_image } from '../../src/server/drawables.js'
 import { renderer_of } from '../../src/server/render_ops.js'
 import { CP } from 'rt:x11/server/protocol/render.js'
 import { CORE, GC } from 'rt:x11/server/protocol/opcodes.js'
-import { named_body, open_client, request, send, u16, u32, i16 } from '../wire.js'
+import { i16, named_body, open_client, request, send, u16, u32 } from '../wire.js'
 
 export const SIZE = 8
 export const WINDOW_ID = 0x300020
@@ -32,15 +32,34 @@ export const render_of = (state, client) => {
 }
 
 const create_window = (state, client) =>
-  send(state, client, request(CORE.CreateWindow, 0, [
-    ...u32(WINDOW_ID), ...u32(ROOT_WINDOW), ...u16(0), ...u16(0), ...u16(SIZE), ...u16(SIZE),
-    ...u16(0), ...u16(1), ...u32(0), ...u32(0),
-  ]))
+  send(
+    state,
+    client,
+    request(CORE.CreateWindow, 0, [
+      ...u32(WINDOW_ID),
+      ...u32(ROOT_WINDOW),
+      ...u16(0),
+      ...u16(0),
+      ...u16(SIZE),
+      ...u16(SIZE),
+      ...u16(0),
+      ...u16(1),
+      ...u32(0),
+      ...u32(0),
+    ]),
+  )
 
 export const create_picture = (state, client, render) =>
-  send(state, client, request(render, 4, [
-    ...u32(PICTURE_ID), ...u32(WINDOW_ID), ...u32(picture_format(32).id), ...u32(0),
-  ]))
+  send(
+    state,
+    client,
+    request(render, 4, [
+      ...u32(PICTURE_ID),
+      ...u32(WINDOW_ID),
+      ...u32(picture_format(32).id),
+      ...u32(0),
+    ]),
+  )
 
 export const setup = () => {
   const opened = headless()
@@ -57,36 +76,72 @@ export const create_mask = (state, client) => {
 
 export const set_mask_rect = (state, client, on, rect) => {
   send(state, client, request(CORE.ChangeGC, 0, [...u32(GC_ID), ...u32(GC.Foreground), ...u32(on ? 1 : 0)]))
-  send(state, client, request(CORE.PolyFillRectangle, 0, [
-    ...u32(MASK_ID), ...u32(GC_ID), ...i16(rect.x), ...i16(rect.y), ...u16(rect.width), ...u16(rect.height),
-  ]))
+  send(
+    state,
+    client,
+    request(CORE.PolyFillRectangle, 0, [
+      ...u32(MASK_ID),
+      ...u32(GC_ID),
+      ...i16(rect.x),
+      ...i16(rect.y),
+      ...u16(rect.width),
+      ...u16(rect.height),
+    ]),
+  )
 }
 
 const color = (rgb) => [...u16(rgb[0]), ...u16(rgb[1]), ...u16(rgb[2]), ...u16(0xffff)]
 
 export const fill = (state, client, render, rgb, rect = { x: 0, y: 0, width: SIZE, height: SIZE }) =>
-  send(state, client, request(render, 26, [
-    1, 0, 0, 0, ...u32(PICTURE_ID), ...color(rgb),
-    ...i16(rect.x), ...i16(rect.y), ...u16(rect.width), ...u16(rect.height),
-  ]))
+  send(
+    state,
+    client,
+    request(render, 26, [
+      1,
+      0,
+      0,
+      0,
+      ...u32(PICTURE_ID),
+      ...color(rgb),
+      ...i16(rect.x),
+      ...i16(rect.y),
+      ...u16(rect.width),
+      ...u16(rect.height),
+    ]),
+  )
 
 export const clip_rectangles = (state, client, render, rectangles, origin = { x: 0, y: 0 }) =>
-  send(state, client, request(render, 6, [
-    ...u32(PICTURE_ID), ...i16(origin.x), ...i16(origin.y),
-    ...rectangles.flatMap((rect) => [...i16(rect.x), ...i16(rect.y), ...u16(rect.width), ...u16(rect.height)]),
-  ]))
+  send(
+    state,
+    client,
+    request(render, 6, [
+      ...u32(PICTURE_ID),
+      ...i16(origin.x),
+      ...i16(origin.y),
+      ...rectangles.flatMap((rect) => [...i16(rect.x), ...i16(rect.y), ...u16(rect.width), ...u16(rect.height)]),
+    ]),
+  )
 
-export const clip_everything_away = (state, client, render) =>
-  clip_rectangles(state, client, render, [])
+export const clip_everything_away = (state, client, render) => clip_rectangles(state, client, render, [])
 
 export const change_mask = (state, client, render, id) =>
   send(state, client, request(render, 5, [...u32(PICTURE_ID), ...u32(CP.ClipMask), ...u32(id)]))
 
 export const change_origin = (state, client, render, origin) =>
-  send(state, client, request(render, 5, [
-    ...u32(PICTURE_ID), ...u32(CP.ClipXOrigin | CP.ClipYOrigin),
-    ...i16(origin.x), 0, 0, ...i16(origin.y), 0, 0,
-  ]))
+  send(
+    state,
+    client,
+    request(render, 5, [
+      ...u32(PICTURE_ID),
+      ...u32(CP.ClipXOrigin | CP.ClipYOrigin),
+      ...i16(origin.x),
+      0,
+      0,
+      ...i16(origin.y),
+      0,
+      0,
+    ]),
+  )
 
 export const change_repeat = (state, client, render) =>
   send(state, client, request(render, 5, [...u32(PICTURE_ID), ...u32(CP.Repeat), ...u32(1)]))
@@ -95,11 +150,27 @@ export const solid = (state, client, render, rgb) =>
   send(state, client, request(render, 33, [...u32(SOURCE_ID), ...color(rgb)]))
 
 export const composite = (state, client, render, op, src, srcX = 0, srcY = 0) =>
-  send(state, client, request(render, 8, [
-    op, 0, 0, 0, ...u32(src), ...u32(0), ...u32(PICTURE_ID),
-    ...i16(srcX), ...i16(srcY), ...i16(0), ...i16(0), ...i16(0), ...i16(0),
-    ...u16(SIZE), ...u16(SIZE),
-  ]))
+  send(
+    state,
+    client,
+    request(render, 8, [
+      op,
+      0,
+      0,
+      0,
+      ...u32(src),
+      ...u32(0),
+      ...u32(PICTURE_ID),
+      ...i16(srcX),
+      ...i16(srcY),
+      ...i16(0),
+      ...i16(0),
+      ...i16(0),
+      ...i16(0),
+      ...u16(SIZE),
+      ...u16(SIZE),
+    ]),
+  )
 
 export const pixels_of = async (state) => {
   const renderer = renderer_of(state)

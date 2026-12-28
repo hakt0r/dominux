@@ -1,4 +1,4 @@
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { BY_NAME } from '../tools/service/catalog/index.js'
 import { normalize } from '../src/service/definition.js'
 import {
@@ -52,7 +52,12 @@ await test('validation rejects user, group and capabilities on session and user 
 })
 
 await test('setpriv argv matches the system service declaration', () => {
-  const argv = build_setpriv_argv(BY_NAME.bluetooth, ['/opt/dominux/current/bin/dominux', 'service', 'exec', 'bluetooth'])
+  const argv = build_setpriv_argv(BY_NAME.bluetooth, [
+    '/opt/dominux/current/bin/dominux',
+    'service',
+    'exec',
+    'bluetooth',
+  ])
   assert.deepEqual(argv, [
     'setpriv',
     '--reuid=root',
@@ -66,12 +71,18 @@ await test('setpriv argv matches the system service declaration', () => {
     'bluetooth',
   ])
   const grouped = build_setpriv_argv({
-    scope: 'system', user: 'dominux', group: 'dominux', groups: ['audio', 'video'], capabilities: [],
+    scope: 'system',
+    user: 'dominux',
+    group: 'dominux',
+    groups: ['audio', 'video'],
+    capabilities: [],
   }, ['/bin/true'])
   assert.deepEqual(grouped, ['setpriv', '--reuid=dominux', '--regid=dominux', '--groups=audio,video', '/bin/true'])
   const session = build_setpriv_argv({ scope: 'session', user: null, groups: [], capabilities: [] }, ['/bin/true'])
   assert.deepEqual(session, ['/bin/true'])
-  const plain_system = build_setpriv_argv({ scope: 'system', user: null, group: null, groups: [], capabilities: [] }, ['/bin/true'])
+  const plain_system = build_setpriv_argv({ scope: 'system', user: null, group: null, groups: [], capabilities: [] }, [
+    '/bin/true',
+  ])
   assert.deepEqual(plain_system, ['/bin/true'])
 })
 
@@ -81,25 +92,36 @@ await test('non-root system checks return needs-root with a hint and missing set
   assert.equal(non_root.code, 'needs-root')
   assert.ok(non_root.hint.includes('subsystem install --scope=system'))
   const missing = await check_system_privileges(BY_NAME.bluetooth, {
-    identity: { uid: 0 }, setpriv: null, has_setpriv: false,
+    identity: { uid: 0 },
+    setpriv: null,
+    has_setpriv: false,
   })
   assert.equal(missing.ok, false)
   assert.equal(missing.code, 'permission-denied')
   assert.ok(missing.hint.includes('setpriv'))
   const root = await check_system_privileges(BY_NAME.bluetooth, {
-    identity: { uid: 0 }, has_setpriv: true,
+    identity: { uid: 0 },
+    has_setpriv: true,
   })
   assert.equal(root.ok, true)
   assert.equal(root.setpriv, 'setpriv')
-  const plain = await check_system_privileges({ scope: 'system', user: null, group: null, groups: [], capabilities: [] }, {
-    identity: { uid: 0 }, has_setpriv: false,
+  const plain = await check_system_privileges({
+    scope: 'system',
+    user: null,
+    group: null,
+    groups: [],
+    capabilities: [],
+  }, {
+    identity: { uid: 0 },
+    has_setpriv: false,
   })
   assert.equal(plain.ok, true)
 })
 
 await test('prepare_system_spawn prefixes root spawns and rejects non-root system services', async () => {
   const prepared = await prepare_system_spawn(BY_NAME.bluetooth, ['/bin/dominux', 'service', 'exec', 'bluetooth'], {
-    identity: { uid: 0 }, setpriv: '/usr/bin/setpriv',
+    identity: { uid: 0 },
+    setpriv: '/usr/bin/setpriv',
   })
   assert.equal(prepared.ok, true)
   assert.equal(prepared.argv[0], '/usr/bin/setpriv')

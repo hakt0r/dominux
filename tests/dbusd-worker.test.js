@@ -1,4 +1,4 @@
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { build_message, parse_message } from '../src/dbus/message.js'
 import { create_framer } from '../src/dbusd/framing.js'
 import { create_loopback_transport } from '../src/dbusd/loopback.js'
@@ -86,7 +86,8 @@ await test('run_dbus serves a client over an injected transport and reports read
   const hello = await wait_messages(
     client,
     framer,
-    (messages) => messages.find((message) => message.type === 'method_return' && message.fields.replySerial === 1) ?? null,
+    (messages) =>
+      messages.find((message) => message.type === 'method_return' && message.fields.replySerial === 1) ?? null,
   )
   assert.ok(hello !== null && !(hello instanceof Error), hello?.message)
   assert.equal(hello.body[0], ':1.2')
@@ -101,7 +102,8 @@ await test('run_dbus serves a client over an injected transport and reports read
   const id = await wait_messages(
     client,
     framer,
-    (messages) => messages.find((message) => message.type === 'method_return' && message.fields.replySerial === 2) ?? null,
+    (messages) =>
+      messages.find((message) => message.type === 'method_return' && message.fields.replySerial === 2) ?? null,
   )
   assert.ok(id !== null && !(id instanceof Error), id?.message)
   assert.deepEqual(id.body, [GUID])
@@ -113,7 +115,10 @@ await test('run_dbus serves a client over an injected transport and reports read
 
 await test('run_dbus validates scope, runtime and numeric limits', async () => {
   const base = { transport: create_loopback_transport(), sleep: () => Promise.resolve() }
-  const bad_scope = await run_dbus({ ...base, env: { DOMINUX_RUNTIME_DIR: '/tmp', DOMINUX_SCOPE: 'weird' } }).then(() => null, (error) => error)
+  const bad_scope = await run_dbus({ ...base, env: { DOMINUX_RUNTIME_DIR: '/tmp', DOMINUX_SCOPE: 'weird' } }).then(
+    () => null,
+    (error) => error,
+  )
   assert.ok(bad_scope instanceof Error)
   assert.equal(bad_scope.exitCode, 2)
   const no_runtime = await run_dbus({ ...base, env: { DOMINUX_SCOPE: 'session' } }).then(() => null, (error) => error)

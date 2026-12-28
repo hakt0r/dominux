@@ -1,7 +1,7 @@
 // tray energy profiles — the PowerProfiles daemon is preferred; the ACPI
 // platform_profile sysfs is a read-only fallback and never a command.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import {
   PROFILES_IFACE,
   PROFILES_PATH,
@@ -91,8 +91,10 @@ test('set_profile writes ActiveProfile only for a known daemon profile', async (
     },
   ])
   assert.equal((await set_profile(bus, 'turbo', profiles)).message, 'unknown profile: turbo')
-  assert.equal((await set_profile(bus, 'performance', { ...profiles, source: 'sysfs' })).message,
-    'power profiles are read-only')
+  assert.equal(
+    (await set_profile(bus, 'performance', { ...profiles, source: 'sysfs' })).message,
+    'power profiles are read-only',
+  )
 })
 
 test('an absent daemon falls back to the read-only platform profile', async () => {

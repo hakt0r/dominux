@@ -1,19 +1,19 @@
 // tray-ipc — the framed control protocol and its Unix socket server/client:
 // JSON and binary frames, streaming chunks, multiple clients, error values.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { mkdir, remove, stat } from 'rt:io'
 import {
-  FRAME_KIND,
-  KIND_BINARY,
-  KIND_JSON,
-  MAX_FRAME_BYTES,
   create_frame_decoder,
   decode_frame,
   decode_frames,
   encode_binary_frame,
   encode_frame,
   encode_json_frame,
+  FRAME_KIND,
+  KIND_BINARY,
+  KIND_JSON,
+  MAX_FRAME_BYTES,
 } from '../src/tray/ipc/protocol.js'
 import { create_ipc_client, create_ipc_server } from '../src/tray/ipc/socket.js'
 
@@ -75,7 +75,10 @@ test('the protocol frames JSON and binary payloads with a 1 MiB cap', () => {
 
 test('decode_frames buffers split chunks and reports protocol errors as values', () => {
   const first = encode_json_frame({ v: 1, type: 'first' })
-  const second = encode_binary_frame({ v: 1, type: 'icon', hash: 'h', width: 1, height: 1 }, Uint8Array.from([9, 8, 7, 6]))
+  const second = encode_binary_frame(
+    { v: 1, type: 'icon', hash: 'h', width: 1, height: 1 },
+    Uint8Array.from([9, 8, 7, 6]),
+  )
   const merged = concat(first, second)
   const split = decode_frames(merged.subarray(0, first.length + 2))
   assert.equal(split.frames.length, 1)
@@ -153,12 +156,17 @@ test('an IPC server serves requests, broadcasts and binary frames to multiple cl
   const reply_b = await b.request({ type: 'broadcast' }, { on_frame: (frame) => frames_b.push(frame) })
   assert.equal(reply_b.ok, true)
   const deadline_a = Date.now() + 1000
-  while (!frames_b.some((frame) => frame.kind === 'json' && frame.message.type === 'note' && frame.message.text === 'all') && Date.now() < deadline_a) {
+  while (
+    !frames_b.some((frame) => frame.kind === 'json' && frame.message.type === 'note' && frame.message.text === 'all') &&
+    Date.now() < deadline_a
+  ) {
     const result = await b.poll()
     frames_b.push(...result.frames)
     await sleep(2)
   }
-  assert.ok(frames_b.some((frame) => frame.kind === 'json' && frame.message.type === 'note' && frame.message.text === 'all'))
+  assert.ok(
+    frames_b.some((frame) => frame.kind === 'json' && frame.message.type === 'note' && frame.message.text === 'all'),
+  )
   assert.ok(seen.some((entry) => entry[0] === 'binary' && entry[1] === 'abc' && entry[2] === 4))
 
   assert.equal(await a.close(), null)

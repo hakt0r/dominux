@@ -1,11 +1,11 @@
 // multihead-compositor — the virtual root composes root damage once, blits
 // each head's crop into its own export buffer and leaves idle heads untouched.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { create_state, ROOT_WINDOW } from '../src/server/state.js'
 import { compose_and_present } from '../src/backend/compositor.js'
-import { flush_head_renders, complete_head_flip } from '../src/backend/head-present.js'
-import { install_aliases, active_heads } from '../src/backend/head-model.js'
+import { complete_head_flip, flush_head_renders } from '../src/backend/head-present.js'
+import { active_heads, install_aliases } from '../src/backend/head-model.js'
 import { install_software } from '../src/backend/vk/software.js'
 import { drawable_image } from '../src/server/drawables.js'
 import { DRM_EVENT_FLIP_COMPLETE } from '../src/backend/drm_common.js'
@@ -17,9 +17,19 @@ const BLUE = [0xee, 0x22, 0x11, 0xff]
 const SENTINEL = [0xaa, 0xbb, 0xcc, 0xdd]
 
 const modeOf = (width, height) => ({
-  name: `${width}x${height}`, clock: 0, hdisplay: width, vdisplay: height, vrefresh: 60,
-  htotal: width + 160, vtotal: height + 40, hsyncStart: width + 8, hsyncEnd: width + 16,
-  vsyncStart: height + 1, vsyncEnd: height + 4, flags: 0, type: 0,
+  name: `${width}x${height}`,
+  clock: 0,
+  hdisplay: width,
+  vdisplay: height,
+  vrefresh: 60,
+  htotal: width + 160,
+  vtotal: height + 40,
+  hsyncStart: width + 8,
+  hsyncEnd: width + 16,
+  vsyncStart: height + 1,
+  vsyncEnd: height + 4,
+  flags: 0,
+  type: 0,
 })
 
 const at = (image, x, y) => {
@@ -37,24 +47,72 @@ const makeHead = (renderer, rootImage, entry, index, height) => {
   const mode = modeOf(entry.width, height)
   const crtcId = 40 + index
   return {
-    id: 10 + index, outputId: 10 + index, name: `HEAD-${index}`, cardIndex: 0,
-    cardPath: '/dev/dri/card0', cardFd: 3, connectorId: 20 + index,
-    drmCrtcId: crtcId, crtc: crtcId, planeId: 200 + index, cursorPlaneId: 0,
-    mode, modeId: crtcId, x: entry.x, y: entry.y, width: entry.width, height,
-    mmWidth: 300, mmHeight: 200, active: true, primary: index === 0,
+    id: 10 + index,
+    outputId: 10 + index,
+    name: `HEAD-${index}`,
+    cardIndex: 0,
+    cardPath: '/dev/dri/card0',
+    cardFd: 3,
+    connectorId: 20 + index,
+    drmCrtcId: crtcId,
+    crtc: crtcId,
+    planeId: 200 + index,
+    cursorPlaneId: 0,
+    mode,
+    modeId: crtcId,
+    x: entry.x,
+    y: entry.y,
+    width: entry.width,
+    height,
+    mmWidth: 300,
+    mmHeight: 200,
+    active: true,
+    primary: index === 0,
     kms: {
-      cardIndex: 0, crtcId, planeId: 200 + index, cursorPlaneId: 0, modeId: crtcId,
-      connectorId: 20 + index, mode, width: entry.width, height, fbId: exportFbs[0],
+      cardIndex: 0,
+      crtcId,
+      planeId: 200 + index,
+      cursorPlaneId: 0,
+      modeId: crtcId,
+      connectorId: 20 + index,
+      mode,
+      width: entry.width,
+      height,
+      fbId: exportFbs[0],
     },
-    modeSet: true, outputOff: false, active_: true,
-    exportImages, exportFbs,
-    primeFront: 0, primeBack: 0, primeFlipTo: null, primeStaged: null, primeAwait: null, primeAwaitAt: 0,
-    flipPending: false, flipIndex: null, flipCount: 0, flipFallbacks: 0, flipIssuedAt: 0,
-    nextFrameAt: 0, lastFlip: null, scanoutFb: exportFbs[0], firstFrame: false,
-    pendingFlip: null, residualDamage: [], frameKey: null,
-    primeMissed: exportImages.map(() => []), primeSources: null,
-    cpuScanout: false, buffers: null, scanoutShadow: null, cpuImage: null,
-    scanoutImage: rootImage, ownsScanoutImage: false, direct: null, cursorCaps: { width: 64, height: 64 },
+    modeSet: true,
+    outputOff: false,
+    active_: true,
+    exportImages,
+    exportFbs,
+    primeFront: 0,
+    primeBack: 0,
+    primeFlipTo: null,
+    primeStaged: null,
+    primeAwait: null,
+    primeAwaitAt: 0,
+    flipPending: false,
+    flipIndex: null,
+    flipCount: 0,
+    flipFallbacks: 0,
+    flipIssuedAt: 0,
+    nextFrameAt: 0,
+    lastFlip: null,
+    scanoutFb: exportFbs[0],
+    firstFrame: false,
+    pendingFlip: null,
+    residualDamage: [],
+    frameKey: null,
+    primeMissed: exportImages.map(() => []),
+    primeSources: null,
+    cpuScanout: false,
+    buffers: null,
+    scanoutShadow: null,
+    cpuImage: null,
+    scanoutImage: rootImage,
+    ownsScanoutImage: false,
+    direct: null,
+    cursorCaps: { width: 64, height: 64 },
   }
 }
 
@@ -89,8 +147,13 @@ const setup = (layout = [{ x: 0, width: 20 }, { x: 20, width: 20 }], height = 10
 }
 
 const eventOf = (head, frame) => ({
-  type: DRM_EVENT_FLIP_COMPLETE, cardIndex: 0, crtcId: head.drmCrtcId,
-  tvSec: 100, tvUsec: frame * 1000, ust: 100000000 + frame * 1000, frame,
+  type: DRM_EVENT_FLIP_COMPLETE,
+  cardIndex: 0,
+  crtcId: head.drmCrtcId,
+  tvSec: 100,
+  tvUsec: frame * 1000,
+  ust: 100000000 + frame * 1000,
+  frame,
 })
 
 const completeFlips = (state) => {
@@ -109,9 +172,20 @@ const present = async (state, rects, complete = true) => {
 
 const addWindow = (state, id, options) => {
   const record = {
-    type: 'window', id, parent: ROOT_WINDOW, children: [], x: options.x, y: options.y,
-    width: options.width, height: options.height, borderWidth: 0, depth: options.depth ?? 24,
-    class: 1, mapped: true, visual: 0x21, painted: true,
+    type: 'window',
+    id,
+    parent: ROOT_WINDOW,
+    children: [],
+    x: options.x,
+    y: options.y,
+    width: options.width,
+    height: options.height,
+    borderWidth: 0,
+    depth: options.depth ?? 24,
+    class: 1,
+    mapped: true,
+    visual: 0x21,
+    painted: true,
     attributes: { backgroundPixel: 0, borderPixel: 0 },
   }
   state.resources.set(id, record)
@@ -121,8 +195,14 @@ const addWindow = (state, id, options) => {
   const bytes = new Uint8Array(record.width * record.height * 4)
   for (let index = 0; index < record.width * record.height; index++) bytes.set(options.color, index * 4)
   renderer.queue({
-    kind: 'upload', image, x: 0, y: 0, width: record.width, height: record.height,
-    stride: record.width * 4, bytes,
+    kind: 'upload',
+    image,
+    x: 0,
+    y: 0,
+    width: record.width,
+    height: record.height,
+    stride: record.width * 4,
+    bytes,
   })
   return record
 }
@@ -229,15 +309,23 @@ await test('a first frame already in flight does not schedule a second full comp
 
 const stuck_renderer = (wait_status) => {
   const renderer = {
-    software: false, pending: false, pendingBuffers: [], ops: [], serial: Promise.resolve(), fence: 9n,
+    software: false,
+    pending: false,
+    pendingBuffers: [],
+    ops: [],
+    serial: Promise.resolve(),
+    fence: 9n,
     scratch: { fences: {}, commandBuffers: {} },
     ctx: {
       device: 1n,
       instance: null,
       loader: {
         resolve: async (instance, name) =>
-          name === 'vkGetFenceStatus' ? async () => 1
-            : name === 'vkWaitForFences' ? async () => wait_status : async () => 0,
+          name === 'vkGetFenceStatus'
+            ? async () => 1
+            : name === 'vkWaitForFences'
+            ? async () => wait_status
+            : async () => 0,
       },
     },
     image: (width, height) => ({ width, height, handle: 1 }),
@@ -281,8 +369,10 @@ await test('a stalled head render logs a diagnostic and completes after the wait
   const messages = await capture_errors(async () => {
     assert.equal(await flush_head_renders(state), null)
   })
-  assert.ok(messages.some((line) => line.includes('head render stalled') && line.includes(heads[0].name)),
-    'the stalled head was named')
+  assert.ok(
+    messages.some((line) => line.includes('head render stalled') && line.includes(heads[0].name)),
+    'the stalled head was named',
+  )
   assert.equal(backend.headRenderPending, false)
   assert.equal(heads[0].flipPending, true, 'the frame flips once the wait completes')
 })

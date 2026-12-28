@@ -1,7 +1,7 @@
 // wayland-capture — image-copy-capture sources/frames over readback and the
 // optional screencopy gate.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { create_state } from '../src/server/state.js'
 import {
   capture_enabled,
@@ -12,7 +12,20 @@ import {
 } from '../src/wayland/capture.js'
 import { EVENT_TYPES } from '../src/wayland/events.js'
 
-const event = (fields) => ({ type: 0, a: 0, b: 0, c: 0, d: 0, width: 0, height: 0, stride: 0, format: 0, fd: -1, text: '', ...fields })
+const event = (fields) => ({
+  type: 0,
+  a: 0,
+  b: 0,
+  c: 0,
+  d: 0,
+  width: 0,
+  height: 0,
+  stride: 0,
+  format: 0,
+  fd: -1,
+  text: '',
+  ...fields,
+})
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
 
 const fake_host = () => {
@@ -45,13 +58,31 @@ await test('capture defaults on while screencopy is opt-in', () => {
 })
 
 await test('frame negotiation checks transformed buffer size and produces full damage', () => {
-  const full = negotiate_frame({ sourceWidth: 640, sourceHeight: 480, transform: 0, bufferWidth: 640, bufferHeight: 480 })
+  const full = negotiate_frame({
+    sourceWidth: 640,
+    sourceHeight: 480,
+    transform: 0,
+    bufferWidth: 640,
+    bufferHeight: 480,
+  })
   assert.equal(full.ok, true)
   assert.deepEqual(full.damage, { x: 0, y: 0, width: 640, height: 480 })
-  const rotated = negotiate_frame({ sourceWidth: 640, sourceHeight: 480, transform: 1, bufferWidth: 480, bufferHeight: 640 })
+  const rotated = negotiate_frame({
+    sourceWidth: 640,
+    sourceHeight: 480,
+    transform: 1,
+    bufferWidth: 480,
+    bufferHeight: 640,
+  })
   assert.equal(rotated.ok, true)
   assert.equal(rotated.transform, 1)
-  const wrong = negotiate_frame({ sourceWidth: 640, sourceHeight: 480, transform: 0, bufferWidth: 640, bufferHeight: 400 })
+  const wrong = negotiate_frame({
+    sourceWidth: 640,
+    sourceHeight: 480,
+    transform: 0,
+    bufferWidth: 640,
+    bufferHeight: 400,
+  })
   assert.equal(wrong.ok, false)
   assert.equal(wrong.reason, 1)
   assert.equal(copy_frame_pixels(new Uint8Array(4), 2, 2).length, 16)
@@ -64,7 +95,10 @@ await test('an output session captures pixels from readback and writes the clien
   const pixels = new Uint8Array(64 * 48 * 4).fill(7)
   const writes = []
   const bridge = create_capture_bridge(state, host, {
-    readback: async (_state, source) => { assert.equal(source.kind, 'output'); return pixels },
+    readback: async (_state, source) => {
+      assert.equal(source.kind, 'output')
+      return pixels
+    },
     write_frame: async (frame, buffer, bytes, width, height) => {
       writes.push({ frame, buffer, bytes, width, height })
       return 0
@@ -74,7 +108,12 @@ await test('an output session captures pixels from readback and writes the clien
   assert.equal(session.source.width, 64)
   assert.equal(session.source.height, 48)
   const frame = await bridge.handle(event({
-    type: EVENT_TYPES.CAPTURE_FRAME, a: 10, b: 1, c: 77, width: 64, height: 48,
+    type: EVENT_TYPES.CAPTURE_FRAME,
+    a: 10,
+    b: 1,
+    c: 77,
+    width: 64,
+    height: 48,
   }))
   assert.equal(frame.state, 'ready')
   assert.equal(writes.length, 1)
@@ -82,10 +121,16 @@ await test('an output session captures pixels from readback and writes the clien
   assert.equal(writes[0].bytes.length, 64 * 48 * 4)
   assert.equal(writes[0].bytes[0], 7)
   await settle()
-  assert.ok(host.calls.some(([name, id, w, h, t]) =>
-    name === 'capture_session_configure' && id === 1 && w === 64 && h === 48 && t === 0))
-  assert.ok(host.calls.some(([name, id, x, y, w, h]) =>
-    name === 'capture_damage' && id === 10 && x === 0 && y === 0 && w === 64 && h === 48))
+  assert.ok(
+    host.calls.some(([name, id, w, h, t]) =>
+      name === 'capture_session_configure' && id === 1 && w === 64 && h === 48 && t === 0
+    ),
+  )
+  assert.ok(
+    host.calls.some(([name, id, x, y, w, h]) =>
+      name === 'capture_damage' && id === 10 && x === 0 && y === 0 && w === 64 && h === 48
+    ),
+  )
   assert.ok(host.calls.some(([name, id, transform]) => name === 'capture_ready' && id === 10 && transform === 0))
 })
 
@@ -112,7 +157,12 @@ await test('a foreign-toplevel source follows the surface transform and rejects 
   assert.equal(session.source.height, 40)
   assert.equal(session.source.transform, 1)
   const failed = await bridge.handle(event({
-    type: EVENT_TYPES.CAPTURE_FRAME, a: 11, b: 2, c: 78, width: 50, height: 40,
+    type: EVENT_TYPES.CAPTURE_FRAME,
+    a: 11,
+    b: 2,
+    c: 78,
+    width: 50,
+    height: 40,
   }))
   assert.equal(failed.state, 'failed')
   assert.equal(failed.reason, 1)
@@ -120,7 +170,12 @@ await test('a foreign-toplevel source follows the surface transform and rejects 
   assert.equal(writes.length, 0, 'a mismatched buffer is never written')
 
   const ready = await bridge.handle(event({
-    type: EVENT_TYPES.CAPTURE_FRAME, a: 12, b: 2, c: 79, width: 40, height: 50,
+    type: EVENT_TYPES.CAPTURE_FRAME,
+    a: 12,
+    b: 2,
+    c: 79,
+    width: 40,
+    height: 50,
   }))
   assert.equal(ready.state, 'ready')
   assert.equal(readSize.kind, 'toplevel')
@@ -137,14 +192,24 @@ await test('readback failure, stopped sessions and the disabled gate fail frames
   })
   output_session(bridge, 1)
   const unknown = await bridge.handle(event({
-    type: EVENT_TYPES.CAPTURE_FRAME, a: 20, b: 1, c: 90, width: 64, height: 48,
+    type: EVENT_TYPES.CAPTURE_FRAME,
+    a: 20,
+    b: 1,
+    c: 90,
+    width: 64,
+    height: 48,
   }))
   assert.equal(unknown.reason, 0)
   assert.deepEqual(host.calls.find(([name]) => name === 'capture_failed'), ['capture_failed', 20, 0])
 
   bridge.handle(event({ type: EVENT_TYPES.CAPTURE_CANCEL, a: 1 }))
   const stopped = await bridge.handle(event({
-    type: EVENT_TYPES.CAPTURE_FRAME, a: 21, b: 1, c: 91, width: 64, height: 48,
+    type: EVENT_TYPES.CAPTURE_FRAME,
+    a: 21,
+    b: 1,
+    c: 91,
+    width: 64,
+    height: 48,
   }))
   assert.equal(stopped.reason, 2)
 
@@ -152,7 +217,12 @@ await test('readback failure, stopped sessions and the disabled gate fail frames
   const disabled = create_capture_bridge(state, offHost, { enabled: false, readback: async () => new Uint8Array(0) })
   output_session(disabled, 3)
   const off = await disabled.handle(event({
-    type: EVENT_TYPES.CAPTURE_FRAME, a: 22, b: 3, c: 92, width: 64, height: 48,
+    type: EVENT_TYPES.CAPTURE_FRAME,
+    a: 22,
+    b: 3,
+    c: 92,
+    width: 64,
+    height: 48,
   }))
   assert.equal(off.reason, 2)
   assert.equal(offHost.calls.some(([name]) => name === 'capture_ready'), false)
@@ -178,8 +248,14 @@ await test('screencopy is refused unless enabled and then writes and reports dam
     },
   })
   on.handle(event({ type: EVENT_TYPES.SCREENCOPY_FRAME, a: 6, b: 0, c: 0 }))
-  assert.deepEqual(host.calls.find(([name]) => name === 'screencopy_buffer'),
-    ['screencopy_buffer', 6, 0, 64, 48, 64 * 4])
+  assert.deepEqual(host.calls.find(([name]) => name === 'screencopy_buffer'), [
+    'screencopy_buffer',
+    6,
+    0,
+    64,
+    48,
+    64 * 4,
+  ])
   const copied = await on.handle(event({ type: EVENT_TYPES.SCREENCOPY_COPY, a: 6, b: 95, c: 1 }))
   assert.equal(copied.state, 'ready')
   assert.deepEqual(writes, [{ frame: 6, buffer: 95, width: 64, height: 48, byte: 9 }])

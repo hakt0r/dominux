@@ -1,7 +1,7 @@
 // font — the TrueType rasterizer against the bundled SauceCodePro Nerd Font.
 // No X, no display: bytes in, coverage and BGRA pixels out.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { readFile } from 'rt:io'
 import { load_font } from '../src/bar/font/index.js'
 
@@ -74,7 +74,9 @@ test('space advances without painting', () => {
 
 test('a Nerd Font private-use glyph has coverage', () => {
   const candidates = [0xe0b0, 0xf0173]
-  const glyph = candidates.map((code) => font.glyph(code, SIZE)).find((ink) => ink !== null && ink.coverage.some((value) => value > 0))
+  const glyph = candidates.map((code) => font.glyph(code, SIZE)).find((ink) =>
+    ink !== null && ink.coverage.some((value) => value > 0)
+  )
   assert.ok(glyph !== undefined, 'font exposes no private-use glyph')
   assert.ok(glyph.width > 0 && glyph.height > 0)
 })

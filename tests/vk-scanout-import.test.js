@@ -1,15 +1,11 @@
 // vk-scanout-import — physical device selection follows the KMS card, and
 // dumb-buffer scanout targets check the imported stride before rendering.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { load_shim } from '../src/backend/shim.js'
 import { read_card_identity, select_device } from '../src/backend/vulkan.js'
 import { create_scanout_targets } from '../src/backend/scanout-targets.js'
-import {
-  IMAGE_TILING_DRM_MODIFIER,
-  SCANOUT_USAGE,
-  USAGE_COLOR_ATTACHMENT,
-} from '../src/backend/vkimage.js'
+import { IMAGE_TILING_DRM_MODIFIER, SCANOUT_USAGE, USAGE_COLOR_ATTACHMENT } from '../src/backend/vkimage.js'
 import * as V from '../src/backend/vkstructs.js'
 
 const DMA_BUF = 'VK_EXT_external_memory_dma_buf'
@@ -32,9 +28,10 @@ const bytes_of = (size, fill) => {
 }
 
 const u64_bytes = (value) => bytes_of(8, (view) => view.setBigUint64(0, BigInt(value), true))
-const layout_bytes = (rowPitch) => bytes_of(V.SUBRESOURCE_LAYOUT.size, (view) => {
-  view.setBigUint64(V.SUBRESOURCE_LAYOUT.rowPitch, BigInt(rowPitch), true)
-})
+const layout_bytes = (rowPitch) =>
+  bytes_of(V.SUBRESOURCE_LAYOUT.size, (view) => {
+    view.setBigUint64(V.SUBRESOURCE_LAYOUT.rowPitch, BigInt(rowPitch), true)
+  })
 
 await test('physical device selection picks the card matching vendor and device', () => {
   const devices = [
@@ -53,11 +50,19 @@ await test('physical device selection matches PCI functions and UUIDs', () => {
     device_of({ pciBus: 3, pciDevice: 0, pciFunction: 0, deviceUUID: 'bbbb2222bbbb2222bbbb2222bbbb2222' }),
   ]
   assert.equal(select_device(devices, { vendor: 0x1002, device: 0x744c, pciBus: 3, pciDevice: 0, pciFunction: 0 }), 1)
-  assert.equal(select_device(devices, { deviceUUID: 'BBBB-2222-BBBB-2222-BBBB-2222-BBBB-2222' }), 1, 'UUIDs compare normalized')
+  assert.equal(
+    select_device(devices, { deviceUUID: 'BBBB-2222-BBBB-2222-BBBB-2222-BBBB-2222' }),
+    1,
+    'UUIDs compare normalized',
+  )
   const mismatch = select_device(devices, { vendor: 0x1002, device: 0x744c, pciBus: 7 })
   assert.equal(mismatch instanceof Error, true, 'a bus mismatch rejects devices that report a different bus')
   const partial = [device_of({ pciBus: 4 }), device_of({})]
-  assert.equal(select_device(partial, { vendor: 0x1002, device: 0x744c, pciBus: 7 }), 1, 'missing PCI info falls back to ids')
+  assert.equal(
+    select_device(partial, { vendor: 0x1002, device: 0x744c, pciBus: 7 }),
+    1,
+    'missing PCI info falls back to ids',
+  )
 })
 
 await test('physical device selection rejects devices without dma-buf extensions or queues', () => {
@@ -91,8 +96,16 @@ await test('card identity reads vendor, device and PCI slot from sysfs', async (
   assert.equal(identity.pciDevice, 0)
   assert.equal(identity.pciFunction, 0)
   const explicit = await read_card_identity({
-    vendor: 0x1002, device: 0x744c, pciBus: 5, pciDevice: 1, pciFunction: 2,
-  }, { read: () => { throw new Error('should not read') } })
+    vendor: 0x1002,
+    device: 0x744c,
+    pciBus: 5,
+    pciDevice: 1,
+    pciFunction: 2,
+  }, {
+    read: () => {
+      throw new Error('should not read')
+    },
+  })
   assert.equal(explicit.pciBus, 5)
   assert.equal(explicit.device, 0x744c)
 })
@@ -104,15 +117,23 @@ const fake_surface = (shim, calls, rowPitch) => ({
   memoryProperties: { types: [{ flags: 0, heapIndex: 0 }], heaps: [] },
   loader: {
     resolve: async (_instance, name) => {
-      if (name === 'vkCreateImage') return async (_device, _info, _alloc, out) => {
-        await shim.write_bytes(out, u64_bytes(0x111))
-        return 0
+      if (name === 'vkCreateImage') {
+        return async (_device, _info, _alloc, out) => {
+          await shim.write_bytes(out, u64_bytes(0x111))
+          return 0
+        }
       }
-      if (name === 'vkDestroyImage') return async (_device, image) => { calls.destroyed = image }
-      if (name === 'vkGetImageSubresourceLayout') return async (_device, _image, _subresource, out) => {
-        calls.layoutQueried = true
-        await shim.write_bytes(out, layout_bytes(rowPitch))
-        return undefined
+      if (name === 'vkDestroyImage') {
+        return async (_device, image) => {
+          calls.destroyed = image
+        }
+      }
+      if (name === 'vkGetImageSubresourceLayout') {
+        return async (_device, _image, _subresource, out) => {
+          calls.layoutQueried = true
+          await shim.write_bytes(out, layout_bytes(rowPitch))
+          return undefined
+        }
       }
       return async () => undefined
     },

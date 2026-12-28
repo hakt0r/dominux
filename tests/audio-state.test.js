@@ -1,8 +1,7 @@
 // audio state — persisted defaults/volumes normalisation and injectable io.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import {
-  STATE_VERSION,
   empty_state,
   load_state,
   normalize_state,
@@ -10,11 +9,11 @@ import {
   save_state,
   serialize_state,
   state_path,
+  STATE_VERSION,
   validate_state,
 } from '../src/audio/state.js'
 
-const has_error = (result, needle) =>
-  result.ok === false && result.errors.some((error) => error.includes(needle))
+const has_error = (result, needle) => result.ok === false && result.errors.some((error) => error.includes(needle))
 
 const VOLUME = { channels: 2, values: [0x10000, 0x10000] }
 

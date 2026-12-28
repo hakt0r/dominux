@@ -1,7 +1,7 @@
 // tray — the pure half: provider normalisation, the registry and the menu kit.
 // Nothing here touches X11, WebKit or a system service.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { create_provider, item, menu, section } from '../src/tray/provider.js'
 import { create_registry } from '../src/tray/registry.js'
 import { escape_html, menu_document, render_menu } from '../src/tray/kit.js'
@@ -20,7 +20,9 @@ const provider_of = (spec = {}) =>
 test('menu normalises sections and items', () => {
   const model = menu({
     title: '  Net  ',
-    sections: [section('Wi-Fi', [item({ action: 'a', label: 'A', kind: 'radio', checked: true })]), [item({ label: 'B' })]],
+    sections: [section('Wi-Fi', [item({ action: 'a', label: 'A', kind: 'radio', checked: true })]), [
+      item({ label: 'B' }),
+    ]],
   })
   assert.equal(model.title, 'Net')
   assert.equal(model.width, 320)

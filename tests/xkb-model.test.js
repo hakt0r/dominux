@@ -1,10 +1,14 @@
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { create_state } from '../src/server/state.js'
 import { key } from '../src/server/input.js'
-import { KEYSYM, MODIFIER_KEYCODES, KEY_TYPES, key_type_levels, symbols_for } from 'rt:x11/server/keymap.js'
-import { builtin_model, standard_compat, attach_actions } from 'rt:x11/server/ext/xkb-model.js'
+import { key_type_levels, KEY_TYPES, KEYSYM, MODIFIER_KEYCODES, symbols_for } from 'rt:x11/server/keymap.js'
+import { attach_actions, builtin_model, standard_compat } from 'rt:x11/server/ext/xkb-model.js'
 import {
-  changed_between, create_session, keysym_of, leds_of_snapshot, latch_lock_state,
+  changed_between,
+  create_session,
+  keysym_of,
+  latch_lock_state,
+  leds_of_snapshot,
 } from 'rt:x11/server/ext/xkb-state.js'
 import { keysym_utf8 } from 'rt:x11/server/ext/xkb-compose.js'
 import { leds_to_evdev } from '../src/backend/evdev_events.js'
@@ -22,7 +26,16 @@ await test('the builtin fallback has four levels, AltGr as Mod5 and Scroll Lock 
   assert.deepEqual(model.modmap.mod3, [78])
   assert.equal(key_type_levels(20), 4)
   assert.equal(model.types.length, KEY_TYPES.length)
-  assert.deepEqual(Object.keys(model.modmap).sort(), ['control', 'lock', 'mod1', 'mod2', 'mod3', 'mod4', 'mod5', 'shift'])
+  assert.deepEqual(Object.keys(model.modmap).sort(), [
+    'control',
+    'lock',
+    'mod1',
+    'mod2',
+    'mod3',
+    'mod4',
+    'mod5',
+    'shift',
+  ])
 })
 
 await test('German fixture selects levels by Shift, Mod5 and both', () => {
@@ -116,8 +129,14 @@ await test('LatchLockState respects affect masks and keeps unrelated locks, LEDs
   state.input.keyboard.lockedMods = 0x02 | 0x10
   state.input.keyboard.lockedGroup = 0
   const changed = latch_lock_state(state, {
-    affectModLocks: 0x02, modLocks: 0, lockGroup: true, groupLock: 1,
-    affectModLatches: 0x01, modLatches: 0x01, latchGroup: false, groupLatch: 0,
+    affectModLocks: 0x02,
+    modLocks: 0,
+    lockGroup: true,
+    groupLock: 1,
+    affectModLatches: 0x01,
+    modLatches: 0x01,
+    latchGroup: false,
+    groupLatch: 0,
   })
   assert.equal(state.input.keyboard.lockedMods, 0x10, 'Num Lock survives while Lock clears')
   assert.equal(state.input.keyboard.latchedMods, 0x01)

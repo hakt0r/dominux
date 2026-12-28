@@ -1,7 +1,7 @@
 // dm-graphical — the attach plan, the greeter protocol, the cookie handoff and
 // the greeter → session → greeter loop with fake children.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { readFile, remove, stat } from 'rt:io'
 import { attach_display, attach_plan, attach_requested, socket_of } from '../tools/session/attach.js'
 import { merge_pam_env } from '../tools/session/pam.js'
@@ -24,7 +24,13 @@ const fakes = (overrides = {}) => ({
   start_server: async () => server(),
   stop_server: async () => {},
   ask: async () => ({ action: 'console' }),
-  account: async (action) => ({ name: action.user, uid: action.uid, gid: action.gid, home: '/home/x', shell: '/bin/sh' }),
+  account: async (action) => ({
+    name: action.user,
+    uid: action.uid,
+    gid: action.gid,
+    home: '/home/x',
+    shell: '/bin/sh',
+  }),
   give: async ({ path }) => path,
   run_session: async () => ({ code: 0, signal: null }),
   systemctl: async () => {},
@@ -47,7 +53,15 @@ await test('--attach takes its display from the flag, --existing from $DISPLAY',
 })
 
 await test('the attach plan starts no server and releases nothing', () => {
-  const plan = attach_plan({ display: 4, profile: { name: 'minimal' }, wm: 'i3', bar: ['bar'], apps: [], daemons: [], theme: [] })
+  const plan = attach_plan({
+    display: 4,
+    profile: { name: 'minimal' },
+    wm: 'i3',
+    bar: ['bar'],
+    apps: [],
+    daemons: [],
+    theme: [],
+  })
   assert.equal(plan.mode, 'attach')
   assert.equal(plan.display, 4)
   assert.equal(plan.profile.name, 'minimal')
@@ -131,7 +145,10 @@ await test('the DM cookie is a 0600 authority file handed to the login user', as
   assert.equal(given, path)
   assert.deepEqual(calls, [[1000, 1000, path]])
   assert.equal((await give_cookie({ path, uid: null, gid: null })) instanceof Error, true)
-  assert.equal((await give_cookie({ path, uid: 1, gid: 1, chown: async () => new Error('denied') })) instanceof Error, true)
+  assert.equal(
+    (await give_cookie({ path, uid: 1, gid: 1, chown: async () => new Error('denied') })) instanceof Error,
+    true,
+  )
   await remove(root, { recursive: true })
 })
 
@@ -153,23 +170,28 @@ await test('login runs the session on the same server and returns to the greeter
     { action: 'console' },
   ]
   let stopped = 0
-  const code = await run({}, fakes({
-    ask: async ({ display }) => {
-      asked.push(display)
-      return actions.shift()
-    },
-    give: async ({ path, uid, gid }) => {
-      given.push([uid, gid, path])
-      return path
-    },
-    run_session: async (args) => {
-      sessions.push(args)
-      return { code: 0, signal: null }
-    },
-    systemctl: async (argv) => systemctl.push(argv),
-    stop_server: async () => { stopped += 1 },
-    tui: async () => -1,
-  }))
+  const code = await run(
+    {},
+    fakes({
+      ask: async ({ display }) => {
+        asked.push(display)
+        return actions.shift()
+      },
+      give: async ({ path, uid, gid }) => {
+        given.push([uid, gid, path])
+        return path
+      },
+      run_session: async (args) => {
+        sessions.push(args)
+        return { code: 0, signal: null }
+      },
+      systemctl: async (argv) => systemctl.push(argv),
+      stop_server: async () => {
+        stopped += 1
+      },
+      tui: async () => -1,
+    }),
+  )
 
   assert.equal(code, 0)
   assert.deepEqual(asked, [1, 1, 1])
@@ -188,29 +210,45 @@ await test('login runs the session on the same server and returns to the greeter
 
 await test('an unavailable greeter stops the server and falls back to the TUI', async () => {
   const order = []
-  const code = await run({}, fakes({
-    ask: async () => null,
-    stop_server: async () => order.push('stop'),
-    tui: async () => {
-      order.push('tui')
-      return 7
-    },
-  }))
+  const code = await run(
+    {},
+    fakes({
+      ask: async () => null,
+      stop_server: async () => order.push('stop'),
+      tui: async () => {
+        order.push('tui')
+        return 7
+      },
+    }),
+  )
   assert.equal(code, 7)
   assert.deepEqual(order, ['stop', 'tui'])
-  assert.equal(await run({}, fakes({ ask: async () => ({ action: 'unavailable' }), stop_server: async () => {}, tui: async () => 3 })), 3)
+  assert.equal(
+    await run(
+      {},
+      fakes({
+        ask: async () => ({ action: 'unavailable' }),
+        stop_server: async () => {},
+        tui: async () => 3,
+      }),
+    ),
+    3,
+  )
 })
 
 await test('a server that will not start falls back without a stop', async () => {
   const order = []
-  const code = await run({}, fakes({
-    start_server: async () => new Error('dominux: the server did not open'),
-    stop_server: async () => order.push('stop'),
-    tui: async () => {
-      order.push('tui')
-      return 5
-    },
-  }))
+  const code = await run(
+    {},
+    fakes({
+      start_server: async () => new Error('dominux: the server did not open'),
+      stop_server: async () => order.push('stop'),
+      tui: async () => {
+        order.push('tui')
+        return 5
+      },
+    }),
+  )
   assert.equal(code, 5)
   assert.deepEqual(order, ['tui'])
 })
@@ -218,11 +256,14 @@ await test('a server that will not start falls back without a stop', async () =>
 await test('reboot and poweroff leave through systemd after the server stops', async () => {
   const order = []
   for (const action of ['reboot', 'poweroff']) {
-    const code = await run({}, fakes({
-      ask: async () => ({ action }),
-      stop_server: async () => order.push('stop'),
-      systemctl: async (argv) => order.push(argv.join(' ')),
-    }))
+    const code = await run(
+      {},
+      fakes({
+        ask: async () => ({ action }),
+        stop_server: async () => order.push('stop'),
+        systemctl: async (argv) => order.push(argv.join(' ')),
+      }),
+    )
     assert.equal(code, 0)
   }
   assert.deepEqual(order, ['stop', 'reboot', 'stop', 'poweroff'])
@@ -230,12 +271,15 @@ await test('reboot and poweroff leave through systemd after the server stops', a
 
 await test('--dry-run prints the loop and starts nothing', async () => {
   let started = 0
-  const code = await run({ dryRun: true }, fakes({
-    start_server: async () => {
-      started += 1
-      return server()
-    },
-  }))
+  const code = await run(
+    { dryRun: true },
+    fakes({
+      start_server: async () => {
+        started += 1
+        return server()
+      },
+    }),
+  )
   assert.equal(code, 0)
   assert.equal(started, 0)
 })
@@ -247,14 +291,19 @@ await test('--list stays on the console picker even with DRM', async () => {
 
 await test('run disposes the signal watch on every graphical exit', async () => {
   let disposed = 0
-  const counting = () => () => { disposed += 1 }
+  const counting = () => () => {
+    disposed += 1
+  }
   assert.equal(await run({}, fakes({ watch: counting })), 0)
   assert.equal(disposed, 1, 'the watch is disposed after the loop')
-  const failed = await run({}, fakes({
-    watch: counting,
-    start_server: async () => new Error('no server'),
-    tui: async () => 5,
-  }))
+  const failed = await run(
+    {},
+    fakes({
+      watch: counting,
+      start_server: async () => new Error('no server'),
+      tui: async () => 5,
+    }),
+  )
   assert.equal(failed, 5)
   assert.equal(disposed, 2, 'the watch is disposed when the server fails to start')
 })

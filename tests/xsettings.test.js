@@ -1,6 +1,6 @@
 // xsettings — the _XSETTINGS_S0 payload, window, selection and notifications.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { create_state } from '../src/server/state.js'
 import { create_client } from '../src/server/connection.js'
 import { get_property } from 'rt:x11/server/properties.js'
@@ -40,7 +40,15 @@ const parse = (bytes) => {
     settings.push(setting)
     at = setting.at
   }
-  return { byteOrder: bytes[0], unused: bytes[1], pads: [bytes[2], bytes[3]], serial: u32(bytes, 4), count, settings, end: at }
+  return {
+    byteOrder: bytes[0],
+    unused: bytes[1],
+    pads: [bytes[2], bytes[3]],
+    serial: u32(bytes, 4),
+    count,
+    settings,
+    end: at,
+  }
 }
 
 const settings_window = (state) => {

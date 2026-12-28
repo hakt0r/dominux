@@ -1,7 +1,7 @@
 // cursor-multi — per-master cursor selection, shared image cache, per-master
 // damage boxes and ownership of the single hardware cursor plane.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { create_state } from '../src/server/state.js'
 import { add_master, motion, sync_pointer_cursor } from '../src/server/input.js'
 import { set_cursor, sync_cursor } from '../src/backend/cursor.js'
@@ -20,7 +20,17 @@ const with_second = () => {
   const state = headless()
   const second = add_master(state, { pointerId: 6, keyboardId: 7, name: 'seat B' })
   state.input.devices.push(
-    { id: 6, name: 'seat B pointer', use: 'master', type: 'pointer', paired: 7, attachment: 0, enabled: true, buttons: 5, axes: 2 },
+    {
+      id: 6,
+      name: 'seat B pointer',
+      use: 'master',
+      type: 'pointer',
+      paired: 7,
+      attachment: 0,
+      enabled: true,
+      buttons: 5,
+      axes: 2,
+    },
     { id: 7, name: 'seat B keyboard', use: 'master', type: 'keyboard', paired: 6, attachment: 0, enabled: true },
   )
   state.input.pointer.x = 20
@@ -67,8 +77,8 @@ await test('moving one master damages only that cursor old and new boxes', () =>
   take_screen_damage(state)
   motion(state, 110, 75, null, null, null, second)
   const boxes = take_screen_damage(state)
-  const covers = (x, y) => boxes.some((entry) =>
-    x >= entry.x && x < entry.x + entry.width && y >= entry.y && y < entry.y + entry.height)
+  const covers = (x, y) =>
+    boxes.some((entry) => x >= entry.x && x < entry.x + entry.width && y >= entry.y && y < entry.y + entry.height)
   assert.equal(covers(70 - 11, 25 - 12), true, 'the old second cursor box is damaged')
   assert.equal(covers(110 - 11 + 23, 75 - 12 + 23), true, 'the new second cursor box is damaged')
   assert.equal(covers(20 - 7, 20 - 1), false, 'the untouched core cursor is not damaged')
@@ -82,8 +92,8 @@ await test('changing a second master cursor damages its old and new sprite boxes
   set_cursor(state, 'default', second)
   const boxes = take_screen_damage(state)
   assert.equal(second.cursor.image.name, 'default')
-  const covers = (x, y) => boxes.some((entry) =>
-    x >= entry.x && x < entry.x + entry.width && y >= entry.y && y < entry.y + entry.height)
+  const covers = (x, y) =>
+    boxes.some((entry) => x >= entry.x && x < entry.x + entry.width && y >= entry.y && y < entry.y + entry.height)
   assert.equal(covers(70 - 11, 25 - 12), true, 'the old sprite box is damaged')
   assert.equal(covers(70 - 7 + 31, 25 - 1 + 31), true, 'the new sprite box is damaged')
 })
@@ -94,8 +104,11 @@ await test('masters share the cursor image cache and renderer image', () => {
   set_cursor(state, 'default', second)
   const entry = state.input.cursorImages.get('shape:default')
   assert.ok(entry !== undefined, 'the builtin cursor is cached by shape')
-  assert.equal(second.cursor.imageHandle, state.input.masters.get(2).cursor.imageHandle,
-    'both masters reuse the same uploaded image handle')
+  assert.equal(
+    second.cursor.imageHandle,
+    state.input.masters.get(2).cursor.imageHandle,
+    'both masters reuse the same uploaded image handle',
+  )
   assert.equal(second.cursor.pixels, state.input.masters.get(2).cursor.pixels, 'both share the cached pixels')
   assert.equal(entry.pixels, second.cursor.pixels)
 })

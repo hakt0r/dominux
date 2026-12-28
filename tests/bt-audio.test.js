@@ -1,9 +1,20 @@
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { DXBT } from '../src/backend/bt.js'
 import {
-  DEFAULT_SBC_CONFIG, create_a2dp_acceptor, create_a2dp_host, create_media_thread, create_pcm_ring,
-  create_rtp_packetizer, create_sound_bridge, create_sound_endpoint, decode_rtp_packet, milli_to_volume,
-  parse_rtp_header, release_sound_endpoint, set_sound_endpoint_volume, volume_to_milli,
+  create_a2dp_acceptor,
+  create_a2dp_host,
+  create_media_thread,
+  create_pcm_ring,
+  create_rtp_packetizer,
+  create_sound_bridge,
+  create_sound_endpoint,
+  decode_rtp_packet,
+  DEFAULT_SBC_CONFIG,
+  milli_to_volume,
+  parse_rtp_header,
+  release_sound_endpoint,
+  set_sound_endpoint_volume,
+  volume_to_milli,
 } from '../src/bt/profiles/a2dp/index.js'
 import { create_memory_channel_pair } from '../src/bt/profiles/l2cap.js'
 import { is_hid_device } from '../src/bt/profiles/hid/index.js'
@@ -50,7 +61,13 @@ const fake_sound = () => {
 await test('sound endpoint contract maps A2DP source/sink to playback/capture nodes and degrades without a server', async () => {
   const sound = fake_sound()
   const source = await create_sound_endpoint({
-    sound, role: 'source', rate: 44100, channels: 2, ringFd: 21, ringBytes: 4096, device: ADDRESS,
+    sound,
+    role: 'source',
+    rate: 44100,
+    channels: 2,
+    ringFd: 21,
+    ringBytes: 4096,
+    device: ADDRESS,
     properties: { 'bluetooth.codec': 'SBC' },
   })
   assert.ok(!(source instanceof Error), source?.message)
@@ -63,15 +80,26 @@ await test('sound endpoint contract maps A2DP source/sink to playback/capture no
     ringFd: source.record.ringFd,
     ringBytes: source.record.ringBytes,
   }, {
-    direction: 'playback', mediaClass: 'Audio/Sink', format: 'S16LE', rate: 44100,
-    channels: 2, ringFd: 21, ringBytes: 4096,
+    direction: 'playback',
+    mediaClass: 'Audio/Sink',
+    format: 'S16LE',
+    rate: 44100,
+    channels: 2,
+    ringFd: 21,
+    ringBytes: 4096,
   })
   assert.match(source.record.nodeName, /bluez_sink/)
   assert.equal(source.record.properties['bluetooth.codec'], 'SBC')
   assert.equal(sound.records.length, 1)
 
   const sink = await create_sound_endpoint({
-    sound, role: 'sink', rate: 48000, channels: 2, ringFd: 22, ringBytes: 2048, device: ADDRESS,
+    sound,
+    role: 'sink',
+    rate: 48000,
+    channels: 2,
+    ringFd: 22,
+    ringBytes: 2048,
+    device: ADDRESS,
   })
   assert.ok(!(sink instanceof Error), sink?.message)
   assert.equal(sink.record.direction, 'capture')
@@ -99,7 +127,13 @@ await test('sound endpoint contract maps A2DP source/sink to playback/capture no
 await test('playback media thread reads PCM ring, encodes RTP/SBC and updates snapshot/version/wake without callbacks', async () => {
   const sound = fake_sound()
   const endpoint = await create_sound_endpoint({
-    sound, role: 'source', rate: 44100, channels: 2, ringFd: 31, ringBytes: 4096, device: ADDRESS,
+    sound,
+    role: 'source',
+    rate: 44100,
+    channels: 2,
+    ringFd: 31,
+    ringBytes: 4096,
+    device: ADDRESS,
   })
   assert.ok(!(endpoint instanceof Error), endpoint?.message)
   const config = { ...DEFAULT_SBC_CONFIG }
@@ -107,7 +141,14 @@ await test('playback media thread reads PCM ring, encodes RTP/SBC and updates sn
   assert.ok(!(rtp instanceof Error), rtp?.message)
   const spy = { calls: 0 }
   const thread = create_media_thread({
-    role: 'source', endpoint, config, rtp, id: endpoint.id, on_frame: () => { spy.calls += 1 },
+    role: 'source',
+    endpoint,
+    config,
+    rtp,
+    id: endpoint.id,
+    on_frame: () => {
+      spy.calls += 1
+    },
   })
   assert.ok(!(thread instanceof Error), thread?.message)
   assert.equal(typeof thread.wake_fd, 'number')
@@ -148,7 +189,7 @@ await test('playback media thread reads PCM ring, encodes RTP/SBC and updates sn
   assert.equal(thread.take_wake(), false)
   assert.deepEqual(JSON.parse(thread.snapshot_json()).packets, 1)
   assert.equal(spy.calls, 0)
-  assert.equal((await thread.pump()), 0)
+  assert.equal(await thread.pump(), 0)
 
   const volume_version = thread.version()
   assert.equal(await thread.set_volume(100), null)
@@ -183,7 +224,13 @@ await test('capture media thread decodes RTP/SBC into the PCM ring and counts ri
   assert.equal(packets.length, 1)
 
   const endpoint = await create_sound_endpoint({
-    sound, role: 'sink', rate: 44100, channels: 2, ringFd: 41, ringBytes: 4096, device: ADDRESS,
+    sound,
+    role: 'sink',
+    rate: 44100,
+    channels: 2,
+    ringFd: 41,
+    ringBytes: 4096,
+    device: ADDRESS,
   })
   assert.ok(!(endpoint instanceof Error), endpoint?.message)
   const thread = create_media_thread({ role: 'sink', endpoint, config, rtp, id: endpoint.id })
@@ -203,7 +250,13 @@ await test('capture media thread decodes RTP/SBC into the PCM ring and counts ri
   assert.equal(thread.push_packet(Uint8Array.of(1, 2, 3)) instanceof Error, true)
 
   const small = await create_sound_endpoint({
-    sound, role: 'sink', rate: 44100, channels: 2, ringFd: 42, ringBytes: 64, device: ADDRESS,
+    sound,
+    role: 'sink',
+    rate: 44100,
+    channels: 2,
+    ringFd: 42,
+    ringBytes: 64,
+    device: ADDRESS,
   })
   const small_thread = create_media_thread({ role: 'sink', endpoint: small, config, rtp, id: small.id })
   small_thread.start()
@@ -215,7 +268,9 @@ await test('capture media thread decodes RTP/SBC into the PCM ring and counts ri
   await small_thread.close()
 })
 
-const connect_fixture = async ({ role = 'source', sound = fake_sound(), sbc_backend = 'own', sbc_load = undefined } = {}) => {
+const connect_fixture = async (
+  { role = 'source', sound = fake_sound(), sbc_backend = 'own', sbc_load = undefined } = {},
+) => {
   const [client_channel, server_channel] = create_memory_channel_pair()
   const acceptor = create_a2dp_acceptor({ send: (packet) => server_channel.send(packet) })
   server_channel.on_data((frame) => acceptor.receive(frame))
@@ -324,8 +379,16 @@ await test('A2DP degrades cleanly when the sound server or SBC library is missin
   const auto_result = await auto_host.connect({ address: ADDRESS, role: 'source' })
   assert.ok(auto_result instanceof Error)
   assert.match(auto_result.message, /native backend is unavailable/)
-  await set_sound_endpoint_volume(await create_sound_endpoint({
-    sound, role: 'source', rate: 44100, channels: 2, ringFd: 50, ringBytes: 512,
-  }), 32)
+  await set_sound_endpoint_volume(
+    await create_sound_endpoint({
+      sound,
+      role: 'source',
+      rate: 44100,
+      channels: 2,
+      ringFd: 50,
+      ringBytes: 512,
+    }),
+    32,
+  )
   assert.equal(sound.events.at(-1).milli, volume_to_milli(32))
 })

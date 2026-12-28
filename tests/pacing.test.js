@@ -1,6 +1,6 @@
 // vblank — the Present clock must derive MSC and UST from real flip timestamps.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import {
   align_msc,
   current_msc,
@@ -22,7 +22,11 @@ const anchored = (origin, ust, period = 8333) => ({
 await test('the kernel vrefresh is the panel refresh', () => {
   assert.equal(refresh_of_mode(mode_120), 120, 'vrefresh wins')
   assert.equal(refresh_of(state_with(mode_120)), 120, 'backend.kms.mode is read')
-  assert.equal(Math.round(refresh_of(state_with({ vrefresh: 0, clock: 652260, htotal: 2980, vtotal: 1824 }))), 120, 'timing reconstruction agrees')
+  assert.equal(
+    Math.round(refresh_of(state_with({ vrefresh: 0, clock: 652260, htotal: 2980, vtotal: 1824 }))),
+    120,
+    'timing reconstruction agrees',
+  )
   assert.equal(refresh_of(state_with(undefined)), 60, 'a missing mode falls back to 60 Hz')
 })
 

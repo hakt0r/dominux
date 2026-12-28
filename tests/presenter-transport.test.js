@@ -2,7 +2,7 @@
 // fallback: no DRI3 negotiation when forced, band splitting under the server's
 // request limit, slot mapping, and the GC handed back on close.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { load_shim } from '../src/backend/shim.js'
 import { close_slots, create_presenter, present_transport } from '../src/x11p/presenter.js'
 
@@ -244,8 +244,11 @@ await test('closing the DRI3 presenter destroys each fence and releases its pixm
       },
     },
     slots: [{
-      index: 0, buffer: null, pixmap: ID_BASE | 0x0f0010,
-      fence: { id: ID_BASE | 0x0f0020, pointer: 0x7000 }, presented: false,
+      index: 0,
+      buffer: null,
+      pixmap: ID_BASE | 0x0f0010,
+      fence: { id: ID_BASE | 0x0f0020, pointer: 0x7000 },
+      presented: false,
     }],
   }
   await close_slots(state)
@@ -286,7 +289,11 @@ if (shim !== null) {
     const surface = fake_surface({ fd, width, height, stride })
     const connection = fake_connection({ shim })
     const presenter = await create_presenter({
-      connection, window: 0x200001, depth: 24, surface, transport: 'putimage',
+      connection,
+      window: 0x200001,
+      depth: 24,
+      surface,
+      transport: 'putimage',
     })
     await presenter.begin()
     assert.equal(await presenter.present(), true)

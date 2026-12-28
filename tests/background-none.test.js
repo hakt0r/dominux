@@ -1,6 +1,6 @@
 // background-none — a window without a background must not flash white when it maps.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { compose } from '../src/backend/compositor.js'
 import { drawable_image, window_background } from '../src/server/drawables.js'
 import { renderer_of } from '../src/server/render_ops.js'
@@ -15,9 +15,20 @@ const headless_state = () => {
 
 const attach = (state, id, attributes) => {
   const record = {
-    type: 'window', id, width: 4, height: 2, depth: 24, visual: 0x21,
-    parent: state.screen.root, mapped: true, class: 1, x: 2, y: 1,
-    borderWidth: 0, children: [], attributes,
+    type: 'window',
+    id,
+    width: 4,
+    height: 2,
+    depth: 24,
+    visual: 0x21,
+    parent: state.screen.root,
+    mapped: true,
+    class: 1,
+    x: 2,
+    y: 1,
+    borderWidth: 0,
+    children: [],
+    attributes,
   }
   state.resources.set(id, record)
   state.resources.get(state.screen.root).children.push(id)
@@ -36,7 +47,11 @@ await test('a window without an explicit background defaults to black, not white
   const attributes = default_attributes()
   assert.equal(attributes.backgroundNone, true, 'the X default is background None')
   assert.equal(attributes.backgroundPixel, 0x000000, 'the default pixel is black')
-  assert.equal(default_attributes({ backgroundPixel: 0x00123456 }).backgroundPixel, 0x00123456, 'an explicit parent pixel is inherited')
+  assert.equal(
+    default_attributes({ backgroundPixel: 0x00123456 }).backgroundPixel,
+    0x00123456,
+    'an explicit parent pixel is inherited',
+  )
 })
 
 await test('a background-None window is not filled when it maps', async () => {
@@ -49,7 +64,11 @@ await test('a background-None window is not filled when it maps', async () => {
   window_background(state, child)
   const fills = renderer.ops.filter((op) => op.kind === 'fill' && op.target === image)
   assert.equal(fills.length, 0, 'the window image keeps its undefined contents')
-  assert.deepEqual(await composed_pixel(state, 3, 2), [255, 255, 255, 0xff], 'an unpainted window leaves the backdrop visible')
+  assert.deepEqual(
+    await composed_pixel(state, 3, 2),
+    [255, 255, 255, 0xff],
+    'an unpainted window leaves the backdrop visible',
+  )
 })
 
 await test('an explicit background pixel still fills the window', async () => {
@@ -76,7 +95,11 @@ await test('a container covered by its mapped child is not painted', async () =>
   client.parent = frame.id
   frame.children.push(client.id)
   window_background(state, frame)
-  assert.deepEqual(await composed_pixel(state, 1, 1), [255, 255, 255, 0xff], 'the covered container does not flash its colour')
+  assert.deepEqual(
+    await composed_pixel(state, 1, 1),
+    [255, 255, 255, 0xff],
+    'the covered container does not flash its colour',
+  )
 })
 
 await test('a reparent keeps the pixels the client already drew', async () => {
@@ -89,5 +112,9 @@ await test('a reparent keeps the pixels the client already drew', async () => {
   parent.mapped = false
   child.parent = parent.id
   window_background(state, child)
-  assert.deepEqual(await composed_pixel(state, 3, 2), [0x33, 0x22, 0x11, 0xff], 'the reparent does not erase client pixels')
+  assert.deepEqual(
+    await composed_pixel(state, 3, 2),
+    [0x33, 0x22, 0x11, 0xff],
+    'the reparent does not erase client pixels',
+  )
 })

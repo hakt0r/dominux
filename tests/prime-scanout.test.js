@@ -4,7 +4,7 @@
 // buffer free while a flip is in flight; each buffer also carries the damage it
 // missed while it was off screen.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { create_state } from '../src/server/state.js'
 import { compose_and_present, free_export } from '../src/backend/compositor.js'
 import { present_lead } from '../src/server/present.js'
@@ -41,13 +41,13 @@ const setup = (width = 16, height = 8, count = 3) => {
   return { state, calls, exports }
 }
 
-const covers = (op, box) => op.dst !== undefined &&
+const covers = (op, box) =>
+  op.dst !== undefined &&
   op.dst.x <= box.x && op.dst.y <= box.y &&
   op.dst.x + op.dst.width >= box.x + box.width &&
   op.dst.y + op.dst.height >= box.y + box.height
 
-const painted = (calls, target, box) =>
-  calls.ops.some((op) => op.target?.id === target.id && covers(op, box))
+const painted = (calls, target, box) => calls.ops.some((op) => op.target?.id === target.id && covers(op, box))
 
 await test('a frame is composed into a buffer neither on screen nor queued', async () => {
   const { state, calls, exports } = setup()

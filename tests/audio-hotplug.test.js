@@ -1,6 +1,6 @@
 // audio hotplug — injectable sysfs card scan and debounced rescan dispatch.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { create_hotplug, scan_sysfs_sound } from '../src/audio/hotplug.js'
 
 const fake_io = (ids) => ({
@@ -28,7 +28,12 @@ test('scan_sysfs_sound reads card ids and sorts by card number', async () => {
     { card: 2, id: 'USB' },
   ])
   const empty = await scan_sysfs_sound({
-    io: { readDir: async () => { throw new Error('ENOENT') }, readFile: async () => '' },
+    io: {
+      readDir: async () => {
+        throw new Error('ENOENT')
+      },
+      readFile: async () => '',
+    },
   })
   assert.deepEqual(empty, [])
 })

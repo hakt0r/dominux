@@ -1,8 +1,10 @@
-import { mkdir, readDir, readFile, remove, rename, writeFile } from 'rt:io'
-import { DEFAULT_VT_MODE, VT_MODES, is_seat_id } from './model.js'
+import { mkdir, readDir, remove, rename, writeFile } from 'rt:io'
+import { DEFAULT_VT_MODE, is_object, is_seat_id, VT_MODES } from './model.js'
+import { parent_of, parse_json, read_text } from './json-file.js'
+import { as_empty_array, the_error } from '../async.js'
 export const SEAT_STATES = Object.freeze(['greeter', 'session', 'stopped', 'failed'])
-const DEFAULT_STATE_ROOT = '/run/dominux/seats', the_error = (error) => error, as_empty = () => []
-const is_object = (value) => value !== null && typeof value === 'object' && !Array.isArray(value)
+const DEFAULT_STATE_ROOT = '/run/dominux/seats'
+
 const is_pid = (value) => value === null || (Number.isInteger(value) && value >= 1)
 const is_path = (value) => value === null || (typeof value === 'string' && value !== '')
 const is_lease = (value) => {
@@ -15,23 +17,40 @@ const is_lease = (value) => {
 export const state_path = (seat, root = DEFAULT_STATE_ROOT) => `${root}/${seat}.json`
 export const normalize_state = (raw = {}) => {
   const source = is_object(raw) ? raw : {}, path = (key) => (source[key] === undefined ? null : source[key])
-  return { seat: source.seat ?? '', sessionId: source.sessionId ?? '', display: source.display ?? null, vt: source.vt ?? null,
-    vtMode: source.vtMode ?? DEFAULT_VT_MODE, state: source.state ?? 'stopped',
-    dmPid: path('dmPid'), serverPid: path('serverPid'), serverUid: path('serverUid'),
-    cookieRoot: path('cookieRoot'), cookieUser: path('cookieUser'), displayFile: path('displayFile'), log: path('log'),
-    lease: source.lease === undefined ? null : source.lease,}
+  return {
+    seat: source.seat ?? '',
+    sessionId: source.sessionId ?? '',
+    display: source.display ?? null,
+    vt: source.vt ?? null,
+    vtMode: source.vtMode ?? DEFAULT_VT_MODE,
+    state: source.state ?? 'stopped',
+    dmPid: path('dmPid'),
+    serverPid: path('serverPid'),
+    serverUid: path('serverUid'),
+    cookieRoot: path('cookieRoot'),
+    cookieUser: path('cookieUser'),
+    displayFile: path('displayFile'),
+    log: path('log'),
+    lease: source.lease === undefined ? null : source.lease,
+  }
 }
 const state_errors = (record) => {
   const errors = []
   if (!is_seat_id(record.seat)) errors.push('seat must be a valid seat id')
-  if (typeof record.sessionId !== 'string' || record.sessionId === '') errors.push('sessionId must be a non-empty string')
+  if (typeof record.sessionId !== 'string' || record.sessionId === '') {
+    errors.push('sessionId must be a non-empty string')
+  }
   if (!Number.isInteger(record.display) || record.display < 0) errors.push('display must be a non-negative integer')
-  if (record.vt !== null && (!Number.isInteger(record.vt) || record.vt < 1)) errors.push('vt must be null or a positive integer')
+  if (record.vt !== null && (!Number.isInteger(record.vt) || record.vt < 1)) {
+    errors.push('vt must be null or a positive integer')
+  }
   if (!VT_MODES.includes(record.vtMode)) errors.push(`vtMode must be one of ${VT_MODES.join(', ')}`)
   if (!SEAT_STATES.includes(record.state)) errors.push(`state must be one of ${SEAT_STATES.join(', ')}`)
   if (!is_pid(record.dmPid)) errors.push('dmPid must be null or a positive integer')
   if (!is_pid(record.serverPid)) errors.push('serverPid must be null or a positive integer')
-  if (record.serverUid !== null && !(Number.isInteger(record.serverUid) && record.serverUid >= 0)) errors.push('serverUid must be null or a non-negative integer')
+  if (record.serverUid !== null && !(Number.isInteger(record.serverUid) && record.serverUid >= 0)) {
+    errors.push('serverUid must be null or a non-negative integer')
+  }
   for (const key of ['cookieRoot', 'cookieUser', 'displayFile', 'log']) {
     if (!is_path(record[key])) errors.push(`${key} must be null or a non-empty string`)
   }
@@ -47,25 +66,18 @@ export const serialize_state = (record = {}) => {
   const checked = validate_state(record)
   return checked.ok ? { ok: true, text: `${JSON.stringify(checked.record)}\n` } : checked
 }
-const parse_json = (text) => {
-  try {
-    return { ok: true, value: JSON.parse(text) }
-  } catch (error) {
-    return { ok: false, errors: [`invalid JSON: ${error.message}`] }
-  }
-}
 export const parse_state = (text) => {
   if (typeof text !== 'string') return { ok: false, errors: ['state text must be a string'] }
   const parsed = parse_json(text)
   return parsed.ok ? validate_state(parsed.value) : parsed
 }
 export const read_state = async (path, io = {}) => {
-  const read = io.read ?? readFile, text = await Promise.resolve().then(() => read(path, { encoding: 'utf8' })).catch(the_error)
+  const text = await read_text(io, path)
   if (text instanceof Error) return { ok: false, errors: [`cannot read ${path}: ${text.message}`] }
   return parse_state(text)
 }
 export const list_state_files = async (root = DEFAULT_STATE_ROOT, io = {}) => {
-  const list = io.readDir ?? readDir, entries = await Promise.resolve().then(() => list(root)).catch(as_empty)
+  const list = io.readDir ?? readDir, entries = await Promise.resolve().then(() => list(root)).catch(as_empty_array)
   return (Array.isArray(entries) ? entries : []).map((entry) => (typeof entry === 'string' ? entry : entry?.name))
     .filter((name) => typeof name === 'string' && name.endsWith('.json')).sort()
     .map((name) => `${root}/${name}`)
@@ -85,14 +97,19 @@ const random_suffix = () => {
   return [...bytes].map((value) => value.toString(16).padStart(2, '0')).join('')
 }
 const suffix_of = (io) => (typeof io.suffix === 'function' ? io.suffix() : io.suffix ?? random_suffix())
-const parent_of = (path) => path.slice(0, Math.max(0, path.lastIndexOf('/')))
+
 export const write_state = async (path, record, io = {}) => {
   const checked = validate_state(record)
   if (!checked.ok) return checked
-  const write = io.write ?? writeFile, move = io.rename ?? rename, remove_file = io.remove ?? remove, make_dir = io.mkdir ?? mkdir
+  const write = io.write ?? writeFile,
+    move = io.rename ?? rename,
+    remove_file = io.remove ?? remove,
+    make_dir = io.mkdir ?? mkdir
   const temp = `${path}.tmp-${suffix_of(io)}`
   await Promise.resolve().then(() => make_dir(parent_of(path))).catch(the_error)
-  const written = await Promise.resolve().then(() => write(temp, `${JSON.stringify(checked.record)}\n`)).catch(the_error)
+  const written = await Promise.resolve().then(() => write(temp, `${JSON.stringify(checked.record)}\n`)).catch(
+    the_error,
+  )
   if (written instanceof Error) {
     await Promise.resolve().then(() => remove_file(temp)).catch(the_error)
     return { ok: false, errors: [`cannot write ${temp}: ${written.message}`] }

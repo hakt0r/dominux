@@ -1,16 +1,15 @@
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import {
-  DEFAULT_DEBOUNCE_MS,
-  DEFAULT_SEAT,
-  DRM_SYSFS_DIR,
-  INPUT_SYSFS_DIR,
-  NETLINK_KOBJECT_UEVENT,
-  UDEV_DATA_DIR,
   create_uevent_debouncer,
   decode_uevent,
+  DEFAULT_DEBOUNCE_MS,
+  DEFAULT_SEAT,
   device_kind,
+  DRM_SYSFS_DIR,
   group_devices,
   id_input_properties,
+  INPUT_SYSFS_DIR,
+  NETLINK_KOBJECT_UEVENT,
   parse_devnum_name,
   parse_udev_data,
   parse_udev_entry,
@@ -18,6 +17,7 @@ import {
   read_sysfs_devices,
   read_sysfs_inputs,
   read_udev_data,
+  UDEV_DATA_DIR,
   uevent_key,
   unescape_udev_value,
 } from '../src/seat/udev.js'
@@ -162,8 +162,12 @@ await test('sysfs input and card readers use only the injected filesystem', asyn
   assert.deepEqual(all.inputs, inputs)
   assert.deepEqual(all.cards, cards)
   const empty = await read_sysfs_devices({
-    readDir: async () => { throw new Error('ENOENT') },
-    readFile: async () => { throw new Error('ENOENT') },
+    readDir: async () => {
+      throw new Error('ENOENT')
+    },
+    readFile: async () => {
+      throw new Error('ENOENT')
+    },
   })
   assert.deepEqual(empty, { inputs: [], cards: [] })
 })

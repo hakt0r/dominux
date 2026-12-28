@@ -1,6 +1,6 @@
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { BY_NAME } from '../tools/service/catalog/index.js'
-import { MODES, resolve_service, helper_definitions } from '../tools/service/resolve.js'
+import { helper_definitions, MODES, resolve_service } from '../tools/service/resolve.js'
 
 const base_context = (extra = {}) => ({
   profile: 'dominux',
@@ -65,12 +65,14 @@ await test('host inherit checks owned bus names and live absolute sockets', () =
   assert.equal(bluez.mode, MODES.INHERIT)
   assert.equal(bluez.host, 'name:org.bluez')
   const system_bus = resolve('dbus-system', {
-    enabled: new Set(['dbus-system']), live_sockets: new Set(['/run/dbus/system_bus_socket']),
+    enabled: new Set(['dbus-system']),
+    live_sockets: new Set(['/run/dbus/system_bus_socket']),
   })
   assert.equal(system_bus.mode, MODES.INHERIT)
   assert.equal(system_bus.host, 'socket')
   const session_env_only = resolve('dbus-system', {
-    enabled: new Set(['dbus-system']), env: { DBUS_SESSION_BUS_ADDRESS: 'unix:path=/run/user/1/bus' },
+    enabled: new Set(['dbus-system']),
+    env: { DBUS_SESSION_BUS_ADDRESS: 'unix:path=/run/user/1/bus' },
   })
   assert.equal(session_env_only.mode, MODES.BUILTIN)
   const notify = resolve('notify', { names: new Set(['org.freedesktop.Notifications']) })
@@ -88,7 +90,10 @@ await test('external audio selects pipewire or pulseaudio args and expands helpe
   const pulse = resolve('audio', { services: { audio: 'system' }, binaries: new Set(['pulseaudio']) })
   assert.equal(pulse.binary, 'pulseaudio')
   assert.ok(pulse.exec.args.includes('--daemonize=no'))
-  assert.deepEqual(helper_definitions(pulse.definition, pulse, base_context({ binaries: new Set(['wireplumber']) })), [])
+  assert.deepEqual(
+    helper_definitions(pulse.definition, pulse, base_context({ binaries: new Set(['wireplumber']) })),
+    [],
+  )
 })
 
 await test('wayland is inproc only when the server enables it', () => {

@@ -1,7 +1,7 @@
 // evdev-hotplug — new /dev/input nodes appear as XI2 slaves, removals emit
 // hierarchy/device events, release held input and close the descriptor.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { CORE } from 'rt:x11/server/protocol/opcodes.js'
 import { XINPUT, XINPUT_EVENT } from 'rt:x11/server/protocol/xinput.js'
 import { open_input } from '../src/backend/evdev.js'
@@ -37,8 +37,18 @@ const named_body = (name) => {
 }
 
 const select = (state, client, major, mask) =>
-  send(state, client, request(major, XINPUT.XISelectEvents,
-    [...u32(state.screen.root), ...u16(1), ...u16(0), ...u16(ALL_DEVICES), ...u16(1), ...u32(mask)]))
+  send(
+    state,
+    client,
+    request(major, XINPUT.XISelectEvents, [
+      ...u32(state.screen.root),
+      ...u16(1),
+      ...u16(0),
+      ...u16(ALL_DEVICES),
+      ...u16(1),
+      ...u32(mask),
+    ]),
+  )
 
 const query_device = (state, client, major, id) => {
   const reply = send(state, client, request(major, XINPUT.XIQueryDevice, [...u16(id), 0, 0])).bytes
@@ -54,12 +64,13 @@ const query_device = (state, client, major, id) => {
   }
 }
 
-const mouse_node = () => make_node({
-  name: 'USB Mouse',
-  phys: 'usb-1',
-  key_cap: [BTN_LEFT],
-  rel_cap: [REL_X, REL_Y, REL_HWHEEL, REL_WHEEL, REL_WHEEL_HI_RES, REL_HWHEEL_HI_RES],
-})
+const mouse_node = () =>
+  make_node({
+    name: 'USB Mouse',
+    phys: 'usb-1',
+    key_cap: [BTN_LEFT],
+    rel_cap: [REL_X, REL_Y, REL_HWHEEL, REL_WHEEL, REL_WHEEL_HI_RES, REL_HWHEEL_HI_RES],
+  })
 
 const setup = async () => {
   const shim = make_shim()
@@ -119,8 +130,13 @@ await test('a hotplugged mouse appears as a real XI2 slave with hierarchy and de
   client.out.length = 0
 
   const queried = query_device(state, client, major, 6)
-  assert.deepEqual([queried.count, queried.id, queried.use, queried.attachment, queried.name],
-    [1, 6, 3, 2, 'USB Mouse'], 'XIQueryDevice maps the slave back to its metadata')
+  assert.deepEqual([queried.count, queried.id, queried.use, queried.attachment, queried.name], [
+    1,
+    6,
+    3,
+    2,
+    'USB Mouse',
+  ], 'XIQueryDevice maps the slave back to its metadata')
   assert.ok(queried.classes >= 5, 'button, valuator and scroll classes are advertised')
 })
 
@@ -158,8 +174,11 @@ await test('unplugging a device releases its held button, emits events and close
 
   const hierarchy = xi_events(client, XINPUT_EVENT.HierarchyChanged)
   assert.equal(hierarchy.length, 1)
-  assert.equal(view(hierarchy[0]).getUint32(16, true), (1 << 3) | (1 << 5) | (1 << 7),
-    'SlaveRemoved | SlaveDetached | DeviceDisabled')
+  assert.equal(
+    view(hierarchy[0]).getUint32(16, true),
+    (1 << 3) | (1 << 5) | (1 << 7),
+    'SlaveRemoved | SlaveDetached | DeviceDisabled',
+  )
   assert.equal(xi_events(client, XINPUT_EVENT.DeviceChanged).length, 1, 'DeviceChanged accompanies removal')
 })
 

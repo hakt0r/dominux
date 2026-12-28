@@ -1,6 +1,6 @@
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { mkdir, readFile, remove, stat, writeFile } from 'rt:io'
-import { start_mesh, run_mesh } from '../src/subsystems/mesh/index.js'
+import { run_mesh, start_mesh } from '../src/subsystems/mesh/index.js'
 import { control_path, control_request } from '../src/mesh/control.js'
 import { create_source } from '../src/mesh/source.js'
 import { load_backend } from '../src/backend/mesh.js'
@@ -47,7 +47,14 @@ const wait_for = async (predicate, timeout_ms = 1000) => {
 await test('start_mesh binds mesh/control, signals ready and serves status/list/share', async () => {
   const runtime = await temp_root()
   let ready_calls = 0
-  const ctx = { runtime, state: `${runtime}/state`, log: () => {}, ready: () => { ready_calls += 1 } }
+  const ctx = {
+    runtime,
+    state: `${runtime}/state`,
+    log: () => {},
+    ready: () => {
+      ready_calls += 1
+    },
+  }
   const source = create_source({ windows: [WINDOW_META] })
   const handle = await start_mesh(ctx, {
     config: {
@@ -88,7 +95,14 @@ await test('run_mesh stays resident until SIGTERM abort and cleans up the socket
   const runtime = await temp_root()
   const controller = new AbortController()
   let ready_calls = 0
-  const ctx = { runtime, state: `${runtime}/state`, signal: controller.signal, ready: () => { ready_calls += 1 } }
+  const ctx = {
+    runtime,
+    state: `${runtime}/state`,
+    signal: controller.signal,
+    ready: () => {
+      ready_calls += 1
+    },
+  }
   const running = run_mesh(ctx, {
     config: { id: 'desktop-a', listen: '127.0.0.1:7444', peers: {} },
     manager_options: { listen: false },
@@ -115,7 +129,9 @@ await test('an inherited control fd is used and left in place on shutdown', asyn
   let ready = false
   const ctx = {
     runtime,
-    ready: () => { ready = true },
+    ready: () => {
+      ready = true
+    },
     listen: (name) => (name === 'control' ? bound.fd : null),
   }
   const handle = await start_mesh(ctx, {
@@ -182,7 +198,12 @@ await test('worker lifecycle with a fake manager and standalone control handler'
     },
   }
   let ready = 0
-  const ctx = { runtime, ready: () => { ready += 1 } }
+  const ctx = {
+    runtime,
+    ready: () => {
+      ready += 1
+    },
+  }
   const handle = await start_mesh(ctx, {
     config: { id: 'desktop-a', listen: '127.0.0.1:7444', peers: {} },
     manager: fake_manager,

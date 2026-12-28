@@ -1,8 +1,8 @@
 // progress — the pure half of the update TUI: byte/ETA formatting and the
 // Kalman filter behind the speed readout.
 
-import { test, assert } from 'test:runner'
-import { Kalman, format_bytes, format_eta } from '../tools/tui/progress.js'
+import { assert, test } from 'test:runner'
+import { format_bytes, format_eta, Kalman } from '../tools/tui/progress.js'
 
 await test('bytes and ETA format for the progress line', () => {
   assert.equal(format_bytes(0), '0 B')

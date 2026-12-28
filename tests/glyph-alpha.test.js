@@ -1,6 +1,6 @@
 // glyph-alpha — depth-32 glyph coverage and mask-format compositing.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { create_state, ROOT_WINDOW } from '../src/server/state.js'
 import { install_extensions } from '../src/server/extensions.js'
 import { create_client, receive, take_output } from '../src/server/connection.js'
@@ -8,7 +8,7 @@ import { drawable_image } from '../src/server/drawables.js'
 import { renderer_of } from '../src/server/render_ops.js'
 import { picture_format } from 'rt:x11/server/pictures.js'
 import { CORE } from 'rt:x11/server/protocol/opcodes.js'
-import { named_body, request, send, setup_request, u16, u32, i16 } from './wire.js'
+import { i16, named_body, request, send, setup_request, u16, u32 } from './wire.js'
 
 const TARGET = 0x200401
 const TARGET_PICTURE = 0x200402
@@ -31,7 +31,11 @@ const open = () => {
 }
 
 const pixmap = (state, client, id, width, height, depth = 32) =>
-  send(state, client, request(CORE.CreatePixmap, depth, [...u32(id), ...u32(ROOT_WINDOW), ...u16(width), ...u16(height)]))
+  send(
+    state,
+    client,
+    request(CORE.CreatePixmap, depth, [...u32(id), ...u32(ROOT_WINDOW), ...u16(width), ...u16(height)]),
+  )
 
 const picture = (state, client, render, id, drawable, depth) =>
   send(state, client, request(render, 4, [...u32(id), ...u32(drawable), ...u32(picture_format(depth).id), ...u32(0)]))
@@ -43,19 +47,43 @@ const glyph_set = (state, client, render, id, depth) =>
   send(state, client, request(render, 17, [...u32(id), ...u32(picture_format(depth).id)]))
 
 const add_glyph = (state, client, render, { id = 1, width, height, xOff = 0, bytes }) =>
-  send(state, client, request(render, 20, [
-    ...u32(GLYPH_SET), ...u32(1), ...u32(id),
-    ...u16(width), ...u16(height), ...i16(0), ...i16(0), ...i16(xOff), ...i16(0),
-    ...bytes,
-  ]))
+  send(
+    state,
+    client,
+    request(render, 20, [
+      ...u32(GLYPH_SET),
+      ...u32(1),
+      ...u32(id),
+      ...u16(width),
+      ...u16(height),
+      ...i16(0),
+      ...i16(0),
+      ...i16(xOff),
+      ...i16(0),
+      ...bytes,
+    ]),
+  )
 
 const composite_glyphs = (state, client, render, { dst, src = SOURCE, maskFormat = 0, ids = [1], op = 3 }) => {
   const element = [ids.length, 0, 0, 0, ...i16(0), ...i16(0), ...ids]
   while (element.length % 4 !== 0) element.push(0)
-  return send(state, client, request(render, 23, [
-    op, 0, 0, 0, ...u32(src), ...u32(dst), ...u32(maskFormat), ...u32(GLYPH_SET), ...i16(0), ...i16(0),
-    ...element,
-  ]))
+  return send(
+    state,
+    client,
+    request(render, 23, [
+      op,
+      0,
+      0,
+      0,
+      ...u32(src),
+      ...u32(dst),
+      ...u32(maskFormat),
+      ...u32(GLYPH_SET),
+      ...i16(0),
+      ...i16(0),
+      ...element,
+    ]),
+  )
 }
 
 const pixels_of = async (state, id, width, height = 1) => {
@@ -70,10 +98,15 @@ await test('a depth-32 glyph keeps RGB-only channel coverage', async () => {
   picture(state, client, render, TARGET_PICTURE, TARGET, 32)
   solid(state, client, render, SOURCE, [0xffff, 0xffff, 0xffff])
   glyph_set(state, client, render, GLYPH_SET, 32)
-  assert.equal(add_glyph(state, client, render, {
-    width: 2, height: 1, xOff: 2,
-    bytes: [0, 0, 0xff, 0, 0, 0x40, 0, 0],
-  }), null)
+  assert.equal(
+    add_glyph(state, client, render, {
+      width: 2,
+      height: 1,
+      xOff: 2,
+      bytes: [0, 0, 0xff, 0, 0, 0x40, 0, 0],
+    }),
+    null,
+  )
   assert.equal(composite_glyphs(state, client, render, { dst: TARGET_PICTURE, op: 1 }), null)
   const pixels = await pixels_of(state, TARGET, 2)
   assert.equal(pixels[3], 0xff, 'the red-channel glyph pixel has full coverage')
@@ -81,9 +114,14 @@ await test('a depth-32 glyph keeps RGB-only channel coverage', async () => {
 })
 
 const overlap_alpha = async (state, client, render, dstPicture, maskFormat) => {
-  assert.equal(composite_glyphs(state, client, render, {
-    dst: dstPicture, maskFormat, ids: [1, 1],
-  }), null)
+  assert.equal(
+    composite_glyphs(state, client, render, {
+      dst: dstPicture,
+      maskFormat,
+      ids: [1, 1],
+    }),
+    null,
+  )
   const pixels = await pixels_of(state, state.resources.get(dstPicture).drawable, 1)
   return pixels[3]
 }

@@ -1,20 +1,20 @@
-import { test, assert } from 'test:runner'
-import { mkdir, writeFile, remove, stat } from 'rt:io'
+import { assert, test } from 'test:runner'
+import { mkdir, remove, stat, writeFile } from 'rt:io'
 import { Command, execPath } from 'rt:process'
 import {
-  parse_activation_env,
-  listen_fds,
-  listener_map,
-  create_worker_activation,
-  require_listener,
-  create_listener,
-  close_listeners,
-  unlink_listeners,
   activation_environment,
-  listener_fds,
-  inspect_socket_path,
-  standalone_listener,
+  close_listeners,
+  create_listener,
+  create_worker_activation,
   DEFAULT_BACKLOG,
+  inspect_socket_path,
+  listen_fds,
+  listener_fds,
+  listener_map,
+  parse_activation_env,
+  require_listener,
+  standalone_listener,
+  unlink_listeners,
 } from '../src/service/activation.js'
 import { run_worker } from '../src/service/worker.js'
 import * as sock from '../src/backend/sock.js'
@@ -25,7 +25,9 @@ const WORKER = new URL('./fixtures/service/activation-worker.js', import.meta.ur
 
 await test('activation env parses systemd when LISTEN_PID matches and dominux otherwise', async () => {
   const systemd = parse_activation_env({
-    LISTEN_PID: '123', LISTEN_FDS: '2', LISTEN_FDNAMES: 'bus:control',
+    LISTEN_PID: '123',
+    LISTEN_FDS: '2',
+    LISTEN_FDNAMES: 'bus:control',
   }, { pid: 123 })
   assert.equal(systemd.source, 'systemd')
   assert.equal(systemd.count, 2)
@@ -33,8 +35,12 @@ await test('activation env parses systemd when LISTEN_PID matches and dominux ot
   assert.deepEqual(systemd.fds, [{ name: 'bus', fd: 3 }, { name: 'control', fd: 4 }])
 
   const fallback = parse_activation_env({
-    LISTEN_PID: '999', LISTEN_FDS: '1', LISTEN_FDNAMES: 'ignored',
-    DOMINUX_ACTIVATION: '1', DOMINUX_LISTEN_FDS: '1', DOMINUX_LISTEN_NAMES: 'echo',
+    LISTEN_PID: '999',
+    LISTEN_FDS: '1',
+    LISTEN_FDNAMES: 'ignored',
+    DOMINUX_ACTIVATION: '1',
+    DOMINUX_LISTEN_FDS: '1',
+    DOMINUX_LISTEN_NAMES: 'echo',
   }, { pid: 123 })
   assert.equal(fallback.source, 'dominux')
   assert.deepEqual(fallback.fds, [{ name: 'echo', fd: 3 }])
@@ -50,7 +56,9 @@ await test('activation env parses systemd when LISTEN_PID matches and dominux ot
 
 await test('worker-side listen(name) maps declared names to fd 3+ and rejects a missing socket with exit code 2', async () => {
   const activation = await create_worker_activation({
-    DOMINUX_ACTIVATION: '1', DOMINUX_LISTEN_FDS: '2', DOMINUX_LISTEN_NAMES: 'bus:pulse',
+    DOMINUX_ACTIVATION: '1',
+    DOMINUX_LISTEN_FDS: '2',
+    DOMINUX_LISTEN_NAMES: 'bus:pulse',
   })
   assert.equal(activation.listen('bus'), 3)
   assert.equal(activation.listen('pulse'), 4)
@@ -122,7 +130,10 @@ await test('activation_environment preserves fd order and names', async () => {
     await mkdir(root)
     const roots = { runtime: root }
     const a = await create_listener({ name: 'first', path: `${root}/a.sock`, mode: 0o600, activation: 'eager' }, roots)
-    const b = await create_listener({ name: 'second', path: `${root}/b.sock`, mode: 0o600, activation: 'on-demand' }, roots)
+    const b = await create_listener(
+      { name: 'second', path: `${root}/b.sock`, mode: 0o600, activation: 'on-demand' },
+      roots,
+    )
     assert.equal(a.ok, true)
     assert.equal(b.ok, true)
     const listeners = [a.listener, b.listener]

@@ -1,17 +1,15 @@
 // multihead-hotplug — debounced hotplug scheduling, auto-enable of new heads,
 // failure rollback, delayed EDID retry and per-card error isolation.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { DRM_EVENT_HOTPLUG } from '../src/backend/drm_common.js'
 import { drain_drm, route_drm_event } from '../src/backend/drm-drain.js'
-import { HOTPLUG_DEBOUNCE_MS, HOTPLUG_RETRY_MS, due_hotplug, rescan_wait } from '../src/backend/hotplug.js'
+import { due_hotplug, HOTPLUG_DEBOUNCE_MS, HOTPLUG_RETRY_MS, rescan_wait } from '../src/backend/hotplug.js'
 import { kms_timeout } from '../src/backend/kms-timeout.js'
 import { randr_configure, randr_rescan } from '../src/backend/modeset.js'
 import { active_heads } from '../src/backend/head-model.js'
 import { ROOT_WINDOW } from '../src/server/state.js'
-import {
-  connector, makeCard, mode, change_of, setup, target_of, watch_events,
-} from './fixtures/multihead-harness.js'
+import { change_of, connector, makeCard, mode, setup, target_of, watch_events } from './fixtures/multihead-harness.js'
 
 const hotplug = (state, cardIndex, now) =>
   route_drm_event(state, { type: DRM_EVENT_HOTPLUG, cardIndex }, { now: () => now })
@@ -30,9 +28,16 @@ const capture_errors = async (body) => {
 
 const configure_one = async (state, ops, connectorId) => {
   const target = target_of(state, connectorId)
-  const result = await randr_configure(state, change_of(target, {
-    x: 0, y: 0, primary: true, mode: target.modes[0],
-  }), ops)
+  const result = await randr_configure(
+    state,
+    change_of(target, {
+      x: 0,
+      y: 0,
+      primary: true,
+      mode: target.modes[0],
+    }),
+    ops,
+  )
   assert.equal(result.ok, true, 'initial head enabled')
 }
 
@@ -53,8 +58,11 @@ await test('hotplug events debounce per card, schedule one retry and wake the po
   assert.equal(kms_timeout(state, 1001), HOTPLUG_DEBOUNCE_MS - 1, 'the poll timeout includes the hotplug deadline')
   hotplug(state, 0, 1020)
   assert.equal(backend.hotplugSchedule.size, 1, 'events coalesce per card')
-  assert.equal(backend.hotplugSchedule.get(0).dueAt, 1020 + HOTPLUG_DEBOUNCE_MS,
-    'the debounce slides with the latest event')
+  assert.equal(
+    backend.hotplugSchedule.get(0).dueAt,
+    1020 + HOTPLUG_DEBOUNCE_MS,
+    'the debounce slides with the latest event',
+  )
   assert.deepEqual(due_hotplug(backend, 1099), [])
   assert.deepEqual(due_hotplug(backend, 1100), [{ cardIndex: 0, kind: 'debounce' }])
   ops.now = () => 1100
@@ -130,9 +138,10 @@ await test('a newly connected connector auto-enables at its preferred mode right
   assert.equal(state.input.evdev[0].width, 4480)
   assert.equal(state.input.evdev[0].height, 1440)
   assert.equal(backend.wallpaperDirty, true, 'the wallpaper cache was invalidated')
-  assert.ok(backend.residualDamage.some((box) =>
-    box.x === 1920 && box.y === 0 && box.width === 2560 && box.height === 1440),
-  'the new head full box is damaged')
+  assert.ok(
+    backend.residualDamage.some((box) => box.x === 1920 && box.y === 0 && box.width === 2560 && box.height === 1440),
+    'the new head full box is damaged',
+  )
   assert.equal(state.randrConfigTime, 4321, 'the config timestamp advanced')
   const record = target_of(state, 11)
   assert.equal(record.active, true)
@@ -191,8 +200,11 @@ await test('a failed auto-enable rolls back, keeps existing heads and retries la
     state.randrRescanAt = 0
     assert.equal(await randr_rescan(state, ops), false)
   })
-  assert.equal(moreErrors.filter((line) => line.includes('cannot enable DP-2')).length, 0,
-    'the same failure is not logged again')
+  assert.equal(
+    moreErrors.filter((line) => line.includes('cannot enable DP-2')).length,
+    0,
+    'the same failure is not logged again',
+  )
   hooks.fail_plane = null
   state.randrRescanAt = 0
   assert.equal(await randr_rescan(state, ops), true, 'a later rescan retries and succeeds')
@@ -238,9 +250,13 @@ await test('a connector with no modes waits for the retry once modes appear', as
   assert.equal(backend.hotplugSchedule.get(0).retryAt, 3000 + HOTPLUG_DEBOUNCE_MS + HOTPLUG_RETRY_MS)
   hooks.drm = {
     ...card.drm,
-    connectors: [first, connector(11, 'DP-2', [
-      mode('1280x720', 1280, 720), { ...mode('1920x1080', 1920, 1080), type: 8 },
-    ])],
+    connectors: [
+      first,
+      connector(11, 'DP-2', [
+        mode('1280x720', 1280, 720),
+        { ...mode('1920x1080', 1920, 1080), type: 8 },
+      ]),
+    ],
   }
   ops.now = () => 3000 + HOTPLUG_DEBOUNCE_MS + 100
   assert.equal(await randr_rescan(state, ops), false, 'the retry is not due yet')
@@ -257,11 +273,15 @@ await test('a connector with no modes waits for the retry once modes appear', as
 
 await test('a wedged secondary card is isolated and never auto-managed', async () => {
   const card0 = makeCard({
-    index: 0, fd: 5, crtcs: [40, 41],
+    index: 0,
+    fd: 5,
+    crtcs: [40, 41],
     connectors: [connector(10, 'DP-1', [mode('1920x1080', 1920, 1080)], { crtcId: 40 })],
   })
   const card1 = makeCard({
-    index: 1, fd: 6, crtcs: [50],
+    index: 1,
+    fd: 6,
+    crtcs: [50],
     connectors: [connector(20, 'HDMI-A-1', [mode('1280x720', 1280, 720)], { crtcId: 50 })],
   })
   const { state, backend, ops, calls, hooks } = setup({ cards: [card0, card1] })

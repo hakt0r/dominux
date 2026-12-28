@@ -1,4 +1,4 @@
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { mkdir, remove, stat } from 'rt:io'
 import { execPath } from 'rt:process'
 import 'rt:systemd'
@@ -40,17 +40,33 @@ const get_id = async (address) => {
 
 await test('killing the dbus worker keeps the supervisor listener, the session server and reconnects clients', async () => {
   const root = temp_dir('recovery')
-  const roots = { scope: 'session', session_id: 'recovery', runtime: `${root}/run`, state: `${root}/state`, log: `${root}/log` }
+  const roots = {
+    scope: 'session',
+    session_id: 'recovery',
+    runtime: `${root}/run`,
+    state: `${root}/state`,
+    log: `${root}/log`,
+  }
   try {
     await mkdir(root)
     const server = normalize({
-      name: 'server', scope: 'session', kind: 'session', fatal: true,
-      exec: { binary: '/bin/sleep', args: ['30'] }, ready: 'immediate', restart: 'no',
+      name: 'server',
+      scope: 'session',
+      kind: 'session',
+      fatal: true,
+      exec: { binary: '/bin/sleep', args: ['30'] },
+      ready: 'immediate',
+      restart: 'no',
     })
     const dbus = normalize({
-      ...BY_NAME.dbus, exec: { builtin: 'dbus' }, ready: 'notify', readyTimeoutSec: 5,
-      restart: 'on-failure', backoff: { initialMs: 20, factor: 1, maxMs: 20 },
-      startLimit: { count: 10, intervalSec: 30 }, env: {},
+      ...BY_NAME.dbus,
+      exec: { builtin: 'dbus' },
+      ready: 'notify',
+      readyTimeoutSec: 5,
+      restart: 'on-failure',
+      backoff: { initialMs: 20, factor: 1, maxMs: 20 },
+      startLimit: { count: 10, intervalSec: 30 },
+      env: {},
     })
     assert.equal(server.ok, true, JSON.stringify(server.errors))
     assert.equal(dbus.ok, true, JSON.stringify(dbus.errors))
@@ -61,7 +77,11 @@ await test('killing the dbus worker keeps the supervisor listener, the session s
     const plan = build_plan(units, { known: [server.definition, dbus.definition] })
     assert.equal(plan.ok, true, JSON.stringify(plan.errors))
     const supervisor = create_supervisor(plan, {
-      roots, session_id: 'recovery', base_env: { DOMINUX_SHIM: SHIM }, sweep: false, control: false,
+      roots,
+      session_id: 'recovery',
+      base_env: { DOMINUX_SHIM: SHIM },
+      sweep: false,
+      control: false,
       poll_interval_ms: 10,
     })
     try {

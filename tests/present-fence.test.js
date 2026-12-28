@@ -2,7 +2,7 @@
 // fence that signals when the drawing is done. Copying before that signal reads
 // a half-drawn buffer, which is the flicker a GPU-rendered window shows.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { create_state } from '../src/server/state.js'
 import { create_client } from '../src/server/connection.js'
 import { present } from '../src/server/present.js'
@@ -37,8 +37,19 @@ const setup = () => {
   const client = create_client(state, 0, 'test')
   state.clients = [client]
   state.resources.set(WINDOW, {
-    type: 'window', id: WINDOW, owner: client.id, parent: state.screen.root, children: [],
-    x: 0, y: 0, width: 16, height: 16, borderWidth: 0, depth: 24, class: 1, mapped: true,
+    type: 'window',
+    id: WINDOW,
+    owner: client.id,
+    parent: state.screen.root,
+    children: [],
+    x: 0,
+    y: 0,
+    width: 16,
+    height: 16,
+    borderWidth: 0,
+    depth: 24,
+    class: 1,
+    mapped: true,
     attributes: { eventMasks: new Map() },
   })
   state.resources.set(PIXMAP, { type: 'pixmap', id: PIXMAP, owner: client.id, width: 16, height: 16, depth: 24 })
@@ -46,8 +57,14 @@ const setup = () => {
 }
 
 const fence_record = (client, imported, current = imported) => ({
-  type: 'fence', id: FENCE, owner: client.id, drawable: PIXMAP, triggered: false,
-  shim: page_shim(current), pointer: {}, fenceValue: imported,
+  type: 'fence',
+  id: FENCE,
+  owner: client.id,
+  drawable: PIXMAP,
+  triggered: false,
+  shim: page_shim(current),
+  pointer: {},
+  fenceValue: imported,
 })
 
 const record = (waitFence) => ({

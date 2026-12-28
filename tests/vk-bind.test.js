@@ -1,7 +1,7 @@
 // vk-bind — push-constant and descriptor-handle staging stay byte-exact while
 // the scratch buffers are reused across draws.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { bind_set, push_constants } from '../src/backend/vk/bind.js'
 import { PUSH_CONSTANT_SIZE } from '../src/backend/vk/consts.js'
 

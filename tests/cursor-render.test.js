@@ -1,8 +1,8 @@
 // cursor-render — cursor pixels keep their transparency and premultiplied
 // values through the software compositor and the DRM cursor plane upload.
 
-import { test, assert } from 'test:runner'
-import { set_cursor, cursor_from_pixmaps } from '../src/backend/cursor.js'
+import { assert, test } from 'test:runner'
+import { cursor_from_pixmaps, set_cursor } from '../src/backend/cursor.js'
 import { compose } from '../src/backend/compositor.js'
 import { renderer_of } from '../src/server/render_ops.js'
 import { drawable_image } from '../src/server/drawables.js'
@@ -58,11 +58,31 @@ const hourglass_pixels = () => {
   const opaque = [0, 0, 255, 255]
   const half = [128, 128, 128, 128]
   return [
-    clear, opaque, opaque, opaque, clear,
-    clear, clear, half, clear, clear,
-    clear, clear, half, clear, clear,
-    clear, clear, half, clear, clear,
-    clear, opaque, opaque, opaque, clear,
+    clear,
+    opaque,
+    opaque,
+    opaque,
+    clear,
+    clear,
+    clear,
+    half,
+    clear,
+    clear,
+    clear,
+    clear,
+    half,
+    clear,
+    clear,
+    clear,
+    clear,
+    half,
+    clear,
+    clear,
+    clear,
+    opaque,
+    opaque,
+    opaque,
+    clear,
   ].flat()
 }
 
@@ -73,16 +93,32 @@ await test('the bundled arrow composites with transparent corners over the backd
   compose(state)
   const backdrop = await read_pixel(state, renderer, 5, 5)
   const origin = origin_of(state)
-  assert.deepEqual(await read_pixel(state, renderer, origin.x, origin.y), backdrop,
-    'the transparent white corner leaves the backdrop visible')
-  assert.deepEqual(await read_pixel(state, renderer, origin.x + ARROW_SIZE - 1, origin.y + ARROW_SIZE - 1), backdrop,
-    'the far transparent corner leaves the backdrop visible')
-  const body = find_pixel(state.cursorPixels, ARROW_SIZE, (pixel) => pixel[3] === 255 && pixel[0] + pixel[1] + pixel[2] === 0)
-  assert.deepEqual(await read_pixel(state, renderer, origin.x + body.x, origin.y + body.y), [0, 0, 0, 255],
-    'the opaque arrow body is black')
+  assert.deepEqual(
+    await read_pixel(state, renderer, origin.x, origin.y),
+    backdrop,
+    'the transparent white corner leaves the backdrop visible',
+  )
+  assert.deepEqual(
+    await read_pixel(state, renderer, origin.x + ARROW_SIZE - 1, origin.y + ARROW_SIZE - 1),
+    backdrop,
+    'the far transparent corner leaves the backdrop visible',
+  )
+  const body = find_pixel(
+    state.cursorPixels,
+    ARROW_SIZE,
+    (pixel) => pixel[3] === 255 && pixel[0] + pixel[1] + pixel[2] === 0,
+  )
+  assert.deepEqual(
+    await read_pixel(state, renderer, origin.x + body.x, origin.y + body.y),
+    [0, 0, 0, 255],
+    'the opaque arrow body is black',
+  )
   const edge = find_pixel(state.cursorPixels, ARROW_SIZE, (pixel) => pixel[3] > 0 && pixel[3] < 255)
-  assert.deepEqual(await read_pixel(state, renderer, origin.x + edge.x, origin.y + edge.y), over(backdrop, edge.bgra),
-    'a semi-transparent edge blends premultiplied')
+  assert.deepEqual(
+    await read_pixel(state, renderer, origin.x + edge.x, origin.y + edge.y),
+    over(backdrop, edge.bgra),
+    'a semi-transparent edge blends premultiplied',
+  )
 })
 
 await test('the bundled arrow upload for the DRM cursor plane is premultiplied', async () => {
@@ -94,8 +130,11 @@ await test('the bundled arrow upload for the DRM cursor plane is premultiplied',
   const edge = find_pixel(state.cursorPixels, ARROW_SIZE, (pixel) => pixel[3] > 0 && pixel[3] < 255)
   const at = (edge.y * ARROW_SIZE + edge.x) * 4
   const premultiplied = [0, 1, 2].map((channel) => Math.round((edge.bgra[channel] * edge.bgra[3]) / 255))
-  assert.deepEqual([...pixels.subarray(at, at + 4)], [...premultiplied, edge.bgra[3]],
-    'the semi-transparent edge is premultiplied in the cursor plane image')
+  assert.deepEqual(
+    [...pixels.subarray(at, at + 4)],
+    [...premultiplied, edge.bgra[3]],
+    'the semi-transparent edge is premultiplied in the cursor plane image',
+  )
 })
 
 await test('the built-in hourglass keeps its transparent background and solid body', async () => {
@@ -106,10 +145,16 @@ await test('the built-in hourglass keeps its transparent background and solid bo
   const backdrop = await read_pixel(state, renderer, 5, 5)
   const origin = origin_of(state)
   assert.deepEqual(await read_pixel(state, renderer, origin.x, origin.y), backdrop, 'the corner stays backdrop')
-  assert.deepEqual(await read_pixel(state, renderer, origin.x + 11, origin.y + 2), [255, 255, 255, 255],
-    'the hourglass core is white')
-  assert.deepEqual(await read_pixel(state, renderer, origin.x + 11, origin.y + 1), [0, 0, 0, 255],
-    'the hourglass rim is dark')
+  assert.deepEqual(
+    await read_pixel(state, renderer, origin.x + 11, origin.y + 2),
+    [255, 255, 255, 255],
+    'the hourglass core is white',
+  )
+  assert.deepEqual(
+    await read_pixel(state, renderer, origin.x + 11, origin.y + 1),
+    [0, 0, 0, 255],
+    'the hourglass rim is dark',
+  )
 })
 
 await test('an ARGB hourglass cursor keeps transparency and premultiplies for both paths', async () => {
@@ -120,13 +165,22 @@ await test('an ARGB hourglass cursor keeps transparency and premultiplies for bo
   compose(state)
   const backdrop = await read_pixel(state, renderer, 5, 5)
   const origin = origin_of(state)
-  assert.deepEqual(await read_pixel(state, renderer, origin.x, origin.y), backdrop,
-    'the transparent background leaves the backdrop visible')
-  assert.deepEqual(await read_pixel(state, renderer, origin.x + 1, origin.y), [0, 0, 255, 255],
-    'the opaque hourglass body keeps its colour')
+  assert.deepEqual(
+    await read_pixel(state, renderer, origin.x, origin.y),
+    backdrop,
+    'the transparent background leaves the backdrop visible',
+  )
+  assert.deepEqual(
+    await read_pixel(state, renderer, origin.x + 1, origin.y),
+    [0, 0, 255, 255],
+    'the opaque hourglass body keeps its colour',
+  )
   const straight = state.cursorPixels.subarray((2 * 5 + 2) * 4, (2 * 5 + 2) * 4 + 4)
-  assert.deepEqual(await read_pixel(state, renderer, origin.x + 2, origin.y + 2), over(backdrop, [...straight]),
-    'the half-alpha body blends premultiplied')
+  assert.deepEqual(
+    await read_pixel(state, renderer, origin.x + 2, origin.y + 2),
+    over(backdrop, [...straight]),
+    'the half-alpha body blends premultiplied',
+  )
   const hardware = await renderer.readback(state.cursorImage, { x: 0, y: 0, width: 5, height: 5 })
   assert.deepEqual([...hardware.subarray(0, 4)], [0, 0, 0, 0], 'the DRM cursor image has transparent corners')
   const at = (2 * 5 + 2) * 4

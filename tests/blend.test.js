@@ -1,22 +1,22 @@
 // blend — every PictOp resolves to the intended Vulkan fixed-function factors.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import {
+  BLEND_DST_ALPHA,
+  BLEND_ONE,
+  BLEND_ONE_MINUS_DST_ALPHA,
+  BLEND_ONE_MINUS_SRC_ALPHA,
+  BLEND_SRC_ALPHA,
+  BLEND_ZERO,
   BLENDS,
   COLOR_WRITE_ALL,
-  BLEND_ZERO,
-  BLEND_ONE,
-  BLEND_SRC_ALPHA,
-  BLEND_ONE_MINUS_SRC_ALPHA,
-  BLEND_DST_ALPHA,
-  BLEND_ONE_MINUS_DST_ALPHA,
-  FORMAT_R8_UNORM,
   FORMAT_B8G8R8A8_UNORM,
+  FORMAT_R8_UNORM,
+  MASK_ALPHA,
   mask_channel,
   MASK_RED,
-  MASK_ALPHA,
 } from '../src/backend/vk/consts.js'
-import { DEST_READ_OPS, ADVANCED_OPS, resolve_blend, blend_error } from '../src/backend/vk/blends.js'
+import { ADVANCED_OPS, blend_error, DEST_READ_OPS, resolve_blend } from '../src/backend/vk/blends.js'
 
 const ALL = COLOR_WRITE_ALL
 
@@ -32,7 +32,13 @@ const EXPECTED = {
   out_reverse: [BLEND_ZERO, BLEND_ONE_MINUS_SRC_ALPHA, BLEND_ZERO, BLEND_ONE_MINUS_SRC_ALPHA, ALL],
   atop: [BLEND_DST_ALPHA, BLEND_ONE_MINUS_SRC_ALPHA, BLEND_DST_ALPHA, BLEND_ONE_MINUS_SRC_ALPHA, ALL],
   atop_reverse: [BLEND_ONE_MINUS_DST_ALPHA, BLEND_SRC_ALPHA, BLEND_ONE_MINUS_DST_ALPHA, BLEND_SRC_ALPHA, ALL],
-  xor: [BLEND_ONE_MINUS_DST_ALPHA, BLEND_ONE_MINUS_SRC_ALPHA, BLEND_ONE_MINUS_DST_ALPHA, BLEND_ONE_MINUS_SRC_ALPHA, ALL],
+  xor: [
+    BLEND_ONE_MINUS_DST_ALPHA,
+    BLEND_ONE_MINUS_SRC_ALPHA,
+    BLEND_ONE_MINUS_DST_ALPHA,
+    BLEND_ONE_MINUS_SRC_ALPHA,
+    ALL,
+  ],
   add: [BLEND_ONE, BLEND_ONE, BLEND_ONE, BLEND_ONE, ALL],
 }
 

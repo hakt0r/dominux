@@ -1,7 +1,7 @@
 // migrate/masters — snapshot/restore of the MasterPair state model, including
 // per-master focus/cursor/active grabs and backwards-compatible v1 input.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { create_state, ROOT_WINDOW } from '../../src/server/state.js'
 import { create_client } from '../../src/server/connection.js'
 import { add_master, core_master } from '../../src/server/input.js'
@@ -16,9 +16,10 @@ const headless = (options) => {
   return state
 }
 
-const restored_state = (snapshot) => restore_state(snapshot, {
-  create_state: (options) => headless(options),
-})
+const restored_state = (snapshot) =>
+  restore_state(snapshot, {
+    create_state: (options) => headless(options),
+  })
 
 const live_state = () => {
   const state = headless({ width: 64, height: 32, config: { noauth: true } })
@@ -27,7 +28,16 @@ const live_state = () => {
   const core = core_master(state)
   const second = add_master(state, { pointerId: 6, keyboardId: 7, name: 'seat B' })
   state.input.devices.push(
-    { id: 6, name: 'seat B pointer', use: 'master', type: 'pointer', attachment: 0, enabled: true, buttons: 5, axes: 2 },
+    {
+      id: 6,
+      name: 'seat B pointer',
+      use: 'master',
+      type: 'pointer',
+      attachment: 0,
+      enabled: true,
+      buttons: 5,
+      axes: 2,
+    },
     { id: 7, name: 'seat B keyboard', use: 'master', type: 'keyboard', attachment: 0, enabled: true },
   )
   state.input.nextDeviceId = 8
@@ -61,11 +71,23 @@ const live_state = () => {
 
   grab_key(state, { client, window: ROOT_WINDOW, code: 40, modifiers: 0 })
   grab_keyboard(state, {
-    client, window: ROOT_WINDOW, ownerEvents: false, pointerMode: 1, keyboardMode: 0, time: 0,
+    client,
+    window: ROOT_WINDOW,
+    ownerEvents: false,
+    pointerMode: 1,
+    keyboardMode: 0,
+    time: 0,
   }, second)
   grab_pointer(state, {
-    client, window: ROOT_WINDOW, ownerEvents: false, eventMask: 0,
-    pointerMode: 0, keyboardMode: 1, confineTo: 0, cursor: 0, time: 0,
+    client,
+    window: ROOT_WINDOW,
+    ownerEvents: false,
+    eventMask: 0,
+    pointerMode: 0,
+    keyboardMode: 1,
+    confineTo: 0,
+    cursor: 0,
+    time: 0,
   }, core)
   return { state, client, core, second }
 }
@@ -146,27 +168,65 @@ await test('a legacy v1 snapshot with only pointer/keyboard/grabs restores into 
   const legacy_input = {
     pointer: { x: 7, y: 8, buttons: 1, child: 0, window: null, path: null, syncing: false },
     keyboard: {
-      focus: ROOT_WINDOW, revertTo: 1, keycode: 40,
-      shift: true, lock: false, control: true, mod1: false, mod2: false, mod3: false, mod4: false, mod5: false,
-      latchedMods: 0, lockedMods: 0x02, group: 1, lockedGroup: 0,
-      repeatDelay: 500, repeatInterval: 30, repeatRate: 33, repeatEnabled: true, leds: 1,
+      focus: ROOT_WINDOW,
+      revertTo: 1,
+      keycode: 40,
+      shift: true,
+      lock: false,
+      control: true,
+      mod1: false,
+      mod2: false,
+      mod3: false,
+      mod4: false,
+      mod5: false,
+      latchedMods: 0,
+      lockedMods: 0x02,
+      group: 1,
+      lockedGroup: 0,
+      repeatDelay: 500,
+      repeatInterval: 30,
+      repeatRate: 33,
+      repeatEnabled: true,
+      leds: 1,
     },
     keysDown: [38, 39],
     devices: [
-      { id: 2, name: 'Virtual core pointer', use: 'master', type: 'pointer', attachment: 0, enabled: true, buttons: 5, axes: 2 },
+      {
+        id: 2,
+        name: 'Virtual core pointer',
+        use: 'master',
+        type: 'pointer',
+        attachment: 0,
+        enabled: true,
+        buttons: 5,
+        axes: 2,
+      },
       { id: 3, name: 'Virtual core keyboard', use: 'master', type: 'keyboard', attachment: 0, enabled: true },
     ],
     grabs: {
       keys: [],
       buttons: [{
-        client: holder.id, window: ROOT_WINDOW, code: 1, modifiers: 0x8000,
-        eventMask: 0, pointerMode: 1, keyboardMode: 1, ownerEvents: false, confineTo: 0, cursor: 0,
+        client: holder.id,
+        window: ROOT_WINDOW,
+        code: 1,
+        modifiers: 0x8000,
+        eventMask: 0,
+        pointerMode: 1,
+        keyboardMode: 1,
+        ownerEvents: false,
+        confineTo: 0,
+        cursor: 0,
       }],
       key: null,
       button: null,
       keyboard: {
-        client: holder.id, window: ROOT_WINDOW, ownerEvents: false,
-        pointerMode: 1, keyboardMode: 0, time: 0, confineTo: 0,
+        client: holder.id,
+        window: ROOT_WINDOW,
+        ownerEvents: false,
+        pointerMode: 1,
+        keyboardMode: 0,
+        time: 0,
+        confineTo: 0,
       },
       pointer: null,
       frozen: false,

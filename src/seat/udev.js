@@ -1,16 +1,25 @@
 import { readDir, readFile } from 'rt:io'
-export const UDEV_DATA_DIR = '/run/udev/data', DEFAULT_SEAT = 'seat0', INPUT_SYSFS_DIR = '/sys/class/input', DRM_SYSFS_DIR = '/sys/class/drm'
+import { as_empty_array, the_error } from '../async.js'
+export const UDEV_DATA_DIR = '/run/udev/data',
+  DEFAULT_SEAT = 'seat0',
+  INPUT_SYSFS_DIR = '/sys/class/input',
+  DRM_SYSFS_DIR = '/sys/class/drm'
 export const NETLINK_KOBJECT_UEVENT = 15, DEFAULT_DEBOUNCE_MS = 200
-const INPUT_PATH = /^\/dev\/input\/event\d+$/, CARD_PATH = /^\/dev\/dri\/card\d+$/, UDEV_FILE = /^[a-z]\d+:\d+$/i, EVENT_NAME = /^event\d+$/
+const INPUT_PATH = /^\/dev\/input\/event\d+$/,
+  CARD_PATH = /^\/dev\/dri\/card\d+$/,
+  UDEV_FILE = /^[a-z]\d+:\d+$/i,
+  EVENT_NAME = /^event\d+$/
 const CARD_NAME = /^card\d+$/, DEVNUM_NAME = /^([cb])(\d+):(\d+)$/, HEX_PAIR = /^[0-9a-fA-F]{2}$/
-const ESCAPES = Object.freeze({ n: '\n', r: '\r', t: '\t', '\\': '\\', ' ': ' ' }), decoder = new TextDecoder(), the_error = (error) => error
-const as_empty = () => [], text_of = (value) => (typeof value === 'string' ? value.trim() : '')
+const ESCAPES = Object.freeze({ n: '\n', r: '\r', t: '\t', '\\': '\\', ' ': ' ' })
+const decoder = new TextDecoder()
+const text_of = (value) => (typeof value === 'string' ? value.trim() : '')
 const integer_or_null = (value) => {
   if (Number.isInteger(value) && value >= 0) return value
   if (typeof value === 'string' && /^\d+$/.test(value.trim())) return Number(value.trim())
   return null
 }
-const sorted_unique = (items) => [...new Set(items)].sort(), name_of_entry = (entry) => (typeof entry === 'string' ? entry : entry?.name)
+export const sorted_unique = (items) => [...new Set(items)].sort()
+const name_of_entry = (entry) => (typeof entry === 'string' ? entry : entry?.name)
 export const unescape_udev_value = (value) => {
   if (typeof value !== 'string') return ''
   let out = ''
@@ -53,11 +62,16 @@ export const device_kind = (path) => {
   if (typeof path !== 'string') return null
   return INPUT_PATH.test(path) ? 'input' : CARD_PATH.test(path) ? 'card' : null
 }
-export const id_input_properties = (props) => Object.fromEntries(Object.entries(props).filter(([key]) => /^ID_INPUT(_|$)/.test(key))
-    .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0)),)
+export const id_input_properties = (props) =>
+  Object.fromEntries(
+    Object.entries(props).filter(([key]) => /^ID_INPUT(_|$)/.test(key))
+      .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0)),
+  )
 export const parse_devnum_name = (name) => {
   const match = typeof name === 'string' ? DEVNUM_NAME.exec(name.trim()) : null
-  return match === null ? null : { type: match[1] === 'c' ? 'char' : 'block', major: Number(match[2]), minor: Number(match[3]) }
+  return match === null
+    ? null
+    : { type: match[1] === 'c' ? 'char' : 'block', major: Number(match[2]), minor: Number(match[3]) }
 }
 const devnode_of = (props) => {
   const direct = typeof props.DEVNAME === 'string' && props.DEVNAME !== '' ? props.DEVNAME : props.DEVNODE
@@ -73,11 +87,23 @@ const seat_of = (props) => {
   return value === '' ? DEFAULT_SEAT : value
 }
 export const parse_udev_entry = (entry) => {
-  const text = typeof entry === 'string' ? entry : entry?.text, props = parse_udev_data(text), path = devnode_of(props), kind = device_kind(path)
+  const text = typeof entry === 'string' ? entry : entry?.text,
+    props = parse_udev_data(text),
+    path = devnode_of(props),
+    kind = device_kind(path)
   if (kind === null) return null
-  return { path, kind, seat: seat_of(props), name: name_of(props), devtype: text_of(props.DEVTYPE) || null,
-    idPath: text_of(props.ID_PATH) || null, idInput: id_input_properties(props),
-    major: integer_or_null(props.MAJOR), minor: integer_or_null(props.MINOR), properties: props,}
+  return {
+    path,
+    kind,
+    seat: seat_of(props),
+    name: name_of(props),
+    devtype: text_of(props.DEVTYPE) || null,
+    idPath: text_of(props.ID_PATH) || null,
+    idInput: id_input_properties(props),
+    major: integer_or_null(props.MAJOR),
+    minor: integer_or_null(props.MINOR),
+    properties: props,
+  }
 }
 export const group_devices = (devices) => {
   const groups = new Map()
@@ -90,11 +116,19 @@ export const group_devices = (devices) => {
     }
     groups.set(device.seat, group)
   }
-  return Object.fromEntries([...groups.keys()].sort().map((seat) => [seat, {
-    cards: sorted_unique(groups.get(seat).cards), inputs: sorted_unique(groups.get(seat).inputs), names: sorted_unique(groups.get(seat).names),}]))
+  return Object.fromEntries(
+    [...groups.keys()].sort().map((seat) => [seat, {
+      cards: sorted_unique(groups.get(seat).cards),
+      inputs: sorted_unique(groups.get(seat).inputs),
+      names: sorted_unique(groups.get(seat).names),
+    }]),
+  )
 }
 export const read_udev_data = async (io = {}, dir = UDEV_DATA_DIR) => {
-  const list = io.readDir ?? readDir, read = io.readFile ?? readFile, entries = await Promise.resolve().then(() => list(dir)).catch(as_empty), out = []
+  const list = io.readDir ?? readDir,
+    read = io.readFile ?? readFile,
+    entries = await Promise.resolve().then(() => list(dir)).catch(as_empty_array),
+    out = []
   for (const entry of entries) {
     const name = name_of_entry(entry)
     if (!UDEV_FILE.test(name ?? '')) continue
@@ -104,13 +138,16 @@ export const read_udev_data = async (io = {}, dir = UDEV_DATA_DIR) => {
   return out
 }
 const read_sysfs_text = async (io, path) => {
-  const read = io.readFile ?? readFile, text = await Promise.resolve().then(() => read(path, { encoding: 'utf8' })).catch(the_error)
+  const read = io.readFile ?? readFile,
+    text = await Promise.resolve().then(() => read(path, { encoding: 'utf8' })).catch(the_error)
   if (text instanceof Error) return null
   const value = String(text).trim()
   return value === '' ? null : value
 }
 export const read_sysfs_inputs = async (io = {}) => {
-  const list = io.readDir ?? readDir, entries = await Promise.resolve().then(() => list(INPUT_SYSFS_DIR)).catch(as_empty), out = []
+  const list = io.readDir ?? readDir,
+    entries = await Promise.resolve().then(() => list(INPUT_SYSFS_DIR)).catch(as_empty_array),
+    out = []
   for (const entry of entries) {
     const name = name_of_entry(entry)
     if (!EVENT_NAME.test(name ?? '')) continue
@@ -119,12 +156,16 @@ export const read_sysfs_inputs = async (io = {}) => {
   return out.sort((left, right) => (left.path < right.path ? -1 : left.path > right.path ? 1 : 0))
 }
 export const read_sysfs_cards = async (io = {}) => {
-  const list = io.readDir ?? readDir, entries = await Promise.resolve().then(() => list(DRM_SYSFS_DIR)).catch(as_empty)
+  const list = io.readDir ?? readDir,
+    entries = await Promise.resolve().then(() => list(DRM_SYSFS_DIR)).catch(as_empty_array)
   return entries.map(name_of_entry).filter((name) => CARD_NAME.test(name ?? ''))
     .sort((left, right) => Number(left.slice(4)) - Number(right.slice(4)))
     .map((name) => ({ path: `/dev/dri/${name}` }))
 }
-export const read_sysfs_devices = async (io = {}) => ({ inputs: await read_sysfs_inputs(io), cards: await read_sysfs_cards(io),})
+export const read_sysfs_devices = async (io = {}) => ({
+  inputs: await read_sysfs_inputs(io),
+  cards: await read_sysfs_cards(io),
+})
 const decode_text = (message) => {
   if (typeof message === 'string') return message
   if (message instanceof Uint8Array) return decoder.decode(message)
@@ -150,18 +191,28 @@ export const decode_uevent = (message) => {
     if (at > 0) header = { action: token.slice(0, at), devpath: token.slice(at + 1) }
   }
   if (tokens === 0) return new Error('uevent: message is empty')
-  return { action: props.ACTION ?? header?.action ?? null, subsystem: props.SUBSYSTEM ?? null,
-    devpath: props.DEVPATH ?? header?.devpath ?? null, seqnum: integer_or_null(props.SEQNUM),
-    devname: props.DEVNAME ?? null, devtype: props.DEVTYPE ?? null, major: integer_or_null(props.MAJOR),
-    minor: integer_or_null(props.MINOR), properties: props,}
+  return {
+    action: props.ACTION ?? header?.action ?? null,
+    subsystem: props.SUBSYSTEM ?? null,
+    devpath: props.DEVPATH ?? header?.devpath ?? null,
+    seqnum: integer_or_null(props.SEQNUM),
+    devname: props.DEVNAME ?? null,
+    devtype: props.DEVTYPE ?? null,
+    major: integer_or_null(props.MAJOR),
+    minor: integer_or_null(props.MINOR),
+    properties: props,
+  }
 }
 export const uevent_key = (event) => {
   const props = event?.properties ?? {}, direct = event?.devpath ?? props.DEVPATH ?? event?.devname ?? props.DEVNAME
   return direct ?? `${event?.subsystem ?? ''}:${event?.action ?? ''}`
 }
 export const create_uevent_debouncer = (options = {}) => {
-  const window_ms = Number.isInteger(options.window_ms) && options.window_ms >= 0 ? options.window_ms : DEFAULT_DEBOUNCE_MS
-  const clock = typeof options.now === 'function' ? options.now : Date.now, key_of = typeof options.key_of === 'function' ? options.key_of : uevent_key
+  const window_ms = Number.isInteger(options.window_ms) && options.window_ms >= 0
+    ? options.window_ms
+    : DEFAULT_DEBOUNCE_MS
+  const clock = typeof options.now === 'function' ? options.now : Date.now,
+    key_of = typeof options.key_of === 'function' ? options.key_of : uevent_key
   const entries = new Map()
   const push = (event, at = clock()) => {
     const key = key_of(event), existing = entries.get(key)

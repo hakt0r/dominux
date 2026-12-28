@@ -1,15 +1,10 @@
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { build_message, parse_message } from '../src/dbus/message.js'
 import { create_framer } from '../src/dbusd/framing.js'
 import { create_loopback_transport } from '../src/dbusd/loopback.js'
 import { create_policy, parse_policy_document } from '../src/dbusd/policy.js'
 import { create_server } from '../src/dbusd/server.js'
-import {
-  DRIVER_INTERFACE,
-  DRIVER_NAME,
-  DRIVER_PATH,
-  MONITORING_INTERFACE,
-} from '../src/dbusd/errors.js'
+import { DRIVER_INTERFACE, DRIVER_NAME, DRIVER_PATH, MONITORING_INTERFACE } from '../src/dbusd/errors.js'
 
 const ENCODER = new TextEncoder()
 const DECODER = new TextDecoder()
@@ -130,14 +125,20 @@ await test('rules match users, groups, own, send fields, receive types, eavesdro
   assert.equal(policy.allow_send(alice, wrong_interface, { known_service: false }), false)
   const prefix_send = { type: 'method_call', fields: { destination: 'org.alice.Target' } }
   assert.equal(policy.allow_send(alice, prefix_send, { known_service: false }), true)
-  assert.equal(policy.allow_send(alice, { type: 'signal', fields: { destination: 'org.example.X' } }, { known_service: false }), true)
+  assert.equal(
+    policy.allow_send(alice, { type: 'signal', fields: { destination: 'org.example.X' } }, { known_service: false }),
+    true,
+  )
   assert.equal(policy.allow_receive(alice, { type: 'signal', fields: {} }), false)
   assert.equal(policy.allow_receive(alice, { type: 'method_call', fields: {} }), true)
   assert.equal(policy.allow_eavesdrop(alice), true)
   assert.equal(policy.allow_monitor(alice), true)
   const bob = conn(1001, 2000)
   assert.equal(policy.allow_own(bob, 'org.other.Svc'), true)
-  assert.equal(policy.allow_send(bob, { type: 'method_call', fields: { destination: 'org.other.X' } }, { known_service: false }), true)
+  assert.equal(
+    policy.allow_send(bob, { type: 'method_call', fields: { destination: 'org.other.X' } }, { known_service: false }),
+    true,
+  )
   assert.equal(policy.allow_update_environment(bob), true)
   assert.equal(policy.allow_reload(bob), true)
   const carol = conn(1002, 2000)
@@ -180,15 +181,16 @@ await test('malformed policies are rejected and reload keeps the previous valid 
 await test('permission enforcement rejects symlinks and group/world writable policy files', async () => {
   const stat_of = (info) => async () => info
   const base = { '10.json': doc([{ effect: 'allow', user: 'alice', own: 'org.one.Svc' }]) }
-  const make = (info) => create_policy({
-    scope: 'system',
-    dir: '/etc/dominux/bus.d',
-    enforce_permissions: true,
-    users: { 1000: 'alice' },
-    stat: stat_of(info),
-    readDir: async () => Object.keys(base),
-    readFile: async (path) => base[path.split('/').pop()],
-  })
+  const make = (info) =>
+    create_policy({
+      scope: 'system',
+      dir: '/etc/dominux/bus.d',
+      enforce_permissions: true,
+      users: { 1000: 'alice' },
+      stat: stat_of(info),
+      readDir: async () => Object.keys(base),
+      readFile: async (path) => base[path.split('/').pop()],
+    })
   const symlink = make({ is_file: true, is_symlink: true, mode: 0o100644 })
   assert.ok(await symlink.reload() instanceof Error)
   const world_writable = make({ is_file: true, is_symlink: false, mode: 0o100666 })
@@ -301,12 +303,18 @@ await test('a system-bus server enforces own, send, eavesdrop, monitor and admin
 
   const eavesdrop = await driver_call(server, alice.client, 'AddMatch', 's', ["type='method_call',eavesdrop='true'"])
   assert.ok(eavesdrop.reply !== null, eavesdrop.error?.body?.[0])
-  const root_eavesdrop = await driver_call(server, root.client, 'AddMatch', 's', ["type='method_call',eavesdrop='true'"])
+  const root_eavesdrop = await driver_call(server, root.client, 'AddMatch', 's', [
+    "type='method_call',eavesdrop='true'",
+  ])
   assert.ok(root_eavesdrop.reply !== null)
 
-  const env_denied = await driver_call(server, alice.client, 'UpdateActivationEnvironment', 'a{ss}', [new Map([['A', 'B']])])
+  const env_denied = await driver_call(server, alice.client, 'UpdateActivationEnvironment', 'a{ss}', [
+    new Map([['A', 'B']]),
+  ])
   assert.equal(env_denied.error.fields.errorName, 'org.freedesktop.DBus.Error.AccessDenied')
-  const env_allowed = await driver_call(server, root.client, 'UpdateActivationEnvironment', 'a{ss}', [new Map([['A', 'B']])])
+  const env_allowed = await driver_call(server, root.client, 'UpdateActivationEnvironment', 'a{ss}', [
+    new Map([['A', 'B']]),
+  ])
   assert.ok(env_allowed.reply !== null)
 
   const reload_denied = await driver_call(server, alice.client, 'ReloadConfig')

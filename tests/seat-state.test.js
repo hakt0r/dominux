@@ -1,8 +1,8 @@
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import {
-  SEAT_STATES,
   parse_state,
   read_state,
+  SEAT_STATES,
   serialize_state,
   state_path,
   validate_state,
@@ -34,10 +34,22 @@ const memory_io = () => {
     files,
     calls,
     io: {
-      mkdir: async (path) => { calls.push(['mkdir', path]) },
-      write: async (path, text) => { calls.push(['write', path]); files.set(path, text) },
-      rename: async (from, to) => { calls.push(['rename', from, to]); files.set(to, files.get(from)); files.delete(from) },
-      remove: async (path) => { calls.push(['remove', path]); files.delete(path) },
+      mkdir: async (path) => {
+        calls.push(['mkdir', path])
+      },
+      write: async (path, text) => {
+        calls.push(['write', path])
+        files.set(path, text)
+      },
+      rename: async (from, to) => {
+        calls.push(['rename', from, to])
+        files.set(to, files.get(from))
+        files.delete(from)
+      },
+      remove: async (path) => {
+        calls.push(['remove', path])
+        files.delete(path)
+      },
       suffix: 'test',
     },
   }
@@ -83,7 +95,24 @@ await test('validate_state reports every bad field as a value', () => {
     lease: { leaseId: -1, fd: -2 },
   })
   assert.equal(bad.ok, false)
-  for (const needle of ['seat', 'sessionId', 'display', 'vt', 'vtMode', 'state', 'dmPid', 'serverPid', 'serverUid', 'cookieRoot', 'cookieUser', 'displayFile', 'log', 'lease']) {
+  for (
+    const needle of [
+      'seat',
+      'sessionId',
+      'display',
+      'vt',
+      'vtMode',
+      'state',
+      'dmPid',
+      'serverPid',
+      'serverUid',
+      'cookieRoot',
+      'cookieUser',
+      'displayFile',
+      'log',
+      'lease',
+    ]
+  ) {
     assert.ok(bad.errors.some((error) => error.includes(needle)), `${needle} error present`)
   }
   assert.equal(validate_state(null).ok, false)
@@ -107,7 +136,11 @@ await test('read_state uses the injected reader and reports failures as values',
   const ok = await read_state('/x/seat.json', { read: async () => serialize_state(record()).text })
   assert.ok(ok.ok)
   assert.equal(ok.record.seat, 'seat1')
-  const missing = await read_state('/x/seat.json', { read: async () => { throw new Error('ENOENT') } })
+  const missing = await read_state('/x/seat.json', {
+    read: async () => {
+      throw new Error('ENOENT')
+    },
+  })
   assert.equal(missing.ok, false)
   assert.ok(missing.errors[0].includes('cannot read /x/seat.json'))
 })
@@ -126,7 +159,12 @@ await test('write_state writes a temp file then renames it atomically', async ()
 await test('write_state removes the temp file and preserves the target when rename fails', async () => {
   const memory = memory_io()
   memory.files.set('/run/dominux/seats/seat1.json', 'old')
-  const io = { ...memory.io, rename: async () => { throw new Error('EXDEV') } }
+  const io = {
+    ...memory.io,
+    rename: async () => {
+      throw new Error('EXDEV')
+    },
+  }
   const written = await write_state('/run/dominux/seats/seat1.json', record(), io)
   assert.equal(written.ok, false)
   assert.ok(written.errors[0].includes('cannot replace'))
@@ -146,9 +184,15 @@ await test('write_state cleans up when the temp write itself fails', async () =>
   const removed = []
   const io = {
     mkdir: async () => {},
-    write: async () => { throw new Error('ENOSPC') },
-    rename: async () => { throw new Error('should not rename') },
-    remove: async (path) => { removed.push(path) },
+    write: async () => {
+      throw new Error('ENOSPC')
+    },
+    rename: async () => {
+      throw new Error('should not rename')
+    },
+    remove: async (path) => {
+      removed.push(path)
+    },
     suffix: 'full',
   }
   const written = await write_state('/run/seat.json', record(), io)

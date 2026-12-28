@@ -1,14 +1,14 @@
 // glyph-runs — CompositeGlyphs element framing: full 8-bit counts and the
 // 0xff glyph-set switch, exactly as libXrender encodes them.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { create_state, ROOT_WINDOW } from '../src/server/state.js'
 import { install_extensions } from '../src/server/extensions.js'
 import { create_client, receive, take_output } from '../src/server/connection.js'
 import { CORE } from 'rt:x11/server/protocol/opcodes.js'
 import { RENDER_ERROR } from 'rt:x11/server/protocol/render.js'
 import { picture_format } from 'rt:x11/server/pictures.js'
-import { named_body, request, send, setup_request, u16, u32, i16 } from './wire.js'
+import { i16, named_body, request, send, setup_request, u16, u32 } from './wire.js'
 
 const WIDTH = 200
 const WINDOW = 0x200010
@@ -33,10 +33,22 @@ const extension_major = (state, client, name) => {
 }
 
 const create_window = (state, client) =>
-  send(state, client, request(CORE.CreateWindow, 0, [
-    ...u32(WINDOW), ...u32(ROOT_WINDOW), ...u16(0), ...u16(0), ...u16(WIDTH), ...u16(8),
-    ...u16(0), ...u16(1), ...u32(0), ...u32(0),
-  ]))
+  send(
+    state,
+    client,
+    request(CORE.CreateWindow, 0, [
+      ...u32(WINDOW),
+      ...u32(ROOT_WINDOW),
+      ...u16(0),
+      ...u16(0),
+      ...u16(WIDTH),
+      ...u16(8),
+      ...u16(0),
+      ...u16(1),
+      ...u32(0),
+      ...u32(0),
+    ]),
+  )
 
 const create_picture = (state, client, render, id) =>
   send(state, client, request(render, 4, [...u32(id), ...u32(WINDOW), ...u32(picture_format(24).id), ...u32(0)]))
@@ -46,11 +58,22 @@ const glyph_rows = (width, height, coverage) =>
 
 const create_glyph_set = (state, client, render, id, width, coverage) => {
   send(state, client, request(render, 17, [...u32(id), ...u32(picture_format(8).id)]))
-  send(state, client, request(render, 20, [
-    ...u32(id), ...u32(1), ...u32(1),
-    ...u16(width), ...u16(1), ...i16(0), ...i16(0), ...i16(width), ...i16(0),
-    ...glyph_rows(width, 1, coverage),
-  ]))
+  send(
+    state,
+    client,
+    request(render, 20, [
+      ...u32(id),
+      ...u32(1),
+      ...u32(1),
+      ...u16(width),
+      ...u16(1),
+      ...i16(0),
+      ...i16(0),
+      ...i16(width),
+      ...i16(0),
+      ...glyph_rows(width, 1, coverage),
+    ]),
+  )
 }
 
 const glyph_element = (ids) => {
@@ -62,10 +85,23 @@ const glyph_element = (ids) => {
 const switch_element = (glyphset) => [0xff, 0, 0, 0, ...i16(0), ...i16(0), ...u32(glyphset)]
 
 const composite_glyphs = (state, client, render, elements, glyphset = FIRST_SET) =>
-  send(state, client, request(render, 23, [
-    3, 0, 0, 0, ...u32(SRC), ...u32(DST), ...u32(0), ...u32(glyphset), ...i16(0), ...i16(0),
-    ...elements.flat(),
-  ]))
+  send(
+    state,
+    client,
+    request(render, 23, [
+      3,
+      0,
+      0,
+      0,
+      ...u32(SRC),
+      ...u32(DST),
+      ...u32(0),
+      ...u32(glyphset),
+      ...i16(0),
+      ...i16(0),
+      ...elements.flat(),
+    ]),
+  )
 
 const last_damage = (state) => state.pendingDamage.at(-1)
 

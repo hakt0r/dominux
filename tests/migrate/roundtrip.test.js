@@ -1,6 +1,6 @@
 // roundtrip — snapshot, frame, restore, and compare the migratable world.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { create_state, ROOT_WINDOW } from '../../src/server/state.js'
 import { install_extensions } from '../../src/server/extensions.js'
 import { create_client, receive, take_output } from '../../src/server/connection.js'
@@ -18,8 +18,22 @@ import { LOST } from '../../src/server/migrate/plan.js'
 import { request, setup_request } from '../wire.js'
 
 const PIXEL_BYTES = new Uint8Array([
-  0x01, 0x02, 0x03, 0xff, 0x04, 0x05, 0x06, 0xff,
-  0x07, 0x08, 0x09, 0xff, 0x0a, 0x0b, 0x0c, 0xff,
+  0x01,
+  0x02,
+  0x03,
+  0xff,
+  0x04,
+  0x05,
+  0x06,
+  0xff,
+  0x07,
+  0x08,
+  0x09,
+  0xff,
+  0x0a,
+  0x0b,
+  0x0c,
+  0xff,
 ])
 
 const headless = (options) => {
@@ -40,7 +54,11 @@ const open = () => {
 
 const add_colormap = (state, client, id) => {
   state.resources.set(id, {
-    type: 'colormap', id, owner: client.id, screen: ROOT_WINDOW, visual: 0x21,
+    type: 'colormap',
+    id,
+    owner: client.id,
+    screen: ROOT_WINDOW,
+    visual: 0x21,
     entries: new Map([[0x112233, { red: 0x1111, green: 0x2222, blue: 0x3333 }]]),
   })
 }
@@ -50,7 +68,14 @@ const add_pixmap = (state, client, id) => {
   state.resources.set(id, record)
   const image = drawable_image(state, record)
   renderer_of(state).queue({
-    kind: 'upload', image, x: 0, y: 0, width: 2, height: 2, stride: 8, bytes: PIXEL_BYTES,
+    kind: 'upload',
+    image,
+    x: 0,
+    y: 0,
+    width: 2,
+    height: 2,
+    stride: 8,
+    bytes: PIXEL_BYTES,
   })
   return record
 }
@@ -65,14 +90,37 @@ const build = () => {
     selection: state.atoms.intern('PRIMARY'),
   }
   const parent = create_window(state, client, root, client.base | 1, {
-    x: 0, y: 0, width: 40, height: 30, borderWidth: 0, depth: 24, windowClass: 1, visual: 0x21, attributes: {},
+    x: 0,
+    y: 0,
+    width: 40,
+    height: 30,
+    borderWidth: 0,
+    depth: 24,
+    windowClass: 1,
+    visual: 0x21,
+    attributes: {},
   })
   const child = create_window(state, client, parent, client.base | 2, {
-    x: 5, y: 6, width: 10, height: 8, borderWidth: 2, depth: 24, windowClass: 1, visual: 0x21,
+    x: 5,
+    y: 6,
+    width: 10,
+    height: 8,
+    borderWidth: 2,
+    depth: 24,
+    windowClass: 1,
+    visual: 0x21,
     attributes: { backgroundPixel: 0x112233, eventMasks: new Map([[client.id, EVENT_MASK.Exposure]]) },
   })
   const sibling = create_window(state, client, root, client.base | 3, {
-    x: 20, y: 2, width: 12, height: 9, borderWidth: 1, depth: 24, windowClass: 1, visual: 0x21, attributes: {},
+    x: 20,
+    y: 2,
+    width: 12,
+    height: 9,
+    borderWidth: 1,
+    depth: 24,
+    windowClass: 1,
+    visual: 0x21,
+    attributes: {},
   })
   parent.mapped = true
   child.mapped = true
@@ -81,20 +129,41 @@ const build = () => {
   change_property(state, child, atoms.name, atoms.string, 8, new TextEncoder().encode('migrate'), 0)
   add_colormap(state, client, client.base | 4)
   state.resources.set(client.base | 5, {
-    type: 'gc', id: client.base | 5, owner: client.id, depth: 24, values: { foreground: 0xffffff, lineWidth: 2 },
+    type: 'gc',
+    id: client.base | 5,
+    owner: client.id,
+    depth: 24,
+    values: { foreground: 0xffffff, lineWidth: 2 },
   })
   add_pixmap(state, client, client.base | 6)
   state.resources.set(client.base | 7, {
-    type: 'damage', id: client.base | 7, owner: client.id, drawable: child.id,
-    rects: [{ x: 1, y: 2, width: 3, height: 4 }], level: 0, notify: true,
+    type: 'damage',
+    id: client.base | 7,
+    owner: client.id,
+    drawable: child.id,
+    rects: [{ x: 1, y: 2, width: 3, height: 4 }],
+    level: 0,
+    notify: true,
   })
   state.resources.set(client.base | 8, {
-    type: 'fence', id: client.base | 8, owner: client.id, drawable: client.base | 6, triggered: true,
+    type: 'fence',
+    id: client.base | 8,
+    owner: client.id,
+    drawable: client.base | 6,
+    triggered: true,
   })
   set_owner(state, atoms.selection, child.id, 1234)
   grab_button(state, {
-    client, window: child.id, code: 1, modifiers: ANY_MODIFIER, eventMask: EVENT_MASK.ButtonPress,
-    pointerMode: GRAB_MODE.Async, keyboardMode: GRAB_MODE.Async, confineTo: 0, cursor: 0, ownerEvents: 0,
+    client,
+    window: child.id,
+    code: 1,
+    modifiers: ANY_MODIFIER,
+    eventMask: EVENT_MASK.ButtonPress,
+    pointerMode: GRAB_MODE.Async,
+    keyboardMode: GRAB_MODE.Async,
+    confineTo: 0,
+    cursor: 0,
+    ownerEvents: 0,
   })
   state.focus = child.id
   state.freeClientIds = [7]
@@ -108,9 +177,10 @@ const build = () => {
   return { state, client, atoms, parent, child, sibling }
 }
 
-const restored_state = (snapshot) => restore_state(snapshot, {
-  create_state: (options) => headless(options),
-})
+const restored_state = (snapshot) =>
+  restore_state(snapshot, {
+    create_state: (options) => headless(options),
+  })
 
 const pixels_of = async (state, id) => {
   const record = state.resources.get(id)
@@ -225,8 +295,11 @@ await test('an invalid snapshot is rejected without a state', () => {
 
 await test('a malformed resource fails the restore instead of throwing', () => {
   const result = restore_state({
-    format: 'dominux-seat', version: 1, screen: { width: 8, height: 8 },
-    clients: [], resources: [{ id: 0x10, type: 'window', owner: 1, payload: null }],
+    format: 'dominux-seat',
+    version: 1,
+    screen: { width: 8, height: 8 },
+    clients: [],
+    resources: [{ id: 0x10, type: 'window', owner: 1, payload: null }],
   })
   assert.equal(result.ok, false, 'the failure is a value')
   assert.ok(result.error instanceof Error, 'the cause is preserved')

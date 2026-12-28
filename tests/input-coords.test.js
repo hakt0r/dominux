@@ -3,7 +3,7 @@
 // tiled window sits at the origin, so root coordinates pass by accident; a
 // floating or dialog window at an offset is where the bug shows.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { create_state } from '../src/server/state.js'
 import { EVENT_MASK } from 'rt:x11/server/protocol/opcodes.js'
 import { button, motion } from '../src/server/input.js'
@@ -14,10 +14,22 @@ const client = () => ({ id: 2, closed: false, sequence: 7, little: true, out: []
 
 const window_record = (state, id, parent, box) => {
   const record = {
-    type: 'window', id, owner: 2, parent, children: [],
-    x: box.x, y: box.y, width: box.width, height: box.height, borderWidth: box.borderWidth ?? 0,
-    depth: 24, class: 1, mapped: true,
-    attributes: { eventMasks: new Map([[2, EVENT_MASK.ButtonPress | EVENT_MASK.ButtonRelease | EVENT_MASK.PointerMotion]]) },
+    type: 'window',
+    id,
+    owner: 2,
+    parent,
+    children: [],
+    x: box.x,
+    y: box.y,
+    width: box.width,
+    height: box.height,
+    borderWidth: box.borderWidth ?? 0,
+    depth: 24,
+    class: 1,
+    mapped: true,
+    attributes: {
+      eventMasks: new Map([[2, EVENT_MASK.ButtonPress | EVENT_MASK.ButtonRelease | EVENT_MASK.PointerMotion]]),
+    },
   }
   state.resources.set(id, record)
   state.resources.get(parent).children.push(id)

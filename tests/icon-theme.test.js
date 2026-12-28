@@ -1,16 +1,18 @@
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { create_cache } from '../src/icon/cache.js'
 import { directory_score, parse_index_theme, sort_directories } from '../src/icon/index-theme.js'
 import { create_theme_resolver } from '../src/icon/theme.js'
 
 const hex = (r, g, b) => [r, g, b].map((value) => value.toString(16).padStart(2, '0')).join('')
-const xpm = (r, g, b) => `/* XPM */
+const xpm = (r, g, b) =>
+  `/* XPM */
 static char * icon_xpm[] = {
 "1 1 1 1",
 "a c #${hex(r, g, b)}",
 "a"
 };`
-const symbolic_xpm = () => `/* XPM */
+const symbolic_xpm = () =>
+  `/* XPM */
 static char * icon_xpm[] = {
 "2 1 2 1",
 "a c #000000",
@@ -127,7 +129,9 @@ test('the resolver picks the directory matching target size and display scale', 
 
 test('inherited themes are searched in order and hicolor is the final fallback', async () => {
   const fs = make_fs()
-  fs.put('/home/u/.icons/Child/index.theme', `[Icon Theme]
+  fs.put(
+    '/home/u/.icons/Child/index.theme',
+    `[Icon Theme]
 Name=Child
 Inherits=Parent,Missing
 Directories=16x16/apps
@@ -135,24 +139,31 @@ Directories=16x16/apps
 [16x16/apps]
 Size=16
 Type=Fixed
-`)
-  fs.put('/home/u/.icons/Parent/index.theme', `[Icon Theme]
+`,
+  )
+  fs.put(
+    '/home/u/.icons/Parent/index.theme',
+    `[Icon Theme]
 Name=Parent
 Directories=16x16/apps
 
 [16x16/apps]
 Size=16
 Type=Fixed
-`)
+`,
+  )
   fs.put('/home/u/.icons/Parent/16x16/apps/app.xpm', xpm(1, 2, 3))
-  fs.put('/usr/share/icons/hicolor/index.theme', `[Icon Theme]
+  fs.put(
+    '/usr/share/icons/hicolor/index.theme',
+    `[Icon Theme]
 Name=Hicolor
 Directories=16x16/apps
 
 [16x16/apps]
 Size=16
 Type=Fixed
-`)
+`,
+  )
   fs.put('/usr/share/icons/hicolor/16x16/apps/fallback.xpm', xpm(4, 5, 6))
   const resolver = resolver_of(fs)
   const inherited = await resolver.resolve('app', { theme: 'Child', target: 16, scale: 1 })
@@ -170,12 +181,18 @@ test('IconThemePath is searched before home and XDG and supports colon lists', a
   fs.put('/custom/two/app.xpm', xpm(8, 8, 8), 100)
   const resolver = resolver_of(fs)
   const from_path = await resolver.resolve('app', {
-    theme: 'Test', target: 16, scale: 1, themePath: '/missing:/custom/one:/custom/two',
+    theme: 'Test',
+    target: 16,
+    scale: 1,
+    themePath: '/missing:/custom/one:/custom/two',
   })
   assert.equal(from_path.path, '/custom/one/app.xpm')
   assert.deepEqual([...from_path.rgba], [9, 9, 9, 255])
   const second = await resolver.resolve('app', {
-    theme: 'Test', target: 16, scale: 1, themePath: '/missing:/custom/two',
+    theme: 'Test',
+    target: 16,
+    scale: 1,
+    themePath: '/missing:/custom/two',
   })
   assert.equal(second.path, '/custom/two/app.xpm')
 })

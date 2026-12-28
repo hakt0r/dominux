@@ -1,7 +1,15 @@
-import { DEFAULT_DEBOUNCE_MS, NETLINK_KOBJECT_UEVENT, create_uevent_debouncer, decode_uevent, uevent_key,} from './udev.js'
-export { NETLINK_KOBJECT_UEVENT, DEFAULT_DEBOUNCE_MS, create_uevent_debouncer, decode_uevent, uevent_key }
+import {
+  create_uevent_debouncer,
+  decode_uevent,
+  DEFAULT_DEBOUNCE_MS,
+  NETLINK_KOBJECT_UEVENT,
+  uevent_key,
+} from './udev.js'
+import { attempt, noop, the_error } from '../async.js'
+export { create_uevent_debouncer, decode_uevent, DEFAULT_DEBOUNCE_MS, NETLINK_KOBJECT_UEVENT, uevent_key }
 export const AF_NETLINK = 16, SOCK_DGRAM = 2, UEVENT_GROUP = 1, MSG_DONTWAIT = 0x40, RECV_BUFFER_BYTES = 8192
-const SOCKADDR_NL_BYTES = 12, MAX_REPORTED = 16, the_error = (error) => error, noop = () => {}, attempt = (fn) => Promise.resolve().then(fn).catch(the_error)
+const SOCKADDR_NL_BYTES = 12,
+  MAX_REPORTED = 16
 export const encode_sockaddr_nl = ({ pid = 0, groups = UEVENT_GROUP } = {}) => {
   const bytes = new Uint8Array(SOCKADDR_NL_BYTES), view = new DataView(bytes.buffer)
   view.setUint16(0, AF_NETLINK, true)
@@ -18,18 +26,39 @@ export const is_device_uevent = (event) => {
   if (event === null || typeof event !== 'object') return false
   if (event.subsystem === 'input' || event.subsystem === 'drm') return true
   const path = String(event.devpath ?? event.devname ?? '')
-  return path.includes('/input/') || path.includes('/drm/') || path.startsWith('/dev/input/') || path.startsWith('/dev/dri/')
+  return path.includes('/input/') || path.includes('/drm/') || path.startsWith('/dev/input/') ||
+    path.startsWith('/dev/dri/')
 }
 const report_error = (on_error, error) => {
   if (typeof on_error === 'function') on_error(error)
   return null
 }
-export const create_uevent_listener = ({ transport, on_events = null, on_error = null, now = Date.now, window_ms = DEFAULT_DEBOUNCE_MS,
-  max_messages = 16, filter = is_device_uevent, key_of = uevent_key,} = {}) => {
+export const create_uevent_listener = (
+  {
+    transport,
+    on_events = null,
+    on_error = null,
+    now = Date.now,
+    window_ms = DEFAULT_DEBOUNCE_MS,
+    max_messages = 16,
+    filter = is_device_uevent,
+    key_of = uevent_key,
+  } = {},
+) => {
   if (transport === null || typeof transport !== 'object' || typeof transport.open !== 'function') {
-    return { start: async () => ({ ok: false, errors: ['uevent listener needs a transport'] }),
-      pump: async () => ({ ok: false, errors: ['uevent listener has no transport'], received: 0, events: [], pending: 0 }),
-      stop: async () => null, fd: () => -1, wait_ms: () => null,}
+    return {
+      start: async () => ({ ok: false, errors: ['uevent listener needs a transport'] }),
+      pump: async () => ({
+        ok: false,
+        errors: ['uevent listener has no transport'],
+        received: 0,
+        events: [],
+        pending: 0,
+      }),
+      stop: async () => null,
+      fd: () => -1,
+      wait_ms: () => null,
+    }
   }
   const debouncer = create_uevent_debouncer({ window_ms, now, key_of }), reported = new Set()
   let current = null
@@ -91,7 +120,13 @@ export const create_uevent_listener = ({ transport, on_events = null, on_error =
     }
     const flushed = await flush_events(at)
     if (!flushed.ok) errors.push(...(flushed.errors ?? []))
-    return { ok: errors.length === 0, received, events: flushed.events, pending: debouncer.pending(at).length,...(errors.length === 0 ? {} : { errors }),}
+    return {
+      ok: errors.length === 0,
+      received,
+      events: flushed.events,
+      pending: debouncer.pending(at).length,
+      ...(errors.length === 0 ? {} : { errors }),
+    }
   }
   const stop = async () => {
     if (!running) return null

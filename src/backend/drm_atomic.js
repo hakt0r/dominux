@@ -1,24 +1,43 @@
 import { load_shim, read_bytes, write_bytes } from './shim.js'
 import * as S from './structs.js'
-import { IOCTL, DRM_MODE_OBJECT_CRTC, DRM_MODE_OBJECT_CONNECTOR, DRM_MODE_OBJECT_PLANE, DRM_PLANE_TYPE_PRIMARY,
-  DRM_PLANE_TYPE_CURSOR, DRM_MODE_ATOMIC_FLAGS, DRM_MODE_PAGE_FLIP_EVENT, DRM_EVENT_FLIP_COMPLETE, DRM_FORMAT_XRGB8888,
-  DRM_FORMAT_ARGB8888, parse_drm_events, error_for, u32_array, u64_array,} from './drm_common.js'
-export { parse_flip_event, parse_drm_events, flip_crtc_id, drm_event_key } from './drm_common.js'
-const property_name = async (fd, propId, shim) => { const ptr = await shim.alloc(S.GET_PROPERTY.size)
+import {
+  DRM_EVENT_FLIP_COMPLETE,
+  DRM_FORMAT_ARGB8888,
+  DRM_FORMAT_XRGB8888,
+  DRM_MODE_ATOMIC_FLAGS,
+  DRM_MODE_OBJECT_CONNECTOR,
+  DRM_MODE_OBJECT_CRTC,
+  DRM_MODE_OBJECT_PLANE,
+  DRM_MODE_PAGE_FLIP_EVENT,
+  DRM_PLANE_TYPE_CURSOR,
+  DRM_PLANE_TYPE_PRIMARY,
+  error_for,
+  IOCTL,
+  parse_drm_events,
+  u32_array,
+  u64_array,
+} from './drm_common.js'
+export { drm_event_key, flip_crtc_id, parse_drm_events, parse_flip_event } from './drm_common.js'
+const property_name = async (fd, propId, shim) => {
+  const ptr = await shim.alloc(S.GET_PROPERTY.size)
   await S.write_get_property(ptr, { propId })
   const rc = await shim.ioctl(fd, IOCTL.GETPROPERTY, ptr)
   if (rc < 0) throw await error_for(shim, `GETPROPERTY ${propId}`)
   const { name } = await S.read_get_property(ptr)
   await shim.free(ptr)
-  return name}
-export const object_properties = async (fd, objId, objType) => { const shim = await load_shim()
+  return name
+}
+export const object_properties = async (fd, objId, objType) => {
+  const shim = await load_shim()
   const query = await shim.alloc(S.OBJ_GET_PROPERTIES.size)
   await S.write_obj_properties(query, { objId, objType })
   const first_rc = await shim.ioctl(fd, IOCTL.OBJ_GET_PROPERTIES, query)
   if (first_rc < 0) throw await error_for(shim, `OBJ_GET_PROPERTIES ${objId}`)
   const { countProps } = await S.read_obj_properties(query)
-  if (countProps === 0) { await shim.free(query)
-    return new Map()}
+  if (countProps === 0) {
+    await shim.free(query)
+    return new Map()
+  }
   const propsPtr = await shim.alloc(countProps * 4), valuesPtr = await shim.alloc(countProps * 8)
   await S.write_obj_properties(query, { objId, objType, propsPtr, propValuesPtr: valuesPtr, countProps })
   const rc = await shim.ioctl(fd, IOCTL.OBJ_GET_PROPERTIES, query)
@@ -26,30 +45,40 @@ export const object_properties = async (fd, objId, objType) => { const shim = aw
   const ids = await u32_array(propsPtr, countProps), values = await u64_array(valuesPtr, countProps)
   const properties = new Map()
   for (let i = 0; i < ids.length; i++) {
-    properties.set(await property_name(fd, ids[i], shim), { id: ids[i], value: values[i] })}
+    properties.set(await property_name(fd, ids[i], shim), { id: ids[i], value: values[i] })
+  }
   await shim.free(propsPtr)
   await shim.free(valuesPtr)
   await shim.free(query)
-  return properties}
+  return properties
+}
 const plane_cache = new Map()
 export const cached_plane = async (fd, crtcId, planeType, lookup) => {
   if (!plane_cache.has(fd)) plane_cache.set(fd, new Map())
   const byCrtc = plane_cache.get(fd), planes = byCrtc.get(crtcId) ?? new Map()
   if (!planes.has(planeType)) planes.set(planeType, await lookup())
   byCrtc.set(crtcId, planes)
-  return planes.get(planeType)}
-export const invalidate_plane_cache = (fd = null) => { if (fd == null) plane_cache.clear()
+  return planes.get(planeType)
+}
+export const invalidate_plane_cache = (fd = null) => {
+  if (fd == null) plane_cache.clear()
   else plane_cache.delete(fd)
-  return null}
-const read_plane = async (fd, id, shim) => { const plane = await shim.alloc(S.GET_PLANE.size)
+  return null
+}
+const read_plane = async (fd, id, shim) => {
+  const plane = await shim.alloc(S.GET_PLANE.size)
   await S.write_get_plane(plane, { planeId: id })
   const rc = await shim.ioctl(fd, IOCTL.GET_PLANE, plane)
-  if (rc < 0) { await shim.free(plane)
-    return null}
+  if (rc < 0) {
+    await shim.free(plane)
+    return null
+  }
   const info = await S.read_get_plane(plane)
   await shim.free(plane)
-  return info}
-const lookup_plane = async (fd, crtcIndex, planeType) => { const shim = await load_shim()
+  return info
+}
+const lookup_plane = async (fd, crtcIndex, planeType) => {
+  const shim = await load_shim()
   const res = await shim.alloc(S.PLANE_RES.size)
   await S.write_plane_res(res, {})
   const first_rc = await shim.ioctl(fd, IOCTL.GET_PLANE_RESOURCES, res)
@@ -61,30 +90,43 @@ const lookup_plane = async (fd, crtcIndex, planeType) => { const shim = await lo
   const ids = countPlanes === 0 ? [] : await u32_array(idsBuf, countPlanes)
   await shim.free(idsBuf)
   await shim.free(res)
-  for (const id of ids) { const info = await read_plane(fd, id, shim)
+  for (const id of ids) {
+    const info = await read_plane(fd, id, shim)
     if (info === null || (info.possibleCrtcs & (1 << crtcIndex)) === 0) continue
     const properties = await object_properties(fd, id, DRM_MODE_OBJECT_PLANE)
-    if (Number(properties.get('type')?.value ?? 0n) === planeType) return { id, properties }}
-  return null}
-const find_plane = async (fd, resources, crtcId, planeType) => { const crtcIndex = resources.crtcs.indexOf(crtcId)
+    if (Number(properties.get('type')?.value ?? 0n) === planeType) return { id, properties }
+  }
+  return null
+}
+const find_plane = async (fd, resources, crtcId, planeType) => {
+  const crtcIndex = resources.crtcs.indexOf(crtcId)
   if (crtcIndex < 0) return null
-  return cached_plane(fd, crtcId, planeType, () => lookup_plane(fd, crtcIndex, planeType))}
+  return cached_plane(fd, crtcId, planeType, () => lookup_plane(fd, crtcIndex, planeType))
+}
 export const find_primary_plane = (fd, resources, crtcId) => find_plane(fd, resources, crtcId, DRM_PLANE_TYPE_PRIMARY)
 export const find_cursor_plane = (fd, resources, crtcId) => find_plane(fd, resources, crtcId, DRM_PLANE_TYPE_CURSOR)
-const property_entry = (properties, name, value) => { const property = properties.get(name)
-  return property === undefined ? null : { id: property.id, value, name }}
-const pack_atomic = (entries) => { const total = entries.reduce((sum, entry) => sum + entry.props.length, 0)
+const property_entry = (properties, name, value) => {
+  const property = properties.get(name)
+  return property === undefined ? null : { id: property.id, value, name }
+}
+const pack_atomic = (entries) => {
+  const total = entries.reduce((sum, entry) => sum + entry.props.length, 0)
   const objs = new Uint8Array(entries.length * 4), counts = new Uint8Array(entries.length * 4)
   const props = new Uint8Array(total * 4), values = new Uint8Array(total * 8), objView = new DataView(objs.buffer)
   const countView = new DataView(counts.buffer), propView = new DataView(props.buffer)
   const valueView = new DataView(values.buffer)
   let offset = 0
-  entries.forEach((entry, index) => { objView.setUint32(index * 4, entry.objId, true)
+  entries.forEach((entry, index) => {
+    objView.setUint32(index * 4, entry.objId, true)
     countView.setUint32(index * 4, entry.props.length, true)
-    for (const prop of entry.props) { propView.setUint32(offset * 4, prop.id, true)
+    for (const prop of entry.props) {
+      propView.setUint32(offset * 4, prop.id, true)
       valueView.setBigUint64(offset * 8, BigInt(prop.value), true)
-      offset += 1}})
-  return { objs, counts, props, values }}
+      offset += 1
+    }
+  })
+  return { objs, counts, props, values }
+}
 export const atomic_commit = async (fd, options) => {
   const { crtcId, planeId = null, fbId = 0, x = 0, y = 0, modeId = 0, connectors = [], width = 0, height = 0 } = options
   const crtc = await object_properties(fd, crtcId, DRM_MODE_OBJECT_CRTC)
@@ -93,122 +135,196 @@ export const atomic_commit = async (fd, options) => {
   for (const connectorId of connectors) {
     const connector = await object_properties(fd, connectorId, DRM_MODE_OBJECT_CONNECTOR)
     const props = [property_entry(connector, 'CRTC_ID', crtcId)].filter((prop) => prop !== null)
-    entries.push({ objId: connectorId, props })}
+    entries.push({ objId: connectorId, props })
+  }
   if (planeId !== null && width > 0 && height > 0) {
-    entries.push(await plane_entries(fd, planeId, { crtcId, fbId, x, y, width, height }))}
+    entries.push(await plane_entries(fd, planeId, { crtcId, fbId, x, y, width, height }))
+  }
   const F = DRM_MODE_ATOMIC_FLAGS
-  const candidates = [F.PAGE_FLIP_EVENT | F.NONBLOCK | F.ALLOW_MODESET, F.ALLOW_MODESET, F.PAGE_FLIP_EVENT | F.NONBLOCK, 0]
+  const candidates = [
+    F.PAGE_FLIP_EVENT | F.NONBLOCK | F.ALLOW_MODESET,
+    F.ALLOW_MODESET,
+    F.PAGE_FLIP_EVENT | F.NONBLOCK,
+    0,
+  ]
   let result = null
-  for (const flags of candidates) { result = await apply_atomic(fd, entries, flags)
-    if (result.ok === true) { if (flags !== candidates[0]) console.error(`dominux: atomic accepted flags=${flags}`)
-      return null}}
-  console.error(`dominux: atomic failed crtc=${crtcId} plane=${planeId} fb=${fbId} mode=${modeId}`, JSON.stringify(entries))
-  throw new Error(`dominux: ATOMIC: ${result.message}`)}
+  for (const flags of candidates) {
+    result = await apply_atomic(fd, entries, flags)
+    if (result.ok === true) {
+      if (flags !== candidates[0]) console.error(`dominux: atomic accepted flags=${flags}`)
+      return null
+    }
+  }
+  console.error(
+    `dominux: atomic failed crtc=${crtcId} plane=${planeId} fb=${fbId} mode=${modeId}`,
+    JSON.stringify(entries),
+  )
+  throw new Error(`dominux: ATOMIC: ${result.message}`)
+}
 const plane_entries = async (fd, planeId, { crtcId, fbId, x, y, width, height }) => {
   const plane = await object_properties(fd, planeId, DRM_MODE_OBJECT_PLANE)
-  const props = [property_entry(plane, 'FB_ID', fbId), property_entry(plane, 'CRTC_ID', crtcId),
-    property_entry(plane, 'SRC_X', 0), property_entry(plane, 'SRC_Y', 0), property_entry(plane, 'SRC_W', width << 16),
-    property_entry(plane, 'SRC_H', height << 16), property_entry(plane, 'CRTC_X', x),
-    property_entry(plane, 'CRTC_Y', y), property_entry(plane, 'CRTC_W', width), property_entry(plane, 'CRTC_H', height),
+  const props = [
+    property_entry(plane, 'FB_ID', fbId),
+    property_entry(plane, 'CRTC_ID', crtcId),
+    property_entry(plane, 'SRC_X', 0),
+    property_entry(plane, 'SRC_Y', 0),
+    property_entry(plane, 'SRC_W', width << 16),
+    property_entry(plane, 'SRC_H', height << 16),
+    property_entry(plane, 'CRTC_X', x),
+    property_entry(plane, 'CRTC_Y', y),
+    property_entry(plane, 'CRTC_W', width),
+    property_entry(plane, 'CRTC_H', height),
   ].filter((prop) => prop !== null)
-  return { objId: planeId, props }}
-const apply_atomic = async (fd, entries, flags) => { const shim = await load_shim()
+  return { objId: planeId, props }
+}
+const apply_atomic = async (fd, entries, flags) => {
+  const shim = await load_shim()
   const packed = pack_atomic(entries), arrays = [packed.objs, packed.counts, packed.props, packed.values]
   const buffers = await Promise.all(arrays.map((bytes) => shim.alloc(Math.max(1, bytes.length))))
   await Promise.all(buffers.map((buffer, index) => write_bytes(buffer, arrays[index])))
   const atomic = await shim.alloc(S.ATOMIC.size)
-  await S.write_atomic(atomic, { flags, countObjs: entries.length, objsPtr: buffers[0], countPropsPtr: buffers[1],
-    propsPtr: buffers[2], propValuesPtr: buffers[3],})
+  await S.write_atomic(atomic, {
+    flags,
+    countObjs: entries.length,
+    objsPtr: buffers[0],
+    countPropsPtr: buffers[1],
+    propsPtr: buffers[2],
+    propValuesPtr: buffers[3],
+  })
   const rc = await shim.ioctl(fd, IOCTL.ATOMIC, atomic), errno = rc < 0 ? await shim.errno() : 0
   for (const buffer of [...buffers, atomic]) await shim.free(buffer)
   if (rc >= 0) return { ok: true, flags }
-  return { ok: false, errno, flags, message: await shim.strerror(errno) }}
-export const atomic_flip = async (fd, options) => { const { crtcId, planeId, fbId, width, height } = options
+  return { ok: false, errno, flags, message: await shim.strerror(errno) }
+}
+export const atomic_flip = async (fd, options) => {
+  const { crtcId, planeId, fbId, width, height } = options
   if (planeId == null || width === 0 || height === 0) {
-    return { ok: false, errno: 0, message: 'no plane for an atomic flip' }}
+    return { ok: false, errno: 0, message: 'no plane for an atomic flip' }
+  }
   const entries = [await plane_entries(fd, planeId, { crtcId, fbId, x: 0, y: 0, width, height })]
   const F = DRM_MODE_ATOMIC_FLAGS, candidates = [F.PAGE_FLIP_EVENT | F.NONBLOCK, F.PAGE_FLIP_EVENT]
   let result = null
-  for (const flags of candidates) { result = await apply_atomic(fd, entries, flags)
-    if (result.ok === true) return result}
-  return result}
+  for (const flags of candidates) {
+    result = await apply_atomic(fd, entries, flags)
+    if (result.ok === true) return result
+  }
+  return result
+}
 const DRM_READ_BYTES = 1024, DRM_READ_LIMIT = 64
-export const read_drm_events = async (fd, cardIndex = null) => { const shim = await load_shim()
+export const read_drm_events = async (fd, cardIndex = null) => {
+  const shim = await load_shim()
   const buffer = await shim.alloc(DRM_READ_BYTES), events = []
-  while (events.length < DRM_READ_LIMIT) { const got = await shim.read(fd, buffer, DRM_READ_BYTES)
+  while (events.length < DRM_READ_LIMIT) {
+    const got = await shim.read(fd, buffer, DRM_READ_BYTES)
     if (got <= 0) break
     const bytes = await read_bytes(buffer, got)
-    events.push(...parse_drm_events(bytes, cardIndex))}
+    events.push(...parse_drm_events(bytes, cardIndex))
+  }
   await shim.free(buffer)
-  return events}
-export const read_page_flip_events = async (fd) => { const events = await read_drm_events(fd)
-  return events.filter((event) => event.type === DRM_EVENT_FLIP_COMPLETE)}
-export const wait_page_flip = async (fd) => { const events = await read_page_flip_events(fd)
-  return events[0] ?? null}
-export const page_flip = async (fd, crtcId, fbId) => { const shim = await load_shim()
+  return events
+}
+export const read_page_flip_events = async (fd) => {
+  const events = await read_drm_events(fd)
+  return events.filter((event) => event.type === DRM_EVENT_FLIP_COMPLETE)
+}
+export const wait_page_flip = async (fd) => {
+  const events = await read_page_flip_events(fd)
+  return events[0] ?? null
+}
+export const page_flip = async (fd, crtcId, fbId) => {
+  const shim = await load_shim()
   const ptr = await shim.alloc(S.PAGE_FLIP.size)
   await S.write_page_flip(ptr, { crtcId, fbId, flags: DRM_MODE_PAGE_FLIP_EVENT, userData: 0n })
   const rc = await shim.ioctl(fd, IOCTL.PAGE_FLIP, ptr)
-  if (rc >= 0) { await shim.free(ptr)
-    return { ok: true }}
+  if (rc >= 0) {
+    await shim.free(ptr)
+    return { ok: true }
+  }
   const errno = await shim.errno(), message = await shim.strerror(errno)
   await shim.free(ptr)
-  return { ok: false, errno, message }}
-export const cursor_ioctl = async (fd, cursor) => { const shim = await load_shim()
+  return { ok: false, errno, message }
+}
+export const cursor_ioctl = async (fd, cursor) => {
+  const shim = await load_shim()
   const ptr = await shim.alloc(S.CURSOR2.size)
   await S.write_cursor2(ptr, cursor)
   const rc = await shim.ioctl(fd, IOCTL.CURSOR2, ptr)
-  if (rc >= 0) { await shim.free(ptr)
-    return null}
+  if (rc >= 0) {
+    await shim.free(ptr)
+    return null
+  }
   const errno = await shim.errno(), message = await shim.strerror(errno)
   await shim.free(ptr)
-  throw new Error(`dominux: CURSOR2 crtc ${cursor.crtcId}: ${message}`)}
-export const cursor_ioctl_legacy = async (fd, cursor) => { const shim = await load_shim()
+  throw new Error(`dominux: CURSOR2 crtc ${cursor.crtcId}: ${message}`)
+}
+export const cursor_ioctl_legacy = async (fd, cursor) => {
+  const shim = await load_shim()
   const ptr = await shim.alloc(S.CURSOR.size)
   await S.write_cursor(ptr, cursor)
   const rc = await shim.ioctl(fd, IOCTL.CURSOR, ptr)
-  if (rc >= 0) { await shim.free(ptr)
-    return null}
+  if (rc >= 0) {
+    await shim.free(ptr)
+    return null
+  }
   const errno = await shim.errno(), message = await shim.strerror(errno)
   await shim.free(ptr)
-  throw new Error(`dominux: CURSOR crtc ${cursor.crtcId}: ${message}`)}
-const read_blob = async (fd, blobId) => { const shim = await load_shim()
+  throw new Error(`dominux: CURSOR crtc ${cursor.crtcId}: ${message}`)
+}
+const read_blob = async (fd, blobId) => {
+  const shim = await load_shim()
   const ptr = await shim.alloc(S.GET_BLOB.size)
   await S.write_get_blob(ptr, { blobId })
   const first_rc = await shim.ioctl(fd, IOCTL.GETPROP_BLOB, ptr)
-  if (first_rc < 0) { const errno = await shim.errno()
+  if (first_rc < 0) {
+    const errno = await shim.errno()
     await shim.free(ptr)
-    throw new Error(`dominux: GETPROPBLOB ${blobId}: ${await shim.strerror(errno)}`)}
+    throw new Error(`dominux: GETPROPBLOB ${blobId}: ${await shim.strerror(errno)}`)
+  }
   const { length } = await S.read_get_blob(ptr), data = await shim.alloc(Math.max(1, length))
   await S.write_get_blob(ptr, { blobId, length, data })
   const rc = await shim.ioctl(fd, IOCTL.GETPROP_BLOB, ptr)
-  if (rc < 0) { const errno = await shim.errno()
+  if (rc < 0) {
+    const errno = await shim.errno()
     await shim.free(data)
     await shim.free(ptr)
-    throw new Error(`dominux: GETPROPBLOB ${blobId} data: ${await shim.strerror(errno)}`)}
+    throw new Error(`dominux: GETPROPBLOB ${blobId} data: ${await shim.strerror(errno)}`)
+  }
   const bytes = await read_bytes(data, length)
   await shim.free(data)
   await shim.free(ptr)
-  return bytes}
+  return bytes
+}
 const FORMAT_MODIFIER_SIZE = 24
-const format_modifiers = (bytes) => { const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+const format_modifiers = (bytes) => {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
   if (bytes.length < 24) return { formats: [], modifiers: [] }
   const countFormats = view.getUint32(8, true), formatsOffset = view.getUint32(12, true)
   const countModifiers = view.getUint32(16, true), modifiersOffset = view.getUint32(20, true)
   const formats = Array.from({ length: countFormats }, (_, i) => view.getUint32(formatsOffset + i * 4, true))
   const modifiers = Array.from({ length: countModifiers }, (_, i) => {
     const base = modifiersOffset + i * FORMAT_MODIFIER_SIZE
-    return { formats: view.getBigUint64(base, true), offset: view.getUint32(base + 8, true),
-      modifier: view.getBigUint64(base + 16, true),}})
-  return { formats, modifiers }}
-const modifiers_for = (bytes, format) => { const { formats, modifiers } = format_modifiers(bytes)
+    return {
+      formats: view.getBigUint64(base, true),
+      offset: view.getUint32(base + 8, true),
+      modifier: view.getBigUint64(base + 16, true),
+    }
+  })
+  return { formats, modifiers }
+}
+const modifiers_for = (bytes, format) => {
+  const { formats, modifiers } = format_modifiers(bytes)
   const index = formats.indexOf(format)
   if (index < 0) return []
-  return modifiers.filter((entry) => { const shift = BigInt(index - entry.offset)
-    return shift >= 0n && shift < 64n && ((entry.formats >> shift) & 1n) === 1n}).map((entry) => entry.modifier)}
-export const plane_modifiers = async (fd, properties, format = null) => { const property = properties.get('IN_FORMATS')
+  return modifiers.filter((entry) => {
+    const shift = BigInt(index - entry.offset)
+    return shift >= 0n && shift < 64n && ((entry.formats >> shift) & 1n) === 1n
+  }).map((entry) => entry.modifier)
+}
+export const plane_modifiers = async (fd, properties, format = null) => {
+  const property = properties.get('IN_FORMATS')
   if (property === undefined) return []
   const bytes = await read_blob(fd, Number(property.value))
   if (format != null) return modifiers_for(bytes, format)
   const modifiers = [...modifiers_for(bytes, DRM_FORMAT_XRGB8888), ...modifiers_for(bytes, DRM_FORMAT_ARGB8888)]
-  return [...new Set(modifiers)]}
+  return [...new Set(modifiers)]
+}

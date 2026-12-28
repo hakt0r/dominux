@@ -1,4 +1,4 @@
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { create_dbus_probe } from '../src/service/dbus-probe.js'
 import { probe_ready, ready_name } from '../src/service/readiness.js'
 import { normalize } from '../src/service/definition.js'

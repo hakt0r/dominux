@@ -1,12 +1,14 @@
 // drm-event — DRM event parsing (flip, vblank and hotplug) and the MSC fallback
 // used when the driver reports sequence 0 (nvidia-drm).
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { DRM_EVENT_FLIP_COMPLETE, DRM_EVENT_HOTPLUG, DRM_EVENT_VBLANK } from '../src/backend/drm_common.js'
 import { drm_event_key, flip_crtc_id, parse_drm_events, parse_flip_event } from '../src/backend/drm_atomic.js'
 import { resolve_flip_msc } from '../src/backend/display.js'
 
-const event_bytes = ({ type = DRM_EVENT_FLIP_COMPLETE, length = 32, userData = 0n, tvSec = 10, tvUsec = 20, frame = 30, crtc = 40 } = {}) => {
+const event_bytes = (
+  { type = DRM_EVENT_FLIP_COMPLETE, length = 32, userData = 0n, tvSec = 10, tvUsec = 20, frame = 30, crtc = 40 } = {},
+) => {
   const bytes = new Uint8Array(32)
   const view = new DataView(bytes.buffer)
   view.setUint32(0, type, true)

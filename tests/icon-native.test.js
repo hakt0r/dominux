@@ -1,16 +1,9 @@
 // icon-native — real libdominux-icon.so.1 (stb_image + nanosvg) fixtures and
 // the pure-JS fallback boundary for PNG/XPM.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { resolve_path } from '../src/backend/native.js'
-import {
-  DXICON,
-  ICON_ALIASES,
-  ICON_ENV,
-  ICON_LIBRARY,
-  ICON_SYMBOLS,
-  open_icon_backend,
-} from '../src/backend/icon.js'
+import { DXICON, ICON_ALIASES, ICON_ENV, ICON_LIBRARY, ICON_SYMBOLS, open_icon_backend } from '../src/backend/icon.js'
 import { create_decoder, decode_bytes } from '../src/icon/decode.js'
 import { sniff } from '../src/icon/format.js'
 import { create_theme_resolver } from '../src/icon/theme.js'
@@ -43,8 +36,12 @@ const JPEG = decode_base64(
   '/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQH/2wBDAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQH/wAARCAACAAIDAREAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwD+g79gP4V/DDXv2Ev2Kdc1z4ceAtZ1rWf2Sf2cNV1jWNV8H+HtR1TVdU1H4O+DbzUNS1LULzTpru+v767mmury8uppbi6uJZJ55HldmP8AyH/tPc4zfgv9pV+0M4O4OzTMeE+EeE/pyfSz4a4W4W4ax2JyLhzhrhzIvHzj/K8k4fyDI8rq4XLMmyTJsswuFy7Ksqy7C4bAZdgMNQwmEoUcPRp04/Q4X6PvgL4hYXDcf8f+CPhDxxx3xxh6PGHGvGvGHhrwZxNxbxhxbxNTjnXEfFPFPEedZLjc44g4j4gzjG4zNs7zvNsZi8zzXM8Xisfj8ViMViKtWf8A/9k=',
 )
 const GIF = decode_base64('R0lGODdhAgACAIEAAP//AAD/AP8AAAAA/ywAAAAAAgACAAAIBwAFBBgAICAAOw==')
-const BMP = decode_base64('Qk1GAAAAAAAAADYAAAAoAAAAAgAAAAIAAAABABgAAAAAABAAAADEDgAAxA4AAAAAAAAAAAAA/wAAAP//AAAAAP8A/wAAAA==')
-const SVG = ENCODER.encode('<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4" viewBox="0 0 4 4"><rect width="4" height="4" fill="#ff0000"/></svg>')
+const BMP = decode_base64(
+  'Qk1GAAAAAAAAADYAAAAoAAAAAgAAAAIAAAABABgAAAAAABAAAADEDgAAxA4AAAAAAAAAAAAA/wAAAP//AAAAAP8A/wAAAA==',
+)
+const SVG = ENCODER.encode(
+  '<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4" viewBox="0 0 4 4"><rect width="4" height="4" fill="#ff0000"/></svg>',
+)
 
 const pixel = (icon, x, y) => {
   const at = (y * icon.width + x) * 4

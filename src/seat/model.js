@@ -1,12 +1,18 @@
-export const VT_MODES = Object.freeze(['handover', 'seat', 'none']), DEFAULT_VT_MODE = 'handover', DEFAULT_PROFILE = 'dominux'
+export const VT_MODES = Object.freeze(['handover', 'seat', 'none']),
+  DEFAULT_VT_MODE = 'handover',
+  DEFAULT_PROFILE = 'dominux'
 const SEAT_ID = /^[A-Za-z0-9][A-Za-z0-9_.-]*$/, CARD_PATH = /^\/dev\/dri\/card\d+$/
-const is_object = (value) => value !== null && typeof value === 'object' && !Array.isArray(value), the_string = (value, fallback = '') =>
-  (typeof value === 'string' ? value.trim() : value === undefined || value === null ? fallback : value)
+export const is_object = (value) => value !== null && typeof value === 'object' && !Array.isArray(value),
+  the_string = (
+    value,
+    fallback = '',
+  ) => (typeof value === 'string' ? value.trim() : value === undefined || value === null ? fallback : value)
 const unique = (items) => [...new Set(items)]
 export const is_seat_id = (value) => typeof value === 'string' && SEAT_ID.test(value)
 export const is_card_path = (value) => typeof value === 'string' && CARD_PATH.test(value)
-const normalize_texts = (value) =>
-  (Array.isArray(value) ? unique(value.map((item) => (typeof item === 'string' ? item.trim() : item))) : [])
+const normalize_texts = (
+  value,
+) => (Array.isArray(value) ? unique(value.map((item) => (typeof item === 'string' ? item.trim() : item))) : [])
 const normalize_lease = (value) => {
   if (value === true) return { enabled: true }
   if (is_object(value)) return value.enabled === false ? null : { ...value, enabled: true }
@@ -14,19 +20,34 @@ const normalize_lease = (value) => {
 }
 const normalize_card = (raw) => {
   const source = is_object(raw) ? raw : {}
-  return { path: the_string(source.path), connectors: normalize_texts(source.connectors), shared: source.shared === true }
+  return {
+    path: the_string(source.path),
+    connectors: normalize_texts(source.connectors),
+    shared: source.shared === true,
+  }
 }
 const normalize_inputs = (raw, seat_id) => {
   const source = is_object(raw) ? raw : {}, configured = the_string(source.seat)
-  return { seat: configured !== '' ? configured : seat_id, paths: normalize_texts(source.paths), names: normalize_texts(source.names) }
+  return {
+    seat: configured !== '' ? configured : seat_id,
+    paths: normalize_texts(source.paths),
+    names: normalize_texts(source.names),
+  }
 }
 export const normalize_seat = (id, raw = {}) => {
   const source = is_object(raw) ? raw : {}, seat_id = typeof id === 'string' ? id : String(id)
-  return { id: seat_id, display: source.display === undefined ? null : source.display, vt: source.vt === undefined ? null : source.vt,
-    vtMode: source.vtMode === undefined ? DEFAULT_VT_MODE : source.vtMode, cards: (Array.isArray(source.cards) ? source.cards : []).map(normalize_card),
+  return {
+    id: seat_id,
+    display: source.display === undefined ? null : source.display,
+    vt: source.vt === undefined ? null : source.vt,
+    vtMode: source.vtMode === undefined ? DEFAULT_VT_MODE : source.vtMode,
+    cards: (Array.isArray(source.cards) ? source.cards : []).map(normalize_card),
     inputs: normalize_inputs(source.inputs, seat_id),
-    profile: the_string(source.profile) !== '' ? the_string(source.profile) : DEFAULT_PROFILE, dm: source.dm !== false,
-    autoActivate: source.autoActivate === undefined ? true : source.autoActivate, lease: normalize_lease(source.lease),}
+    profile: the_string(source.profile) !== '' ? the_string(source.profile) : DEFAULT_PROFILE,
+    dm: source.dm !== false,
+    autoActivate: source.autoActivate === undefined ? true : source.autoActivate,
+    lease: normalize_lease(source.lease),
+  }
 }
 export const normalize_config = (raw = {}) => {
   const source = is_object(raw) ? raw : {}, seats = is_object(source.seats) ? source.seats : {}
@@ -50,8 +71,12 @@ const seat_shape_errors = (id, raw, seat) => {
     errors.push(`seat ${id} must be an object`)
     return errors
   }
-  if (seat.display !== null && (!Number.isInteger(seat.display) || seat.display < 0)) errors.push(`seat ${id} display must be a non-negative integer`)
-  if (seat.vt !== null && (!Number.isInteger(seat.vt) || seat.vt < 1)) errors.push(`seat ${id} vt must be a positive integer`)
+  if (seat.display !== null && (!Number.isInteger(seat.display) || seat.display < 0)) {
+    errors.push(`seat ${id} display must be a non-negative integer`)
+  }
+  if (seat.vt !== null && (!Number.isInteger(seat.vt) || seat.vt < 1)) {
+    errors.push(`seat ${id} vt must be a positive integer`)
+  }
   if (!VT_MODES.includes(seat.vtMode)) errors.push(`seat ${id} vtMode must be one of ${VT_MODES.join(', ')}`)
   if (raw.cards !== undefined && !Array.isArray(raw.cards)) errors.push(`seat ${id} cards must be an array`)
   seat.cards.forEach((card, index) => {
@@ -61,7 +86,9 @@ const seat_shape_errors = (id, raw, seat) => {
     else {
       if (!is_card_path(card.path)) errors.push(`${label} path must be /dev/dri/cardN`)
       array_errors(errors, card_raw.connectors, `${label} connectors`)
-      if (card_raw.shared !== undefined && typeof card_raw.shared !== 'boolean') errors.push(`${label} shared must be a boolean`)
+      if (card_raw.shared !== undefined && typeof card_raw.shared !== 'boolean') {
+        errors.push(`${label} shared must be a boolean`)
+      }
     }
   })
   const seen_cards = new Set()
@@ -75,12 +102,18 @@ const seat_shape_errors = (id, raw, seat) => {
     array_errors(errors, raw.inputs.paths, `seat ${id} input paths`)
     array_errors(errors, raw.inputs.names, `seat ${id} input names`)
   }
-  if (raw.profile !== undefined && (typeof raw.profile !== 'string' || raw.profile.trim() === '')) errors.push(`seat ${id} profile must be a non-empty string`)
+  if (raw.profile !== undefined && (typeof raw.profile !== 'string' || raw.profile.trim() === '')) {
+    errors.push(`seat ${id} profile must be a non-empty string`)
+  }
   if (raw.dm !== undefined && typeof raw.dm !== 'boolean') errors.push(`seat ${id} dm must be a boolean`)
-  if (raw.autoActivate !== undefined && typeof raw.autoActivate !== 'boolean') errors.push(`seat ${id} autoActivate must be a boolean`)
+  if (raw.autoActivate !== undefined && typeof raw.autoActivate !== 'boolean') {
+    errors.push(`seat ${id} autoActivate must be a boolean`)
+  }
   if (raw.lease !== undefined && raw.lease !== null && typeof raw.lease !== 'boolean') {
     if (!is_object(raw.lease)) errors.push(`seat ${id} lease must be null, boolean or object`)
-    else if (raw.lease.enabled !== undefined && typeof raw.lease.enabled !== 'boolean') errors.push(`seat ${id} lease.enabled must be a boolean`)
+    else if (raw.lease.enabled !== undefined && typeof raw.lease.enabled !== 'boolean') {
+      errors.push(`seat ${id} lease.enabled must be a boolean`)
+    }
   }
   for (const card of seat.cards) {
     if (card.shared && seat.lease === null) errors.push(`seat ${id} shares card ${card.path} without a lease`)

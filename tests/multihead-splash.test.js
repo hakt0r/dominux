@@ -1,7 +1,7 @@
 // multihead-splash — the splash frame is sized to the primary head, not the
 // whole virtual root, so a wide multi-head layout does not upload a huge frame.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { create_splash } from '../src/server/splash.js'
 import { palette_of } from '../src/bar/theme.js'
 

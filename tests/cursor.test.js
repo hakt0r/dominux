@@ -1,8 +1,8 @@
 // cursor — one cursor policy per backend plus the shapes the nested host proxies.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { compose, cursor_in_backend } from '../src/backend/compositor.js'
-import { CURSOR_WIDTH, cursor_plane_size, set_cursor, cursor_from_pixmaps } from '../src/backend/cursor.js'
+import { cursor_from_pixmaps, cursor_plane_size, CURSOR_WIDTH, set_cursor } from '../src/backend/cursor.js'
 import { load_shim, read_bytes } from '../src/backend/shim.js'
 import * as S from '../src/backend/structs.js'
 import { renderer_of } from '../src/server/render_ops.js'
@@ -182,7 +182,15 @@ if (shim !== null) {
     assert.equal(S.CURSOR.size, 28, 'the legacy drm_mode_cursor is 28 bytes')
     const ptr = await shim.alloc(S.CURSOR2.size)
     await S.write_cursor2(ptr, {
-      flags: 3, crtcId: 0x97, x: -5, y: 7, width: 64, height: 64, handle: 0x1234, hotX: -2, hotY: 3,
+      flags: 3,
+      crtcId: 0x97,
+      x: -5,
+      y: 7,
+      width: 64,
+      height: 64,
+      handle: 0x1234,
+      hotX: -2,
+      hotY: 3,
     })
     const bytes = await read_bytes(ptr, S.CURSOR2.size)
     const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)

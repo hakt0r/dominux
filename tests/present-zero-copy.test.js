@@ -2,7 +2,7 @@
 // no copy into a window image, completion on the flip that carried it, and the
 // idle fence only once a later frame has stopped sampling the buffer.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { create_state } from '../src/server/state.js'
 import { install_extensions } from '../src/server/extensions.js'
 import { create_client, take_output } from '../src/server/connection.js'
@@ -31,8 +31,19 @@ const scene = () => {
   client.setupDone = true
   take_output(client)
   const window = {
-    type: 'window', id: client.base | 0x30, owner: client.id, parent: ROOT_WINDOW, children: [],
-    x: 0, y: 0, width: PIXMAP, height: PIXMAP, borderWidth: 0, depth: 32, class: 1, mapped: true,
+    type: 'window',
+    id: client.base | 0x30,
+    owner: client.id,
+    parent: ROOT_WINDOW,
+    children: [],
+    x: 0,
+    y: 0,
+    width: PIXMAP,
+    height: PIXMAP,
+    borderWidth: 0,
+    depth: 32,
+    class: 1,
+    mapped: true,
     attributes: { eventMasks: new Map(), cursor: 0, dontPropagate: 0, backgroundNone: true },
   }
   state.resources.set(window.id, window)
@@ -44,7 +55,8 @@ const backend = (state, ops) => {
   let images = 0
   const screen = () => ({ handle: `image-${++images}`, width: WIDTH, height: HEIGHT })
   state.backend = {
-    headless: false, nested: false,
+    headless: false,
+    nested: false,
     renderer: {
       software: false,
       image: () => screen(),
@@ -55,7 +67,10 @@ const backend = (state, ops) => {
     scanoutImage: screen(),
     exportImages: [screen(), screen(), screen()],
     exportFbs: [10, 11, 12],
-    primeFront: 0, primeBack: 0, primeFlipTo: null, primeStaged: null,
+    primeFront: 0,
+    primeBack: 0,
+    primeFlipTo: null,
+    primeStaged: null,
     primeMissed: [[], [], []],
     flipPending: true,
     display: { poll_fds: [] },
@@ -66,8 +81,19 @@ const backend = (state, ops) => {
 
 const add_pixmap = (state, client, id) => {
   const pixmap = {
-    type: 'pixmap', id, owner: client.id, width: PIXMAP, height: PIXMAP, depth: 32, bpp: 32,
-    stride: PIXMAP * 4, offsets: [0], fd: 7, image: image(`pixmap-${id}`), imageWidth: PIXMAP, imageHeight: PIXMAP,
+    type: 'pixmap',
+    id,
+    owner: client.id,
+    width: PIXMAP,
+    height: PIXMAP,
+    depth: 32,
+    bpp: 32,
+    stride: PIXMAP * 4,
+    offsets: [0],
+    fd: 7,
+    image: image(`pixmap-${id}`),
+    imageWidth: PIXMAP,
+    imageHeight: PIXMAP,
   }
   state.resources.set(id, pixmap)
   return pixmap
@@ -75,9 +101,18 @@ const add_pixmap = (state, client, id) => {
 
 const deliver = (state, window, pixmap, serial, idleFence) =>
   present(state, {
-    window: window.id, pixmap: pixmap.id, serial, idleFence,
-    xOffset: 0, yOffset: 0, waitFence: 0, targetMsc: 0, divisor: 0, remainder: 0,
-    options: 0, notifies: [],
+    window: window.id,
+    pixmap: pixmap.id,
+    serial,
+    idleFence,
+    xOffset: 0,
+    yOffset: 0,
+    waitFence: 0,
+    targetMsc: 0,
+    divisor: 0,
+    remainder: 0,
+    options: 0,
+    notifies: [],
   })
 
 const events = (client) => client.out.map(view).filter((packet) => packet.getUint8(0) === 35)
@@ -177,7 +212,12 @@ await test('a pixmap with a cached image presents without a pin or import', asyn
   backend(state, ops)
   const pixmap = add_pixmap(state, client, client.base | 0x34)
   let pins = 0
-  Object.defineProperty(pixmap, 'pins', { get: () => 0, set: () => { pins += 1 } })
+  Object.defineProperty(pixmap, 'pins', {
+    get: () => 0,
+    set: () => {
+      pins += 1
+    },
+  })
   deliver(state, window, pixmap, 3, 0)
   await settle()
   await state.flushReadbacks(state)
@@ -222,8 +262,11 @@ await test('a changed retained source is re-sampled on every export buffer', asy
   state.backend = { headless: true, display: { poll_fds: [] } }
   const renderer = install_software(state)
   const backend = state.backend
-  backend.exportImages = [renderer.image(screen_width, screen_height), renderer.image(screen_width, screen_height),
-    renderer.image(screen_width, screen_height)]
+  backend.exportImages = [
+    renderer.image(screen_width, screen_height),
+    renderer.image(screen_width, screen_height),
+    renderer.image(screen_width, screen_height),
+  ]
   backend.primeFront = 0
   backend.primeBack = 0
   backend.primeFlipTo = null
@@ -239,8 +282,21 @@ await test('a changed retained source is re-sampled on every export buffer', asy
   }
   const add = (id, x, y, width, height) => {
     const record = {
-      type: 'window', id, width, height, depth: 24, visual: 0x21, parent: ROOT_WINDOW, children: [],
-      x, y, borderWidth: 0, mapped: true, class: 1, painted: true, attributes: { backgroundPixel: 0, borderPixel: 0 },
+      type: 'window',
+      id,
+      width,
+      height,
+      depth: 24,
+      visual: 0x21,
+      parent: ROOT_WINDOW,
+      children: [],
+      x,
+      y,
+      borderWidth: 0,
+      mapped: true,
+      class: 1,
+      painted: true,
+      attributes: { backgroundPixel: 0, borderPixel: 0 },
     }
     state.resources.set(id, record)
     state.resources.get(ROOT_WINDOW).children.push(id)
@@ -250,16 +306,32 @@ await test('a changed retained source is re-sampled on every export buffer', asy
     const image = drawable_image(state, record)
     const bytes = new Uint8Array(record.width * record.height * 4)
     for (let index = 0; index < record.width * record.height; index++) bytes.set(pattern, index * 4)
-    renderer.queue({ kind: 'upload', image, x: 0, y: 0, width: record.width, height: record.height,
-      stride: record.width * 4, bytes })
+    renderer.queue({
+      kind: 'upload',
+      image,
+      x: 0,
+      y: 0,
+      width: record.width,
+      height: record.height,
+      stride: record.width * 4,
+      bytes,
+    })
     return image
   }
   const source = (pattern) => {
     const image = renderer.image(screen_width, screen_height - bar_height)
     const bytes = new Uint8Array(screen_width * (screen_height - bar_height) * 4)
     for (let index = 0; index < screen_width * (screen_height - bar_height); index++) bytes.set(pattern, index * 4)
-    renderer.queue({ kind: 'upload', image, x: 0, y: 0, width: screen_width, height: screen_height - bar_height,
-      stride: screen_width * 4, bytes })
+    renderer.queue({
+      kind: 'upload',
+      image,
+      x: 0,
+      y: 0,
+      width: screen_width,
+      height: screen_height - bar_height,
+      stride: screen_width * 4,
+      bytes,
+    })
     return image
   }
   const at = (image) => {

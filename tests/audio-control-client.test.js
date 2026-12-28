@@ -1,11 +1,7 @@
 // audio control client — JSON-lines requests over injected socket primitives.
 
-import { test, assert } from 'test:runner'
-import {
-  control_socket_path,
-  create_control_client,
-  request_control,
-} from '../src/audio/control.js'
+import { assert, test } from 'test:runner'
+import { control_socket_path, create_control_client, request_control } from '../src/audio/control.js'
 
 const encoder = new TextEncoder()
 const decoder = new TextDecoder()

@@ -1,9 +1,9 @@
 // install-verify — `dominux verify` checks the manifest and the materialized native libraries.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { mkdir, readFile, remove, writeFile } from 'rt:io'
 import { sha256 } from '../tools/cli/manifest.js'
-import { NATIVE_LIBS, SHIM_NAME, find_native_in } from '../tools/cli/layout.js'
+import { find_native_in, NATIVE_LIBS, SHIM_NAME } from '../tools/cli/layout.js'
 import { verify } from '../tools/cli/update.js'
 
 let serial = 0

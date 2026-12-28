@@ -1,4 +1,4 @@
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { create_icon_backend, create_stub_backend, ICON_BACKEND_ABI, NO_BACKEND } from '../src/icon/backend.js'
 import { create_decoder, decode_bytes } from '../src/icon/decode.js'
 import { sniff, sniff_format } from '../src/icon/format.js'

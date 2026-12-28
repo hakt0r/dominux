@@ -1,7 +1,7 @@
 // launcher catalog — merging the object sources and deriving the verbs, now
 // including the file, media and collection sources.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { build_catalog, merge_objects } from '../src/launcher/catalog.js'
 import { applies, valid_objects } from '../src/launcher/model.js'
 

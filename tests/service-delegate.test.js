@@ -1,4 +1,4 @@
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { BY_NAME } from '../tools/service/catalog/index.js'
 import { decide_manager, managed_by_of, unit_name } from '../tools/service/delegate.js'
 
@@ -24,7 +24,9 @@ await test('inproc, inherit and live foreign contracts resolve without a manager
   const inherited = decide('dbus', { mode: 'inherit' })
   assert.equal(inherited.manager, 'host')
   assert.equal(inherited.reason, 'inherit')
-  for (const context of [{ live_socket: true }, { live_name: true }, { foreign: true }, { live: true }, { host: 'live' }]) {
+  for (
+    const context of [{ live_socket: true }, { live_name: true }, { foreign: true }, { live: true }, { host: 'live' }]
+  ) {
     const result = decide('dbus', { ...context, managed_by: 'session', ...user_systemd() })
     assert.equal(result.manager, 'host')
     assert.equal(result.reason, 'foreign')
@@ -81,7 +83,11 @@ await test('system scope with systemd delegates and otherwise follows root/non-r
   assert.equal(no_systemd_user.disabled, true)
   assert.equal(no_systemd_user.reason, 'needs-system-manager')
   assert.ok(no_systemd_user.hint.includes('subsystem install --scope=system'))
-  const unit_missing_user = decide('bluetooth', { uid: 1000, systemd_reachable_by_scope: { system: true }, systemd_units: new Set() })
+  const unit_missing_user = decide('bluetooth', {
+    uid: 1000,
+    systemd_reachable_by_scope: { system: true },
+    systemd_units: new Set(),
+  })
   assert.equal(unit_missing_user.manager, null)
   assert.equal(unit_missing_user.reason, 'needs-system-manager')
   const explicit_missing_root = decide('bluetooth', { uid: 0, managed_by: 'systemd', systemd_units: new Set() })

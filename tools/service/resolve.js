@@ -2,16 +2,19 @@ import { WORKERS } from '../../src/subsystems/index.js'
 import { normalize } from '../../src/service/definition.js'
 import { COMPONENTS } from '../session/components.js'
 import { decide_manager } from './delegate.js'
-export const MODES = Object.freeze({ INHERIT: 'inherit', BUILTIN: 'builtin', SYSTEM: 'system', BUNDLE: 'bundle', DISABLED: 'disabled', MISSING: 'missing',})
-const CHOICES = new Set(['inherit', 'builtin', 'system', 'bundle', 'off']), PREFERENCES = new Set(['inherit', 'builtin', 'system', 'bundle'])
+import { has } from './collection.js'
+export const MODES = Object.freeze({
+  INHERIT: 'inherit',
+  BUILTIN: 'builtin',
+  SYSTEM: 'system',
+  BUNDLE: 'bundle',
+  DISABLED: 'disabled',
+  MISSING: 'missing',
+})
+const CHOICES = new Set(['inherit', 'builtin', 'system', 'bundle', 'off'])
+const PREFERENCES = new Set(['inherit', 'builtin', 'system', 'bundle'])
 const basename = (path) => String(path ?? '').split('/').pop()
-const has = (collection, value) => {
-  if (collection === null || collection === undefined) return false
-  if (typeof collection.has === 'function') return collection.has(value)
-  if (Array.isArray(collection)) return collection.includes(value)
-  if (typeof collection === 'object') return collection[value] === true
-  return false
-}
+const binary_valid = (value) => typeof value === 'string' && value !== '' && !value.startsWith('<')
 const component_of = (definition) => (definition.component === null ? null : COMPONENTS[definition.component] ?? null)
 const choice_of = (definition, context) => {
   const raw = (context.services ?? context.overrides)?.[definition.name]
@@ -20,16 +23,18 @@ const choice_of = (definition, context) => {
   return typeof raw === 'string' && CHOICES.has(raw) ? raw : null
 }
 const global_prefer = (context) => (PREFERENCES.has(context.prefer) ? context.prefer : null)
+const enabled_flag = (enabled, definition) => {
+  if (typeof enabled === 'function') return enabled(definition) === true
+  return typeof enabled === 'object' ? has(enabled, definition.name) : Boolean(enabled)
+}
 const enabled_of = (definition, context, choice) => {
   if (definition.name === 'server') return true
   if (choice === 'off') return false
   if (choice !== null) return true
-  if (context.enabled !== undefined && context.enabled !== null) {
-    const enabled = context.enabled
-    if (typeof enabled === 'function') return enabled(definition) === true
-    return typeof enabled === 'object' ? has(enabled, definition.name) : Boolean(enabled)
+  if (context.enabled !== undefined && context.enabled !== null) return enabled_flag(context.enabled, definition)
+  if (context.profile !== undefined && context.profile !== null) {
+    return (definition.enabledBy ?? []).includes(context.profile)
   }
-  if (context.profile !== undefined && context.profile !== null) return (definition.enabledBy ?? []).includes(context.profile)
   return (definition.enabledBy ?? []).length > 0
 }
 const ready_name = (definition) => {
@@ -55,7 +60,8 @@ const inherit_sockets = (definition) => {
   return (definition.sockets ?? []).map((socket) => socket.path)
 }
 const env_alive = (keys, env) => keys.some((key) => typeof env?.[key] === 'string' && env[key] !== '')
-const socket_alive = (paths, context) => paths.some((path) => (path.startsWith('/') ? has(context.live_sockets, path) : has(context.sockets, path)))
+const socket_alive = (paths, context) =>
+  paths.some((path) => (path.startsWith('/') ? has(context.live_sockets, path) : has(context.sockets, path)))
 const name_alive = (definition, context) => {
   const name = ready_name(definition)
   if (name === null) return null
@@ -67,7 +73,9 @@ const host_contract = (definition, context) => {
   if (socket_alive(inherit_sockets(definition), context)) return 'socket'
   const name = name_alive(definition, context)
   if (name !== null) return `name:${name}`
-  if ((component_of(definition)?.kind === 'bus' || definition.name === 'secrets') && context.inheritedBus === true) return 'inherited-bus'
+  if ((component_of(definition)?.kind === 'bus' || definition.name === 'secrets') && context.inheritedBus === true) {
+    return 'inherited-bus'
+  }
   return null
 }
 const inherit_result = (definition, host) => ({ mode: MODES.INHERIT, binary: null, exec: null, host, reason: null })
@@ -75,56 +83,67 @@ const inherit_attempt = (definition, context, choice) => {
   if (definition.inherit === 'never' || (choice !== null && choice !== 'inherit')) return null
   const preference = global_prefer(context)
   if (choice === null && preference !== null && preference !== 'inherit') return null
-  if (choice === 'inherit' || preference === 'inherit') return inherit_result(definition, host_contract(definition, context) ?? 'forced')
+  if (choice === 'inherit' || preference === 'inherit') {
+    return inherit_result(definition, host_contract(definition, context) ?? 'forced')
+  }
   const allowed = definition.inherit === 'host' || (definition.inherit === 'nested' && context.nested === true)
   if (!allowed) return null
   const host = host_contract(definition, context)
   return host === null ? null : inherit_result(definition, host)
 }
 const system_candidates = (definition) => {
-  const component = component_of(definition), binaries = [], paths = []
-  const add_binary = (value) => {
-    if (typeof value !== 'string' || value === '' || value.startsWith('<')) return
-    if (value.startsWith('/')) paths.push(value)
-    else binaries.push(value)
-  }
-  add_binary(definition.exec?.binary)
-  for (const name of component?.binaries ?? []) add_binary(name)
-  for (const path of component?.paths ?? []) paths.push(path)
+  const component = component_of(definition)
+  const values = [definition.exec?.binary, ...(component?.binaries ?? [])].filter(binary_valid)
+  const binaries = values.filter((value) => !value.startsWith('/'))
+  const paths = [...values.filter((value) => value.startsWith('/')), ...(component?.paths ?? [])]
   return { binaries: [...new Set(binaries)], paths: [...new Set(paths)] }
+}
+const EXTERNAL_ARGS = {
+  'dbus:dbus-daemon': (context) => [
+    '--session',
+    '--nofork',
+    '--address',
+    `unix:path=${context.runtime ?? '/run/dominux'}/bus`,
+  ],
+  'dbus-system:dbus-daemon': () => ['--system', '--nofork', '--address', 'unix:path=/run/dbus/system_bus_socket'],
+  'audio:pulseaudio': () => ['--daemonize=no', '--exit-idle-time=-1', '--log-target=stderr'],
+  'secrets:gnome-keyring-daemon': () => ['--replace', '--components=secrets', '--daemonize'],
 }
 const external_args = (definition, binary, context) => {
   const name = basename(binary)
-  if (definition.name === 'dbus' && name === 'dbus-daemon') return ['--session', '--nofork', '--address', `unix:path=${context.runtime ?? '/run/dominux'}/bus`]
-  if (definition.name === 'dbus-system' && name === 'dbus-daemon') return ['--system', '--nofork', '--address', 'unix:path=/run/dbus/system_bus_socket']
-  if (definition.name === 'audio' && name === 'pulseaudio') return ['--daemonize=no', '--exit-idle-time=-1', '--log-target=stderr']
-  if (definition.name === 'secrets' && name === 'gnome-keyring-daemon') return ['--replace', '--components=secrets', '--daemonize']
+  const fixed = EXTERNAL_ARGS[`${definition.name}:${name}`]
+  if (fixed !== undefined) return fixed(context)
   if (definition.name === 'secrets') return ['--daemon']
   return definition.exec?.args ?? []
 }
-const system_result = (binary, definition, context) => ({ mode: MODES.SYSTEM, binary,
-  exec: { binary, args: external_args(definition, binary, context) }, host: null, reason: null,})
+const external_result = (mode, binary, definition, context) => ({
+  mode,
+  binary,
+  exec: { binary, args: external_args(definition, binary, context) },
+  host: null,
+  reason: null,
+})
 const try_system = (definition, context) => {
-  const candidates = system_candidates(definition), binary = candidates.binaries.find((name) => has(context.binaries, name))
-  if (binary !== undefined) return system_result(binary, definition, context)
+  const candidates = system_candidates(definition)
+  const binary = candidates.binaries.find((name) => has(context.binaries, name))
+  if (binary !== undefined) return external_result(MODES.SYSTEM, binary, definition, context)
   const path = candidates.paths.find((candidate) => has(context.paths, candidate) || has(context.binaries, candidate))
-  return path === undefined ? null : system_result(path, definition, context)
+  return path === undefined ? null : external_result(MODES.SYSTEM, path, definition, context)
 }
 const bundle_keys = (definition, candidate) => {
-  const component = component_of(definition), keys = []
+  const component = component_of(definition)
+  const keys = []
   if (component !== null) keys.push(`${component.id}/${candidate}`, `${component.id}/${basename(candidate)}`)
   keys.push(`${definition.name}/${candidate}`, `${definition.name}/${basename(candidate)}`)
   return keys
 }
 const try_bundle = (definition, context) => {
-  const component = component_of(definition), candidates = [definition.exec?.binary, ...(component?.binaries ?? [])]
-    .filter((value) => typeof value === 'string' && value !== '' && !value.startsWith('<'))
+  const component = component_of(definition)
+  const candidates = [definition.exec?.binary, ...(component?.binaries ?? [])].filter(binary_valid)
   for (const candidate of candidates) {
     for (const key of bundle_keys(definition, candidate)) {
       const path = context.bundle?.[key]
-      if (typeof path === 'string') {
-        return { mode: MODES.BUNDLE, binary: path, exec: { binary: path, args: external_args(definition, path, context) }, host: null, reason: null }
-      }
+      if (typeof path === 'string') return external_result(MODES.BUNDLE, path, definition, context)
     }
   }
   return null
@@ -143,45 +162,98 @@ const preference_order = (definition, context, choice) => {
   if (intent === 'bundle') return ['bundle', 'system']
   return ['system', 'bundle']
 }
+const ATTEMPTS = {
+  builtin: (definition) => try_builtin(definition),
+  system: (definition, context) => try_system(definition, context),
+  bundle: (definition, context) => try_bundle(definition, context),
+}
+const missing_result = () => ({ mode: MODES.MISSING, binary: null, exec: null, host: null, reason: 'missing' })
 const preferred = (definition, context, choice) => {
   for (const mode of preference_order(definition, context, choice)) {
-    const found = mode === 'builtin'
-      ? try_builtin(definition)
-      : mode === 'system' ? try_system(definition, context) : try_bundle(definition, context)
+    const found = ATTEMPTS[mode](definition, context)
     if (found !== null) return found
   }
-  return { mode: MODES.MISSING, binary: null, exec: null, host: null, reason: 'missing' }
+  return missing_result()
 }
 const manager_of = (definition, mode, context) =>
-  mode === MODES.DISABLED || mode === MODES.MISSING ? null : decide_manager(definition, { ...context, mode }).manager ?? null
-const disabled_result = (definition, reason) => ({ ok: true, name: definition.name, definition, mode: MODES.DISABLED,
-  enabled: false, binary: null, exec: null, host: null, manager: null, reason,})
+  mode === MODES.DISABLED || mode === MODES.MISSING
+    ? null
+    : decide_manager(definition, { ...context, mode }).manager ?? null
+const result_of = (definition, values) => ({
+  ok: true,
+  name: definition.name,
+  definition,
+  mode: values.mode,
+  enabled: values.enabled ?? true,
+  binary: values.binary ?? null,
+  exec: values.exec ?? null,
+  host: values.host ?? null,
+  manager: values.manager ?? null,
+  reason: values.reason ?? null,
+})
+const disabled_result = (definition, reason) => result_of(definition, { mode: MODES.DISABLED, enabled: false, reason })
+const builtin_result = (definition, manager, exec) => result_of(definition, { mode: MODES.BUILTIN, manager, exec })
+const selected_result = (definition, selected, context) =>
+  result_of(definition, {
+    mode: selected.mode,
+    binary: selected.binary,
+    exec: selected.exec,
+    host: selected.host,
+    manager: manager_of(definition, selected.mode, context),
+    reason: selected.reason,
+  })
+const invalid_result = (raw, normalized) => ({
+  ok: false,
+  name: raw?.name ?? null,
+  errors: normalized.errors,
+  warnings: normalized.warnings,
+  mode: MODES.DISABLED,
+  enabled: false,
+})
+const disabled_by = (definition, context, choice) => {
+  if (choice === 'off') return 'off'
+  if (!enabled_of(definition, context, choice)) return 'not-enabled'
+  if (definition.kind === 'inproc' && definition.name === 'wayland' && context.wayland !== true) {
+    return 'wayland-disabled'
+  }
+  return null
+}
 export const resolve_service = (raw, context = {}) => {
   const normalized = normalize(raw)
-  if (!normalized.ok) {
-    return { ok: false, name: raw?.name ?? null, errors: normalized.errors, warnings: normalized.warnings, mode: MODES.DISABLED, enabled: false }
-  }
-  const definition = normalized.definition, choice = choice_of(definition, context)
-  if (choice === 'off') return disabled_result(definition, 'off')
-  if (!enabled_of(definition, context, choice)) return disabled_result(definition, 'not-enabled')
-  if (definition.kind === 'inproc' && definition.name === 'wayland' && context.wayland !== true) return disabled_result(definition, 'wayland-disabled')
-  if (definition.kind === 'inproc') {
-    return { ok: true, name: definition.name, definition, mode: MODES.BUILTIN, enabled: true, binary: null, exec: null, host: null, manager: 'in-server', reason: null }
-  }
+  if (!normalized.ok) return invalid_result(raw, normalized)
+  const definition = normalized.definition
+  const choice = choice_of(definition, context)
+  const disabled = disabled_by(definition, context, choice)
+  if (disabled !== null) return disabled_result(definition, disabled)
+  if (definition.kind === 'inproc') return builtin_result(definition, 'in-server', null)
   if (definition.name === 'server') {
-    return { ok: true, name: definition.name, definition, mode: MODES.BUILTIN, enabled: true, binary: null, exec: definition.exec, host: null, manager: manager_of(definition, MODES.BUILTIN, context), reason: null }
+    return builtin_result(definition, manager_of(definition, MODES.BUILTIN, context), definition.exec)
   }
   const selected = inherit_attempt(definition, context, choice) ?? preferred(definition, context, choice)
-  return { ok: true, name: definition.name, definition, mode: selected.mode, enabled: true, binary: selected.binary,
-    exec: selected.exec, host: selected.host, manager: manager_of(definition, selected.mode, context), reason: selected.reason,}
+  return selected_result(definition, selected, context)
 }
-const helper_definition = (name, description, binary) => ({ name, description, scope: 'session', kind: 'daemon',
-  exec: { binary, args: [] }, inherit: 'never', prefer: 'system', after: ['audio'], ready: 'immediate', restart: 'on-failure', enabledBy: [],})
+const helper_definition = (name, description, binary) => ({
+  name,
+  description,
+  scope: 'session',
+  kind: 'daemon',
+  exec: { binary, args: [] },
+  inherit: 'never',
+  prefer: 'system',
+  after: ['audio'],
+  ready: 'immediate',
+  restart: 'on-failure',
+  enabledBy: [],
+})
+const HELPERS = [
+  { name: 'audio-session', description: 'PipeWire session manager', binary: 'wireplumber' },
+  { name: 'audio-pulse', description: 'PipeWire PulseAudio bridge', binary: 'pipewire-pulse' },
+]
+const system_or_bundle = (mode) => mode === MODES.SYSTEM || mode === MODES.BUNDLE
 export const helper_definitions = (definition, resolution, context) => {
-  if (definition.name !== 'audio' || (resolution.mode !== MODES.SYSTEM && resolution.mode !== MODES.BUNDLE)) return []
+  if (definition.name !== 'audio' || !system_or_bundle(resolution.mode)) return []
   if (basename(resolution.binary) !== 'pipewire') return []
-  const helpers = []
-  if (has(context.binaries, 'wireplumber')) helpers.push(helper_definition('audio-session', 'PipeWire session manager', 'wireplumber'))
-  if (has(context.binaries, 'pipewire-pulse')) helpers.push(helper_definition('audio-pulse', 'PipeWire PulseAudio bridge', 'pipewire-pulse'))
-  return helpers
+  return HELPERS
+    .filter((helper) => has(context.binaries, helper.binary))
+    .map((helper) => helper_definition(helper.name, helper.description, helper.binary))
 }

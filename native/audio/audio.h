@@ -23,7 +23,9 @@
 #ifndef DOMINUX_AUDIO_H
 #define DOMINUX_AUDIO_H
 #include "dominux_export.h"
+
 #include <stdint.h>
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -45,16 +47,35 @@ extern "C" {
 #define DXA_FORMAT_S24_32LE 4
 #define DXA_DEVICE_PLAYBACK DXA_DIRECTION_PLAYBACK
 #define DXA_DEVICE_CAPTURE DXA_DIRECTION_CAPTURE
-enum dxa_event_kind { DXA_EV_STREAM_REQUEST = 1, DXA_EV_STREAM_POSITION = 2, DXA_EV_STREAM_DRAIN = 3,
-    DXA_EV_XRUN = 4, DXA_EV_DEVICE_ADD = 5, DXA_EV_DEVICE_REMOVE = 6, DXA_EV_DEVICE_PROFILE = 7,
-    DXA_EV_DEVICE_PORT = 8, DXA_EV_STATUS = 9 };
+
+enum dxa_event_kind {
+    DXA_EV_STREAM_REQUEST = 1,
+    DXA_EV_STREAM_POSITION = 2,
+    DXA_EV_STREAM_DRAIN = 3,
+    DXA_EV_XRUN = 4,
+    DXA_EV_DEVICE_ADD = 5,
+    DXA_EV_DEVICE_REMOVE = 6,
+    DXA_EV_DEVICE_PROFILE = 7,
+    DXA_EV_DEVICE_PORT = 8,
+    DXA_EV_STATUS = 9
+};
+
 /* Fixed 32-byte record; offsets: kind 0, id 4, a 8, b 16, flags 24, reserved 28. */
-typedef struct { int32_t kind; uint32_t id; int64_t a; int64_t b; uint32_t flags; uint32_t reserved; } dxa_event;
+typedef struct {
+    int32_t kind;
+    uint32_t id;
+    int64_t a;
+    int64_t b;
+    uint32_t flags;
+    uint32_t reserved;
+} dxa_event;
+
 DX_EXPORT int dxa_abi(void);
 /* Idempotent. Returns DXA_OK, or DXA_NO_LIB when libasound.so.2 is absent or
    missing a required symbol: the engine stays initialised on the null backend
    and the reason is available through dxa_error() and the snapshot. */
-DX_EXPORT int dxa_init(const char *config_json); DX_EXPORT void dxa_close(void);
+DX_EXPORT int dxa_init(const char *config_json);
+DX_EXPORT void dxa_close(void);
 /* Writes the last error text into out (cap bytes including NUL) and returns
    its length excluding NUL. DXA_ERR for a null buffer or cap <= 0. */
 DX_EXPORT int dxa_error(char *out, int capacity);
@@ -66,10 +87,13 @@ DX_EXPORT int dxa_events(void *out, int capacity);
 /* Versioned JSON snapshot; returns bytes written excluding NUL, 0 when
    unchanged, or a negative code. Forced fresh output is not required: the
    first call after init always emits. */
-DX_EXPORT int dxa_snapshot(char *out, int capacity); DX_EXPORT int dxa_reconcile(void);
-DX_EXPORT int dxa_rescan(void); DX_EXPORT int dxa_set_default(const char *name, int source);
+DX_EXPORT int dxa_snapshot(char *out, int capacity);
+DX_EXPORT int dxa_reconcile(void);
+DX_EXPORT int dxa_rescan(void);
+DX_EXPORT int dxa_set_default(const char *name, int source);
 DX_EXPORT int dxa_set_volume(uint32_t id, const float *linear, int channels);
-DX_EXPORT int dxa_set_mute(uint32_t id, int mute); DX_EXPORT int dxa_set_profile(uint32_t device, int profile);
+DX_EXPORT int dxa_set_mute(uint32_t id, int mute);
+DX_EXPORT int dxa_set_profile(uint32_t device, int profile);
 DX_EXPORT int dxa_set_port(uint32_t id, int direction, int port);
 DX_EXPORT int dxa_suspend(uint32_t id, int suspend);
 /* Stream lifecycle and membrane-buffer fallback. dxa_stream_push/pull return
@@ -81,9 +105,12 @@ DX_EXPORT int dxa_stream_push(uint32_t id, const void *data, int frames);
 DX_EXPORT int dxa_stream_pull(uint32_t id, void *data, int frames);
 DX_EXPORT int dxa_stream_set_target(uint32_t id, const char *target);
 DX_EXPORT int dxa_stream_set_volume(uint32_t id, const float *linear, int channels);
-DX_EXPORT int dxa_stream_set_mute(uint32_t id, int mute); DX_EXPORT int dxa_stream_start(uint32_t id);
-DX_EXPORT int dxa_stream_cork(uint32_t id, int cork); DX_EXPORT int dxa_stream_flush(uint32_t id);
-DX_EXPORT int dxa_stream_drain(uint32_t id); DX_EXPORT int dxa_stream_destroy(uint32_t id);
+DX_EXPORT int dxa_stream_set_mute(uint32_t id, int mute);
+DX_EXPORT int dxa_stream_start(uint32_t id);
+DX_EXPORT int dxa_stream_cork(uint32_t id, int cork);
+DX_EXPORT int dxa_stream_flush(uint32_t id);
+DX_EXPORT int dxa_stream_drain(uint32_t id);
+DX_EXPORT int dxa_stream_destroy(uint32_t id);
 DX_EXPORT int dxa_stream_latency(uint32_t id, long long *usec);
 DX_EXPORT int dxa_stream_position(uint32_t id, long long *frames);
 /* Writes [sink_l, sink_r, source_l, source_r] linear peaks in 0..1 and returns

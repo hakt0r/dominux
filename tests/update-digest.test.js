@@ -1,7 +1,7 @@
 // update-digest — update hashing does not depend on ops.op_web_digest and
 // fails with a manual-update hint when no digest path is available.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { mkdir, remove, writeFile } from 'rt:io'
 import { MANUAL_UPDATE_HINT, sha256_file } from '../tools/cli/update.js'
 
@@ -28,7 +28,11 @@ await test('sha256_file verifies through crypto.subtle when available', async ()
 
 await test('sha256_file falls back to sha256sum when op_web_digest is missing', async () => {
   const { dir, path } = await fixture()
-  const missing_op = { digest: async () => { throw new TypeError('ops.op_web_digest is not a function') } }
+  const missing_op = {
+    digest: async () => {
+      throw new TypeError('ops.op_web_digest is not a function')
+    },
+  }
   try {
     const digest = await sha256_file(path, { subtle: missing_op })
     assert.equal(digest, ABC_SHA256, 'the external sha256sum fallback matches the vector')
@@ -39,7 +43,11 @@ await test('sha256_file falls back to sha256sum when op_web_digest is missing', 
 
 await test('sha256_file fails with a clear manual-update hint when no digest path works', async () => {
   const { dir, path } = await fixture()
-  const missing_op = { digest: async () => { throw new TypeError('ops.op_web_digest is not a function') } }
+  const missing_op = {
+    digest: async () => {
+      throw new TypeError('ops.op_web_digest is not a function')
+    },
+  }
   const no_sum = async () => null
   try {
     const digest = await sha256_file(path, { subtle: missing_op, run_trimmed: no_sum })

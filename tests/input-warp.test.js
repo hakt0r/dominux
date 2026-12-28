@@ -1,7 +1,7 @@
 // input-warp — core and XI2 warp honor the source rectangle, relative
 // destinations and normal motion delivery (events, XI2 crossing, cursor).
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { CORE, EVENT_MASK } from 'rt:x11/server/protocol/opcodes.js'
 import { XINPUT, XINPUT_EVENT } from 'rt:x11/server/protocol/xinput.js'
 import { create_window, set_event_mask } from 'rt:x11/server/windows.js'
@@ -25,13 +25,23 @@ const major_of = (state, client) =>
 const mask_entry = (deviceid, mask) => [...u16(deviceid), ...u16(1), ...u32(mask)]
 
 const select = (state, client, major, window, mask) =>
-  send(state, client, request(major, XINPUT.XISelectEvents,
-    [...u32(window), ...u16(1), ...u16(0), ...mask_entry(ALL_MASTER, mask)]))
+  send(
+    state,
+    client,
+    request(major, XINPUT.XISelectEvents, [...u32(window), ...u16(1), ...u16(0), ...mask_entry(ALL_MASTER, mask)]),
+  )
 
 const add_window = (state, client, id, box) => {
   const record = create_window(state, client, state.resources.get(state.screen.root), id, {
-    x: box.x, y: box.y, width: box.width, height: box.height, borderWidth: 0,
-    depth: 24, windowClass: 1, visual: state.screen.rootVisual, attributes: {},
+    x: box.x,
+    y: box.y,
+    width: box.width,
+    height: box.height,
+    borderWidth: 0,
+    depth: 24,
+    windowClass: 1,
+    visual: state.screen.rootVisual,
+    attributes: {},
   })
   record.mapped = true
   return record
@@ -40,10 +50,14 @@ const add_window = (state, client, id, box) => {
 const core_warp = (state, client, params) => {
   const { src = 0, dst = 0, sx = 0, sy = 0, sw = 0, sh = 0, dx = 0, dy = 0 } = params
   const body = [
-    ...u32(src), ...u32(dst),
-    ...u16(sx & 0xffff), ...u16(sy & 0xffff),
-    ...u16(sw), ...u16(sh),
-    ...u16(dx & 0xffff), ...u16(dy & 0xffff),
+    ...u32(src),
+    ...u32(dst),
+    ...u16(sx & 0xffff),
+    ...u16(sy & 0xffff),
+    ...u16(sw),
+    ...u16(sh),
+    ...u16(dx & 0xffff),
+    ...u16(dy & 0xffff),
   ]
   receive(state, client, request(CORE.WarpPointer, 0, body))
 }
@@ -52,11 +66,16 @@ const xi_warp = (state, client, major, params) => {
   const { src = 0, dst = 0, sx = 0, sy = 0, sw = 0, sh = 0, dx = 0, dy = 0, deviceid = MASTER_POINTER } = params
   const fp = (value) => u32(Math.round(value * SLOT))
   const body = [
-    ...u32(src), ...u32(dst),
-    ...fp(sx), ...fp(sy),
-    ...u16(sw), ...u16(sh),
-    ...fp(dx), ...fp(dy),
-    ...u16(deviceid), ...u16(0),
+    ...u32(src),
+    ...u32(dst),
+    ...fp(sx),
+    ...fp(sy),
+    ...u16(sw),
+    ...u16(sh),
+    ...fp(dx),
+    ...fp(dy),
+    ...u16(deviceid),
+    ...u16(0),
   ]
   receive(state, client, request(major, XINPUT.XIWarpPointer, body))
 }

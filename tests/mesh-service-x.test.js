@@ -1,7 +1,7 @@
 // mesh-service-x — the service wires env display/socket/Xauthority into
 // rt:x11 connections, builds real adapters and shuts them down cleanly.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { mkdir, remove } from 'rt:io'
 import { start_mesh } from '../src/subsystems/mesh/index.js'
 import { control_path, control_request } from '../src/mesh/control.js'
@@ -18,7 +18,9 @@ const fake_connection = (role) => ({
   closed: false,
   async intern_atoms(names) {
     const out = {}
-    names.forEach((name, index) => { out[name] = 0x100 + index })
+    names.forEach((name, index) => {
+      out[name] = 0x100 + index
+    })
     return out
   },
   async send(packet) {
@@ -80,7 +82,8 @@ await test('start_mesh resolves DISPLAY and XAUTHORITY from ctx env and opens ea
   assert.equal(typeof handle.manager.input.injected, 'function')
   assert.ok(handle.manager.clipboard.x_clipboard !== null)
   const status = await control_request({
-    path: control_path(runtime), request: { id: 1, op: 'status' },
+    path: control_path(runtime),
+    request: { id: 1, op: 'status' },
   })
   assert.equal(status.ok, true)
   assert.equal(status.node, 'desktop-a')

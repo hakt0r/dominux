@@ -1,21 +1,21 @@
 // layout-manifest — libs.manifest parsing, legacy fallback and hash-checked materialization.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { mkdir, readFile, remove, writeFile } from 'rt:io'
 import { sha256 } from '../tools/cli/manifest.js'
 import {
   LEGACY_NATIVE_LIBS,
-  NATIVE_LIBS,
-  POPUP_LIB,
-  SHIM_NAME,
-  WAYLAND_LIB,
   load_native_libs,
   materialize_all,
   materialize_native,
   native_candidates,
   native_libraries,
+  NATIVE_LIBS,
   native_names,
   parse_libs_manifest,
+  POPUP_LIB,
+  SHIM_NAME,
+  WAYLAND_LIB,
 } from '../tools/cli/layout.js'
 
 let serial = 0
@@ -90,11 +90,14 @@ await test('load_native_libs falls back to the legacy entries when missing or ma
 await test('load_native_libs reads a valid manifest from the first usable path', async () => {
   const root = await temp_dir()
   const manifest = `${root}/libs.manifest`
-  await writeFile(manifest, manifest_of([
-    { name: 'libdominux.so.1', aliases: ['libdominux.so'], feature: 'shim', required: true },
-    { name: 'libdominux-wl.so.1', aliases: ['libdominux-wl.so'], feature: 'wayland', required: false },
-    { name: 'libdominux-popup.so.1', aliases: ['libdominux-popup.so'], feature: 'popup', required: false },
-  ]))
+  await writeFile(
+    manifest,
+    manifest_of([
+      { name: 'libdominux.so.1', aliases: ['libdominux.so'], feature: 'shim', required: true },
+      { name: 'libdominux-wl.so.1', aliases: ['libdominux-wl.so'], feature: 'wayland', required: false },
+      { name: 'libdominux-popup.so.1', aliases: ['libdominux-popup.so'], feature: 'popup', required: false },
+    ]),
+  )
   const loaded = await load_native_libs({ paths: [`${root}/missing`, manifest] })
   assert.deepEqual(loaded.map((entry) => entry.feature), ['shim', 'wayland', 'popup'])
   await remove(root, { recursive: true })

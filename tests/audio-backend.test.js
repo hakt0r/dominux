@@ -1,13 +1,13 @@
 // audio backend — dxa_* symbol table, FFI marshalling, snapshot/events and error mapping.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import {
   AUDIO_ALIASES,
   AUDIO_ENV,
   AUDIO_LIBRARY,
   AUDIO_SYMBOLS,
-  DXA,
   candidate_libraries,
+  DXA,
   open_audio_backend,
 } from '../src/backend/audio.js'
 
@@ -217,7 +217,7 @@ test('init, error text and command failures map negative codes to Error values',
   const mute = await opened.set_mute(3, true)
   assert.ok(mute instanceof Error)
   assert.equal(mute.code, DXA.NOT_FOUND)
-  assert.equal((await opened.set_default('sink', false)), null)
+  assert.equal(await opened.set_default('sink', false), null)
   const start = await opened.stream_start(1)
   assert.ok(start instanceof Error)
   assert.match(start.message, /ffi boom/)

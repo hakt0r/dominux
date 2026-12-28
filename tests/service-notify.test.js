@@ -1,20 +1,26 @@
-import { test, assert } from 'test:runner'
-import { mkdir, stat, remove } from 'rt:io'
+import { assert, test } from 'test:runner'
+import { mkdir, remove, stat } from 'rt:io'
 import { normalize } from '../src/service/definition.js'
 import { build_plan } from '../src/service/plan.js'
 import { create_supervisor } from '../src/service/supervisor.js'
 import {
-  parse_notify,
-  notify_payload,
   bind_notify_socket,
-  drain_notify,
   close_notify_socket,
   create_notify_server,
+  drain_notify,
+  notify_payload,
+  parse_notify,
 } from '../src/service/notify.js'
 import * as sock from '../src/backend/sock.js'
-import { fake_clock, fake_child, flush_microtasks } from './fixtures/service/helpers.js'
+import { fake_child, fake_clock, flush_microtasks } from './fixtures/service/helpers.js'
 
-const ROOTS = (root) => ({ scope: 'session', session_id: 'notify', runtime: `${root}/run`, state: `${root}/state`, log: `${root}/log` })
+const ROOTS = (root) => ({
+  scope: 'session',
+  session_id: 'notify',
+  runtime: `${root}/run`,
+  state: `${root}/state`,
+  log: `${root}/log`,
+})
 const temp_dir = (label) => `/tmp/dom-notify-${label}-${Date.now()}-${Math.floor(Math.random() * 1000)}`
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
@@ -39,7 +45,11 @@ await test('notify payloads encode and parse sd_notify assignments', () => {
   const text = notify_payload({ ready: true, status: 'serving\nclients', stopping: true, watchdog: true, mainPid: 42 })
   assert.equal(text, 'READY=1\nSTATUS=serving clients\nSTOPPING=1\nWATCHDOG=1\nMAINPID=42')
   assert.deepEqual(parse_notify(text), {
-    READY: '1', STATUS: 'serving clients', STOPPING: '1', WATCHDOG: '1', MAINPID: '42',
+    READY: '1',
+    STATUS: 'serving clients',
+    STOPPING: '1',
+    WATCHDOG: '1',
+    MAINPID: '42',
   })
   assert.deepEqual(parse_notify('garbage\n\nSTATUS=one\nSTATUS=two'), { STATUS: 'two' })
 })
@@ -94,12 +104,21 @@ await test('a real notify datagram drives READY, STATUS and STOPPING transitions
     assert.equal(definition.ready, 'notify')
     const child = fake_child(500)
     const supervisor = create_supervisor(plan, {
-      roots, session_id: 'notify', spawn: async () => child,
-      ensure_dir: async () => {}, rotate_log: false, write_state: async () => {}, sweep: false,
-      bind_sockets: false, control: false,
+      roots,
+      session_id: 'notify',
+      spawn: async () => child,
+      ensure_dir: async () => {},
+      rotate_log: false,
+      write_state: async () => {},
+      sweep: false,
+      bind_sockets: false,
+      control: false,
     })
     let settled = false
-    const start_promise = supervisor.start().then((value) => { settled = true; return value })
+    const start_promise = supervisor.start().then((value) => {
+      settled = true
+      return value
+    })
     const path = `${roots.runtime}/notify/dbus.sock`
     assert.equal(await until(async () => (await stat(path).catch(() => null)) !== null), true)
     assert.equal(settled, false)
@@ -128,10 +147,20 @@ await test('watchdog notifications rearm the timer and a missed window marks wat
     const clock = fake_clock()
     let child = null
     const supervisor = create_supervisor(plan, {
-      roots, session_id: 'wd', clock,
-      spawn: async () => { child = fake_child(600); return child },
-      ensure_dir: async () => {}, rotate_log: false, write_state: async () => {}, sweep: false,
-      bind_sockets: false, bind_notify: false, control: false,
+      roots,
+      session_id: 'wd',
+      clock,
+      spawn: async () => {
+        child = fake_child(600)
+        return child
+      },
+      ensure_dir: async () => {},
+      rotate_log: false,
+      write_state: async () => {},
+      sweep: false,
+      bind_sockets: false,
+      bind_notify: false,
+      control: false,
     })
     await supervisor.start()
     assert.equal(supervisor.records().dbus.active, 'active')
@@ -159,10 +188,20 @@ await test('notify readiness timeout marks readiness-timeout', async () => {
     const clock = fake_clock()
     let child = null
     const supervisor = create_supervisor(plan, {
-      roots, session_id: 'to', clock,
-      spawn: async () => { child = fake_child(700); return child },
-      ensure_dir: async () => {}, rotate_log: false, write_state: async () => {}, sweep: false,
-      bind_sockets: false, bind_notify: false, control: false,
+      roots,
+      session_id: 'to',
+      clock,
+      spawn: async () => {
+        child = fake_child(700)
+        return child
+      },
+      ensure_dir: async () => {},
+      rotate_log: false,
+      write_state: async () => {},
+      sweep: false,
+      bind_sockets: false,
+      bind_notify: false,
+      control: false,
     })
     const starting = supervisor.start()
     for (let i = 0; i < 20 && child === null; i++) await flush_microtasks()

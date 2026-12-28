@@ -1,13 +1,8 @@
 // vt-watch — console-open fallback, the sysfs active-VT watcher and the
 // release/return DRM-master transitions, plus VT gating of present/drain.
 
-import { test, assert } from 'test:runner'
-import {
-  IOCTL,
-  activated_console,
-  create_control,
-  open_tty,
-} from '../src/backend/vt.js'
+import { assert, test } from 'test:runner'
+import { activated_console, create_control, IOCTL, open_tty } from '../src/backend/vt.js'
 import { parse_active_vt, read_active_vt } from '../src/backend/console.js'
 import { attach_vt, drain_display } from '../src/backend/display.js'
 

@@ -1,14 +1,14 @@
 // launcher model — object and action records, type rules and the default verb.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import {
   ANY,
-  TYPES,
   applies,
   create_action,
   create_object,
   default_action,
   find_action,
+  TYPES,
   valid_actions,
   valid_objects,
 } from '../src/launcher/model.js'

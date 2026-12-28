@@ -1,6 +1,6 @@
 // hosts — ChangeHosts, ListHosts and SetAccessControl over the wire.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { CORE, ERROR } from 'rt:x11/server/protocol/opcodes.js'
 import { open_client, request, send, u16 } from './wire.js'
 
@@ -9,8 +9,7 @@ const view_of = (bytes) => new DataView(bytes.buffer, bytes.byteOffset, bytes.by
 const change_hosts = (state, client, mode, family, bytes) =>
   send(state, client, request(CORE.ChangeHosts, mode, [family, 0, ...u16(bytes.length), ...bytes]))
 
-const list_hosts = (state, client) =>
-  send(state, client, request(CORE.ListHosts, 0)).bytes
+const list_hosts = (state, client) => send(state, client, request(CORE.ListHosts, 0)).bytes
 
 const read_entries = (reply, count) => {
   const entries = []

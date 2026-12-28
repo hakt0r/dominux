@@ -1,23 +1,48 @@
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import {
-  AVDTP_ERROR, AVDTP_MESSAGE_TYPE, AVDTP_PACKET_TYPE, AVDTP_SIGNAL, DEFAULT_SBC_CAPABILITIES,
-  DEFAULT_SBC_CONFIG, MEDIA_TYPE, SEP_TYPE, SERVICE_CATEGORY, STREAM_STATE,
-  create_a2dp_acceptor, create_avdtp_client, create_rtp_packetizer, create_signal_reassembler,
-  decode_capabilities, decode_rtp_packet, decode_seps, decode_signal_packet, encode_capabilities,
-  encode_rtp_header, encode_sbc_codec_capability, encode_seps, encode_signal, encode_signal_fragments,
-  encode_signal_packet, find_capability, negotiate_sbc, parse_rtp_header, seid_byte, seid_of,
+  AVDTP_ERROR,
+  AVDTP_MESSAGE_TYPE,
+  AVDTP_PACKET_TYPE,
+  AVDTP_SIGNAL,
+  create_a2dp_acceptor,
+  create_avdtp_client,
+  create_rtp_packetizer,
+  create_signal_reassembler,
+  decode_capabilities,
+  decode_rtp_packet,
+  decode_seps,
+  decode_signal_packet,
+  DEFAULT_SBC_CAPABILITIES,
+  DEFAULT_SBC_CONFIG,
+  encode_capabilities,
+  encode_rtp_header,
+  encode_sbc_codec_capability,
+  encode_seps,
+  encode_signal,
+  encode_signal_fragments,
+  encode_signal_packet,
+  find_capability,
+  MEDIA_TYPE,
+  negotiate_sbc,
+  parse_rtp_header,
+  seid_byte,
+  seid_of,
+  SEP_TYPE,
+  SERVICE_CATEGORY,
+  STREAM_STATE,
 } from '../src/bt/profiles/a2dp/index.js'
 import { create_memory_channel_pair } from '../src/bt/profiles/l2cap.js'
 
 const EMPTY = new Uint8Array(0)
 
-const local_capabilities = () => encode_capabilities([
-  { category: SERVICE_CATEGORY.MEDIA_TRANSPORT, data: EMPTY },
-  {
-    category: SERVICE_CATEGORY.MEDIA_CODEC,
-    data: encode_sbc_codec_capability(DEFAULT_SBC_CAPABILITIES),
-  },
-])
+const local_capabilities = () =>
+  encode_capabilities([
+    { category: SERVICE_CATEGORY.MEDIA_TRANSPORT, data: EMPTY },
+    {
+      category: SERVICE_CATEGORY.MEDIA_CODEC,
+      data: encode_sbc_codec_capability(DEFAULT_SBC_CAPABILITIES),
+    },
+  ])
 
 const make_system = ({ now = () => 1000, seps = null } = {}) => {
   const [client_channel, server_channel] = create_memory_channel_pair()
@@ -47,15 +72,21 @@ await test('AVDTP signaling codec fixtures encode headers, SEPs, capabilities an
   assert.equal(decoded.signal, AVDTP_SIGNAL.DISCOVER)
   assert.equal(decoded.length, 0)
   const reject = encode_signal({
-    label: 2, message_type: AVDTP_MESSAGE_TYPE.REJECT, signal: AVDTP_SIGNAL.OPEN,
+    label: 2,
+    message_type: AVDTP_MESSAGE_TYPE.REJECT,
+    signal: AVDTP_SIGNAL.OPEN,
     payload: Uint8Array.of(AVDTP_ERROR.INVALID_STATE),
   })
   assert.equal(decode_signal_packet(reject).message_type, AVDTP_MESSAGE_TYPE.REJECT)
   assert.equal(decode_signal_packet(reject).payload[0], AVDTP_ERROR.INVALID_STATE)
   assert.ok(decode_signal_packet(Uint8Array.of(0x00, 0x01)) instanceof Error)
-  assert.ok(decode_signal_packet(encode_signal_packet({
-    signal: AVDTP_SIGNAL.DISCOVER, payload: Uint8Array.of(1, 2), length: 1,
-  })) instanceof Error)
+  assert.ok(
+    decode_signal_packet(encode_signal_packet({
+      signal: AVDTP_SIGNAL.DISCOVER,
+      payload: Uint8Array.of(1, 2),
+      length: 1,
+    })) instanceof Error,
+  )
 
   const seps = encode_seps([
     { seid: 1, in_use: true, media_type: MEDIA_TYPE.AUDIO, type: SEP_TYPE.SINK },
@@ -81,8 +112,11 @@ await test('AVDTP signaling codec fixtures encode headers, SEPs, capabilities an
 
   const payload = Uint8Array.from({ length: 100 }, (_, index) => index)
   const fragments = encode_signal_fragments({
-    label: 9, message_type: AVDTP_MESSAGE_TYPE.COMMAND, signal: AVDTP_SIGNAL.SET_CONFIGURATION,
-    payload, max_bytes: 24,
+    label: 9,
+    message_type: AVDTP_MESSAGE_TYPE.COMMAND,
+    signal: AVDTP_SIGNAL.SET_CONFIGURATION,
+    payload,
+    max_bytes: 24,
   })
   assert.ok(fragments.length > 1)
   assert.equal(decode_signal_packet(fragments[0]).packet_type, AVDTP_PACKET_TYPE.START)
@@ -99,7 +133,8 @@ await test('AVDTP signaling codec fixtures encode headers, SEPs, capabilities an
   assert.deepEqual(complete.payload, payload)
   assert.ok(reassemble(encode_signal({ signal: AVDTP_SIGNAL.DISCOVER }).subarray(0, 2)) instanceof Error)
   const orphan = encode_signal_packet({
-    signal: AVDTP_SIGNAL.SET_CONFIGURATION, packet_type: AVDTP_PACKET_TYPE.CONTINUE,
+    signal: AVDTP_SIGNAL.SET_CONFIGURATION,
+    packet_type: AVDTP_PACKET_TYPE.CONTINUE,
     payload: Uint8Array.of(1),
   })
   assert.ok(reassemble(orphan) instanceof Error)
@@ -124,24 +159,29 @@ await test('AVDTP state machine discovers SEPs, negotiates SBC and walks configu
   const config = { ...DEFAULT_SBC_CONFIG, bitpool: 45 }
   const chosen = encode_capabilities([
     { category: SERVICE_CATEGORY.MEDIA_TRANSPORT, data: EMPTY },
-    { category: SERVICE_CATEGORY.MEDIA_CODEC, data: encode_sbc_codec_capability({
-      sampling_frequencies: [config.sampling_frequency],
-      channel_modes: [config.channel_mode],
-      blocks: [config.blocks],
-      subbands: [config.subbands],
-      allocation_methods: [config.allocation],
-      bitpool_min: config.bitpool,
-      bitpool_max: config.bitpool,
-    }) },
+    {
+      category: SERVICE_CATEGORY.MEDIA_CODEC,
+      data: encode_sbc_codec_capability({
+        sampling_frequencies: [config.sampling_frequency],
+        channel_modes: [config.channel_mode],
+        blocks: [config.blocks],
+        subbands: [config.subbands],
+        allocation_methods: [config.allocation],
+        bitpool_min: config.bitpool,
+        bitpool_max: config.bitpool,
+      }),
+    },
   ])
   const configured = await system.client.set_configuration({
-    acp_seid: 1, int_seid: 3, capabilities: chosen,
+    acp_seid: 1,
+    int_seid: 3,
+    capabilities: chosen,
   })
   assert.equal(configured, null)
   assert.equal(system.client.state(1), STREAM_STATE.CONFIGURED)
   assert.equal(system.acceptor.sep(1).state, STREAM_STATE.CONFIGURED)
   assert.equal(system.acceptor.sep(1).initiator_seid, 3)
-  assert.deepEqual((await system.client.get_configuration(1)), decode_capabilities(chosen))
+  assert.deepEqual(await system.client.get_configuration(1), decode_capabilities(chosen))
 
   assert.equal(await system.client.open(1), null)
   assert.equal(system.acceptor.sep(1).state, STREAM_STATE.OPEN)
@@ -290,7 +330,11 @@ await test('RTP/SBC framing carries SBC frames with sequence, timestamp and mark
   assert.equal(second_header.marker, false)
 
   assert.deepEqual([...encode_rtp_header({
-    marker: true, payload_type: 96, sequence: 0x1234, timestamp: 0x11223344, ssrc: 0x55667788,
+    marker: true,
+    payload_type: 96,
+    sequence: 0x1234,
+    timestamp: 0x11223344,
+    ssrc: 0x55667788,
   })], [0x80, 0xe0, 0x12, 0x34, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88])
   assert.ok(parse_rtp_header(Uint8Array.of(0x40, 0x00, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)) instanceof Error)
 

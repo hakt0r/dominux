@@ -1,7 +1,7 @@
 // xinput-hierarchy — XIChangeHierarchy events, paired master removal and
 // monotonic device ids.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { CORE } from 'rt:x11/server/protocol/opcodes.js'
 import { XINPUT, XINPUT_ERROR, XINPUT_HIERARCHY, XINPUT_HIERARCHY_FLAG } from 'rt:x11/server/protocol/xinput.js'
 import { receive } from '../src/server/connection.js'
@@ -23,20 +23,30 @@ const add_master = (name) => {
   const bytes = [...encoder.encode(name)]
   const words = Math.ceil((8 + bytes.length) / 4)
   const padding = words * 4 - 8 - bytes.length
-  return [...u16(XINPUT_HIERARCHY.AddMaster), ...u16(words), ...u16(bytes.length), 0, 1,
-    ...bytes, ...new Array(padding).fill(0)]
+  return [
+    ...u16(XINPUT_HIERARCHY.AddMaster),
+    ...u16(words),
+    ...u16(bytes.length),
+    0,
+    1,
+    ...bytes,
+    ...new Array(padding).fill(0),
+  ]
 }
 
 const remove_master = (id, returnMode = XINPUT_HIERARCHY.Floating, pointer = 0, keyboard = 0) => [
-  ...u16(XINPUT_HIERARCHY.RemoveMaster), ...u16(3), ...u16(id), returnMode, 0,
-  ...u16(pointer), ...u16(keyboard),
+  ...u16(XINPUT_HIERARCHY.RemoveMaster),
+  ...u16(3),
+  ...u16(id),
+  returnMode,
+  0,
+  ...u16(pointer),
+  ...u16(keyboard),
 ]
 
-const attach_slave = (id, master) =>
-  [...u16(XINPUT_HIERARCHY.AttachSlave), ...u16(2), ...u16(id), ...u16(master)]
+const attach_slave = (id, master) => [...u16(XINPUT_HIERARCHY.AttachSlave), ...u16(2), ...u16(id), ...u16(master)]
 
-const detach_slave = (id) =>
-  [...u16(XINPUT_HIERARCHY.DetachSlave), ...u16(2), ...u16(id), 0, 0]
+const detach_slave = (id) => [...u16(XINPUT_HIERARCHY.DetachSlave), ...u16(2), ...u16(id), 0, 0]
 
 const hierarchy_body = (changes) => [...u16(changes.length), 0, 0, ...changes.flat()]
 
@@ -53,7 +63,6 @@ const query_device = (state, client, major, id) => {
     name: new TextDecoder().decode(reply.subarray(44, 44 + nameLength)),
   }
 }
-
 
 const events_of = (client, evtype) => {
   const events = client.out.filter((bytes) => bytes[0] === 35 && view(bytes).getUint16(8, true) === evtype)
@@ -78,8 +87,18 @@ const events_of = (client, evtype) => {
 const scene = () => {
   const { state, client } = open_client()
   const major = major_of(state, client)
-  send(state, client, request(major, XINPUT.XISelectEvents,
-    [...u32(state.screen.root), ...u16(1), ...u16(0), ...u16(ALL_DEVICES), ...u16(1), ...u32(HIERARCHY_EVENT)]))
+  send(
+    state,
+    client,
+    request(major, XINPUT.XISelectEvents, [
+      ...u32(state.screen.root),
+      ...u16(1),
+      ...u16(0),
+      ...u16(ALL_DEVICES),
+      ...u16(1),
+      ...u32(HIERARCHY_EVENT),
+    ]),
+  )
   client.out.length = 0
   return { state, client, major }
 }
@@ -90,8 +109,11 @@ await test('AddMaster emits HierarchyChanged, creates the pair and queries back'
   const events = events_of(client, 11)
   assert.equal(events.length, 1, 'one HierarchyChanged event')
   assert.equal(events[0].flags & XINPUT_HIERARCHY_FLAG.MasterAdded, XINPUT_HIERARCHY_FLAG.MasterAdded)
-  assert.deepEqual(events[0].infos.map((info) => [info.deviceid, info.use, info.attachment]),
-    [[6, 1, 7], [7, 2, 6]], 'both masters are reported and paired')
+  assert.deepEqual(
+    events[0].infos.map((info) => [info.deviceid, info.use, info.attachment]),
+    [[6, 1, 7], [7, 2, 6]],
+    'both masters are reported and paired',
+  )
   const pointer = query_device(state, client, major, 6)
   const keyboard = query_device(state, client, major, 7)
   assert.deepEqual([pointer.id, pointer.use, pointer.name], [6, 1, 'seat A'])
@@ -107,26 +129,38 @@ await test('AttachSlave and DetachSlave update attachment and emit hierarchy eve
   const attached = events_of(client, 11)
   assert.equal(attached.length, 1)
   assert.equal(attached[0].flags, XINPUT_HIERARCHY_FLAG.SlaveAttached)
-  assert.deepEqual(attached[0].infos.map((info) => [info.deviceid, info.attachment]),
-    [[4, 6]], 'the moved slave is reported with its new master')
+  assert.deepEqual(
+    attached[0].infos.map((info) => [info.deviceid, info.attachment]),
+    [[4, 6]],
+    'the moved slave is reported with its new master',
+  )
   assert.equal(query_device(state, client, major, 4).attachment, 6)
 
   receive(state, client, request(major, XINPUT.XIChangeHierarchy, hierarchy_body([detach_slave(4)])))
   const detached = events_of(client, 11)
   assert.equal(detached[0].flags, XINPUT_HIERARCHY_FLAG.SlaveDetached)
-  assert.deepEqual(detached[0].infos.map((info) => [info.deviceid, info.attachment, info.use]),
-    [[4, 0, 5]], 'a detached slave floats')
+  assert.deepEqual(
+    detached[0].infos.map((info) => [info.deviceid, info.attachment, info.use]),
+    [[4, 0, 5]],
+    'a detached slave floats',
+  )
   assert.equal(query_device(state, client, major, 4).attachment, 0)
 })
 
 await test('RemoveMaster removes the pair, returns slaves and never reuses ids', () => {
   const { state, client, major } = scene()
-  receive(state, client, request(major, XINPUT.XIChangeHierarchy,
-    hierarchy_body([add_master('seat C'), attach_slave(4, 6)])))
+  receive(
+    state,
+    client,
+    request(major, XINPUT.XIChangeHierarchy, hierarchy_body([add_master('seat C'), attach_slave(4, 6)])),
+  )
   events_of(client, 11)
 
-  receive(state, client, request(major, XINPUT.XIChangeHierarchy,
-    hierarchy_body([remove_master(6, XINPUT_HIERARCHY.AttachToMaster, 2, 3)])))
+  receive(
+    state,
+    client,
+    request(major, XINPUT.XIChangeHierarchy, hierarchy_body([remove_master(6, XINPUT_HIERARCHY.AttachToMaster, 2, 3)])),
+  )
   const removed = events_of(client, 11)
   assert.equal(removed.length, 1)
   assert.equal(removed[0].flags & XINPUT_HIERARCHY_FLAG.MasterRemoved, XINPUT_HIERARCHY_FLAG.MasterRemoved)

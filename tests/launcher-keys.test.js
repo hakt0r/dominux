@@ -1,7 +1,7 @@
 // launcher keys — the popup's key messages as the launcher's events.
 
-import { test, assert } from 'test:runner'
-import { KEYVAL, key_event } from '../src/launcher/keys.js'
+import { assert, test } from 'test:runner'
+import { key_event, KEYVAL } from '../src/launcher/keys.js'
 
 const key = (keyval, state = 0, text = '') => key_event({ keyval, state, text })
 

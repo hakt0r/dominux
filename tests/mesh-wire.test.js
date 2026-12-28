@@ -1,5 +1,11 @@
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import {
+  create_accumulator,
+  decode_frame,
+  decode_header,
+  decode_metadata,
+  encode_frame,
+  encode_header,
   ENCODING_DEFLATE_RAW,
   ENCODING_RAW,
   HEADER_BYTES,
@@ -8,12 +14,6 @@ import {
   MAX_METADATA_BYTES,
   MAX_PAYLOAD_BYTES,
   VERSION,
-  create_accumulator,
-  decode_frame,
-  decode_header,
-  decode_metadata,
-  encode_frame,
-  encode_header,
 } from '../src/mesh/wire.js'
 
 const bytes = (...values) => Uint8Array.from(values)
@@ -47,13 +47,30 @@ await test('encode_header writes the exact little-endian header bytes', () => {
   })
   assert.ok(encoded.ok)
   assert.deepEqual([...encoded.bytes], [
-    0x44, 0x4d, 0x53, 0x48,
-    0x01, 0x00,
-    0x2a, 0x05,
-    0x44, 0x33, 0x22, 0x11,
-    0x02, 0x00, 0x00, 0x00,
-    0x03, 0x00, 0x00, 0x00,
-    0x01, 0x00, 0x00, 0x00,
+    0x44,
+    0x4d,
+    0x53,
+    0x48,
+    0x01,
+    0x00,
+    0x2a,
+    0x05,
+    0x44,
+    0x33,
+    0x22,
+    0x11,
+    0x02,
+    0x00,
+    0x00,
+    0x00,
+    0x03,
+    0x00,
+    0x00,
+    0x00,
+    0x01,
+    0x00,
+    0x00,
+    0x00,
   ])
   const decoded = decode_header(encoded.bytes)
   assert.ok(decoded.ok)

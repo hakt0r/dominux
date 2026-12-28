@@ -1,7 +1,7 @@
 // dbus-fd-bus — UNIX_FD header handling on the client bus: sending fds with
 // calls, receiving reply/signal fds, and explicit ownership on the transport.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { connect } from '../src/dbus/bus.js'
 import { build_message, parse_message } from '../src/dbus/message.js'
 
@@ -133,35 +133,45 @@ await test('call drops reply fds after extracting the body', async () => {
 
 await test('signals carry received fds to matching handlers and close unclaimed fds', async () => {
   const { bus, link } = await connect_fake((incoming, reply) =>
-    incoming.fields.member === 'Hello' ? reply(incoming, { signature: 's', body: [':1.3'] }) : null)
+    incoming.fields.member === 'Hello' ? reply(incoming, { signature: 's', body: [':1.3'] }) : null
+  )
   const seen = []
-  const off = bus.on({ type: 'signal', interface: 'org.freedesktop.login1.Session', member: 'ResumeDevice' }, (info) => {
-    seen.push(info)
-  })
-  link.push(build_message({
-    type: 'signal',
-    serial: 500,
-    path: '/org/freedesktop/login1/session/c2',
-    interface: 'org.freedesktop.login1.Session',
-    member: 'ResumeDevice',
-    signature: 'uuh',
-    body: [13, 64, 0],
-    unixFds: 1,
-  }), [91])
+  const off = bus.on(
+    { type: 'signal', interface: 'org.freedesktop.login1.Session', member: 'ResumeDevice' },
+    (info) => {
+      seen.push(info)
+    },
+  )
+  link.push(
+    build_message({
+      type: 'signal',
+      serial: 500,
+      path: '/org/freedesktop/login1/session/c2',
+      interface: 'org.freedesktop.login1.Session',
+      member: 'ResumeDevice',
+      signature: 'uuh',
+      body: [13, 64, 0],
+      unixFds: 1,
+    }),
+    [91],
+  )
   await bus.pump()
   assert.equal(seen.length, 1)
   assert.deepEqual(seen[0].fds, [91])
   assert.equal(seen[0].body[0], 13)
   assert.deepEqual(link.closedFds, [], 'a delivered fd is owned by the handler')
 
-  link.push(build_message({
-    type: 'signal',
-    serial: 501,
-    path: '/other',
-    interface: 'other.iface',
-    member: 'Ignored',
-    unixFds: 1,
-  }), [92])
+  link.push(
+    build_message({
+      type: 'signal',
+      serial: 501,
+      path: '/other',
+      interface: 'other.iface',
+      member: 'Ignored',
+      unixFds: 1,
+    }),
+    [92],
+  )
   await bus.pump()
   assert.deepEqual(link.closedFds, [92], 'an unmatched signal fd is closed')
   off()
@@ -170,7 +180,8 @@ await test('signals carry received fds to matching handlers and close unclaimed 
 
 await test('send_with_fds attaches fds to an outbound message', async () => {
   const { bus, link } = await connect_fake((incoming, reply) =>
-    incoming.fields.member === 'Hello' ? reply(incoming, { signature: 's', body: [':1.4'] }) : null)
+    incoming.fields.member === 'Hello' ? reply(incoming, { signature: 's', body: [':1.4'] }) : null
+  )
   const serial = await bus.send_with_fds({
     destination: 'org.example',
     path: '/x',

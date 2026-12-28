@@ -1,7 +1,7 @@
 // evdev-grab — EVIOCGRAB through the shim scalar ioctl, pause/resume with
 // stale queue discard and resync-on-resume, and the logind device adapter.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { open_input } from '../src/backend/evdev.js'
 import { EVIOCGRAB } from '../src/backend/evdev_probe.js'
 import { EV_KEY, EV_REL, EV_SYN, REL_X, SYN_REPORT } from '../src/backend/evdev_events.js'
@@ -95,10 +95,17 @@ await test('logind TakeDevice fds drive the device and Pause/Resume signals swap
     },
     watch: (next) => {
       handlers = next
-      return { ok: true, close: () => { closed.watch = true } }
+      return {
+        ok: true,
+        close: () => {
+          closed.watch = true
+        },
+      }
     },
     tick: async () => null,
-    close: async () => { closed.adapter = true },
+    close: async () => {
+      closed.adapter = true
+    },
   }
   const input = await open_input({
     shim,
@@ -116,7 +123,13 @@ await test('logind TakeDevice fds drive the device and Pause/Resume signals swap
   assert.deepEqual(device.devnum, devnum)
   assert.ok(handlers !== null, 'Pause/ResumeDevice watched')
 
-  await handlers.on_pause({ ...devnum, type: 'pause' }, { ok: true, action: 'release', release: true, close: false, wait: true })
+  await handlers.on_pause({ ...devnum, type: 'pause' }, {
+    ok: true,
+    action: 'release',
+    release: true,
+    close: false,
+    wait: true,
+  })
   assert.equal(input.paused, true)
   const oldFd = device.fd
   const newFd = await shim.open(path, 0, 0)

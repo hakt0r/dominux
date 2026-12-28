@@ -2,21 +2,11 @@
 // packet opens a client, then requests drive setup, core, BIG-REQUESTS framing
 // and the error path.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { ROOT_WINDOW } from '../src/server/state.js'
 import { CORE, ERROR } from 'rt:x11/server/protocol/opcodes.js'
 import { GLX, GLX_FBCONFIG } from 'rt:x11/server/protocol/glx.js'
-import {
-  big_request,
-  named_body,
-  open_client,
-  request,
-  send,
-  truncated_big_request,
-  u16,
-  u32,
-  i16,
-} from './wire.js'
+import { big_request, i16, named_body, open_client, request, send, truncated_big_request, u16, u32 } from './wire.js'
 
 const view_of = (bytes) => new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
 
@@ -78,18 +68,22 @@ await test('a client window reports its geometry and disappears on destroy', () 
   const { state, client } = open_client()
   const id = client.base | 1
 
-  const created = send(state, client, request(CORE.CreateWindow, 0, [
-    ...u32(id),
-    ...u32(ROOT_WINDOW),
-    ...i16(0),
-    ...i16(0),
-    ...u16(100),
-    ...u16(50),
-    ...u16(0),
-    ...u16(1),
-    ...u32(0),
-    ...u32(0),
-  ]))
+  const created = send(
+    state,
+    client,
+    request(CORE.CreateWindow, 0, [
+      ...u32(id),
+      ...u32(ROOT_WINDOW),
+      ...i16(0),
+      ...i16(0),
+      ...u16(100),
+      ...u16(50),
+      ...u16(0),
+      ...u16(1),
+      ...u32(0),
+      ...u32(0),
+    ]),
+  )
   assert.equal(created, null, 'CreateWindow is bodiless')
 
   const geometry = assert_reply(send(state, client, request(CORE.GetGeometry, 0, u32(id))))

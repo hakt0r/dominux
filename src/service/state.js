@@ -1,19 +1,40 @@
-import { readFile, writeFile, chmod, rename, remove } from 'rt:io'
-export const STATE_VERSION = 1, ACTIVE_STATES = Object.freeze(['inactive', 'activating', 'active', 'deactivating', 'failed'])
-const the_error = (error) => error, the_null = () => null, resolve = (value, fallback) => (value === undefined ? fallback : value)
+import { chmod, readFile, remove, rename, writeFile } from 'rt:io'
+import { the_error, the_null } from '../async.js'
+export const STATE_VERSION = 1,
+  ACTIVE_STATES = Object.freeze(['inactive', 'activating', 'active', 'deactivating', 'failed'])
+const resolve = (value, fallback) => (value === undefined ? fallback : value)
 export const unit_record = (definition, options = {}) => {
   const pick = (key, fallback) => resolve(options[key], fallback)
-  return { name: definition.name, description: definition.description ?? definition.name, scope: definition.scope,
-    manager: pick('manager', 'session'), active: pick('active', 'inactive'), sub: pick('sub', 'dead'),
-    pid: pick('pid', null), mainPid: pick('mainPid', options.pid ?? null), since: pick('since', null),
-    readyAt: pick('readyAt', null), exitCode: pick('exitCode', null), exitSignal: pick('exitSignal', null),
-    restarts: pick('restarts', 0), lastError: pick('lastError', null), crashLoop: pick('crashLoop', false),
-    status: pick('status', null), ready: pick('ready', false), healthy: pick('healthy', null),
-    sockets: pick('sockets', (definition.sockets ?? []).map((socket) => socket.name)), unitPath: pick('unitPath', null),}
+  return {
+    name: definition.name,
+    description: definition.description ?? definition.name,
+    scope: definition.scope,
+    manager: pick('manager', 'session'),
+    active: pick('active', 'inactive'),
+    sub: pick('sub', 'dead'),
+    pid: pick('pid', null),
+    mainPid: pick('mainPid', options.pid ?? null),
+    since: pick('since', null),
+    readyAt: pick('readyAt', null),
+    exitCode: pick('exitCode', null),
+    exitSignal: pick('exitSignal', null),
+    restarts: pick('restarts', 0),
+    lastError: pick('lastError', null),
+    crashLoop: pick('crashLoop', false),
+    status: pick('status', null),
+    ready: pick('ready', false),
+    healthy: pick('healthy', null),
+    sockets: pick('sockets', (definition.sockets ?? []).map((socket) => socket.name)),
+    unitPath: pick('unitPath', null),
+  }
 }
 export const serialize_services = ({ session = null, manager = 'session', records = {}, now = Date.now() }) => ({
-  version: STATE_VERSION, session, manager, updatedAt: new Date(now).toISOString(),
-  units: Object.fromEntries(Object.entries(records).map(([name, record]) => [name, { ...record }])),})
+  version: STATE_VERSION,
+  session,
+  manager,
+  updatedAt: new Date(now).toISOString(),
+  units: Object.fromEntries(Object.entries(records).map(([name, record]) => [name, { ...record }])),
+})
 export const parse_services = (text) => {
   if (typeof text !== 'string') return null
   return Promise.resolve()

@@ -1,13 +1,6 @@
-import { test, assert } from 'test:runner'
-import { readFile, writeFile, remove, mkdir } from 'rt:io'
-import {
-  LOG_LIMIT,
-  format_line,
-  rotate_if_large,
-  tail,
-  write_line,
-  pump,
-} from '../src/service/log.js'
+import { assert, test } from 'test:runner'
+import { mkdir, readFile, remove, writeFile } from 'rt:io'
+import { format_line, LOG_LIMIT, pump, rotate_if_large, tail, write_line } from '../src/service/log.js'
 
 const temp_dir = (label) => `/tmp/dominux-log-${label}-${Date.now()}-${Math.floor(Math.random() * 1000)}`
 
@@ -17,7 +10,13 @@ await test('line format is text by default and JSON when DOMINUX_LOG_JSON is set
   const plain = format_line('warn', 'audio', 'fallback', undefined, { now: Date.UTC(2026, 0, 1) })
   assert.equal(plain, '2026-01-01T00:00:00.000Z WARN audio: fallback')
   const json = format_line('error', 'notify', 'boom', { code: 1 }, { now: Date.UTC(2026, 0, 1), json: true })
-  assert.deepEqual(JSON.parse(json), { ts: '2026-01-01T00:00:00.000Z', level: 'error', service: 'notify', msg: 'boom', fields: { code: 1 } })
+  assert.deepEqual(JSON.parse(json), {
+    ts: '2026-01-01T00:00:00.000Z',
+    level: 'error',
+    service: 'notify',
+    msg: 'boom',
+    fields: { code: 1 },
+  })
 })
 
 await test('service logs rotate at one MiB and keep one archive', async () => {

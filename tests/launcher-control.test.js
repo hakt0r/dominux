@@ -2,7 +2,7 @@
 // request, the daemon answers only a fresh change, and a stale heartbeat means
 // no daemon instead of a wait.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { open_control, send_command } from '../src/launcher/control.js'
 
 const PATH = '/run/user/1/dominux/launcher-X1'
@@ -61,9 +61,21 @@ test('a missing or stale heartbeat means no daemon, and nothing is written', asy
 
 test('a failed write or rename reports false instead of throwing', async () => {
   const fake = fake_io({ [BEAT]: `${NOW}\n` })
-  const denied = { ...fake.io, write: async () => { throw new Error('denied') }, now: () => NOW }
+  const denied = {
+    ...fake.io,
+    write: async () => {
+      throw new Error('denied')
+    },
+    now: () => NOW,
+  }
   assert.equal(await send_command(PATH, 'toggle', denied), false)
-  const stuck = { ...fake.io, move: async () => { throw new Error('exdev') }, now: () => NOW }
+  const stuck = {
+    ...fake.io,
+    move: async () => {
+      throw new Error('exdev')
+    },
+    now: () => NOW,
+  }
   assert.equal(await send_command(PATH, 'toggle', stuck), false)
 })
 

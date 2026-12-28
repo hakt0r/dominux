@@ -1,6 +1,6 @@
 // audio engine — fake dxa_* facade, streams, volume/mute, shm and snapshot.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { connect_native, create_engine, create_fake_engine } from '../src/audio/engine.js'
 import { SAMPLE_FLOAT32LE, SAMPLE_S16LE } from '../src/audio/pulse/constants.js'
 
@@ -39,7 +39,15 @@ test('fake engine volume, mute, defaults, profile and port are errors as values'
     description: 'Card',
     profile: 1,
     profiles: [{ index: 0, name: 'off', description: 'Off', available: 2 }],
-    ports: [{ index: 3, direction: 1, device: 0, name: '[Out] Speaker', description: 'Speaker', available: 2, active: true }],
+    ports: [{
+      index: 3,
+      direction: 1,
+      device: 0,
+      name: '[Out] Speaker',
+      description: 'Speaker',
+      available: 2,
+      active: true,
+    }],
   }]
   const engine = create_fake_engine({ devices })
   assert.equal(engine.set_volume(0, [0.25, 0.5]), null)
@@ -133,7 +141,9 @@ test('memfd shm pools feed playback streams and validate bounds', async () => {
   assert.equal(result.accepted, 8)
   assert.equal(engine.stream_status(made.id).queued_bytes, 8)
   assert.ok(engine.stream_push_shm(made.id, { block_id: 1, shm_id: 99, index: 0, length: 4 }) instanceof Error)
-  assert.ok(engine.stream_push_shm(made.id, { block_id: 1, shm_id: pool.shm_id, index: 12, length: 8 }) instanceof Error)
+  assert.ok(
+    engine.stream_push_shm(made.id, { block_id: 1, shm_id: pool.shm_id, index: 12, length: 8 }) instanceof Error,
+  )
   assert.equal(engine.stream_attach_memfd(made.id, 7, 16), null)
   assert.ok(engine.stream_attach_memfd(made.id, -1, 16) instanceof Error)
 })

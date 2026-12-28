@@ -1,4 +1,4 @@
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { BY_NAME } from '../tools/service/catalog/index.js'
 import { subsystem_unit_files } from '../tools/service/install.js'
 import {
@@ -24,7 +24,10 @@ await test('service-manager reports systemd state or the builtin fallback', asyn
   const calls = []
   const probed = await service_manager_check({
     uid: 0,
-    run: async (argv) => { calls.push(argv); return { success: true, stdout: 'running\n', stderr: '' } },
+    run: async (argv) => {
+      calls.push(argv)
+      return { success: true, stdout: 'running\n', stderr: '' }
+    },
   })
   assert.equal(probed.ok, true)
   assert.ok(probed.detail.includes('systemd user:running system:running'))
@@ -54,7 +57,8 @@ await test('service-sockets flags conflicts but accepts live and absent sockets'
   assert.equal(conflict.ok, false)
   assert.ok(conflict.detail.includes('bus:conflict'))
   const probed = await service_sockets_check({
-    sockets: ['/run/sock'], socket_probe: (path) => path === '/run/sock' ? 'live' : 'absent',
+    sockets: ['/run/sock'],
+    socket_probe: (path) => path === '/run/sock' ? 'live' : 'absent',
   })
   assert.equal(probed.ok, true)
   assert.ok(probed.detail.includes('/run/sock:live'))
@@ -139,6 +143,11 @@ await test('service_checks returns the complete doctor service row set', async (
     files: {},
   })
   assert.deepEqual(rows.map((row) => row.name), [
-    'service-manager', 'services', 'service-sockets', 'caps-devices', 'cgroups', 'unit-drift',
+    'service-manager',
+    'services',
+    'service-sockets',
+    'caps-devices',
+    'cgroups',
+    'unit-drift',
   ])
 })

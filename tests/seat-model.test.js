@@ -1,13 +1,13 @@
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import {
   DEFAULT_PROFILE,
   DEFAULT_VT_MODE,
-  VT_MODES,
   normalize_config,
   normalize_seat,
   session_id,
   validate_config,
   validate_seat,
+  VT_MODES,
 } from '../src/seat/model.js'
 
 const card = (path, connectors = [], shared = false) => ({ path, connectors, shared })
@@ -29,7 +29,9 @@ const base = (overrides = {}) => ({
 })
 
 await test('normalize_seat fills defaults and trims fields', () => {
-  const seat = normalize_seat('seat1', { cards: [{ path: ' /dev/dri/card1 ', connectors: [' HDMI-A-1 ', 'HDMI-A-1'] }] })
+  const seat = normalize_seat('seat1', {
+    cards: [{ path: ' /dev/dri/card1 ', connectors: [' HDMI-A-1 ', 'HDMI-A-1'] }],
+  })
   assert.equal(seat.id, 'seat1')
   assert.equal(seat.display, null)
   assert.equal(seat.vt, null)
@@ -156,7 +158,15 @@ await test('a shared card flag without a lease is rejected even for one seat', (
 await test('seat field types and values are checked', () => {
   const result = validate_config({
     seats: {
-      'bad id': { display: -1, vt: 0, vtMode: 'mirror', cards: [card('/dev/sda', 'nope')], profile: '', dm: 'yes', lease: 'x' },
+      'bad id': {
+        display: -1,
+        vt: 0,
+        vtMode: 'mirror',
+        cards: [card('/dev/sda', 'nope')],
+        profile: '',
+        dm: 'yes',
+        lease: 'x',
+      },
       seat1: { cards: [{ path: '/dev/dri/card0', connectors: ['ok', ''], shared: 'no' }, { path: '/dev/dri/card0' }] },
     },
   })

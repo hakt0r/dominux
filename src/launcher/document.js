@@ -1,37 +1,76 @@
 import { DEFAULT_THEME } from '../bar/theme.js'
 import { escape_html, FONT_STACK } from '../tray/kit.js'
-export const monogram = (label) => { const match = /[A-Za-z0-9]/.exec(String(label ?? ''))
-  return match === null ? '?' : match[0].toUpperCase() }; export const client_render = (view) => { const escapes = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }
+export const monogram = (label) => {
+  const match = /[A-Za-z0-9]/.exec(String(label ?? ''))
+  return match === null ? '?' : match[0].toUpperCase()
+}
+export const client_render = (view) => {
+  const escapes = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }
   const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (character) => escapes[character])
-  const mono = (label) => { const match = /[A-Za-z0-9]/.exec(String(label ?? '')); return match === null ? '?' : match[0].toUpperCase() }
+  const mono = (label) => {
+    const match = /[A-Za-z0-9]/.exec(String(label ?? ''))
+    return match === null ? '?' : match[0].toUpperCase()
+  }
   const stages = ['object', 'action', 'indirect']
   const roles = { object: ['find', 'object'], action: ['do', 'verb'], indirect: ['with', 'argument'] }
-  const blank = (role) => ({ role, open: true, active: false, pending: true, query: '', chosen: '', cursor: 0, rows: [], form: null })
+  const blank = (role) => ({
+    role,
+    open: true,
+    active: false,
+    pending: true,
+    query: '',
+    chosen: '',
+    cursor: 0,
+    rows: [],
+    form: null,
+  })
   const panes_of = (value) => stages.map((role, at) => value.panes?.[at] ?? blank(role))
   const icon_of = (entry) => (String(entry.icon ?? '') === '' ? mono(entry.label) : String(entry.icon))
-  const row = (entry, index, cursor) => `<li class="row${index === cursor ? ' is-on' : ''}" data-index="${index}">` +
+  const row = (entry, index, cursor) =>
+    `<li class="row${index === cursor ? ' is-on' : ''}" data-index="${index}">` +
     `<span class="mono k-${esc(entry.kind)}">${esc(icon_of(entry))}</span>` +
-    `<span class="txt"><span class="lb">${esc(entry.label)}</span>${entry.detail === '' ? '' : `<span class="dt">${esc(entry.detail)}</span>`}</span>` +
-    `${entry.kind === '' ? '' : `<span class="chip">${esc(entry.kind)}</span>`}${entry.hint ? `<span class="hint">${esc(entry.hint)}</span>` : ''}</li>`
-  const form_row = (field, index, active) => `<li class="row form${index === active ? ' is-on' : ''}" data-index="${index}">` +
-    `<span class="lb">${esc(field.label)}</span><span class="q">${esc(field.secret ? '•'.repeat(String(field.value).length) : field.value)}</span>` +
+    `<span class="txt"><span class="lb">${esc(entry.label)}</span>${
+      entry.detail === '' ? '' : `<span class="dt">${esc(entry.detail)}</span>`
+    }</span>` +
+    `${entry.kind === '' ? '' : `<span class="chip">${esc(entry.kind)}</span>`}${
+      entry.hint ? `<span class="hint">${esc(entry.hint)}</span>` : ''
+    }</li>`
+  const form_row = (field, index, active) =>
+    `<li class="row form${index === active ? ' is-on' : ''}" data-index="${index}">` +
+    `<span class="lb">${esc(field.label)}</span><span class="q">${
+      esc(field.secret ? '•'.repeat(String(field.value).length) : field.value)
+    }</span>` +
     `${index === active ? '<span class="caret"></span>' : ''}</li>`
-  const pane = (entry, index) => { const [role, placeholder] = roles[entry.role] ?? [entry.role, ''], text = entry.active ? entry.query : entry.chosen
-    const classes = ['pane', entry.active ? 'is-active' : entry.pending ? 'is-pending' : 'is-done'].join(' ') + (entry.open === false ? ' is-closed' : '')
+  const pane = (entry, index) => {
+    const [role, placeholder] = roles[entry.role] ?? [entry.role, ''], text = entry.active ? entry.query : entry.chosen
+    const classes = ['pane', entry.active ? 'is-active' : entry.pending ? 'is-pending' : 'is-done'].join(' ') +
+      (entry.open === false ? ' is-closed' : '')
     const ghost = text === '' && entry.pending, arrow = index < 2 ? '<span class="arrow">→</span>' : ''
-    const field = `<div class="field"><span class="role">${esc(role)}</span><span class="q${ghost ? ' is-ghost' : ''}">${esc(ghost ? placeholder : text)}</span><span class="caret"></span>${arrow}</div>`
-    const rows = entry.form ? `<ol class="rows form">${entry.form.fields.map((item, at) => form_row(item, at, entry.form.index)).join('')}</ol>`
-      : (entry.rows ?? []).length === 0 ? '' : `<ol class="rows">${(entry.rows ?? []).map((item, at) => row(item, at, entry.cursor)).join('')}</ol>`
+    const field = `<div class="field"><span class="role">${esc(role)}</span><span class="q${
+      ghost ? ' is-ghost' : ''
+    }">${esc(ghost ? placeholder : text)}</span><span class="caret"></span>${arrow}</div>`
+    const rows = entry.form
+      ? `<ol class="rows form">${
+        entry.form.fields.map((item, at) => form_row(item, at, entry.form.index)).join('')
+      }</ol>`
+      : (entry.rows ?? []).length === 0
+      ? ''
+      : `<ol class="rows">${(entry.rows ?? []).map((item, at) => row(item, at, entry.cursor)).join('')}</ol>`
     return `<section class="${classes}" data-role="${esc(entry.role)}">${field}${rows}</section>`
   }
-  const hints = ['enter run/browse · tab verbs · esc close', 'enter run · tab argument · shift+tab back', 'enter run · shift+tab back · esc close']
+  const hints = [
+    'enter run/browse · tab verbs · esc close',
+    'enter run · tab argument · shift+tab back',
+    'enter run · shift+tab back · esc close',
+  ]
   const stage = Math.max(0, Math.min(Number(view.stage) || 0, 2)), panes = panes_of(view)
   const hint = panes[1]?.form != null ? 'enter submit · tab field · esc cancel' : hints[stage]
   return `<div class="launcher" data-stage="${stage}">` +
     `<header><span class="title">${esc(view.title)}</span><span class="sub">${esc(view.subtitle)}</span></header>` +
     `<main class="sentence">${panes.map(pane).join('')}</main><footer>${esc(hint)}</footer></div>`
 }
-const theme_vars = (theme) => Object.entries({ ...DEFAULT_THEME, ...theme }).map(([name, value]) => `--${name}:${String(value)};`).join('')
+const theme_vars = (theme) =>
+  Object.entries({ ...DEFAULT_THEME, ...theme }).map(([name, value]) => `--${name}:${String(value)};`).join('')
 const STYLE = (theme) => `
 :root{${theme_vars(theme)}--font:${FONT_STACK}}
 *{box-sizing:border-box}

@@ -1,27 +1,35 @@
-// service — render and manage the dominux systemd units.
-import { mkdir, writeFile, remove, env } from 'rt:io'
+import { env, mkdir, remove, writeFile } from 'rt:io'
 import { run as spawn, run_inherit } from './exec.js'
 import { data_dir } from './layout.js'
 import { random_name } from './stage.js'
 import { run_exec } from '../../src/service/worker.js'
 import { render_main_service, render_update_service, render_update_timer } from '../service/install.js'
 import { run as subsystem_run } from './subsystem.js'
-const the_error = (error) => error, UNITS = Object.freeze(['dominux.service', 'dominux-update.service', 'dominux-update.timer']), TIMER = 'dominux-update.timer'
+import { the_error } from '../../src/async.js'
+const UNITS = Object.freeze(['dominux.service', 'dominux-update.service', 'dominux-update.timer'])
+const TIMER = 'dominux-update.timer'
 const MAIN = 'dominux.service'
 const root_of = (flags) => `${data_dir(flags)}/current`
 const render = (flags) => {
   const root = root_of(flags)
-  return new Map([[MAIN, render_main_service({ root })], ['dominux-update.service', render_update_service({ root })], [TIMER, render_update_timer()],])
+  return new Map([[MAIN, render_main_service({ root })], ['dominux-update.service', render_update_service({ root })], [
+    TIMER,
+    render_update_timer(),
+  ]])
 }
-const unit_dir = (scope) =>
-  scope === 'system' ? '/etc/systemd/system' : `${env('HOME') ?? '/'}/.config/systemd/user`
-const systemctl = (scope, args) =>
-  (scope === 'system' ? ['sudo', 'systemctl', ...args] : ['systemctl', '--user', ...args])
-const journalctl = (scope, args) =>
-  (scope === 'system' ? ['sudo', 'journalctl', ...args] : ['journalctl', '--user', ...args])
+const unit_dir = (scope) => scope === 'system' ? '/etc/systemd/system' : `${env('HOME') ?? '/'}/.config/systemd/user`
+const systemctl = (
+  scope,
+  args,
+) => (scope === 'system' ? ['sudo', 'systemctl', ...args] : ['systemctl', '--user', ...args])
+const journalctl = (
+  scope,
+  args,
+) => (scope === 'system' ? ['sudo', 'journalctl', ...args] : ['journalctl', '--user', ...args])
 const show = (flags, text) => console.log(flags.dryRun ? `would: ${text}` : text)
 const systemd_available = async (scope) => {
-  const argv = scope === 'system' ? ['systemctl', 'show-environment'] : ['systemctl', '--user', 'show-environment'], result = await spawn(argv)
+  const argv = scope === 'system' ? ['systemctl', 'show-environment'] : ['systemctl', '--user', 'show-environment']
+  const result = await spawn(argv)
   return result !== null && !(result instanceof Error) && result.success === true
 }
 const write_unit = async (path, text, scope, flags) => {
@@ -125,9 +133,18 @@ const list = async (flags) => {
   }
   return 0
 }
-const VERBS = Object.freeze({ install, uninstall, enable: (flags) => simple_verb('enable', flags),
-  disable: (flags) => simple_verb('disable', flags), start: (flags) => simple_verb('start', flags),
-  stop: (flags) => simple_verb('stop', flags), restart: (flags) => simple_verb('restart', flags), status, log, list,})
+const VERBS = Object.freeze({
+  install,
+  uninstall,
+  enable: (flags) => simple_verb('enable', flags),
+  disable: (flags) => simple_verb('disable', flags),
+  start: (flags) => simple_verb('start', flags),
+  stop: (flags) => simple_verb('stop', flags),
+  restart: (flags) => simple_verb('restart', flags),
+  status,
+  log,
+  list,
+})
 export const run = async (argv, flags = {}) => {
   const verb = argv[0] ?? 'list'
   if (verb === 'exec') return run_exec(argv.slice(1))

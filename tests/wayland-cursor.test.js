@@ -1,23 +1,36 @@
 // wayland-cursor — wp_cursor_shape_v1 mapping, cursor-role precedence and
 // hotspot edge cases.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { BUILTIN_SHAPES } from '../src/backend/cursor-art.js'
 import { set_cursor } from '../src/backend/cursor.js'
 import { create_state } from '../src/server/state.js'
 import {
-  CURSOR_SHAPES,
   apply_cursor_shape,
   apply_wayland_cursor,
   clamp_cursor_hotspot,
   create_cursor_bridge,
   cursor_shape_name,
+  CURSOR_SHAPES,
   forget_cursor_surface,
   sync_wayland_cursor,
 } from '../src/wayland/cursor.js'
 import { EVENT_TYPES } from '../src/wayland/events.js'
 
-const event = (fields) => ({ type: 0, a: 0, b: 0, c: 0, d: 0, width: 0, height: 0, stride: 0, format: 0, fd: -1, text: '', ...fields })
+const event = (fields) => ({
+  type: 0,
+  a: 0,
+  b: 0,
+  c: 0,
+  d: 0,
+  width: 0,
+  height: 0,
+  stride: 0,
+  format: 0,
+  fd: -1,
+  text: '',
+  ...fields,
+})
 
 await test('every cursor-shape enum maps to a bundled cursor and unknown shapes fall back to default', () => {
   assert.equal(Object.keys(CURSOR_SHAPES).length, 34)
@@ -78,11 +91,19 @@ await test('cursor hotspots clamp to the cursor bounds and invalid commits are i
   const state = create_state({ width: 100, height: 100 })
   state.waylandCursor = { surface: 3, width: 16, height: 16, hotspot: { x: 1, y: 1 } }
   const commands = { buffer_copy: async () => 0 }
-  const zero = await apply_wayland_cursor(state, { id: 3, hotspot: { x: 0, y: 0 } }, commands,
-    event({ b: 5, width: 0, height: 16 }))
+  const zero = await apply_wayland_cursor(
+    state,
+    { id: 3, hotspot: { x: 0, y: 0 } },
+    commands,
+    event({ b: 5, width: 0, height: 16 }),
+  )
   assert.equal(zero, null)
-  const negative = await apply_wayland_cursor(state, { id: 3, hotspot: { x: 0, y: 0 } }, commands,
-    event({ b: 5, width: -4, height: 16 }))
+  const negative = await apply_wayland_cursor(
+    state,
+    { id: 3, hotspot: { x: 0, y: 0 } },
+    commands,
+    event({ b: 5, width: -4, height: 16 }),
+  )
   assert.equal(negative, null)
   assert.deepEqual(state.waylandCursor.hotspot, { x: 1, y: 1 }, 'an invalid commit leaves the existing cursor intact')
 })

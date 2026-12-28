@@ -1,7 +1,7 @@
 // barriers — XFixes pointer barrier geometry, blocking directions, device
 // lists and XI2 release tokens.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { CORE, ERROR } from 'rt:x11/server/protocol/opcodes.js'
 import { XFIXES, XFIXES_ERROR } from 'rt:x11/server/protocol/xfixes.js'
 import { XINPUT, XINPUT_EVENT, XINPUT_HIERARCHY } from 'rt:x11/server/protocol/xinput.js'
@@ -25,9 +25,15 @@ const extension_major = (state, client, name) =>
   send(state, client, request(CORE.QueryExtension, 0, named_body(name))).bytes[9]
 
 const create_body = (id, window, { x1 = 0, y1 = 0, x2 = 0, y2 = 0, directions = 0, devices = [] } = {}) => [
-  ...u32(id), ...u32(window),
-  ...u16(x1 & 0xffff), ...u16(y1 & 0xffff), ...u16(x2 & 0xffff), ...u16(y2 & 0xffff),
-  ...u32(directions), ...u16(0), ...u16(devices.length),
+  ...u32(id),
+  ...u32(window),
+  ...u16(x1 & 0xffff),
+  ...u16(y1 & 0xffff),
+  ...u16(x2 & 0xffff),
+  ...u16(y2 & 0xffff),
+  ...u32(directions),
+  ...u16(0),
+  ...u16(devices.length),
   ...devices.flatMap((id) => u16(id)),
 ]
 
@@ -42,15 +48,32 @@ const add_master = (state, client, xi, name) => {
   const bytes = [...new TextEncoder().encode(name)]
   const words = Math.ceil((8 + bytes.length) / 4)
   const padding = words * 4 - 8 - bytes.length
-  const change = [...u16(XINPUT_HIERARCHY.AddMaster), ...u16(words), ...u16(bytes.length), 0, 1,
-    ...bytes, ...new Array(padding).fill(0)]
+  const change = [
+    ...u16(XINPUT_HIERARCHY.AddMaster),
+    ...u16(words),
+    ...u16(bytes.length),
+    0,
+    1,
+    ...bytes,
+    ...new Array(padding).fill(0),
+  ]
   send(state, client, request(xi, XINPUT.XIChangeHierarchy, [...u16(1), 0, 0, ...change]))
   return state.input.masters.get(6)
 }
 
 const select_barrier_events = (state, client, xi) =>
-  send(state, client, request(xi, XINPUT.XISelectEvents,
-    [...u32(state.screen.root), ...u16(1), ...u16(0), ...u16(ALL_DEVICES), ...u16(1), ...u32(BARRIER_HIT | BARRIER_LEAVE)]))
+  send(
+    state,
+    client,
+    request(xi, XINPUT.XISelectEvents, [
+      ...u32(state.screen.root),
+      ...u16(1),
+      ...u16(0),
+      ...u16(ALL_DEVICES),
+      ...u16(1),
+      ...u32(BARRIER_HIT | BARRIER_LEAVE),
+    ]),
+  )
 
 const barrier_events = (client, type) => {
   const events = client.out.filter((bytes) => bytes[0] === 35 && view(bytes).getUint16(8, true) === type)
@@ -61,8 +84,15 @@ const barrier_events = (client, type) => {
 await test('CreatePointerBarrier stores geometry, directions and its device list', () => {
   const { state, client, xfixes } = scene()
   const id = 0x880001
-  const response = send(state, client, request(xfixes, XFIXES.CreatePointerBarrier,
-    create_body(id, state.screen.root, { x1: 100, y1: 5, x2: 100, y2: 205, directions: POSITIVE_X, devices: [6, 8] })))
+  const response = send(
+    state,
+    client,
+    request(
+      xfixes,
+      XFIXES.CreatePointerBarrier,
+      create_body(id, state.screen.root, { x1: 100, y1: 5, x2: 100, y2: 205, directions: POSITIVE_X, devices: [6, 8] }),
+    ),
+  )
   assert.equal(response, null)
   const barrier = state.pointerBarriers.get(id)
   assert.ok(barrier !== undefined, 'the barrier is stored by id')
@@ -75,8 +105,15 @@ await test('CreatePointerBarrier stores geometry, directions and its device list
 await test('a directional barrier blocks crossing and emits BarrierHit with an eventid', () => {
   const { state, client, xfixes, xi } = scene()
   const id = 0x880002
-  send(state, client, request(xfixes, XFIXES.CreatePointerBarrier,
-    create_body(id, state.screen.root, { x1: 100, y1: 0, x2: 100, y2: 200, directions: POSITIVE_X })))
+  send(
+    state,
+    client,
+    request(
+      xfixes,
+      XFIXES.CreatePointerBarrier,
+      create_body(id, state.screen.root, { x1: 100, y1: 0, x2: 100, y2: 200, directions: POSITIVE_X }),
+    ),
+  )
   select_barrier_events(state, client, xi)
   client.out.length = 0
   state.input.pointer.x = 90
@@ -93,8 +130,15 @@ await test('a directional barrier blocks crossing and emits BarrierHit with an e
 await test('the direction mask is honoured in the allowed direction', () => {
   const { state, client, xfixes } = scene()
   const id = 0x880003
-  send(state, client, request(xfixes, XFIXES.CreatePointerBarrier,
-    create_body(id, state.screen.root, { x1: 100, y1: 0, x2: 100, y2: 200, directions: POSITIVE_X })))
+  send(
+    state,
+    client,
+    request(
+      xfixes,
+      XFIXES.CreatePointerBarrier,
+      create_body(id, state.screen.root, { x1: 100, y1: 0, x2: 100, y2: 200, directions: POSITIVE_X }),
+    ),
+  )
   state.input.pointer.x = 110
   state.input.pointer.y = 50
   motion(state, 90, 50)
@@ -108,8 +152,15 @@ await test('a barrier device list restricts blocking to the listed devices', () 
   const { state, client, xfixes, xi } = scene()
   const second = add_master(state, client, xi, 'seat B')
   const id = 0x880004
-  send(state, client, request(xfixes, XFIXES.CreatePointerBarrier,
-    create_body(id, state.screen.root, { x1: 100, y1: 0, x2: 100, y2: 200, directions: POSITIVE_X, devices: [6] })))
+  send(
+    state,
+    client,
+    request(
+      xfixes,
+      XFIXES.CreatePointerBarrier,
+      create_body(id, state.screen.root, { x1: 100, y1: 0, x2: 100, y2: 200, directions: POSITIVE_X, devices: [6] }),
+    ),
+  )
   state.input.pointer.x = 90
   state.input.pointer.y = 40
   motion(state, 110, 40)
@@ -124,8 +175,15 @@ await test('a barrier device list restricts blocking to the listed devices', () 
 await test('moving away from a hit barrier emits BarrierLeave and a later crossing hits again', () => {
   const { state, client, xfixes, xi } = scene()
   const id = 0x880007
-  send(state, client, request(xfixes, XFIXES.CreatePointerBarrier,
-    create_body(id, state.screen.root, { x1: 100, y1: 0, x2: 100, y2: 200, directions: POSITIVE_X })))
+  send(
+    state,
+    client,
+    request(
+      xfixes,
+      XFIXES.CreatePointerBarrier,
+      create_body(id, state.screen.root, { x1: 100, y1: 0, x2: 100, y2: 200, directions: POSITIVE_X }),
+    ),
+  )
   select_barrier_events(state, client, xi)
   state.input.pointer.x = 90
   state.input.pointer.y = 50
@@ -144,8 +202,15 @@ await test('moving away from a hit barrier emits BarrierLeave and a later crossi
 await test('XIBarrierReleasePointer releases the barrier for the next crossing', () => {
   const { state, client, xfixes, xi } = scene()
   const id = 0x880005
-  send(state, client, request(xfixes, XFIXES.CreatePointerBarrier,
-    create_body(id, state.screen.root, { x1: 100, y1: 0, x2: 100, y2: 200, directions: POSITIVE_X })))
+  send(
+    state,
+    client,
+    request(
+      xfixes,
+      XFIXES.CreatePointerBarrier,
+      create_body(id, state.screen.root, { x1: 100, y1: 0, x2: 100, y2: 200, directions: POSITIVE_X }),
+    ),
+  )
   select_barrier_events(state, client, xi)
   state.input.pointer.x = 90
   state.input.pointer.y = 50
@@ -155,9 +220,17 @@ await test('XIBarrierReleasePointer releases the barrier for the next crossing',
   assert.ok(hit !== undefined, 'the pointer hit the barrier')
   const eventid = view(hit).getUint32(16, true)
 
-  receive(state, client, request(xi, XINPUT.XIBarrierReleasePointer, [
-    ...u32(1), ...u16(2), ...u16(0), ...u32(id), ...u32(eventid),
-  ]))
+  receive(
+    state,
+    client,
+    request(xi, XINPUT.XIBarrierReleasePointer, [
+      ...u32(1),
+      ...u16(2),
+      ...u16(0),
+      ...u32(id),
+      ...u32(eventid),
+    ]),
+  )
   assert.equal(state.input.masters.get(2).barrierReleases.get(id).released, true, 'the release token is stored')
   motion(state, 110, 50)
   assert.equal(state.input.pointer.x, 110, 'the released barrier lets the pointer through')
@@ -169,8 +242,15 @@ await test('XIBarrierReleasePointer releases the barrier for the next crossing',
 await test('DestroyPointerBarrier removes the barrier and ignores unknown ids', () => {
   const { state, client, xfixes } = scene()
   const id = 0x880006
-  send(state, client, request(xfixes, XFIXES.CreatePointerBarrier,
-    create_body(id, state.screen.root, { x1: 100, y1: 0, x2: 100, y2: 200, directions: POSITIVE_X })))
+  send(
+    state,
+    client,
+    request(
+      xfixes,
+      XFIXES.CreatePointerBarrier,
+      create_body(id, state.screen.root, { x1: 100, y1: 0, x2: 100, y2: 200, directions: POSITIVE_X }),
+    ),
+  )
   assert.equal(send(state, client, request(xfixes, XFIXES.DestroyPointerBarrier, u32(id))), null)
   assert.equal(state.pointerBarriers.has(id), false, 'the barrier is gone')
   state.input.pointer.x = 90

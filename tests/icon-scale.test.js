@@ -1,9 +1,9 @@
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import {
-  MAX_PIXELS,
-  MAX_SOURCE_SIDE,
   decode_icon,
   decode_pixmap,
+  MAX_PIXELS,
+  MAX_SOURCE_SIDE,
   nearest_pixmap,
   scale_down,
   target_metrics,

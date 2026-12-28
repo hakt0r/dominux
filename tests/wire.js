@@ -31,11 +31,9 @@ export const big_request = (opcode, data, body = []) => {
   return Uint8Array.from([opcode, data, ...u16(0), ...u32(words), ...units])
 }
 
-export const truncated_big_request = (opcode, data, words) =>
-  Uint8Array.from([opcode, data, ...u16(0), ...u32(words)])
+export const truncated_big_request = (opcode, data, words) => Uint8Array.from([opcode, data, ...u16(0), ...u32(words)])
 
-export const setup_request = () =>
-  Uint8Array.from([0x6c, 0, ...u16(11), ...u16(0), ...u16(0), ...u16(0), ...u16(0)])
+export const setup_request = () => Uint8Array.from([0x6c, 0, ...u16(11), ...u16(0), ...u16(0), ...u16(0), ...u16(0)])
 
 export const open_client = () => {
   const state = create_state({ config: { noauth: true } })

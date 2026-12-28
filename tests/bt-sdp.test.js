@@ -1,13 +1,42 @@
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import {
-  AVDTP_PSM, SDP_ATTR, SDP_ERROR, SDP_PDU, SDP_UUID, create_pdu_accumulator, create_sdp_client,
-  decode_attribute_id_list, decode_attribute_list, decode_continuation, decode_element, decode_header,
+  AVDTP_PSM,
+  create_pdu_accumulator,
+  create_sdp_client,
+  decode_attribute_id_list,
+  decode_attribute_list,
+  decode_continuation,
+  decode_element,
+  decode_header,
   decode_pdu,
-  decode_text, encode_attribute_id_list, encode_attribute_list, encode_continuation, encode_element,
-  encode_pdu, is_a2dp_record, is_hfp_record, is_hid_record, parse_a2dp_record, parse_avrcp_record,
-  parse_error_response, parse_hfp_record, parse_hid_record, parse_service_attribute_response,
-  parse_service_search_response, sdp_bool, sdp_nil, sdp_sequence, sdp_text, sdp_uint, sdp_uuid,
-  service_attribute_request, service_search_request,
+  decode_text,
+  encode_attribute_id_list,
+  encode_attribute_list,
+  encode_continuation,
+  encode_element,
+  encode_pdu,
+  is_a2dp_record,
+  is_hfp_record,
+  is_hid_record,
+  parse_a2dp_record,
+  parse_avrcp_record,
+  parse_error_response,
+  parse_hfp_record,
+  parse_hid_record,
+  parse_service_attribute_response,
+  parse_service_search_response,
+  SDP_ATTR,
+  sdp_bool,
+  SDP_ERROR,
+  sdp_nil,
+  SDP_PDU,
+  sdp_sequence,
+  sdp_text,
+  sdp_uint,
+  SDP_UUID,
+  sdp_uuid,
+  service_attribute_request,
+  service_search_request,
 } from '../src/bt/profiles/sdp/index.js'
 
 const EMPTY = new Uint8Array(0)
@@ -30,8 +59,7 @@ const concat = (parts) => {
   return out
 }
 const u16be = (value) => Uint8Array.of((value >>> 8) & 0xff, value & 0xff)
-const u32be = (value) =>
-  Uint8Array.of((value >>> 24) & 0xff, (value >>> 16) & 0xff, (value >>> 8) & 0xff, value & 0xff)
+const u32be = (value) => Uint8Array.of((value >>> 24) & 0xff, (value >>> 16) & 0xff, (value >>> 8) & 0xff, value & 0xff)
 
 await test('data element codec encodes and decodes uint, int, uuid, text, bool and sequences', () => {
   assert.deepEqual(encode_element(sdp_nil()), Uint8Array.of(0))
@@ -39,8 +67,10 @@ await test('data element codec encodes and decodes uint, int, uuid, text, bool a
   assert.deepEqual(encode_element(sdp_uint(0x1234)), hex('091234'))
   assert.deepEqual(encode_element(sdp_uint(0x12345678)), hex('0a12345678'))
   assert.deepEqual(encode_element(sdp_uuid(SDP_UUID.HID)), hex('191124'))
-  assert.deepEqual(encode_element(sdp_uuid('12345678-1234-5678-9abc-def012345678')),
-    hex('1c12345678123456789abcdef012345678'))
+  assert.deepEqual(
+    encode_element(sdp_uuid('12345678-1234-5678-9abc-def012345678')),
+    hex('1c12345678123456789abcdef012345678'),
+  )
   assert.deepEqual(encode_element(sdp_text('abc')), hex('2503616263'))
   assert.deepEqual(encode_element(sdp_bool(true)), hex('2801'))
   const sequence = sdp_sequence([sdp_uint(1), sdp_text('a')])
@@ -58,7 +88,10 @@ await test('data element codec encodes and decodes uint, int, uuid, text, bool a
 
 await test('PDU header is big-endian and request builders match fixed byte fixtures', () => {
   const search = service_search_request({
-    tid: 0x1234, uuids: [SDP_UUID.HID], max_records: 1, continuation: EMPTY,
+    tid: 0x1234,
+    uuids: [SDP_UUID.HID],
+    max_records: 1,
+    continuation: EMPTY,
   })
   assert.equal(to_hex(search), '02123400083503191124000100')
   assert.deepEqual(decode_pdu(search), {
@@ -68,12 +101,17 @@ await test('PDU header is big-endian and request builders match fixed byte fixtu
     params: hex('3503191124000100'),
   })
   const attr = service_attribute_request({
-    tid: 1, handle: 0x00010002, attribute_ids: [0x0004, 0x0006], max_bytes: 0x0100, continuation: EMPTY,
+    tid: 1,
+    handle: 0x00010002,
+    attribute_ids: [0x0004, 0x0006],
+    max_bytes: 0x0100,
+    continuation: EMPTY,
   })
   assert.equal(to_hex(attr), '040001000f000100020100350609000409000600')
   assert.deepEqual(encode_continuation(Uint8Array.of(0xaa, 0xbb)), Uint8Array.of(2, 0xaa, 0xbb))
   assert.deepEqual(decode_continuation(Uint8Array.of(2, 0xaa, 0xbb)), {
-    state: Uint8Array.of(0xaa, 0xbb), next: 3,
+    state: Uint8Array.of(0xaa, 0xbb),
+    next: 3,
   })
   assert.ok(decode_continuation(Uint8Array.of(17)) instanceof Error)
   assert.ok(decode_pdu(hex('021234000801')) instanceof Error)
@@ -114,7 +152,10 @@ await test('continuation state, error and truncated responses parse safely', () 
   assert.ok(parse_service_search_response(hex('00010002')) instanceof Error)
   assert.ok(parse_service_search_response(concat([u16be(1), u16be(2)])) instanceof Error)
   assert.ok(parse_service_attribute_response(hex('0003aa')) instanceof Error)
-  assert.ok(parse_service_attribute_response(concat([u16be(1), Uint8Array.of(0x0a), Uint8Array.of(0x02, 0xaa)])) instanceof Error)
+  assert.ok(
+    parse_service_attribute_response(concat([u16be(1), Uint8Array.of(0x0a), Uint8Array.of(0x02, 0xaa)])) instanceof
+      Error,
+  )
 })
 
 const hidReportDescriptor = Uint8Array.of(0x05, 0x01, 0x09, 0x06, 0xa1, 0x01, 0x05, 0x07, 0xc0)
@@ -169,9 +210,11 @@ await test('HID record fixture parses report descriptor, PSMs and metadata', () 
   assert.equal(record.reconnect_initiate, true)
   assert.equal(record.profile_version, 0x0101)
   assert.ok(parse_a2dp_record(attributes) instanceof Error)
-  const encoded = encode_attribute_list(new Map([
-    [SDP_ATTR.SERVICE_CLASS_ID_LIST, sdp_sequence([sdp_uuid(SDP_UUID.HID)])],
-  ]))
+  const encoded = encode_attribute_list(
+    new Map([
+      [SDP_ATTR.SERVICE_CLASS_ID_LIST, sdp_sequence([sdp_uuid(SDP_UUID.HID)])],
+    ]),
+  )
   const missing = parse_hid_record(decode_attribute_list(encoded))
   assert.ok(missing instanceof Error)
   assert.match(missing.message, /report descriptor/)
@@ -237,16 +280,24 @@ await test('attribute id list codec handles ids and ranges', () => {
 
 const response_pdu = (pdu, tid, params) => encode_pdu({ pdu, tid, params })
 const attribute_response = (tid, bytes, continuation = EMPTY) =>
-  response_pdu(SDP_PDU.SERVICE_ATTRIBUTE_RESPONSE, tid, concat([
-    u16be(bytes.length), bytes, encode_continuation(continuation),
-  ]))
+  response_pdu(
+    SDP_PDU.SERVICE_ATTRIBUTE_RESPONSE,
+    tid,
+    concat([
+      u16be(bytes.length),
+      bytes,
+      encode_continuation(continuation),
+    ]),
+  )
 
 await test('SDP client loops continuation, checks transaction ids and maps server errors', async () => {
   const attributes = decode_attribute_list(hidAttributeFixture)
-  const full = encode_attribute_list(new Map([
-    [SDP_ATTR.SERVICE_CLASS_ID_LIST, sdp_sequence([sdp_uuid(SDP_UUID.HID)])],
-    [SDP_ATTR.SERVICE_NAME, sdp_text('Keyboard')],
-  ]))
+  const full = encode_attribute_list(
+    new Map([
+      [SDP_ATTR.SERVICE_CLASS_ID_LIST, sdp_sequence([sdp_uuid(SDP_UUID.HID)])],
+      [SDP_ATTR.SERVICE_NAME, sdp_text('Keyboard')],
+    ]),
+  )
   assert.ok(attributes instanceof Map)
   const split = 9
   const chunks = [full.slice(0, split), full.slice(split)]
@@ -271,12 +322,26 @@ await test('SDP client loops continuation, checks transaction ids and maps serve
 
   const search_requests = []
   const search_responses = [
-    response_pdu(SDP_PDU.SERVICE_SEARCH_RESPONSE, 1, concat([
-      u16be(2), u16be(1), u32be(0x00010000), encode_continuation(Uint8Array.of(1)),
-    ])),
-    response_pdu(SDP_PDU.SERVICE_SEARCH_RESPONSE, 2, concat([
-      u16be(2), u16be(1), u32be(0x00010001), encode_continuation(EMPTY),
-    ])),
+    response_pdu(
+      SDP_PDU.SERVICE_SEARCH_RESPONSE,
+      1,
+      concat([
+        u16be(2),
+        u16be(1),
+        u32be(0x00010000),
+        encode_continuation(Uint8Array.of(1)),
+      ]),
+    ),
+    response_pdu(
+      SDP_PDU.SERVICE_SEARCH_RESPONSE,
+      2,
+      concat([
+        u16be(2),
+        u16be(1),
+        u32be(0x00010001),
+        encode_continuation(EMPTY),
+      ]),
+    ),
   ]
   const search_client = create_sdp_client({
     exchange: async (frame) => {
@@ -308,11 +373,15 @@ await test('SDP client decodes service search attribute responses with multiple 
   const first = encode_attribute_list(new Map([[SDP_ATTR.SERVICE_NAME, sdp_text('A')]]))
   const second = encode_attribute_list(new Map([[SDP_ATTR.SERVICE_NAME, sdp_text('B')]]))
   const lists = concat([Uint8Array.of(0x35, first.length + second.length), first, second])
-  const response = response_pdu(SDP_PDU.SERVICE_SEARCH_ATTRIBUTE_RESPONSE, 1,
-    concat([u16be(lists.length), lists, encode_continuation(EMPTY)]))
+  const response = response_pdu(
+    SDP_PDU.SERVICE_SEARCH_ATTRIBUTE_RESPONSE,
+    1,
+    concat([u16be(lists.length), lists, encode_continuation(EMPTY)]),
+  )
   const client = create_sdp_client({ exchange: async () => response })
   const records = await client.search_attributes({
-    uuids: [SDP_UUID.HID], attribute_ids: [{ start: 0x0000, end: 0xffff }],
+    uuids: [SDP_UUID.HID],
+    attribute_ids: [{ start: 0x0000, end: 0xffff }],
   })
   assert.ok(Array.isArray(records))
   assert.equal(records.length, 2)

@@ -1,9 +1,19 @@
 import { env } from 'rt:io'
 import { connect } from '../dbus/bus.js'
-const DEFAULT_TIMEOUT_MS = 1000, SYSTEM_BUS_ADDRESS = 'unix:path=/run/dbus/system_bus_socket', SYSTEM_BUS_FALLBACK = 'unix:path=/var/run/dbus/system_bus_socket'
-const owner_call = (name, timeout) => ({ destination: 'org.freedesktop.DBus', path: '/org/freedesktop/DBus',
-  interface: 'org.freedesktop.DBus', member: 'NameHasOwner', signature: 's', body: [name], timeout,})
-const the_error = (error) => error, the_noop = () => {}, attempt = (fn) => Promise.resolve().then(fn).catch(the_error)
+import { attempt, noop, the_error } from '../async.js'
+const DEFAULT_TIMEOUT_MS = 1000,
+  SYSTEM_BUS_ADDRESS = 'unix:path=/run/dbus/system_bus_socket',
+  SYSTEM_BUS_FALLBACK = 'unix:path=/var/run/dbus/system_bus_socket'
+const owner_call = (name, timeout) => ({
+  destination: 'org.freedesktop.DBus',
+  path: '/org/freedesktop/DBus',
+  interface: 'org.freedesktop.DBus',
+  member: 'NameHasOwner',
+  signature: 's',
+  body: [name],
+  timeout,
+})
+
 const present = (value) => typeof value === 'string' && value !== ''
 const env_value = (options, key) => {
   if (options.env === undefined) {
@@ -16,13 +26,21 @@ const env_value = (options, key) => {
 const addresses_of = (options, kind) => {
   const values = kind === 'system'
     ? [options.system_address, env_value(options, 'DBUS_SYSTEM_BUS_ADDRESS'), SYSTEM_BUS_ADDRESS, SYSTEM_BUS_FALLBACK]
-    : [options.session_address, env_value(options, 'DBUS_SESSION_BUS_ADDRESS'),
-        present(options.runtime ?? options.roots?.runtime) ? `unix:path=${options.runtime ?? options.roots?.runtime}/bus` : null]
+    : [
+      options.session_address,
+      env_value(options, 'DBUS_SESSION_BUS_ADDRESS'),
+      present(options.runtime ?? options.roots?.runtime)
+        ? `unix:path=${options.runtime ?? options.roots?.runtime}/bus`
+        : null,
+    ]
   return [...new Set(values.filter(present))]
 }
-const close_bus = (bus) => Promise.resolve().then(() => bus?.close?.()).catch(the_noop)
+const close_bus = (bus) => Promise.resolve().then(() => bus?.close?.()).catch(noop)
 export const create_dbus_probe = (options = {}) => {
-  const connect_bus = options.connect ?? connect, timeout = options.timeout ?? DEFAULT_TIMEOUT_MS, links = new Map(), opening = new Map()
+  const connect_bus = options.connect ?? connect,
+    timeout = options.timeout ?? DEFAULT_TIMEOUT_MS,
+    links = new Map(),
+    opening = new Map()
   let closed = false
   const open_link = async (kind) => {
     let failure = new Error(`dbus: no ${kind} bus address`)

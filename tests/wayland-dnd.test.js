@@ -1,6 +1,6 @@
 // wayland-dnd — start_drag state machine and the XDND both-way bridge.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { client_message_event, selection_request_event } from 'rt:x11/server/protocol/events.js'
 import { change_property, get_property } from 'rt:x11/server/properties.js'
 import { root_window } from 'rt:x11/server/windows.js'
@@ -8,7 +8,13 @@ import { create_state } from '../src/server/state.js'
 import { DND_ACTIONS, EVENT_TYPES } from '../src/wayland/events.js'
 import { create_dnd_bridge } from '../src/wayland/dnd.js'
 import { TEXT_UTF8 } from '../src/wayland/mimes.js'
-import { apply_xdnd_aware, decode_client_message, enter_data, pack_position, types_from_message } from '../src/wayland/xdnd.js'
+import {
+  apply_xdnd_aware,
+  decode_client_message,
+  enter_data,
+  pack_position,
+  types_from_message,
+} from '../src/wayland/xdnd.js'
 
 const encoder = new TextEncoder()
 const decoder = new TextDecoder()
@@ -19,7 +25,11 @@ const fake_io = (chunks = []) => {
   let index = 0
   return {
     memory,
-    alloc: async (size) => { const pointer = next++; memory.set(pointer, new Uint8Array(size)); return pointer },
+    alloc: async (size) => {
+      const pointer = next++
+      memory.set(pointer, new Uint8Array(size))
+      return pointer
+    },
     free: async (pointer) => memory.delete(pointer),
     write_bytes: async (pointer, bytes) => memory.set(pointer, bytes.slice()),
     read_bytes: async (pointer, size) => (memory.get(pointer) ?? new Uint8Array(size)).slice(0, size),
@@ -58,9 +68,21 @@ const add_client = (state, id) => {
 const add_window = (state, id, owner, { x = 0, y = 0, width = 200, height = 200 } = {}) => {
   const root = root_window(state)
   const window = {
-    type: 'window', id, parent: root.id, children: [], owner,
-    x, y, width, height, borderWidth: 0, mapped: true, depth: 24, class: 1,
-    visual: state.screen.rootVisual, properties: new Map(),
+    type: 'window',
+    id,
+    parent: root.id,
+    children: [],
+    owner,
+    x,
+    y,
+    width,
+    height,
+    borderWidth: 0,
+    mapped: true,
+    depth: 24,
+    class: 1,
+    visual: state.screen.rootVisual,
+    properties: new Map(),
     attributes: { overrideRedirect: false, eventMasks: new Map(), dontPropagate: 0 },
   }
   state.resources.set(id, window)
@@ -80,16 +102,25 @@ const setup = (chunks = []) => {
 }
 
 const drag_start = (a, { icon = 8, mimes = [TEXT_UTF8, 'text/uri-list'] } = {}) => ({
-  type: EVENT_TYPES.DRAG_START, a, b: 20, c: icon, d: 99,
-  width: DND_ACTIONS.COPY | DND_ACTIONS.MOVE, height: DND_ACTIONS.COPY,
+  type: EVENT_TYPES.DRAG_START,
+  a,
+  b: 20,
+  c: icon,
+  d: 99,
+  width: DND_ACTIONS.COPY | DND_ACTIONS.MOVE,
+  height: DND_ACTIONS.COPY,
   text: mimes.join('\n'),
 })
 
-const messages_of = (client) => client.out.map((packet) => decode_client_message(packet)).filter((item) => item !== null)
+const messages_of = (client) =>
+  client.out.map((packet) => decode_client_message(packet)).filter((item) => item !== null)
 
 const push_message = (state, client, window, typeName, data) => {
   client.out.push(client_message_event(client.sequence, {
-    window, type: state.atoms.intern(typeName), format: 32, data,
+    window,
+    type: state.atoms.intern(typeName),
+    format: 32,
+    data,
   }, client.little))
 }
 
@@ -119,11 +150,20 @@ await test('a Wayland drag source sends XDND enter/position/drop and finishes wi
   assert.equal(sent[1].data[4], state.atoms.intern('XdndActionCopy'))
 
   targetClient.out.length = 0
-  push_message(state, state.xdndClient, state.xdndWindow.id, 'XdndStatus',
-    [targetWindow.id, 1, 0, 0, state.atoms.intern('XdndActionCopy')])
+  push_message(state, state.xdndClient, state.xdndWindow.id, 'XdndStatus', [
+    targetWindow.id,
+    1,
+    0,
+    0,
+    state.atoms.intern('XdndActionCopy'),
+  ])
   await bridge.sync()
   assert.equal(drag.accepted, true)
-  assert.deepEqual(host.calls.find(([name]) => name === 'dnd_source_action'), ['dnd_source_action', 7, DND_ACTIONS.COPY])
+  assert.deepEqual(host.calls.find(([name]) => name === 'dnd_source_action'), [
+    'dnd_source_action',
+    7,
+    DND_ACTIONS.COPY,
+  ])
 
   bridge.handle({ type: EVENT_TYPES.DRAG_DROP, a: 7, b: -1, c: 10, d: 10 })
   assert.equal(drag.state, 'dropping')
@@ -148,8 +188,13 @@ await test('a Wayland drag source sends XDND enter/position/drop and finishes wi
   assert.equal(decoder.decode(property.data), 'drag-bytes')
   assert.ok(targetClient.out.some((packet) => packet[0] === 31), 'the target got SelectionNotify')
 
-  push_message(state, state.xdndClient, state.xdndWindow.id, 'XdndFinished',
-    [targetWindow.id, 1, state.atoms.intern('XdndActionCopy'), 0, 0])
+  push_message(state, state.xdndClient, state.xdndWindow.id, 'XdndFinished', [
+    targetWindow.id,
+    1,
+    state.atoms.intern('XdndActionCopy'),
+    0,
+    0,
+  ])
   await bridge.sync()
   assert.deepEqual(host.calls.find(([name]) => name === 'dnd_finished'), ['dnd_finished', 7, DND_ACTIONS.COPY])
   assert.equal(drag.state, 'finished')
@@ -180,18 +225,30 @@ await test('an incoming X drag enters the Wayland target, negotiates actions and
   state.waylandSurfaces = new Map([[21, { id: 21, window: { id: 0x520 } }]])
 
   push_message(state, state.waylandClient, 0x520, 'XdndEnter', [
-    0x5000, (5 << 24), state.atoms.intern('UTF8_STRING'), state.atoms.intern('image/png'), 0,
+    0x5000,
+    5 << 24,
+    state.atoms.intern('UTF8_STRING'),
+    state.atoms.intern('image/png'),
+    0,
   ])
   await bridge.sync()
   const drag = bridge.incoming_for(0x520)
   assert.ok(drag !== null)
   assert.deepEqual(drag.mimes, [TEXT_UTF8, 'image/png'])
-  assert.deepEqual(host.calls.find(([name]) => name === 'dnd_target_begin'),
-    ['dnd_target_begin', drag.id, 21, `${TEXT_UTF8}\nimage/png`])
+  assert.deepEqual(host.calls.find(([name]) => name === 'dnd_target_begin'), [
+    'dnd_target_begin',
+    drag.id,
+    21,
+    `${TEXT_UTF8}\nimage/png`,
+  ])
 
   sourceClient.out.length = 0
   push_message(state, state.waylandClient, 0x520, 'XdndPosition', [
-    0x5000, 0, pack_position(20, 30), 0, state.atoms.intern('XdndActionCopy'),
+    0x5000,
+    0,
+    pack_position(20, 30),
+    0,
+    state.atoms.intern('XdndActionCopy'),
   ])
   await bridge.sync()
   assert.deepEqual(host.calls.find(([name]) => name === 'dnd_target_motion'), ['dnd_target_motion', drag.id, 20, 30])
@@ -200,11 +257,26 @@ await test('an incoming X drag enters the Wayland target, negotiates actions and
   assert.equal(status.data[0], 0x520)
   assert.equal(status.data[1], 2, 'not accepted yet, keep sending positions')
 
-  bridge.handle({ type: EVENT_TYPES.DRAG_ACCEPT, a: drag.id, b: 1, c: DND_ACTIONS.COPY | DND_ACTIONS.MOVE, text: TEXT_UTF8 })
-  bridge.handle({ type: EVENT_TYPES.DRAG_TARGET_ACTIONS, a: drag.id, b: DND_ACTIONS.COPY | DND_ACTIONS.MOVE, c: DND_ACTIONS.MOVE })
+  bridge.handle({
+    type: EVENT_TYPES.DRAG_ACCEPT,
+    a: drag.id,
+    b: 1,
+    c: DND_ACTIONS.COPY | DND_ACTIONS.MOVE,
+    text: TEXT_UTF8,
+  })
+  bridge.handle({
+    type: EVENT_TYPES.DRAG_TARGET_ACTIONS,
+    a: drag.id,
+    b: DND_ACTIONS.COPY | DND_ACTIONS.MOVE,
+    c: DND_ACTIONS.MOVE,
+  })
   assert.equal(drag.accepted, true)
   push_message(state, state.waylandClient, 0x520, 'XdndPosition', [
-    0x5000, 0, pack_position(24, 34), 0, state.atoms.intern('XdndActionMove'),
+    0x5000,
+    0,
+    pack_position(24, 34),
+    0,
+    state.atoms.intern('XdndActionMove'),
   ])
   await bridge.sync()
   const accepted = messages_of(sourceClient).at(-1)
@@ -230,7 +302,7 @@ await test('more than three XDND mime types travel through XdndTypeList', () => 
   const source = add_window(state, 0x5010, 6)
   const mimes = [TEXT_UTF8, 'text/plain', 'text/uri-list', 'image/png', 'application/octet-stream']
   const data = enter_data(state, source.id, mimes)
-  assert.equal((data[1] & 1), 1)
+  assert.equal(data[1] & 1, 1)
   assert.equal(data[2], state.atoms.intern('XdndTypeList'))
   assert.deepEqual(types_from_message(state, { data }), mimes)
   assert.ok(get_property(source, state.atoms.intern('XdndTypeList')) !== null)
@@ -247,8 +319,11 @@ await test('an X target requesting XdndSelection after drop gets TARGETS and the
   bridge.handle({ type: EVENT_TYPES.DRAG_DROP, a: 12, b: -1, c: 10, d: 10 })
   const sourceWindow = state.xdndWindow.id
   state.xdndClient.out.push(selection_request_event(0, {
-    time: 1, owner: sourceWindow, requestor: targetWindow.id,
-    selection: state.atoms.intern('XdndSelection'), target: state.atoms.intern('TARGETS'),
+    time: 1,
+    owner: sourceWindow,
+    requestor: targetWindow.id,
+    selection: state.atoms.intern('XdndSelection'),
+    target: state.atoms.intern('TARGETS'),
     property: state.atoms.intern('TARGETS_PROP'),
   }, true))
   await bridge.sync()

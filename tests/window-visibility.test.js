@@ -2,7 +2,7 @@
 // mapped, so map state, hit testing and drawing must all follow the ancestor
 // chain rather than a snapshot taken at map time.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { MAP_STATE } from 'rt:x11/server/protocol/opcodes.js'
 import { create_state, ROOT_WINDOW } from '../src/server/state.js'
 import { child_at, create_window, is_viewable, map_one, map_state, reparent, unmap_one } from 'rt:x11/server/windows.js'
@@ -13,9 +13,15 @@ import { compose } from '../src/backend/compositor.js'
 
 const OWNER = { id: 1 }
 
-const make_window = (state, id, parentId, box) => create_window(state, OWNER, state.resources.get(parentId), id, {
-  ...box, borderWidth: 0, depth: 0, windowClass: 1, visual: state.screen.rootVisual, attributes: {},
-})
+const make_window = (state, id, parentId, box) =>
+  create_window(state, OWNER, state.resources.get(parentId), id, {
+    ...box,
+    borderWidth: 0,
+    depth: 0,
+    windowClass: 1,
+    visual: state.screen.rootVisual,
+    attributes: {},
+  })
 
 const at = (state, x, y) => {
   state.input.pointer.x = x
@@ -73,8 +79,14 @@ await test('an unmapped ancestor stops descendants from being drawn', async () =
   map_one(state, bar)
   const renderer = renderer_of(state)
   renderer.queue({
-    kind: 'upload', image: drawable_image(state, bar), x: 0, y: 0, width: 8, height: 4,
-    stride: 32, bytes: client_bytes(8, 4),
+    kind: 'upload',
+    image: drawable_image(state, bar),
+    x: 0,
+    y: 0,
+    width: 8,
+    height: 4,
+    stride: 32,
+    bytes: client_bytes(8, 4),
   })
   assert.equal(compose(state), true, 'the child is composited')
   await renderer.flush({ wait: true })

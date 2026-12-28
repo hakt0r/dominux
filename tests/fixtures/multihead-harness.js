@@ -9,18 +9,37 @@ import { RANDR, RANDR_NOTIFY_MASK } from 'rt:x11/server/protocol/randr.js'
 import { request, setup_request, u16, u32 } from '../wire.js'
 
 export const mode = (name, width, height, vrefresh = 60, flags = 0) => ({
-  name, clock: Math.round((width * height * vrefresh) / 1000), hdisplay: width, vdisplay: height,
-  htotal: width + 160, vtotal: height + 40, hsyncStart: width + 8, hsyncEnd: width + 16,
-  vsyncStart: height + 1, vsyncEnd: height + 4, vrefresh, flags, type: 0,
+  name,
+  clock: Math.round((width * height * vrefresh) / 1000),
+  hdisplay: width,
+  vdisplay: height,
+  htotal: width + 160,
+  vtotal: height + 40,
+  hsyncStart: width + 8,
+  hsyncEnd: width + 16,
+  vsyncStart: height + 1,
+  vsyncEnd: height + 4,
+  vrefresh,
+  flags,
+  type: 0,
 })
 
 export const connector = (id, name, modes, options = {}) => {
   const connected = options.connected !== false
   const picked = pick_mode({ modes })
   return {
-    id, type: 0, typeId: 1, name, connected, mmWidth: options.mmWidth ?? 508,
-    mmHeight: options.mmHeight ?? 285, crtcId: options.crtcId ?? 0, modes,
-    mode: picked, width: picked?.hdisplay ?? 0, height: picked?.vdisplay ?? 0,
+    id,
+    type: 0,
+    typeId: 1,
+    name,
+    connected,
+    mmWidth: options.mmWidth ?? 508,
+    mmHeight: options.mmHeight ?? 285,
+    crtcId: options.crtcId ?? 0,
+    modes,
+    mode: picked,
+    width: picked?.hdisplay ?? 0,
+    height: picked?.vdisplay ?? 0,
     encoder: { encoderId: id + 100, crtcId: options.crtcId ?? 0, possibleCrtcs: options.possible ?? 0 },
   }
 }
@@ -68,8 +87,15 @@ export const makeOps = () => {
     refresh_drm: null,
   }
   const calls = {
-    set: [], disable: [], modes: [], modesDestroyed: [], allocs: [], disposes: [],
-    released: [], planes: [], now: null,
+    set: [],
+    disable: [],
+    modes: [],
+    modesDestroyed: [],
+    allocs: [],
+    disposes: [],
+    released: [],
+    planes: [],
+    now: null,
   }
   let blob = 1
   let fb = 200
@@ -145,17 +171,41 @@ export const setup = (options = {}) => {
   state.randrPrimary = 0
   const renderer = options.renderer ?? makeRenderer()
   const backend = {
-    headless: false, nested: false, display: null,
+    headless: false,
+    nested: false,
+    display: null,
     outputs: merge_outputs(cards),
     drms: new Map(cards.map((card) => [card.index, card])),
-    renderer, vulkan: {}, heads: [], multihead: false,
-    rootImage: null, needFullCompose: true, layoutOrigin: { x: 0, y: 0 }, layoutKey: '',
-    cpuScanout: false, directEnabled: true, direct: null, directQueue: [], directPending: false,
-    monoOffset: 0, pixmapFbs: new Set(), cursorInHardware: false, cursorProxied: false,
-    cursorAt: null, planeModifiers: [], flipOps: null, hotplugEvents: [],
-    hotplugSchedule: new Map(), autoDisabled: new Set(), autoLogged: new Set(),
-    primaryCardIndex: cards[0]?.index ?? 0, destroyModeBlobs: true, hardwareCursor: false,
-    residualDamage: [], wallpaperDirty: false, presentScanout: () => null,
+    renderer,
+    vulkan: {},
+    heads: [],
+    multihead: false,
+    rootImage: null,
+    needFullCompose: true,
+    layoutOrigin: { x: 0, y: 0 },
+    layoutKey: '',
+    cpuScanout: false,
+    directEnabled: true,
+    direct: null,
+    directQueue: [],
+    directPending: false,
+    monoOffset: 0,
+    pixmapFbs: new Set(),
+    cursorInHardware: false,
+    cursorProxied: false,
+    cursorAt: null,
+    planeModifiers: [],
+    flipOps: null,
+    hotplugEvents: [],
+    hotplugSchedule: new Map(),
+    autoDisabled: new Set(),
+    autoLogged: new Set(),
+    primaryCardIndex: cards[0]?.index ?? 0,
+    destroyModeBlobs: true,
+    hardwareCursor: false,
+    residualDamage: [],
+    wallpaperDirty: false,
+    presentScanout: () => null,
   }
   state.backend = backend
   const { ops, calls, hooks } = makeOps()
@@ -187,14 +237,23 @@ export const watch_events = (state) => {
         const notify = bytes[1]
         if (notify === 0) {
           events.push({
-            kind: 'CrtcChange', timestamp: view.getUint32(4, true), crtc: view.getUint32(12, true),
-            mode: view.getUint32(16, true), x: view.getInt16(24, true), y: view.getInt16(26, true),
-            width: view.getUint16(28, true), height: view.getUint16(30, true),
+            kind: 'CrtcChange',
+            timestamp: view.getUint32(4, true),
+            crtc: view.getUint32(12, true),
+            mode: view.getUint32(16, true),
+            x: view.getInt16(24, true),
+            y: view.getInt16(26, true),
+            width: view.getUint16(28, true),
+            height: view.getUint16(30, true),
           })
         } else if (notify === 1) {
           events.push({
-            kind: 'OutputChange', timestamp: view.getUint32(4, true), output: view.getUint32(16, true),
-            crtc: view.getUint32(20, true), mode: view.getUint32(24, true), connection: bytes[30],
+            kind: 'OutputChange',
+            timestamp: view.getUint32(4, true),
+            output: view.getUint32(16, true),
+            crtc: view.getUint32(20, true),
+            mode: view.getUint32(24, true),
+            connection: bytes[30],
           })
         } else if (notify === 5) {
           events.push({ kind: 'ResourceChange', timestamp: view.getUint32(4, true) })

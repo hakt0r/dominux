@@ -1,7 +1,7 @@
 // evdev-resync — SYN_DROPPED re-reads key state and releases lost pointer
 // buttons and touch contacts instead of leaving stuck bits.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { CORE } from 'rt:x11/server/protocol/opcodes.js'
 import { XINPUT, XINPUT_EVENT } from 'rt:x11/server/protocol/xinput.js'
 import { open_input } from '../src/backend/evdev.js'
@@ -30,8 +30,18 @@ const major_of = (state, client) =>
   send(state, client, request(CORE.QueryExtension, 0, named_body('XInputExtension'))).bytes[9]
 
 const select_release = (state, client, major) =>
-  send(state, client, request(major, XINPUT.XISelectEvents,
-    [...u32(state.screen.root), ...u16(1), ...u16(0), ...u16(ALL_DEVICES), ...u16(1), ...u32(BUTTON_RELEASE)]))
+  send(
+    state,
+    client,
+    request(major, XINPUT.XISelectEvents, [
+      ...u32(state.screen.root),
+      ...u16(1),
+      ...u16(0),
+      ...u16(ALL_DEVICES),
+      ...u16(1),
+      ...u32(BUTTON_RELEASE),
+    ]),
+  )
 
 const setup = async (node) => {
   const shim = make_shim()
@@ -53,8 +63,11 @@ const drop = (node) => {
   )
 }
 
-const releases = (client) => client.out.filter((bytes) => bytes[0] === 35
-  && view(bytes).getUint16(8, true) === XINPUT_EVENT.ButtonRelease)
+const releases = (client) =>
+  client.out.filter((bytes) =>
+    bytes[0] === 35 &&
+    view(bytes).getUint16(8, true) === XINPUT_EVENT.ButtonRelease
+  )
 
 await test('SYN_DROPPED releases a held pointer button and clears the device key set', async () => {
   const node = make_node({ name: 'Mouse', key_cap: [BTN_LEFT], rel_cap: [REL_X, REL_Y] })

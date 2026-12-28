@@ -40,7 +40,9 @@ export const fake_clock = (start = 0) => {
 export const fake_child = (pid, options = {}) => {
   let resolve_status = null
   let exited = false
-  const status = new Promise((resolve) => { resolve_status = resolve })
+  const status = new Promise((resolve) => {
+    resolve_status = resolve
+  })
   const kills = []
   const exit = (result = { code: 0, signal: null, success: true }) => {
     if (exited) return

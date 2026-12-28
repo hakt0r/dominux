@@ -1,7 +1,7 @@
 // shape-compositor — bounding and clip shapes clip window content, borders and
 // children, keep holes out of the occluder set and reject direct scanout.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { renderer_of } from '../src/server/render_ops.js'
 import { drawable_image } from '../src/server/drawables.js'
 import { compose, compose_damage } from '../src/backend/compositor.js'
@@ -17,9 +17,20 @@ const headless_state = (width = 16, height = 8) => {
 
 const attach_child = (state, id, width, height, { x = 0, y = 0, depth = 24, parent = null } = {}) => {
   const record = {
-    type: 'window', id, width, height, depth, visual: 0x21,
-    parent: parent?.id ?? state.screen.root, mapped: true, class: 1, x, y,
-    borderWidth: 0, children: [], painted: true,
+    type: 'window',
+    id,
+    width,
+    height,
+    depth,
+    visual: 0x21,
+    parent: parent?.id ?? state.screen.root,
+    mapped: true,
+    class: 1,
+    x,
+    y,
+    borderWidth: 0,
+    children: [],
+    painted: true,
     attributes: { backgroundPixel: 0, borderPixel: 0 },
   }
   state.resources.set(id, record)
@@ -146,8 +157,15 @@ await test('direct scanout rejects shaped windows unless only input is shaped', 
   state.backend = { directEnabled: true, presentDirect: () => true, cursorInHardware: false }
   const window = attach_child(state, 0x400008, 16, 8)
   const pixmap = {
-    type: 'pixmap', id: 0x500001, width: 16, height: 8, depth: 24,
-    bpp: 32, stride: 64, fd: 7, offsets: [0],
+    type: 'pixmap',
+    id: 0x500001,
+    width: 16,
+    height: 8,
+    depth: 24,
+    bpp: 32,
+    stride: 64,
+    fd: 7,
+    offsets: [0],
   }
   assert.equal(direct_scanout_eligible(state, window, pixmap), true, 'an unshaped fullscreen window scans out')
   set_shape(window, 'bounding', [{ x: 0, y: 0, width: 8, height: 8 }])

@@ -1,12 +1,26 @@
 // render-clip-mask-pixmap — CPClipMask is a depth-1 pixmap, sampled at the
 // destination position through the picture's clip origin. Xvfb is the reference.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { picture_format } from 'rt:x11/server/pictures.js'
 import { i16, request, send, u16, u32 } from './wire.js'
 import {
-  SIZE, BLACK, WHITE, RED, setup, fill, create_mask, set_mask_rect, change_mask,
-  change_origin, clip_rectangles, pixels_of, at, opaque, solid, composite,
+  at,
+  BLACK,
+  change_mask,
+  change_origin,
+  clip_rectangles,
+  composite,
+  create_mask,
+  fill,
+  opaque,
+  pixels_of,
+  RED,
+  set_mask_rect,
+  setup,
+  SIZE,
+  solid,
+  WHITE,
 } from './fixtures/render-clip.js'
 
 const HALF = { x: 0, y: 0, width: SIZE / 2, height: SIZE }
@@ -106,14 +120,45 @@ await test('CompositeGlyphs8 honours the destination clip mask', async () => {
   change_mask(state, client, render, 0x300022)
   solid(state, client, render, RED)
   send(state, client, request(render, 17, [...u32(GLYPH_SET), ...u32(picture_format(8).id)]))
-  send(state, client, request(render, 20, [
-    ...u32(GLYPH_SET), ...u32(1), ...u32(1), ...u16(SIZE), ...u16(SIZE),
-    ...i16(0), ...i16(0), ...i16(SIZE), ...i16(0), ...new Uint8Array(SIZE * SIZE).fill(0xff),
-  ]))
-  send(state, client, request(render, 23, [
-    3, 0, 0, 0, ...u32(0x300024), ...u32(0x300021), ...u32(0), ...u32(GLYPH_SET), ...i16(0), ...i16(0),
-    1, 0, 0, 0, ...i16(0), ...i16(0), 1,
-  ]))
+  send(
+    state,
+    client,
+    request(render, 20, [
+      ...u32(GLYPH_SET),
+      ...u32(1),
+      ...u32(1),
+      ...u16(SIZE),
+      ...u16(SIZE),
+      ...i16(0),
+      ...i16(0),
+      ...i16(SIZE),
+      ...i16(0),
+      ...new Uint8Array(SIZE * SIZE).fill(0xff),
+    ]),
+  )
+  send(
+    state,
+    client,
+    request(render, 23, [
+      3,
+      0,
+      0,
+      0,
+      ...u32(0x300024),
+      ...u32(0x300021),
+      ...u32(0),
+      ...u32(GLYPH_SET),
+      ...i16(0),
+      ...i16(0),
+      1,
+      0,
+      0,
+      0,
+      ...i16(0),
+      ...i16(0),
+      1,
+    ]),
+  )
 
   const pixels = await pixels_of(state)
   assert.deepEqual(at(pixels, 0, 0), opaque(WHITE), 'the glyph is clipped away outside the mask')

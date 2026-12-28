@@ -1,6 +1,6 @@
 // fd-leak — descriptor ownership across DRI3, MIT-SHM, teardown and async replies.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { DRI3 } from 'rt:x11/server/protocol/dri3.js'
 import { MIT_SHM } from 'rt:x11/server/protocol/mitshm.js'
 import { ERROR } from 'rt:x11/server/protocol/opcodes.js'
@@ -82,8 +82,14 @@ const drawable_body = (state, client, id, width = 2, height = 2) => {
 }
 
 const pixmap_body = (pixmap, drawable, size, width, height, stride) => [
-  ...u32(pixmap), ...u32(drawable), ...u32(size),
-  ...u16(width), ...u16(height), ...u16(stride), 24, 32,
+  ...u32(pixmap),
+  ...u32(drawable),
+  ...u32(size),
+  ...u16(width),
+  ...u16(height),
+  ...u16(stride),
+  24,
+  32,
 ]
 
 const fence_body = (drawable, fence) => [...u32(drawable), ...u32(fence), 0, 0, 0, 0]
@@ -162,7 +168,12 @@ await test('DRI3 releases an imported pixmap fd when fd_size disagrees with the 
   })
   const drawable = drawable_body(state, client, client.base | 0x110)
   const pixmap = client.base | 0x111
-  const output = await deliver(state, client, packet(state, 'DRI3', DRI3.PixmapFromBuffer, pixmap_body(pixmap, drawable, 16, 2, 2, 8)), [42])
+  const output = await deliver(
+    state,
+    client,
+    packet(state, 'DRI3', DRI3.PixmapFromBuffer, pixmap_body(pixmap, drawable, 16, 2, 2, 8)),
+    [42],
+  )
   assert.equal(output, null)
   assert.ok(state.resources.has(pixmap), 'the pixmap is imported')
   free_resource(state, pixmap)
@@ -178,7 +189,12 @@ await test('DRI3 releases an imported pixmap fd through the shared shim when the
   })
   const drawable = drawable_body(state, client, client.base | 0x120)
   const pixmap = client.base | 0x121
-  await deliver(state, client, packet(state, 'DRI3', DRI3.PixmapFromBuffer, pixmap_body(pixmap, drawable, 16, 2, 2, 8)), [43])
+  await deliver(
+    state,
+    client,
+    packet(state, 'DRI3', DRI3.PixmapFromBuffer, pixmap_body(pixmap, drawable, 16, 2, 2, 8)),
+    [43],
+  )
   free_resource(state, pixmap)
   await tick()
   assert.deepEqual(shim.closed, [43], 'the close still reaches a shim')
@@ -239,8 +255,14 @@ await test('FDFromFence closes the exported fd when the client disconnects befor
   const drawable = drawable_body(state, client, client.base | 0x150)
   const fence = client.base | 0x151
   state.resources.set(fence, {
-    type: 'fence', id: fence, owner: client.id, drawable, triggered: true,
-    shim, fd: 400, pointer: 0x8000,
+    type: 'fence',
+    id: fence,
+    owner: client.id,
+    drawable,
+    triggered: true,
+    shim,
+    fd: 400,
+    pointer: 0x8000,
   })
   receive(state, client, packet(state, 'DRI3', DRI3.FDFromFence, [...u32(drawable), ...u32(fence)]))
   await tick()
@@ -258,7 +280,9 @@ await test('AttachFd closes the claimed fd on a foreign shmseg id', async () => 
     shm_load: () => Promise.resolve(shim),
     dri3_load: () => Promise.resolve(shim),
   })
-  const output = await deliver(state, client, packet(state, 'MIT-SHM', MIT_SHM.AttachFd, attach_fd_body(0x400000)), [61])
+  const output = await deliver(state, client, packet(state, 'MIT-SHM', MIT_SHM.AttachFd, attach_fd_body(0x400000)), [
+    61,
+  ])
   is_error(output, ERROR.Value)
   assert.deepEqual(shim.closed, [61], 'the rejected descriptor closes')
 })
@@ -271,7 +295,10 @@ await test('AttachFd closes the claimed fd when the shmseg already exists', asyn
   })
   const shmseg = client.base | 0x160
   state.resources.set(shmseg, {
-    type: 'segment', id: shmseg, owner: client.id, readOnly: false,
+    type: 'segment',
+    id: shmseg,
+    owner: client.id,
+    readOnly: false,
     mapping: { kind: 'mmap', shmid: 0, size: 0, pointer: null, attaches: 1, refs: 0, errorSent: false },
     release: () => null,
   })
@@ -286,7 +313,10 @@ await test('AttachFd closes the claimed fd and requeues surplus descriptors', as
     shm_load: () => Promise.resolve(shim),
     dri3_load: () => Promise.resolve(shim),
   })
-  const output = await deliver(state, client, packet(state, 'MIT-SHM', MIT_SHM.AttachFd, attach_fd_body(0x400000)), [63, 64])
+  const output = await deliver(state, client, packet(state, 'MIT-SHM', MIT_SHM.AttachFd, attach_fd_body(0x400000)), [
+    63,
+    64,
+  ])
   is_error(output, ERROR.Value)
   assert.deepEqual(shim.closed, [63], 'only the claimed descriptor closes')
   assert.deepEqual(client.fds, [64], 'the surplus stays for the next fd-bearing request')

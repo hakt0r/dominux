@@ -1,4 +1,4 @@
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { build_message, parse_message } from '../src/dbus/message.js'
 import { create_framer } from '../src/dbusd/framing.js'
 import { create_loopback_transport } from '../src/dbusd/loopback.js'
@@ -105,7 +105,9 @@ await test('signal fanout matches rules and resolves well-known senders at deliv
   const c = await connect_hello(server, transport)
   await driver_call(server, a.client, 'RequestName', 'su', ['org.example.Svc', 1])
   take_messages(a.client)
-  await driver_call(server, b.client, 'AddMatch', 's', ["type='signal',sender='org.example.Svc',interface='org.example.Iface',member='Ping'"])
+  await driver_call(server, b.client, 'AddMatch', 's', [
+    "type='signal',sender='org.example.Svc',interface='org.example.Iface',member='Ping'",
+  ])
   await driver_call(server, c.client, 'AddMatch', 's', ["type='signal',sender='other.Service'"])
   a.client.raw.send(emit_signal(a.client, { signature: 's', body: ['hi'] }))
   await server.tick()
@@ -175,7 +177,9 @@ await test('path_namespace and arg0 match rules filter broadcasts', async () => 
 await test('NameOwnerChanged broadcasts to matching listeners on Hello, RequestName and ReleaseName', async () => {
   const { transport, server } = make_bus()
   const watcher = await connect_hello(server, transport)
-  await driver_call(server, watcher.client, 'AddMatch', 's', ["type='signal',sender='org.freedesktop.DBus',member='NameOwnerChanged'"])
+  await driver_call(server, watcher.client, 'AddMatch', 's', [
+    "type='signal',sender='org.freedesktop.DBus',member='NameOwnerChanged'",
+  ])
   take_messages(watcher.client)
   const first = await connect_hello(server, transport)
   const hello_changed = take_messages(watcher.client)

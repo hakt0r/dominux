@@ -2,7 +2,7 @@
 // teardown, so a wallpaper setter that exits with RetainPermanent does not
 // blank the root window.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { free_resources } from '../src/server/connection.js'
 
 const fixture = (mode) => {

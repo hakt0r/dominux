@@ -1,6 +1,6 @@
 // install-native — manifest library copying, optional popup tolerance and the manifest written for compiled installs.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { mkdir, readFile, remove, writeFile } from 'rt:io'
 import { sha256 } from '../tools/cli/manifest.js'
 import { TREE_ITEMS } from '../tools/cli/layout.js'
@@ -49,7 +49,12 @@ await test('copy_libraries copies an optional popup when present', async () => {
   await writeFile(`${root}/share/native/libdominux-popup.so.1`, popup_bytes)
   const libraries = [
     { name: 'libdominux.so.1', aliases: ['libdominux.so'], required: true, sha256: await sha256(shim) },
-    { name: 'libdominux-popup.so.1', aliases: ['libdominux-popup.so'], required: false, sha256: await sha256(popup_bytes) },
+    {
+      name: 'libdominux-popup.so.1',
+      aliases: ['libdominux-popup.so'],
+      required: false,
+      sha256: await sha256(popup_bytes),
+    },
   ]
   const staging = `${root}/staging`
   await mkdir(staging)

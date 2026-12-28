@@ -1,14 +1,14 @@
 // xfixes-clip — XFIXES region clips feed the GC and picture clip values that
 // core drawing and RENDER actually consult.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { ROOT_WINDOW } from '../src/server/state.js'
 import { picture_format } from 'rt:x11/server/pictures.js'
 import { drawable_image } from '../src/server/drawables.js'
 import { renderer_of } from '../src/server/render_ops.js'
 import { CORE } from 'rt:x11/server/protocol/opcodes.js'
 import { XFIXES } from 'rt:x11/server/protocol/xfixes.js'
-import { named_body, open_client, request, send, u16, u32, i16 } from './wire.js'
+import { i16, named_body, open_client, request, send, u16, u32 } from './wire.js'
 
 const headless = () => {
   const opened = open_client()
@@ -16,19 +16,38 @@ const headless = () => {
   return opened
 }
 
-const major_of = (state, client) =>
-  send(state, client, request(CORE.QueryExtension, 0, named_body('XFIXES'))).bytes[9]
+const major_of = (state, client) => send(state, client, request(CORE.QueryExtension, 0, named_body('XFIXES'))).bytes[9]
 
 const create_region = (state, client, xfixes, id, rects) =>
-  send(state, client, request(xfixes, XFIXES.CreateRegion, [
-    ...u32(id), ...rects.flatMap((box) => [...i16(box.x), ...i16(box.y), ...u16(box.width), ...u16(box.height)]),
-  ]))
+  send(
+    state,
+    client,
+    request(xfixes, XFIXES.CreateRegion, [
+      ...u32(id),
+      ...rects.flatMap((box) => [...i16(box.x), ...i16(box.y), ...u16(box.width), ...u16(box.height)]),
+    ]),
+  )
 
 const fill_picture = (state, client, render, picture, value, size) =>
-  send(state, client, request(render, 26, [
-    1, 0, 0, 0, ...u32(picture), ...u16(value), ...u16(value), ...u16(value), ...u16(0xffff),
-    ...i16(0), ...i16(0), ...u16(size), ...u16(size),
-  ]))
+  send(
+    state,
+    client,
+    request(render, 26, [
+      1,
+      0,
+      0,
+      0,
+      ...u32(picture),
+      ...u16(value),
+      ...u16(value),
+      ...u16(value),
+      ...u16(0xffff),
+      ...i16(0),
+      ...i16(0),
+      ...u16(size),
+      ...u16(size),
+    ]),
+  )
 
 const read_pixels = async (state, id, width, height) => {
   const renderer = renderer_of(state)
@@ -49,10 +68,23 @@ await test('SetGCClipRegion clips PutImage through the GC clip values', async ()
   create_region(state, client, xfixes, region, [{ x: 0, y: 0, width: 2, height: 1 }])
   send(state, client, request(xfixes, XFIXES.SetGCClipRegion, [...u32(gc), ...u32(region), ...i16(1), ...i16(1)]))
   const pixels = Array.from({ length: 8 }, () => [0x33, 0x22, 0x11, 0x00]).flat()
-  send(state, client, request(CORE.PutImage, 2, [
-    ...u32(target), ...u32(gc), ...u16(4), ...u16(2), ...i16(0), ...i16(0),
-    0, 24, 0, 0, ...pixels,
-  ]))
+  send(
+    state,
+    client,
+    request(CORE.PutImage, 2, [
+      ...u32(target),
+      ...u32(gc),
+      ...u16(4),
+      ...u16(2),
+      ...i16(0),
+      ...i16(0),
+      0,
+      24,
+      0,
+      0,
+      ...pixels,
+    ]),
+  )
   const readback = await read_pixels(state, target, 8, 4)
   assert.deepEqual(at(readback, 8, 1, 1), [0x33, 0x22, 0x11, 0xff], 'the first clipped pixel is painted')
   assert.deepEqual(at(readback, 8, 2, 1), [0x33, 0x22, 0x11, 0xff], 'the second clipped pixel is painted')
@@ -67,10 +99,22 @@ await test('SetPictureClipRegion clips RENDER fills through the picture clip val
   const window = client.base | 0x10
   const picture = client.base | 0x11
   const region = client.base | 0x12
-  send(state, client, request(CORE.CreateWindow, 0, [
-    ...u32(window), ...u32(ROOT_WINDOW), ...i16(0), ...i16(0), ...u16(8), ...u16(8),
-    ...u16(0), ...u16(1), ...u32(0), ...u32(0),
-  ]))
+  send(
+    state,
+    client,
+    request(CORE.CreateWindow, 0, [
+      ...u32(window),
+      ...u32(ROOT_WINDOW),
+      ...i16(0),
+      ...i16(0),
+      ...u16(8),
+      ...u16(8),
+      ...u16(0),
+      ...u16(1),
+      ...u32(0),
+      ...u32(0),
+    ]),
+  )
   send(state, client, request(render, 4, [...u32(picture), ...u32(window), ...u32(picture_format(32).id), ...u32(0)]))
   fill_picture(state, client, render, picture, 0xffff, 8)
   create_region(state, client, xfixes, region, [{ x: 0, y: 2, width: 8, height: 2 }])

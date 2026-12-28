@@ -1,11 +1,5 @@
-import { test, assert } from 'test:runner'
-import {
-  DEFAULT_CONFIG_PATH,
-  DEFAULT_SEAT_ID,
-  default_config,
-  load_config,
-  parse_config,
-} from '../src/seat/config.js'
+import { assert, test } from 'test:runner'
+import { default_config, DEFAULT_CONFIG_PATH, DEFAULT_SEAT_ID, load_config, parse_config } from '../src/seat/config.js'
 import { validate_config } from '../src/seat/model.js'
 
 const valid_text = JSON.stringify({
@@ -112,20 +106,21 @@ await test('load_config falls back to one seat when the file is missing', async 
 
 await test('load_config normalizes per-seat descriptors and rejects unleased shared cards', async () => {
   const loaded = await load_config('/etc/dominux/seats.json', {
-    read: async () => JSON.stringify({
-      seats: {
-        seat0: { display: 1, vt: 1, cards: [{ path: '/dev/dri/card0', connectors: ['DP-1'] }] },
-        seat1: {
-          display: 2,
-          vt: 2,
-          vtMode: 'seat',
-          cards: [{ path: '/dev/dri/card1', connectors: ['HDMI-A-1'], shared: true }],
-          inputs: { seat: 'seat1', paths: ['/dev/input/event3'], names: ['Keyboard B'] },
-          profile: 'minimal',
-          lease: { enabled: true },
+    read: async () =>
+      JSON.stringify({
+        seats: {
+          seat0: { display: 1, vt: 1, cards: [{ path: '/dev/dri/card0', connectors: ['DP-1'] }] },
+          seat1: {
+            display: 2,
+            vt: 2,
+            vtMode: 'seat',
+            cards: [{ path: '/dev/dri/card1', connectors: ['HDMI-A-1'], shared: true }],
+            inputs: { seat: 'seat1', paths: ['/dev/input/event3'], names: ['Keyboard B'] },
+            profile: 'minimal',
+            lease: { enabled: true },
+          },
         },
-      },
-    }),
+      }),
   })
   assert.ok(loaded.ok)
   assert.equal(loaded.config.seats.seat1.inputs.seat, 'seat1')
@@ -134,12 +129,13 @@ await test('load_config normalizes per-seat descriptors and rejects unleased sha
   assert.equal(loaded.config.seats.seat1.cards[0].shared, true)
 
   const unleased = await load_config('/etc/dominux/seats.json', {
-    read: async () => JSON.stringify({
-      seats: {
-        seat0: { display: 1, cards: [{ path: '/dev/dri/card0', connectors: ['DP-1'] }] },
-        seat1: { display: 2, cards: [{ path: '/dev/dri/card0', connectors: ['DP-1'], shared: true }] },
-      },
-    }),
+    read: async () =>
+      JSON.stringify({
+        seats: {
+          seat0: { display: 1, cards: [{ path: '/dev/dri/card0', connectors: ['DP-1'] }] },
+          seat1: { display: 2, cards: [{ path: '/dev/dri/card0', connectors: ['DP-1'], shared: true }] },
+        },
+      }),
   })
   assert.equal(unleased.ok, false)
   assert.ok(unleased.errors.some((error) => error.includes('without a lease')))

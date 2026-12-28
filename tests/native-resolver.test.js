@@ -1,7 +1,7 @@
 // native-resolver — candidate order, alias handling and Error-valued failures.
 
-import { test, assert } from 'test:runner'
-import { mkdir, writeFile, remove } from 'rt:io'
+import { assert, test } from 'test:runner'
+import { mkdir, remove, writeFile } from 'rt:io'
 import { candidate_paths, open_native, resolve_path } from '../src/backend/native.js'
 
 let serial = 0

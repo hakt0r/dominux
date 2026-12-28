@@ -1,9 +1,13 @@
-import { test, assert } from 'test:runner'
-import { create_tray_backend, create_embedded_backend, icon_hash } from '../src/tray/backend.js'
+import { assert, test } from 'test:runner'
+import { create_embedded_backend, create_tray_backend, icon_hash } from '../src/tray/backend.js'
 import { item, menu, section } from '../src/tray/provider.js'
 
 const first_menu = () => menu({ title: 'M1', sections: [section('', [item({ action: 'menu:1', label: 'One' })])] })
-const second_menu = () => menu({ title: 'M2', sections: [section('', [item({ action: 'menu:1', label: 'One', checked: true, kind: 'toggle' })])] })
+const second_menu = () =>
+  menu({
+    title: 'M2',
+    sections: [section('', [item({ action: 'menu:1', label: 'One', checked: true, kind: 'toggle' })])],
+  })
 
 const fake_watcher = () => {
   const calls = []
@@ -67,7 +71,13 @@ const fake_watcher = () => {
 }
 
 const fake_notifications = () => {
-  const box = { summary: { count: 2, unread: 1, seq: 7, latest: { id: 3 } }, centre_open: false, pumps: 0, stops: 0, toggles: 0 }
+  const box = {
+    summary: { count: 2, unread: 1, seq: 7, latest: { id: 3 } },
+    centre_open: false,
+    pumps: 0,
+    stops: 0,
+    toggles: 0,
+  }
   return {
     box,
     summary: () => box.summary,

@@ -1,4 +1,4 @@
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { compose_status_icon, overlay_icon } from '../src/icon/composite.js'
 import { target_metrics, tint_icon } from '../src/icon/scale.js'
 
@@ -53,8 +53,15 @@ test('NeedsAttention prefers the attention icon, otherwise the base stays', () =
   const base = solid(1, 1, [1, 1, 1, 255])
   const attention = solid(1, 1, [9, 9, 9, 255])
   const overlay = solid(1, 1, [0, 0, 255, 255])
-  assert.deepEqual([...compose_status_icon({ icon: base, attention, overlay, status: 'Active' }).rgba.slice(0, 4)], [0, 0, 255, 255])
-  assert.deepEqual([...compose_status_icon({ icon: base, attention, overlay, status: 'NeedsAttention' }).rgba.slice(0, 4)], [0, 0, 255, 255])
+  assert.deepEqual([...compose_status_icon({ icon: base, attention, overlay, status: 'Active' }).rgba.slice(0, 4)], [
+    0,
+    0,
+    255,
+    255,
+  ])
+  assert.deepEqual([
+    ...compose_status_icon({ icon: base, attention, overlay, status: 'NeedsAttention' }).rgba.slice(0, 4),
+  ], [0, 0, 255, 255])
   assert.equal(compose_status_icon({ icon: base, attention, overlay: null, status: 'NeedsAttention' }), attention)
   assert.equal(compose_status_icon({ icon: base, attention: null, overlay: null, status: 'NeedsAttention' }), base)
 })

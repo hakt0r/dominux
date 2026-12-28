@@ -1,7 +1,7 @@
 // tray audio levels — the peak pairs libdominux publishes from the two capture
 // streams, normalised for the bar's stereo graph.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { audio_element, normalize_levels, normalize_state } from '../src/tray/audio/state.js'
 
 const SNAPSHOT = {

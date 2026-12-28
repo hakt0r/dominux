@@ -1,8 +1,8 @@
 // launcher cache — the catalog on disk: round trip, staleness, shape drift.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { remove } from 'rt:io'
-import { read_catalog_cache, write_catalog_cache, CACHE_TTL_MS } from '../src/launcher/cache.js'
+import { CACHE_TTL_MS, read_catalog_cache, write_catalog_cache } from '../src/launcher/cache.js'
 import { normalize_config } from '../src/launcher/config.js'
 import { load_catalog_cached, reindex } from '../src/launcher/load.js'
 
@@ -24,12 +24,13 @@ const written = async (objects, now = NOW, source = config) => {
   return { text, ok }
 }
 
-const read = (text, options = {}) => read_catalog_cache('/tmp/d/catalog.json', {
-  config,
-  now: () => NOW,
-  read: async () => text,
-  ...options,
-})
+const read = (text, options = {}) =>
+  read_catalog_cache('/tmp/d/catalog.json', {
+    config,
+    now: () => NOW,
+    read: async () => text,
+    ...options,
+  })
 
 test('a written catalog reads back as objects', async () => {
   const { text, ok } = await written([object('app:a'), object('cmd:b')])
@@ -74,19 +75,36 @@ test('a failed write is reported rather than thrown', async () => {
 test('force bypasses a fresh cache and rewrites it, and reindex is that alias', async () => {
   const root = `/tmp/dominux-launcher-cache-${Date.now()}`
   const cachePath = `${root}/catalog.json`
-  const config = normalize_config({ sources: { path: false, hosts: false, files: false, media: false, collections: false } })
+  const config = normalize_config({
+    sources: { path: false, hosts: false, files: false, media: false, collections: false },
+  })
   const scanners = (id) => ({ desktop: async () => [object(id)] })
 
-  const first = await load_catalog_cached(config, { cachePath, now: () => 1000, ttl: 1e9, scanners: scanners('app:old') })
+  const first = await load_catalog_cached(config, {
+    cachePath,
+    now: () => 1000,
+    ttl: 1e9,
+    scanners: scanners('app:old'),
+  })
   assert.deepEqual(first.objects.map((entry) => entry.id), ['app:old'])
 
-  const cached = await load_catalog_cached(config, { cachePath, now: () => 2000, ttl: 1e9, scanners: scanners('app:new') })
+  const cached = await load_catalog_cached(config, {
+    cachePath,
+    now: () => 2000,
+    ttl: 1e9,
+    scanners: scanners('app:new'),
+  })
   assert.deepEqual(cached.objects.map((entry) => entry.id), ['app:old'])
 
   const forced = await reindex(config, { cachePath, now: () => 3000, scanners: scanners('app:new') })
   assert.deepEqual(forced.objects.map((entry) => entry.id), ['app:new'])
 
-  const reread = await load_catalog_cached(config, { cachePath, now: () => 4000, ttl: 1e9, scanners: scanners('app:newer') })
+  const reread = await load_catalog_cached(config, {
+    cachePath,
+    now: () => 4000,
+    ttl: 1e9,
+    scanners: scanners('app:newer'),
+  })
   assert.deepEqual(reread.objects.map((entry) => entry.id), ['app:new'])
   await remove(root, { recursive: true })
 })

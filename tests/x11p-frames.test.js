@@ -1,7 +1,7 @@
 // x11p-frames — the frame canvas closes the connection it created, and leaves
 // a caller-owned connection open.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { create_frames } from '../src/x11p/frames.js'
 
 const fake_device = {}

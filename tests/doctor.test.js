@@ -1,7 +1,7 @@
 // doctor — the install check must tell a dev checkout apart from an installed
 // tree and still compare the manifest in the latter case.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { install_check, is_dev_checkout } from '../tools/cli/doctor.js'
 
 await test('a dev checkout is a healthy install, not a missing manifest', async () => {

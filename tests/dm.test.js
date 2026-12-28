@@ -1,18 +1,18 @@
 // dm — the display-manager unit, saved state, switch plans and /etc/passwd parsing.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { readFile, remove } from 'rt:io'
-import { human_users, find_user, parse_passwd } from '../tools/dm/users.js'
+import { find_user, human_users, parse_passwd } from '../tools/dm/users.js'
 import {
-  DM_ALIAS,
-  DM_UNIT,
-  KNOWN_DMS,
   current_display_manager,
   disable,
+  DM_ALIAS,
   dm_paths,
+  DM_UNIT,
   enable,
   enable_plan,
   install,
+  KNOWN_DMS,
   normalize_state,
   read_state,
   render_dm_unit,
@@ -135,10 +135,13 @@ await test('resolve_previous prefers the resolved alias and ignores our unit', (
   assert.equal(resolve_previous({ alias: '/usr/lib/systemd/system/lightdm.service' }), 'lightdm.service')
   assert.equal(resolve_previous({ alias: '/etc/systemd/system/dominux-dm.service' }), null)
   assert.equal(resolve_previous({ alias: '/etc/systemd/system/display-manager.service' }), null)
-  assert.equal(resolve_previous({
-    alias: '/etc/systemd/system/dominux-dm.service',
-    enabled: ['ly.service', 'gdm.service'],
-  }), 'ly.service')
+  assert.equal(
+    resolve_previous({
+      alias: '/etc/systemd/system/dominux-dm.service',
+      enabled: ['ly.service', 'gdm.service'],
+    }),
+    'ly.service',
+  )
   assert.equal(resolve_previous({ alias: null, enabled: [] }), null)
   assert.equal(resolve_previous({ alias: '/etc/systemd/system/foo.target', enabled: ['sddm.service'] }), 'sddm.service')
   assert.equal(unit_name('/usr/lib/systemd/system/sddm.service'), 'sddm.service')

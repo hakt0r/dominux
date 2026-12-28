@@ -1,7 +1,7 @@
 // net signals — PropertiesChanged and Settings notifications drive the
 // provider; the timer is only a debounced reconciliation, never the source.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { create_net } from '../src/tray/net/index.js'
 
 const NM = 'org.freedesktop.NetworkManager'
@@ -78,11 +78,14 @@ const address = () =>
 
 const home_profile = () =>
   new Map([
-    ['connection', new Map([
-      ['id', variant('s', 'Home')],
-      ['uuid', variant('s', 'uuid-home')],
-      ['type', variant('s', '802-11-wireless')],
-    ])],
+    [
+      'connection',
+      new Map([
+        ['id', variant('s', 'Home')],
+        ['uuid', variant('s', 'uuid-home')],
+        ['type', variant('s', '802-11-wireless')],
+      ]),
+    ],
     ['802-11-wireless', new Map([['ssid', variant('ay', bytes('Home'))]])],
   ])
 
@@ -117,7 +120,6 @@ const fake_bus = ({ active_state = 2, calls = [], handlers = [] } = {}) => ({
     return () => {}
   },
 })
-
 
 const provider_of = async (bus, options = {}) => {
   const provider = create_net({ bus, debounce_ms: 5, activation_timeout: 100, ...options })
@@ -208,4 +210,3 @@ await test('an activating connection that never settles is deactivated with a ti
   const label = rows(provider.menu()).find((entry) => entry.kind === 'label' && entry.tone === 'bad')
   assert.ok(label.label.includes('timed out'))
 })
-

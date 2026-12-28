@@ -1,6 +1,6 @@
 // audio CLI — thin control-socket status/diagnostics client commands.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { AUDIO_USAGE, run } from '../tools/cli/audio.js'
 
 const recorder = (responses = {}) => {
@@ -92,7 +92,10 @@ test('default, volume, mute and suspend map flags onto control requests', async 
   assert.deepEqual(merged.requests, [{ op: 'set_volume', kind: 'source', percent: 50 }])
   const merged_move = await capture(['move', 'speaker'], {}, { flags: { record: '0' } })
   assert.deepEqual(merged_move.requests, [{
-    op: 'move', index: 0, kind: 'source_output', device: 'speaker',
+    op: 'move',
+    index: 0,
+    kind: 'source_output',
+    device: 'speaker',
   }])
 
   const suspend = await capture(['suspend', 'source', 'mic', 'off'], {})

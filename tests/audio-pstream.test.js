@@ -1,6 +1,6 @@
 // audio pstream — descriptor/frame golden bytes, buffering, fragmentation, fd metadata.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import {
   FRAME_FLAG_SHMDATA,
   FRAME_FLAG_SHMDATA_MEMFD_BLOCK,
@@ -146,12 +146,14 @@ test('shm release and revoke frames carry a block id in offset_hi', () => {
   })
   assert.equal(decode_frame(revoke).value.kind, 'shm_revoke')
   assert.equal(decode_frame(revoke).value.block_id, 7)
-  assert.ok(encode_frame({
-    channel: PSTREAM_CHANNEL_PACKET,
-    flags: FRAME_FLAG_SHMRELEASE,
-    block_id: 1,
-    payload: BYTES([1]),
-  }) instanceof Error)
+  assert.ok(
+    encode_frame({
+      channel: PSTREAM_CHANNEL_PACKET,
+      flags: FRAME_FLAG_SHMRELEASE,
+      block_id: 1,
+      payload: BYTES([1]),
+    }) instanceof Error,
+  )
 })
 
 test('frame decode reports partial payloads and malformed flags', () => {

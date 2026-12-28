@@ -1,4 +1,4 @@
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { format_address, parse_address, percent_decode, percent_encode } from '../src/dbus/address.js'
 
 await test('unix abstract addresses parse and decode percent escapes', () => {

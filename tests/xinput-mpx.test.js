@@ -1,10 +1,10 @@
 // xinput-mpx — device-aware XI2 pointer, focus, cursor, client-pointer and
 // active grab behaviour across two live master pairs.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { CORE, ERROR } from 'rt:x11/server/protocol/opcodes.js'
 import { XINPUT, XINPUT_ERROR, XINPUT_EVENT, XINPUT_HIERARCHY } from 'rt:x11/server/protocol/xinput.js'
-import { key, button } from '../src/server/input.js'
+import { button, key } from '../src/server/input.js'
 import { active_keyboard } from 'rt:x11/server/grabs.js'
 import { create_client, receive } from '../src/server/connection.js'
 import { open_client, request, send, setup_request, u16, u32 } from './wire.js'
@@ -27,8 +27,15 @@ const add_master_body = (name) => {
   const bytes = [...new TextEncoder().encode(name)]
   const words = Math.ceil((8 + bytes.length) / 4)
   const padding = words * 4 - 8 - bytes.length
-  return [...u16(XINPUT_HIERARCHY.AddMaster), ...u16(words), ...u16(bytes.length), 0, 1,
-    ...bytes, ...new Array(padding).fill(0)]
+  return [
+    ...u16(XINPUT_HIERARCHY.AddMaster),
+    ...u16(words),
+    ...u16(bytes.length),
+    0,
+    1,
+    ...bytes,
+    ...new Array(padding).fill(0),
+  ]
 }
 
 const hierarchy = (changes) => [...u16(changes.length), 0, 0, ...changes.flat()]
@@ -75,8 +82,11 @@ await test('XIGetClientPointer uses the XI2 reply layout and preserves set', () 
   assert.equal(before[9], 0, 'padding byte')
   assert.equal(view(before).getUint16(10, true), 2, 'unset replies the core pointer')
 
-  const response = send(state, client, request(major, XINPUT.XISetClientPointer,
-    [...u32(state.screen.root), ...u16(6), ...u16(0)]))
+  const response = send(
+    state,
+    client,
+    request(major, XINPUT.XISetClientPointer, [...u32(state.screen.root), ...u16(6), ...u16(0)]),
+  )
   assert.equal(response, null, 'XISetClientPointer is silent')
   const after = send(state, client, request(major, XINPUT.XIGetClientPointer, u32(state.screen.root))).bytes
   assert.equal(after[8], 1, 'set is reported')
@@ -88,12 +98,14 @@ await test('XISetClientPointer rejects a slave or non-pointer device', () => {
   const { state, client, major } = scene()
   const firstError = state.byName.get('XInputExtension').firstError
   state.input.devices.push({ id: 8, name: 'mouse', use: 'slave', type: 'pointer', attachment: 6, enabled: true })
-  const slave = send(state, client, request(major, XINPUT.XISetClientPointer,
-    [...u32(state.screen.root), ...u16(8), ...u16(0)])).bytes
+  const slave =
+    send(state, client, request(major, XINPUT.XISetClientPointer, [...u32(state.screen.root), ...u16(8), ...u16(0)]))
+      .bytes
   assert.equal(slave[0], 0)
   assert.equal(slave[1], firstError + XINPUT_ERROR.BadDevice)
-  const keyboard = send(state, client, request(major, XINPUT.XISetClientPointer,
-    [...u32(state.screen.root), ...u16(7), ...u16(0)])).bytes
+  const keyboard =
+    send(state, client, request(major, XINPUT.XISetClientPointer, [...u32(state.screen.root), ...u16(7), ...u16(0)]))
+      .bytes
   assert.equal(keyboard[0], 0)
   assert.equal(keyboard[1], firstError + XINPUT_ERROR.BadDevice)
 })
@@ -109,16 +121,37 @@ await test('core pointer requests follow the ClientPointer', () => {
   assert.equal(view(query).getInt16(16, true), 44, 'QueryPointer reads the client pointer x')
   assert.equal(view(query).getInt16(18, true), 45, 'QueryPointer reads the client pointer y')
 
-  send(state, client, request(CORE.WarpPointer, 0, [
-    ...u32(0), ...u32(state.screen.root), ...u16(0), ...u16(0), ...u16(0), ...u16(0), ...u16(30), ...u16(31),
-  ]))
+  send(
+    state,
+    client,
+    request(CORE.WarpPointer, 0, [
+      ...u32(0),
+      ...u32(state.screen.root),
+      ...u16(0),
+      ...u16(0),
+      ...u16(0),
+      ...u16(0),
+      ...u16(30),
+      ...u16(31),
+    ]),
+  )
   assert.equal(second.pointer.x, 30, 'core WarpPointer moves the ClientPointer')
   assert.equal(second.pointer.y, 31)
   assert.notEqual(state.input.pointer.x, 30, 'the core pointer is untouched')
 
-  const grab = send(state, client, request(CORE.GrabPointer, 0, [
-    ...u32(state.screen.root), ...u16(0), 1, 1, ...u32(0), ...u32(0), ...u32(0),
-  ])).bytes
+  const grab = send(
+    state,
+    client,
+    request(CORE.GrabPointer, 0, [
+      ...u32(state.screen.root),
+      ...u16(0),
+      1,
+      1,
+      ...u32(0),
+      ...u32(0),
+      ...u32(0),
+    ]),
+  ).bytes
   assert.equal(grab[1], 0, 'the core grab succeeds on the ClientPointer master')
   assert.equal(second.grabs.pointer.client, client)
   assert.equal(state.input.grabs.pointer, null, 'the core master has no grab')
@@ -132,23 +165,22 @@ await test('XIQueryPointer honours deviceid and resolves an attached slave to it
   second.pointer.buttons = 1 << 1
   const root = state.screen.root
 
-  const direct = send(state, client, request(major, XINPUT.XIQueryPointer,
-    [...u32(root), ...u16(6), ...u16(0)])).bytes
+  const direct = send(state, client, request(major, XINPUT.XIQueryPointer, [...u32(root), ...u16(6), ...u16(0)])).bytes
   assert.equal(direct[0], 1)
   assert.equal(view(direct).getInt32(16, true), 70 * SLOT, 'root x comes from the selected master')
   assert.equal(view(direct).getInt32(20, true), 80 * SLOT, 'root y comes from the selected master')
   assert.equal(view(direct).getUint32(56, true), 1 << 1, 'button state comes from that master')
 
   state.input.devices.push({ id: 8, name: 'seat B mouse', use: 'slave', type: 'pointer', attachment: 6, enabled: true })
-  const viaSlave = send(state, client, request(major, XINPUT.XIQueryPointer,
-    [...u32(root), ...u16(8), ...u16(0)])).bytes
+  const viaSlave =
+    send(state, client, request(major, XINPUT.XIQueryPointer, [...u32(root), ...u16(8), ...u16(0)])).bytes
   assert.equal(viaSlave[0], 1)
   assert.equal(view(viaSlave).getInt32(16, true), 70 * SLOT, 'a slave resolves to its attached master')
 
   send(state, client, request(major, XINPUT.XIChangeHierarchy, hierarchy([detach_slave(8)])))
   const firstError = state.byName.get('XInputExtension').firstError
-  const floating = send(state, client, request(major, XINPUT.XIQueryPointer,
-    [...u32(root), ...u16(8), ...u16(0)])).bytes
+  const floating =
+    send(state, client, request(major, XINPUT.XIQueryPointer, [...u32(root), ...u16(8), ...u16(0)])).bytes
   assert.equal(floating[0], 0)
   assert.equal(floating[1], firstError + XINPUT_ERROR.BadDevice, 'a floating slave is BadDevice')
 })
@@ -159,8 +191,16 @@ await test('XIWarpPointer moves only the named master and rejects floating devic
   const core = { x: state.input.pointer.x, y: state.input.pointer.y }
   const fp = (value) => u32(Math.round(value * SLOT))
   const body = (deviceid) => [
-    ...u32(0), ...u32(state.screen.root), ...fp(0), ...fp(0), ...u16(0), ...u16(0),
-    ...fp(123), ...fp(234), ...u16(deviceid), ...u16(0),
+    ...u32(0),
+    ...u32(state.screen.root),
+    ...fp(0),
+    ...fp(0),
+    ...u16(0),
+    ...u16(0),
+    ...fp(123),
+    ...fp(234),
+    ...u16(deviceid),
+    ...u16(0),
   ]
   send(state, client, request(major, XINPUT.XIWarpPointer, body(6)))
   assert.equal(second.pointer.x, 123, 'the second pointer warped')
@@ -181,8 +221,11 @@ await test('XIChangeCursor applies a cursor to the named master only', () => {
   const cursorId = 0x770001
   state.resources.set(cursorId, { type: 'cursor', id: cursorId, owner: client.id, kind: 'glyph', sourceChar: 34 })
   const before = state.cursor
-  const response = send(state, client, request(major, XINPUT.XIChangeCursor,
-    [...u32(state.screen.root), ...u32(cursorId), ...u16(6), ...u16(0)]))
+  const response = send(
+    state,
+    client,
+    request(major, XINPUT.XIChangeCursor, [...u32(state.screen.root), ...u32(cursorId), ...u16(6), ...u16(0)]),
+  )
   assert.equal(response, null)
   assert.equal(second.cursor.xi.cursor, cursorId, 'the request is recorded on the master cursor')
   assert.equal(second.cursor.resourceId, cursorId)
@@ -195,8 +238,11 @@ await test('XISetFocus and XIGetFocus target the named master keyboard', () => {
   const { state, client, major } = scene()
   const second = state.input.masters.get(6)
   const root = state.screen.root
-  const response = send(state, client, request(major, XINPUT.XISetFocus,
-    [...u32(root), ...u32(0), ...u16(7), ...u16(0)]))
+  const response = send(
+    state,
+    client,
+    request(major, XINPUT.XISetFocus, [...u32(root), ...u32(0), ...u16(7), ...u16(0)]),
+  )
   assert.equal(response, null)
   assert.equal(second.keyboard.focus, root, 'the second keyboard focus moved')
   assert.equal(state.input.keyboard.focus, 1, 'the core keyboard focus is unchanged')
@@ -215,8 +261,16 @@ await test('active XI2 grabs are isolated per master and freeze that master only
   other.out.length = 0
   const second = state.input.masters.get(6)
   const grab = (deviceid, mask = [KEY_PRESS, KEY_RELEASE]) => [
-    ...u32(state.screen.root), ...u32(0), ...u32(0), ...u16(deviceid),
-    0, 1, 0, 0, ...u16(mask.length), ...mask.flatMap(u32),
+    ...u32(state.screen.root),
+    ...u32(0),
+    ...u32(0),
+    ...u16(deviceid),
+    0,
+    1,
+    0,
+    0,
+    ...u16(mask.length),
+    ...mask.flatMap(u32),
   ]
   const first = send(state, client, request(major, XINPUT.XIGrabDevice, grab(6))).bytes
   assert.equal(first[8], 0, 'the second master grab succeeds')
@@ -238,7 +292,11 @@ await test('active XI2 grabs are isolated per master and freeze that master only
   assert.equal(secondFrozen[8], 0, 'the owner can re-grab its master')
   assert.equal(state.input.grabs.keyboardFrozen, true, 'the core keyboard keeps its own Sync freeze')
 
-  assert.deepEqual(second.grabs.keyboard.xiMask, [KEY_PRESS, KEY_RELEASE], `mask ${JSON.stringify(second.grabs.keyboard.xiMask)}`)
+  assert.deepEqual(
+    second.grabs.keyboard.xiMask,
+    [KEY_PRESS, KEY_RELEASE],
+    `mask ${JSON.stringify(second.grabs.keyboard.xiMask)}`,
+  )
   assert.equal(state.resources.has(second.grabs.keyboard.window), true, 'grab window resolves')
   assert.equal(second.grabs.keyboard.client, client, 'grab owner is this client')
   client.out.length = 0
@@ -249,8 +307,7 @@ await test('active XI2 grabs are isolated per master and freeze that master only
   key(state, 41, true)
   assert.equal(state.input.grabs.keyboardPending.length, 1, 'the core master queues independently')
 
-  receive(state, client, request(major, XINPUT.XIAllowEvents,
-    [...u32(0), ...u16(7), 1, 0]))
+  receive(state, client, request(major, XINPUT.XIAllowEvents, [...u32(0), ...u16(7), 1, 0]))
   assert.equal(second.grabs.keyboardFrozen, false, 'XIAllowEvents thaws the second master')
   assert.equal(state.input.grabs.keyboardFrozen, true, 'the core master stays frozen')
   assert.equal(second.grabs.keyboardPending.length, 0, 'the second queue flushed')
@@ -263,10 +320,21 @@ await test('active XI2 grabs are isolated per master and freeze that master only
 await test('a passive grab on a second master matches only that master', () => {
   const { state, client, major } = scene()
   const passive = [
-    ...u32(0), ...u32(state.screen.root), ...u32(0), ...u32(1),
-    ...u16(6), ...u16(1), ...u16(1),
-    0, 1, 1, 1, 0, 0,
-    ...u32(BUTTON_PRESS), ...u32(0x80000000),
+    ...u32(0),
+    ...u32(state.screen.root),
+    ...u32(0),
+    ...u32(1),
+    ...u16(6),
+    ...u16(1),
+    ...u16(1),
+    0,
+    1,
+    1,
+    1,
+    0,
+    0,
+    ...u32(BUTTON_PRESS),
+    ...u32(0x80000000),
   ]
   const reply = send(state, client, request(major, XINPUT.XIPassiveGrabDevice, passive)).bytes
   assert.equal(reply[0], 1)

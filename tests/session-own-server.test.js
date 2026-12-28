@@ -1,4 +1,4 @@
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { seat_env_values, seat_hook, seat_server_args, seat_server_env } from '../tools/session/seat.js'
 import { server_options } from '../tools/session/server.js'
 
@@ -58,24 +58,38 @@ await test('the seat hook merges DM environment and explicit session flags', () 
   assert.equal(seat_hook({}, {}).ownServer, false)
   assert.equal(seat_hook({}, { DOMINUX_OWN_SERVER: '1' }).ownServer, true)
   assert.equal(seat_hook({}, { DOMINUX_FAST_SWITCH: '1' }).fastSwitch, true)
-  assert.deepEqual(seat_env_values(() => 'v'), Object.fromEntries(Object.keys(seat_env_values((key) => key)).map((key) => [key, 'v'])))
+  assert.deepEqual(
+    seat_env_values(() => 'v'),
+    Object.fromEntries(Object.keys(seat_env_values((key) => key)).map((key) => [key, 'v'])),
+  )
 })
 
 await test('seat hook flags become explicit server argv and environment', () => {
   const hook = seat_hook({ ownServer: true }, environment)
   assert.deepEqual(seat_server_args(hook), [
-    '-seat', 'seat1',
-    '-cards', '/dev/dri/card1',
-    '-outputs', 'HDMI-A-1',
-    '-input', '/dev/input/event1,Keyboard B',
-    '-vt', '2',
-    '-vt-mode', 'seat',
+    '-seat',
+    'seat1',
+    '-cards',
+    '/dev/dri/card1',
+    '-outputs',
+    'HDMI-A-1',
+    '-input',
+    '/dev/input/event1,Keyboard B',
+    '-vt',
+    '2',
+    '-vt-mode',
+    'seat',
     '-no-auto-activate',
-    '-auth', '/run/dominux/seats/seat1/auth/user-abc',
-    '-auth-dir', '/run/dominux/seats/seat1/auth',
-    '-display-file', '/run/dominux/seats/seat1/display.json',
-    '-lease-fd', '9',
-    '-lease-socket', '/run/dominux/seatd.sock',
+    '-auth',
+    '/run/dominux/seats/seat1/auth/user-abc',
+    '-auth-dir',
+    '/run/dominux/seats/seat1/auth',
+    '-display-file',
+    '/run/dominux/seats/seat1/display.json',
+    '-lease-fd',
+    '9',
+    '-lease-socket',
+    '/run/dominux/seatd.sock',
     '-lease',
   ])
   const env = seat_server_env(hook)

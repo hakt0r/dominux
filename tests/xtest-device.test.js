@@ -1,7 +1,7 @@
 // xtest-device — XTestFakeInput honours the trailing deviceid byte, routing
 // synthetic input to the named master or through an attached slave.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { CORE } from 'rt:x11/server/protocol/opcodes.js'
 import { XINPUT, XINPUT_HIERARCHY } from 'rt:x11/server/protocol/xinput.js'
 import { XTEST, XTEST_FAKE_INPUT } from 'rt:x11/server/protocol/xtest.js'
@@ -22,17 +22,34 @@ const add_master_body = (name) => {
   const bytes = [...new TextEncoder().encode(name)]
   const words = Math.ceil((8 + bytes.length) / 4)
   const padding = words * 4 - 8 - bytes.length
-  return [...u16(XINPUT_HIERARCHY.AddMaster), ...u16(words), ...u16(bytes.length), 0, 1,
-    ...bytes, ...new Array(padding).fill(0)]
+  return [
+    ...u16(XINPUT_HIERARCHY.AddMaster),
+    ...u16(words),
+    ...u16(bytes.length),
+    0,
+    1,
+    ...bytes,
+    ...new Array(padding).fill(0),
+  ]
 }
 const attach_slave = (id, master) => [...u16(XINPUT_HIERARCHY.AttachSlave), ...u16(2), ...u16(id), ...u16(master)]
 const detach_slave = (id) => [...u16(XINPUT_HIERARCHY.DetachSlave), ...u16(2), ...u16(id), 0, 0]
 
 const fake_body = ({ type, detail = 0, time = 0, root = 0, x = 0, y = 0, deviceid = 0 }) => [
-  type, detail, 0, 0,
-  ...u32(time), ...u32(root), ...u32(0), ...u32(0),
-  ...u16(x & 0xffff), ...u16(y & 0xffff),
-  ...u32(0), ...u16(0), 0, deviceid,
+  type,
+  detail,
+  0,
+  0,
+  ...u32(time),
+  ...u32(root),
+  ...u32(0),
+  ...u32(0),
+  ...u16(x & 0xffff),
+  ...u16(y & 0xffff),
+  ...u32(0),
+  ...u16(0),
+  0,
+  deviceid,
 ]
 
 const scene = () => {
@@ -66,12 +83,20 @@ await test('XTest buttons and keys route to the named master pair', () => {
   const { state, client, xtest } = scene()
   const second = state.input.masters.get(6)
   fake(state, client, xtest, {
-    type: XTEST_FAKE_INPUT.ButtonPress, detail: 1, x: 50, y: 50, deviceid: 6,
+    type: XTEST_FAKE_INPUT.ButtonPress,
+    detail: 1,
+    x: 50,
+    y: 50,
+    deviceid: 6,
   })
   assert.equal(second.pointer.buttons, 1, 'the second pointer holds button 1')
   assert.equal(state.input.pointer.buttons, 0, 'the core pointer button state is untouched')
   fake(state, client, xtest, {
-    type: XTEST_FAKE_INPUT.ButtonRelease, detail: 1, x: 50, y: 50, deviceid: 6,
+    type: XTEST_FAKE_INPUT.ButtonRelease,
+    detail: 1,
+    x: 50,
+    y: 50,
+    deviceid: 6,
   })
   assert.equal(second.pointer.buttons, 0, 'the release clears the second pointer')
 
@@ -92,7 +117,8 @@ await test('XTest deviceid 0 keeps the core pair and a slave resolves to its mas
   assert.equal(state.input.keysDown.has(41), true, 'default deviceid targets the core keyboard')
 
   const evdev = create_device({
-    name: 'seat B mouse', path: '/dev/input/event9',
+    name: 'seat B mouse',
+    path: '/dev/input/event9',
     caps: { pointer: true, left: true, relative: true, buttonCount: 5 },
   })
   const slave = attach_evdev(state, evdev)

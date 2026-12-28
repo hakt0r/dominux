@@ -1,14 +1,14 @@
 // notify-icons — app_icon / desktop-entry / image-data / image-path resolution
 // to RGBA and data URIs, toast and centre rendering, and truthful capabilities.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import {
-  NOTIFICATIONS_INTERFACE,
-  NOTIFICATIONS_PATH,
   create_notification_icons,
   create_notifications,
   decode_image_data,
   has_icon_source,
+  NOTIFICATIONS_INTERFACE,
+  NOTIFICATIONS_PATH,
   parse_desktop_icon,
 } from '../src/notify/index.js'
 
@@ -16,7 +16,8 @@ const settle = async (rounds = 24) => {
   for (let index = 0; index < rounds; index += 1) await Promise.resolve()
 }
 
-const xpm = (r, g, b) => `/* XPM */
+const xpm = (r, g, b) =>
+  `/* XPM */
 static char * icon_xpm[] = {
 "1 1 1 1",
 "a c #${[r, g, b].map((v) => v.toString(16).padStart(2, '0')).join('')}",
@@ -33,10 +34,22 @@ test('decode_image_data honours rowstride, channels and alpha', () => {
   assert.equal(rgb.width, 2)
   assert.equal(rgb.height, 2)
   assert.deepEqual([...rgb.rgba], [
-    10, 20, 30, 255,
-    40, 50, 60, 255,
-    70, 80, 90, 255,
-    100, 110, 120, 255,
+    10,
+    20,
+    30,
+    255,
+    40,
+    50,
+    60,
+    255,
+    70,
+    80,
+    90,
+    255,
+    100,
+    110,
+    120,
+    255,
   ])
   const rgba = decode_image_data([1, 1, 4, true, 8, 4, Uint8Array.from([1, 2, 3, 4])])
   assert.deepEqual([...rgba.rgba], [1, 2, 3, 4])
@@ -51,7 +64,10 @@ test('decode_image_data honours rowstride, channels and alpha', () => {
 
 test('has_icon_source detects app_icon, image hints and desktop-entry', () => {
   assert.equal(has_icon_source({ app_icon: 'mail' }), true)
-  assert.equal(has_icon_source({ app_icon: '', hints: new Map([['image-data', [1, 1, 4, true, 8, 4, new Uint8Array(4)]]]) }), true)
+  assert.equal(
+    has_icon_source({ app_icon: '', hints: new Map([['image-data', [1, 1, 4, true, 8, 4, new Uint8Array(4)]]]) }),
+    true,
+  )
   assert.equal(has_icon_source({ app_icon: '', hints: new Map([['image_path', '/x.png']]) }), true)
   assert.equal(has_icon_source({ app_icon: '', hints: new Map([['desktop-entry', 'mail']]) }), true)
   assert.equal(has_icon_source({ app_icon: '', hints: new Map([['urgency', 2]]) }), false)
@@ -111,7 +127,10 @@ test('absolute image-path and SVG app_icon load through the injected filesystem'
   assert.equal(xpm_icon.source, 'image-path')
   assert.equal(xpm_icon.path, '/icons/app.xpm')
   assert.deepEqual([...xpm_icon.rgba], [7, 8, 9, 255])
-  assert.equal(xpm_icon.data_uri, (await icons.resolve({ hints: new Map([['image_path', '/icons/app.xpm']]) })).data_uri)
+  assert.equal(
+    xpm_icon.data_uri,
+    (await icons.resolve({ hints: new Map([['image_path', '/icons/app.xpm']]) })).data_uri,
+  )
   const svg_icon = await icons.resolve({ app_icon: '/icons/app.svg' })
   assert.equal(svg_icon.format, 'svg')
   assert.equal(svg_icon.source, 'app-icon')
@@ -300,7 +319,10 @@ test('image-data hints render without a resolver and invalid hints fall back', a
 
 test('desktop-entry accepts an absolute path and image-path loads file:// names', async () => {
   const files = new Map([
-    ['/usr/share/applications/chat.desktop', new TextEncoder().encode('[Desktop Entry]\nName=Chat\nIcon=/icons/chat.xpm\n')],
+    [
+      '/usr/share/applications/chat.desktop',
+      new TextEncoder().encode('[Desktop Entry]\nName=Chat\nIcon=/icons/chat.xpm\n'),
+    ],
     ['/icons/chat.xpm', new TextEncoder().encode(xpm(11, 22, 33))],
   ])
   const icons = create_notification_icons({
@@ -311,7 +333,10 @@ test('desktop-entry accepts an absolute path and image-path loads file:// names'
     },
     env: (name) => (name === 'HOME' ? '/home/u' : name === 'XDG_DATA_DIRS' ? '/usr/share' : null),
   })
-  const desktop = await icons.resolve({ app_icon: '', hints: new Map([['desktop-entry', '/usr/share/applications/chat.desktop']]) })
+  const desktop = await icons.resolve({
+    app_icon: '',
+    hints: new Map([['desktop-entry', '/usr/share/applications/chat.desktop']]),
+  })
   assert.equal(desktop.source, 'desktop-entry')
   assert.deepEqual([...desktop.rgba], [11, 22, 33, 255])
   const path_hint = await icons.resolve({ hints: new Map([['image-path', 'file:///icons/chat.xpm']]) })

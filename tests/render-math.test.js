@@ -1,6 +1,6 @@
 // render-math — gradient direction, repeat wrapping and clip rectangle merging.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { gradient_color, gradient_sample } from 'rt:x11/server/pictures.js'
 import { merge_rects } from '../src/server/render_ops.js'
 
@@ -42,15 +42,19 @@ await test('linear repeat modes wrap instead of clamping', () => {
 await test('radial and conical gradients are computed in pixel space', () => {
   const radial = {
     type: 'radial',
-    inner: { x: 0, y: 0 }, outer: { x: 0, y: 0 },
-    innerRadius: 0, outerRadius: 10 * FIXED,
+    inner: { x: 0, y: 0 },
+    outer: { x: 0, y: 0 },
+    innerRadius: 0,
+    outerRadius: 10 * FIXED,
     stops: [stop(0, 0xffff, 0, 0), stop(1, 0, 0, 0xffff)],
   }
   assert.ok(near(gradient_color(radial, 0, 0).red, 0xffff), 'radial center is the inner stop')
   assert.ok(near(gradient_color(radial, 10, 0).blue, 0xffff), 'radial edge is the outer stop')
 
   const conical = {
-    type: 'conical', center: { x: 0, y: 0 }, angle: 0,
+    type: 'conical',
+    center: { x: 0, y: 0 },
+    angle: 0,
     stops: [stop(0, 0xffff, 0, 0), stop(1, 0, 0, 0xffff)],
   }
   const zero = gradient_color(conical, 10, 0)

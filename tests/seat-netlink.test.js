@@ -1,22 +1,25 @@
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import {
   AF_NETLINK,
-  NETLINK_KOBJECT_UEVENT,
-  UEVENT_GROUP,
   create_uevent_listener,
   decode_sockaddr_nl,
   encode_sockaddr_nl,
   is_device_uevent,
+  NETLINK_KOBJECT_UEVENT,
+  UEVENT_GROUP,
 } from '../src/seat/netlink.js'
 
 const encoder = new TextEncoder()
 
-const uevent = (action, devpath, extra = []) => encoder.encode([
-  `${action}@${devpath}`,
-  `ACTION=${action}`,
-  `DEVPATH=${devpath}`,
-  ...extra,
-].join('\0') + '\0')
+const uevent = (action, devpath, extra = []) =>
+  encoder.encode(
+    [
+      `${action}@${devpath}`,
+      `ACTION=${action}`,
+      `DEVPATH=${devpath}`,
+      ...extra,
+    ].join('\0') + '\0',
+  )
 
 const fake_transport = (messages = []) => {
   const state = {

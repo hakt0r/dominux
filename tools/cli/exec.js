@@ -1,6 +1,5 @@
-// exec — thin, named wrappers over rt:process for the CLI.
 import { Command } from 'rt:process'
-const the_error = (error) => error
+import { the_error } from '../../src/async.js'
 export const run = (argv, options = {}) =>
   new Command(argv[0], { args: argv.slice(1), ...options }).output().catch(the_error)
 export const run_text = async (argv, options = {}) => {
@@ -13,9 +12,18 @@ export const run_trimmed = async (argv, options = {}) => {
   return text === null ? null : text.trim()
 }
 export const run_inherit = (argv, options = {}) =>
-  new Command(argv[0], { args: argv.slice(1), stdin: 'inherit', stdout: 'inherit', stderr: 'inherit',...options,}).status().catch(the_error)
+  new Command(argv[0], { args: argv.slice(1), stdin: 'inherit', stdout: 'inherit', stderr: 'inherit', ...options })
+    .status().catch(the_error)
 export const run_as = (argv, { uid, gid, ...options } = {}) =>
-  new Command(argv[0], { args: argv.slice(1), uid, gid, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit',...options,}).status().catch(the_error)
+  new Command(argv[0], {
+    args: argv.slice(1),
+    uid,
+    gid,
+    stdin: 'inherit',
+    stdout: 'inherit',
+    stderr: 'inherit',
+    ...options,
+  }).status().catch(the_error)
 export const has = async (program) => {
   const path = await run_trimmed(['sh', '-c', `command -v ${program}`]).catch(the_error)
   return path !== null && path !== ''

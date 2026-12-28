@@ -1,17 +1,20 @@
 // launcher files — the shared walk, media typing, collection parsing, and the
 // file verbs against a real temporary directory.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { mkdir, readFile, remove, writeFile } from 'rt:io'
-import {
-  collection_object,
-  collection_targets,
-  parse_collections,
-} from '../src/launcher/catalogs/collections.js'
+import { collection_object, collection_targets, parse_collections } from '../src/launcher/catalogs/collections.js'
 import { catalog_walk, classify, scan_files } from '../src/launcher/catalogs/files.js'
 import { media_object, scan_media } from '../src/launcher/catalogs/media.js'
 import { parse_user_dirs, walk_roots } from '../src/launcher/catalogs/walk.js'
-import { archive_argv, copy_entry, duplicate_entry, move_entry, rename_entry, trash_entry } from '../src/launcher/files.js'
+import {
+  archive_argv,
+  copy_entry,
+  duplicate_entry,
+  move_entry,
+  rename_entry,
+  trash_entry,
+} from '../src/launcher/files.js'
 
 const entry = (dir, name, kind) => ({ name, path: `${dir}/${name}`, kind })
 
@@ -53,7 +56,11 @@ const listing = {
 }
 
 const dirs = new Set(['/media', '/media/films'])
-const inspect = async (path) => ({ is_dir: dirs.has(path), is_file: !dirs.has(path), size: path.endsWith('a.jpg') ? 12 : 34 })
+const inspect = async (path) => ({
+  is_dir: dirs.has(path),
+  is_file: !dirs.has(path),
+  size: path.endsWith('a.jpg') ? 12 : 34,
+})
 const list = async (path) => listing[path] ?? []
 
 test('the walk skips hidden and vendored directories, sizes files and honours depth', async () => {
@@ -129,7 +136,14 @@ test('the media catalog promotes video, audio and pictures with kind keywords', 
 test('collections accept both the documented shape and a bare array', () => {
   const text = JSON.stringify({
     collections: [
-      { id: 'faves', label: 'Favourites', icon: 'starred', keywords: ['best'], paths: ['/m/a.jpg', '/m/b.mp4'], query: '' },
+      {
+        id: 'faves',
+        label: 'Favourites',
+        icon: 'starred',
+        keywords: ['best'],
+        paths: ['/m/a.jpg', '/m/b.mp4'],
+        query: '',
+      },
       { label: 'Recent', paths: ['/m'] },
       { paths: [] },
     ],
@@ -198,8 +212,10 @@ test('trash moves the file under the XDG data home and writes .trashinfo', async
   const dataHome = `${root}/data`
   const now = () => new Date(2024, 0, 2, 3, 4, 5).getTime()
   assert.equal(await trash_entry(`${root}/a b.txt`, { dataHome, now }), true)
-  assert.equal(await readFile(`${dataHome}/Trash/info/a b.txt.trashinfo`, { encoding: 'utf8' }),
-    `[Trash Info]\nPath=${root}/a%20b.txt\nDeletionDate=2024-01-02T03:04:05\n`)
+  assert.equal(
+    await readFile(`${dataHome}/Trash/info/a b.txt.trashinfo`, { encoding: 'utf8' }),
+    `[Trash Info]\nPath=${root}/a%20b.txt\nDeletionDate=2024-01-02T03:04:05\n`,
+  )
   assert.equal(await readFile(`${dataHome}/Trash/files/a b.txt`, { encoding: 'utf8' }), 'gone')
   await cleanup(root)
 })

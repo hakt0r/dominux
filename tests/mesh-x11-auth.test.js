@@ -1,12 +1,12 @@
 // mesh-x11-auth — MIT-MAGIC-COOKIE setup auth, explicit failures, display
 // resolution from the service env and event stashing across roundtrips.
 
-import { test, assert } from 'test:runner'
-import { setup_request, SETUP_PREFIX_BYTES, u16_at } from 'rt:x11/wire.js'
-import { load_auth, cookie_from_xauthority, roundtrip } from 'rt:x11'
-import { resolve_x_endpoint, resolve_xauthority, open_x_connections } from '../src/mesh/connect.js'
-import { should_open_x, service_x_env, prepare_x_adapters } from '../src/mesh/service.js'
-import { encode_entry, authority_entry, COOKIE_NAME } from '../tools/dm/xauth.js'
+import { assert, test } from 'test:runner'
+import { SETUP_PREFIX_BYTES, setup_request, u16_at } from 'rt:x11/wire.js'
+import { cookie_from_xauthority, load_auth, roundtrip } from 'rt:x11'
+import { open_x_connections, resolve_x_endpoint, resolve_xauthority } from '../src/mesh/connect.js'
+import { prepare_x_adapters, service_x_env, should_open_x } from '../src/mesh/service.js'
+import { authority_entry, COOKIE_NAME, encode_entry } from '../tools/dm/xauth.js'
 
 const COOKIE = Uint8Array.from({ length: 16 }, (_, index) => index + 1)
 const authority_bytes = (display = ':1', cookie = COOKIE) =>
@@ -35,31 +35,48 @@ await test('load_auth reads Xauthority for a display and refuses explicit bad au
     return bytes
   }
   const found = await load_auth({
-    display: ':2', xauthority: '/run/auth/user', read_file, env: () => undefined,
+    display: ':2',
+    xauthority: '/run/auth/user',
+    read_file,
+    env: () => undefined,
   })
   assert.ok(!(found instanceof Error), found?.message)
   assert.equal(found.name, COOKIE_NAME)
   assert.deepEqual([...found.data], [...COOKIE])
   const other_display = await load_auth({
-    display: ':3', xauthority: '/run/auth/user', read_file, env: () => undefined,
+    display: ':3',
+    xauthority: '/run/auth/user',
+    read_file,
+    env: () => undefined,
   })
   assert.ok(other_display instanceof Error)
   assert.ok(other_display.message.includes('no MIT-MAGIC-COOKIE-1'))
   const requested = await load_auth({
-    display: ':2', read_file, env: (key) => (key === 'XAUTHORITY' ? '/run/auth/user' : undefined),
+    display: ':2',
+    read_file,
+    env: (key) => (key === 'XAUTHORITY' ? '/run/auth/user' : undefined),
   })
   assert.equal(requested instanceof Error, false)
   const missing_file = await load_auth({
     display: ':2',
     xauthority: '/run/missing',
-    read_file: async () => { throw new Error('ENOENT') },
+    read_file: async () => {
+      throw new Error('ENOENT')
+    },
     env: () => undefined,
   })
   assert.ok(missing_file instanceof Error)
   assert.ok(missing_file.message.includes('cannot read Xauthority'))
-  const invalid = await load_auth({ auth: { name: 'MIT-MAGIC-COOKIE-1', data: new Uint8Array(0) }, env: () => undefined })
+  const invalid = await load_auth({
+    auth: { name: 'MIT-MAGIC-COOKIE-1', data: new Uint8Array(0) },
+    env: () => undefined,
+  })
   assert.ok(invalid instanceof Error)
-  const required = await load_auth({ env: () => undefined, read_file: async () => new Error('missing'), require_auth: true })
+  const required = await load_auth({
+    env: () => undefined,
+    read_file: async () => new Error('missing'),
+    require_auth: true,
+  })
   assert.ok(required instanceof Error)
   const no_auth = await load_auth({ auth: null, env: () => undefined })
   assert.equal(no_auth, null)
@@ -84,7 +101,10 @@ await test('resolve_x_endpoint prefers the session env and resolves XAUTHORITY',
   assert.equal(socket_endpoint.socket, '/tmp/.X11-unix/X9')
   const dominux_display = resolve_x_endpoint({ env: { DOMINUX_DISPLAY: ':5' }, config: { displays: [':1'] } })
   assert.equal(dominux_display.display, ':5')
-  const dominux_socket = resolve_x_endpoint({ env: { DOMINUX_DISPLAY: '/tmp/.X11-unix/X6' }, config: { displays: [':1'] } })
+  const dominux_socket = resolve_x_endpoint({
+    env: { DOMINUX_DISPLAY: '/tmp/.X11-unix/X6' },
+    config: { displays: [':1'] },
+  })
   assert.equal(dominux_socket.socket, '/tmp/.X11-unix/X6')
   const config_only = resolve_x_endpoint({ env: {}, config: { displays: [':2'] } })
   assert.equal(config_only.source, 'config')
@@ -101,13 +121,31 @@ await test('service x env stays quiet without session env and opens injected con
   assert.equal(should_open_x({ env: { DOMINUX_SERVICE: 'mesh' } }, {}, config), true)
   assert.equal(should_open_x({}, { connect_x: false }, config), false)
   assert.equal(should_open_x({}, { display: ':3' }, config), true)
-  assert.equal(service_x_env({ env: { DISPLAY: ':2' } }, {})( 'DISPLAY'), ':2')
+  assert.equal(service_x_env({ env: { DISPLAY: ':2' } }, {})('DISPLAY'), ':2')
 
   const calls = []
   const connections = {
-    source: { send: async () => 1, roundtrip: async () => new Uint8Array(32), close: async () => { calls.push('close-source') } },
-    proxy: { send: async () => 1, roundtrip: async () => new Uint8Array(32), close: async () => { calls.push('close-proxy') } },
-    inject: { send: async () => 1, roundtrip: async () => new Uint8Array(32), close: async () => { calls.push('close-inject') } },
+    source: {
+      send: async () => 1,
+      roundtrip: async () => new Uint8Array(32),
+      close: async () => {
+        calls.push('close-source')
+      },
+    },
+    proxy: {
+      send: async () => 1,
+      roundtrip: async () => new Uint8Array(32),
+      close: async () => {
+        calls.push('close-proxy')
+      },
+    },
+    inject: {
+      send: async () => 1,
+      roundtrip: async () => new Uint8Array(32),
+      close: async () => {
+        calls.push('close-inject')
+      },
+    },
   }
   const prepared = await prepare_x_adapters({
     ctx: {},
@@ -117,7 +155,9 @@ await test('service x env stays quiet without session env and opens injected con
       env: { DISPLAY: ':9' },
     },
     config,
-    manager_options: { clipboard: { on_offer: () => ({ ok: true }), on_request: () => ({ ok: true }), on_data: () => ({ ok: true }) } },
+    manager_options: {
+      clipboard: { on_offer: () => ({ ok: true }), on_request: () => ({ ok: true }), on_data: () => ({ ok: true }) },
+    },
   })
   assert.ok(!(prepared instanceof Error), prepared?.message)
   assert.equal(prepared.manager_options.source_connection, connections.source)
@@ -171,7 +211,9 @@ await test('x connection preparation loads and supplies the native shim to every
       },
     },
     config: { displays: [':5'] },
-    manager_options: { clipboard: { on_offer: () => ({ ok: true }), on_request: () => ({ ok: true }), on_data: () => ({ ok: true }) } },
+    manager_options: {
+      clipboard: { on_offer: () => ({ ok: true }), on_request: () => ({ ok: true }), on_data: () => ({ ok: true }) },
+    },
   })
   assert.ok(!(result instanceof Error), result?.message)
   assert.deepEqual(requests.map((request) => request.role), ['source', 'proxy', 'inject'])

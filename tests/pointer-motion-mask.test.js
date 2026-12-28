@@ -1,7 +1,7 @@
 // pointer-motion-mask — PointerMotion applies without buttons, while held
 // buttons select ButtonMotion and the matching ButtonN Motion masks.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { EVENT, EVENT_MASK } from 'rt:x11/server/protocol/opcodes.js'
 import { create_window, set_event_mask } from 'rt:x11/server/windows.js'
 import { button, motion } from '../src/server/input.js'
@@ -22,8 +22,15 @@ const setup = () => {
   const { state, client } = open_client()
   const root = state.resources.get(state.screen.root)
   const window = create_window(state, client, root, client.base | 0x100, {
-    x: 100, y: 100, width: 400, height: 300, borderWidth: 0,
-    depth: 24, windowClass: 1, visual: state.screen.rootVisual, attributes: {},
+    x: 100,
+    y: 100,
+    width: 400,
+    height: 300,
+    borderWidth: 0,
+    depth: 24,
+    windowClass: 1,
+    visual: state.screen.rootVisual,
+    attributes: {},
   })
   window.mapped = true
   state.input.pointer.x = 150
@@ -57,7 +64,11 @@ await test('held buttons select ButtonMotion and the matching ButtonN Motion bit
   button(state, 1, true)
   fired(sensors)
   motion(state, 160, 150)
-  assert.deepEqual(fired(sensors), ['button', 'b1'], 'button 1 selects ButtonMotion and Button1Motion, not PointerMotion')
+  assert.deepEqual(
+    fired(sensors),
+    ['button', 'b1'],
+    'button 1 selects ButtonMotion and Button1Motion, not PointerMotion',
+  )
 
   button(state, 2, true)
   fired(sensors)

@@ -2,8 +2,9 @@ import { remove } from 'rt:io'
 import { notify_socket_path } from './settings.js'
 import { ensure_socket_directory } from './activation.js'
 import * as sock from '../backend/sock.js'
+import { the_error } from '../async.js'
 export const NOTIFY_MAX_BYTES = 4096, NOTIFY_SOCKET_MODE = 0o600
-const the_error = (error) => error, decoder = new TextDecoder()
+const decoder = new TextDecoder()
 export const sanitize_status = (text) => String(text ?? '').replace(/[\r\n]+/g, ' ').slice(0, 1024)
 export const parse_notify = (text) => {
   const fields = {}
@@ -25,7 +26,8 @@ export const notify_payload = (state = {}) => {
 export const bind_notify_socket = async (spec = {}, options = {}) => {
   const path = spec.path ?? (spec.roots !== undefined ? notify_socket_path(spec, spec.roots) : null)
   if (typeof path !== 'string' || path === '') return new Error('dominux notify: socket path is required')
-  const mode = spec.mode ?? NOTIFY_SOCKET_MODE, dir_error = await ensure_socket_directory(path, { ...options, shared: false })
+  const mode = spec.mode ?? NOTIFY_SOCKET_MODE,
+    dir_error = await ensure_socket_directory(path, { ...options, shared: false })
   if (dir_error instanceof Error) return dir_error
   const fd = await sock.socket_dgram_unix(options.sock_options ?? {})
   if (fd instanceof Error) return fd
@@ -37,7 +39,11 @@ export const bind_notify_socket = async (spec = {}, options = {}) => {
   return { name: spec.name ?? null, path, mode, owned: true, fd }
 }
 const read_notify_datagram = async (fd, options = {}) => {
-  const result = await sock.recv_chunk(typeof fd === 'number' ? fd : fd?.fd, options.max_bytes ?? NOTIFY_MAX_BYTES, options.sock_options ?? {})
+  const result = await sock.recv_chunk(
+    typeof fd === 'number' ? fd : fd?.fd,
+    options.max_bytes ?? NOTIFY_MAX_BYTES,
+    options.sock_options ?? {},
+  )
   if (result instanceof Error || result === null) return result
   return result.eof ? '' : decoder.decode(result.bytes)
 }

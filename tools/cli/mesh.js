@@ -2,9 +2,18 @@ import { env } from 'rt:io'
 import { parse } from './args.js'
 import { RUNTIME_DIR } from './paths.js'
 import { load_config, mesh_config_path, save_config } from '../../src/mesh/config.js'
-import { AUTH_MODES, MESH_DEFAULT_BIND_HOST, format_host_port, mesh_bind_policy, parse_host_port, validate_bind_host } from '../../src/mesh/bind.js'
+import {
+  AUTH_MODES,
+  format_host_port,
+  mesh_bind_policy,
+  MESH_DEFAULT_BIND_HOST,
+  parse_host_port,
+  validate_bind_host,
+} from '../../src/mesh/bind.js'
 import { control_path, control_request } from '../../src/mesh/control.js'
-const the_error = (error) => error, USAGE_CODE = 2
+import { attempt, the_error } from '../../src/async.js'
+import { err_of, out_of } from './output.js'
+const USAGE_CODE = 2
 const USAGE = `usage: dominux mesh status|list|share|open|move|unshare|service [flags]
 
   status                       service, listener and peer summary
@@ -41,36 +50,53 @@ const control_path_of = (read_env, options) => {
 }
 const request_fn = (read_env, options, flags) => {
   if (typeof options.request === 'function') return options.request
-  const path = typeof flags.socket === 'string' && flags.socket !== '' ? flags.socket : control_path_of(read_env, options)
+  const path = typeof flags.socket === 'string' && flags.socket !== ''
+    ? flags.socket
+    : control_path_of(read_env, options)
   return (request) => control_request({ path, request, ops: options.ops, timeout_ms: options.timeout_ms })
 }
 const print_json = (out, value) => out(JSON.stringify(value))
 const fail_response = (err, response) => {
-  err(response instanceof Error ? `dominux: mesh control unavailable: ${response.message}`
-    : `dominux: ${response.error ?? response.errors?.[0] ?? 'mesh request failed'}`)
+  err(
+    response instanceof Error
+      ? `dominux: mesh control unavailable: ${response.message}`
+      : `dominux: ${response.error ?? response.errors?.[0] ?? 'mesh request failed'}`,
+  )
   return 1
 }
 const respond = async (request, flags, out, err, request_function, render = () => {}) => {
-  const response = await Promise.resolve().then(() => request_function(request)).catch(the_error)
+  const response = await attempt(() => request_function(request))
   if (response instanceof Error || response.ok === false) return fail_response(err, response)
   if (flags.json === true) print_json(out, response)
   else render(response)
   return 0
 }
-const trust_of = (record) => (record.policy?.loopback === true ? ' loopback' : record.policy?.loopback === false ? ' network' : '')
+const trust_of = (
+  record,
+) => (record.policy?.loopback === true ? ' loopback' : record.policy?.loopback === false ? ' network' : '')
 const status_line = (record) => {
   const peers = Array.isArray(record.ready_peers) && record.ready_peers.length > 0 ? record.ready_peers.join(',') : '-'
-  return `mesh ${record.node ?? record.host ?? record.id ?? '-'} listen=${record.listen} bound=${record.bound === true}${trust_of(record)} sessions=${record.sessions ?? 0} peers=${peers} shares=${record.shares ?? 0} views=${record.views ?? 0}`
+  return `mesh ${record.node ?? record.host ?? record.id ?? '-'} listen=${record.listen} bound=${
+    record.bound === true
+  }${trust_of(record)} sessions=${record.sessions ?? 0} peers=${peers} shares=${record.shares ?? 0} views=${
+    record.views ?? 0
+  }`
 }
 const peer_line = (peer) =>
-  `peer ${String(peer.id).padEnd(16)} ${String(peer.connected ? 'connected' : peer.phase).padEnd(10)} ${String(peer.address ?? '-').padEnd(22)} role=${peer.role ?? '-'}`
+  `peer ${String(peer.id).padEnd(16)} ${String(peer.connected ? 'connected' : peer.phase).padEnd(10)} ${
+    String(peer.address ?? '-').padEnd(22)
+  } role=${peer.role ?? '-'}`
 const window_line = (window) => {
-  const shared = window.shared === true ? `shared:${Array.isArray(window.share_peers) ? window.share_peers.join(',') || 'all' : 'all'}` : 'local'
+  const shared = window.shared === true
+    ? `shared:${Array.isArray(window.share_peers) ? window.share_peers.join(',') || 'all' : 'all'}`
+    : 'local'
   return `window ${window.window} ${shared} ${window.title ?? ''}`.trimEnd()
 }
 const print_list = (out, result) => {
   for (const window of result.windows ?? []) out(window_line(window))
-  for (const share of result.shares ?? []) out(`share  ${share.window} peers=${Array.isArray(share.peers) ? share.peers.join(',') : 'all'}`)
+  for (const share of result.shares ?? []) {
+    out(`share  ${share.window} peers=${Array.isArray(share.peers) ? share.peers.join(',') : 'all'}`)
+  }
   for (const peer of result.peers ?? []) out(peer_line(peer))
   for (const view of result.views ?? []) out(`view   ${view.window} -> ${view.peer}`)
 }
@@ -93,29 +119,69 @@ const share_verb = (args, flags, out, err, request) => {
   if (!require_window(err, 'share', window)) return USAGE_CODE
   const peers = peers_of(flags, args.length > 1 ? args.slice(1).join(',') : undefined)
   const payload = { id: 1, op: 'share', window, ...(peers === undefined ? {} : { peers }) }
-  return respond(payload, flags, out, err, request,
-    (response) => out(`shared ${response.window} peers=${response.peers === null || response.peers === undefined ? 'all' : response.peers.join(',')}`))
+  return respond(
+    payload,
+    flags,
+    out,
+    err,
+    request,
+    (response) =>
+      out(
+        `shared ${response.window} peers=${
+          response.peers === null || response.peers === undefined ? 'all' : response.peers.join(',')
+        }`,
+      ),
+  )
 }
 const unshare_verb = (args, flags, out, err, request) => {
   const window = args[0]
   if (!require_window(err, 'unshare', window)) return USAGE_CODE
-  return respond({ id: 1, op: 'unshare', window }, flags, out, err, request, (response) => out(`unshared ${response.window}`))
+  return respond(
+    { id: 1, op: 'unshare', window },
+    flags,
+    out,
+    err,
+    request,
+    (response) => out(`unshared ${response.window}`),
+  )
 }
 const open_verb = (args, flags, out, err, request) => {
   const window = args[0], peer = typeof flags.peer === 'string' && flags.peer !== '' ? flags.peer : args[1]
   if (!require_window(err, 'open', window)) return USAGE_CODE
-  if (typeof peer !== 'string' || peer === '') { err('dominux: mesh open needs --peer NAME'); return USAGE_CODE }
-  return respond({ id: 1, op: 'open', peer, window }, flags, out, err, request, (response) => out(`opened ${response.window} from ${response.peer}`))
+  if (typeof peer !== 'string' || peer === '') {
+    err('dominux: mesh open needs --peer NAME')
+    return USAGE_CODE
+  }
+  return respond(
+    { id: 1, op: 'open', peer, window },
+    flags,
+    out,
+    err,
+    request,
+    (response) => out(`opened ${response.window} from ${response.peer}`),
+  )
 }
 const move_verb = (args, flags, out, err, request) => {
   const window = args[0], to = typeof flags.to === 'string' && flags.to !== '' ? flags.to : args[1]
   if (!require_window(err, 'move', window)) return USAGE_CODE
-  if (typeof to !== 'string' || to === '') { err('dominux: mesh move needs --to NAME'); return USAGE_CODE }
-  return respond({ id: 1, op: 'move', window, to }, flags, out, err, request, (response) => out(`moved ${response.window} ${response.from} -> ${response.to}`))
+  if (typeof to !== 'string' || to === '') {
+    err('dominux: mesh move needs --to NAME')
+    return USAGE_CODE
+  }
+  return respond(
+    { id: 1, op: 'move', window, to },
+    flags,
+    out,
+    err,
+    request,
+    (response) => out(`moved ${response.window} ${response.from} -> ${response.to}`),
+  )
 }
 const redact_config = (config) => {
   if (config === null || typeof config !== 'object') return config
-  const peers = Object.fromEntries(Object.entries(config.peers ?? {}).map(([name, peer]) => [name, { ...peer, token: '<redacted>' }]))
+  const peers = Object.fromEntries(
+    Object.entries(config.peers ?? {}).map(([name, peer]) => [name, { ...peer, token: '<redacted>' }]),
+  )
   return { ...config, peers }
 }
 const config_listen = (config) => {
@@ -128,16 +194,35 @@ const policy_line = (config) => {
   const trust = policy.loopback ? 'loopback' : 'network (HMAC token auth; use WireGuard/Tailscale or firewall)'
   return `policy:  bind=${policy.host ?? '-'} trust=${trust} x11_auth=${config.auth ?? 'cookie'}`
 }
-const describe_service = (info) => [`config:  ${info.config_path}`, `control: ${info.control_path}`, `running: ${info.running ? 'yes' : 'no'}`,
-  info.config === null ? `config error: ${info.config_error ?? 'unavailable'}` : `id: ${info.config.id}  listen: ${config_listen(info.config)}  peers: ${Object.keys(info.config.peers ?? {}).length}`,
-  ...(info.config === null ? [] : [policy_line(info.config)]),]
+const describe_service = (
+  info,
+) => [
+  `config:  ${info.config_path}`,
+  `control: ${info.control_path}`,
+  `running: ${info.running ? 'yes' : 'no'}`,
+  info.config === null
+    ? `config error: ${info.config_error ?? 'unavailable'}`
+    : `id: ${info.config.id}  listen: ${config_listen(info.config)}  peers: ${
+      Object.keys(info.config.peers ?? {}).length
+    }`,
+  ...(info.config === null ? [] : [policy_line(info.config)]),
+]
 const service_status = async (flags, out, err, read_env, options, request_function) => {
-  const config_path = config_path_of(read_env, options, flags), loaded = await load_config({ path: config_path, io: options.config_io }).catch(the_error)
-  const control = typeof flags.socket === 'string' && flags.socket !== '' ? flags.socket : control_path_of(read_env, options)
-  const response = await Promise.resolve().then(() => request_function({ id: 1, op: 'status' })).catch(the_error)
+  const config_path = config_path_of(read_env, options, flags)
+  const loaded = await load_config({ path: config_path, io: options.config_io }).catch(the_error)
+  const control = typeof flags.socket === 'string' && flags.socket !== ''
+    ? flags.socket
+    : control_path_of(read_env, options)
+  const response = await attempt(() => request_function({ id: 1, op: 'status' }))
   const running = !(response instanceof Error) && response.ok !== false
-  const info = { config_path, control_path: control, running, status: running ? response : null, config: loaded?.ok ? redact_config(loaded.config) : null,
-    config_error: loaded?.ok ? null : loaded?.errors?.join('; ') ?? 'unavailable',}
+  const info = {
+    config_path,
+    control_path: control,
+    running,
+    status: running ? response : null,
+    config: loaded?.ok ? redact_config(loaded.config) : null,
+    config_error: loaded?.ok ? null : loaded?.errors?.join('; ') ?? 'unavailable',
+  }
   if (flags.json === true) print_json(out, info)
   else for (const line of describe_service(info)) out(line)
   return 0
@@ -149,7 +234,9 @@ const listen_flag = (flags) => {
   const checked = validate_bind_host(bind)
   if (!checked.ok) return { error: checked.errors[0] }
   const parsed = parse_host_port(listen ?? `${MESH_DEFAULT_BIND_HOST}:7444`)
-  return parsed === null ? { error: 'listen must be host:port' } : { listen: format_host_port(checked.host, parsed.port) }
+  return parsed === null
+    ? { error: 'listen must be host:port' }
+    : { listen: format_host_port(checked.host, parsed.port) }
 }
 const auth_flag = (flags) => {
   if (flags.auth === undefined) return {}
@@ -162,22 +249,39 @@ const init_raw_config = (id, flags) => {
   const auth = auth_flag(flags)
   if (auth.error !== undefined) return new Error(auth.error)
   const raw = { id, ...listen, ...auth }
-  if (typeof flags.displays === 'string' && flags.displays !== '') raw.displays = flags.displays.split(',').map((item) => item.trim())
+  if (typeof flags.displays === 'string' && flags.displays !== '') {
+    raw.displays = flags.displays.split(',').map((item) => item.trim())
+  }
   return raw
 }
 const service_init = async (flags, out, err, read_env, options) => {
   const id = typeof flags.id === 'string' ? flags.id.trim() : ''
-  if (id === '') { err('dominux: mesh service init needs --id NAME'); return USAGE_CODE }
-  const path = config_path_of(read_env, options, flags), existing = await load_config({ path, io: options.config_io }).catch(the_error)
-  if (existing?.ok && flags.force !== true) { err(`dominux: ${path} already exists (use --force to overwrite)`); return 1 }
+  if (id === '') {
+    err('dominux: mesh service init needs --id NAME')
+    return USAGE_CODE
+  }
+  const path = config_path_of(read_env, options, flags)
+  const existing = await load_config({ path, io: options.config_io }).catch(the_error)
+  if (existing?.ok && flags.force !== true) {
+    err(`dominux: ${path} already exists (use --force to overwrite)`)
+    return 1
+  }
   const raw = init_raw_config(id, flags)
-  if (raw instanceof Error) { err(`dominux: ${raw.message}`); return 1 }
+  if (raw instanceof Error) {
+    err(`dominux: ${raw.message}`)
+    return 1
+  }
   const policy = mesh_bind_policy({ listen: raw.listen ?? `${MESH_DEFAULT_BIND_HOST}:7444` })
-  if (!policy.ok) { for (const error of policy.errors) err(`dominux: ${error}`); return 1 }
+  if (!policy.ok) {
+    for (const error of policy.errors) err(`dominux: ${error}`)
+    return 1
+  }
   for (const warning of policy.warnings) err(`dominux: warning: ${warning}`)
   const saved = await save_config(raw, { path, io: options.config_io }).catch(the_error)
   if (saved instanceof Error || !saved?.ok) {
-    for (const error of saved instanceof Error ? [saved.message] : saved?.errors ?? ['save failed']) err(`dominux: ${error}`)
+    for (const error of saved instanceof Error ? [saved.message] : saved?.errors ?? ['save failed']) {
+      err(`dominux: ${error}`)
+    }
     return 1
   }
   if (flags.json === true) print_json(out, { ok: true, path: saved.path, config: redact_config(saved.config) })
@@ -185,9 +289,12 @@ const service_init = async (flags, out, err, read_env, options) => {
   return 0
 }
 const service_show = async (flags, out, err, read_env, options) => {
-  const path = config_path_of(read_env, options, flags), loaded = await load_config({ path, io: options.config_io }).catch(the_error)
+  const path = config_path_of(read_env, options, flags)
+  const loaded = await load_config({ path, io: options.config_io }).catch(the_error)
   if (loaded instanceof Error || !loaded?.ok) {
-    for (const error of loaded instanceof Error ? [loaded.message] : loaded?.errors ?? ['config unavailable']) err(`dominux: ${error}`)
+    for (const error of loaded instanceof Error ? [loaded.message] : loaded?.errors ?? ['config unavailable']) {
+      err(`dominux: ${error}`)
+    }
     return 1
   }
   if (flags.json === true) print_json(out, redact_config(loaded.config))
@@ -203,9 +310,13 @@ const service_verb = (args, flags, out, err, read_env, options, request_function
   return USAGE_CODE
 }
 export const run = async (argv = [], flags = {}, options = {}) => {
-  const out = options.out ?? ((line) => console.log(line)), err = options.err ?? ((line) => console.error(line)), read_env = options.read_env ?? env
-  const parsed = parse(argv), merged_flags = { ...parsed.flags, ...flags }
-  if (merged_flags.help === true || merged_flags.h === true) { out(USAGE); return 0 }
+  const out = out_of(options), err = err_of(options), read_env = options.read_env ?? env
+  const parsed = parse(argv)
+  const merged_flags = { ...parsed.flags, ...flags }
+  if (merged_flags.help === true || merged_flags.h === true) {
+    out(USAGE)
+    return 0
+  }
   const request_function = request_fn(read_env, options, merged_flags)
   const [verb = 'status', ...args] = parsed.positional
   if (verb === 'status') return status_verb(merged_flags, out, err, request_function)

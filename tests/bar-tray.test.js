@@ -1,7 +1,7 @@
 // bar-tray — the bar's service-mode state: bell synthesis from notify_state,
 // materialized SNI icons from hashes, tray mode selection and dock roles.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { notify_of } from '../src/bar/model.js'
 import { backend_icons_of, create_backend_watcher, tray_mode_of } from '../src/bar/tray.js'
 import { resolve_roles } from '../src/bar/roles.js'
@@ -13,14 +13,24 @@ test('a service notify summary synthesizes the bell tone, badge and pulse', () =
   assert.equal(idle.badge, 0)
   assert.equal(idle.pulse, false)
   assert.equal(idle.count, 0)
-  const unread = notify_of([], { count: 2, unread: 1, seq: 4, latest: { id: 3, app: 'Mail', summary: 'Hi', tone: 'text' } })
+  const unread = notify_of([], {
+    count: 2,
+    unread: 1,
+    seq: 4,
+    latest: { id: 3, app: 'Mail', summary: 'Hi', tone: 'text' },
+  })
   assert.equal(unread.tone, 'warn')
   assert.equal(unread.count, 2)
   assert.equal(unread.unread, 1)
   assert.equal(unread.badge, 2)
   assert.equal(unread.pulse, true)
   assert.equal(unread.latest.summary, 'Hi')
-  const urgent = notify_of([], { count: 1, unread: 1, seq: 5, latest: { id: 4, app: 'Mail', summary: 'Now', tone: 'bad' } })
+  const urgent = notify_of([], {
+    count: 1,
+    unread: 1,
+    seq: 5,
+    latest: { id: 4, app: 'Mail', summary: 'Now', tone: 'bad' },
+  })
   assert.equal(urgent.tone, 'bad')
   assert.equal(notify_of([], null), null)
 })
@@ -91,8 +101,13 @@ test('the backend watcher adapter routes menus and clicks through commands', asy
   assert.equal(await watcher.context('key', 12, 22), true)
   assert.equal(await watcher.scroll('key', -1, 'horizontal'), true)
   assert.deepEqual(calls.map((entry) => entry.type), [
-    'menu_open', 'menu_action', 'menu_about_to_show',
-    'icon_activate', 'icon_secondary', 'icon_context', 'icon_scroll',
+    'menu_open',
+    'menu_action',
+    'menu_about_to_show',
+    'icon_activate',
+    'icon_secondary',
+    'icon_context',
+    'icon_scroll',
   ])
   assert.equal(calls[3].rootX, 10)
   assert.equal(calls[6].orientation, 'horizontal')
@@ -112,12 +127,24 @@ test('the embedded flag config and service env pick the tray mode', () => {
 test('the dock role honours --no-dock and the secondary panel still consumes SNI and notify', () => {
   const config = { tray: true, sni: true, notifications: true, dock: false }
   assert.deepEqual(resolve_roles({ primary: true, config }), {
-    dock: false, notifications: true, watcher: true, sni: true,
+    dock: false,
+    notifications: true,
+    watcher: true,
+    sni: true,
   })
   assert.deepEqual(resolve_roles({ primary: false, config: { tray: true, sni: true, notifications: true } }), {
-    dock: false, notifications: false, watcher: false, sni: false,
+    dock: false,
+    notifications: false,
+    watcher: false,
+    sni: false,
   })
-  assert.deepEqual(resolve_roles({ primary: false, roles: 'sni', config: { tray: true, sni: true, notifications: true } }), {
-    dock: false, notifications: false, watcher: true, sni: true,
-  })
+  assert.deepEqual(
+    resolve_roles({ primary: false, roles: 'sni', config: { tray: true, sni: true, notifications: true } }),
+    {
+      dock: false,
+      notifications: false,
+      watcher: true,
+      sni: true,
+    },
+  )
 })

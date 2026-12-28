@@ -1,7 +1,7 @@
 // input-repeat — X11 autorepeat repeats only the last pressed non-modifier
 // key as a Release/Press pair through ordinary key routing.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { create_state } from '../src/server/state.js'
 import { EVENT_MASK } from 'rt:x11/server/protocol/opcodes.js'
 import { grab_key } from 'rt:x11/server/grabs.js'
@@ -13,8 +13,19 @@ const client = (id = 2) => ({ id, closed: false, sequence: 7, little: true, out:
 
 const window_record = (state, id, owner) => {
   const record = {
-    type: 'window', id, owner, parent: state.screen.root, children: [],
-    x: 0, y: 0, width: 200, height: 100, borderWidth: 0, depth: 24, class: 1, mapped: true,
+    type: 'window',
+    id,
+    owner,
+    parent: state.screen.root,
+    children: [],
+    x: 0,
+    y: 0,
+    width: 200,
+    height: 100,
+    borderWidth: 0,
+    depth: 24,
+    class: 1,
+    mapped: true,
     attributes: { eventMasks: new Map([[owner, EVENT_MASK.KeyPress | EVENT_MASK.KeyRelease]]) },
   }
   state.resources.set(id, record)
@@ -93,6 +104,10 @@ await test('passive grabs match modifier state before the modifier key toggles',
   key(state, 50, true)
   assert.equal(state.input.keyboard.shift, true, 'the modifier still toggles on press')
   assert.equal(grabber.out.length, 1, 'the grab matched the pre-toggle modifier state')
-  assert.deepEqual(press(grabber.out[0]), { type: 2, keycode: 50, time: state.time >>> 0 }, 'the grab owner sees the press')
+  assert.deepEqual(
+    press(grabber.out[0]),
+    { type: 2, keycode: 50, time: state.time >>> 0 },
+    'the grab owner sees the press',
+  )
   assert.equal(holder.out.length, 0, 'the focused window sees no press')
 })

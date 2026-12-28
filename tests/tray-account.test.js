@@ -1,7 +1,7 @@
 // account — a fake logind over a plain bus. Every session read and action is
 // asserted at the D-Bus boundary; no loginctl, no real system bus.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { create_account } from '../src/tray/account/index.js'
 
 const LOGIND_PATH = '/org/freedesktop/login1'
@@ -135,11 +135,13 @@ test('unavailable power rows stay disabled with the raw Can answer', async () =>
 })
 
 test('power actions confirm on a three-row screen before logind', async () => {
-  for (const [action, verb, member] of [
-    ['suspend', 'Suspend', 'Suspend'],
-    ['reboot', 'Reboot', 'Reboot'],
-    ['poweroff', 'Power off', 'PowerOff'],
-  ]) {
+  for (
+    const [action, verb, member] of [
+      ['suspend', 'Suspend', 'Suspend'],
+      ['reboot', 'Reboot', 'Reboot'],
+      ['poweroff', 'Power off', 'PowerOff'],
+    ]
+  ) {
     const { bus, provider } = await provider_of()
     assert.equal(await provider.act(`account:${action}`), null)
     assert.equal(calls_to(bus, member).length, 0)
@@ -210,7 +212,7 @@ test('act returns errors as values and the menu shows the failure', async () => 
 test('an unavailable logind keeps the identity and one explanation', async () => {
   const bus = create_bus({
     manager_error: true,
-    replies: new Map([['GetSessionByPID', new Error('service unknown')]])
+    replies: new Map([['GetSessionByPID', new Error('service unknown')]]),
   })
   const { provider } = await provider_of({ bus })
   const element = provider.element()

@@ -1,7 +1,7 @@
 // multihead-startup — CRTC commits are deferred from attach until the first
 // composed frame, for startup heads and hotplug-added heads alike.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { active_heads } from '../src/backend/head-model.js'
 import { compose_damage } from '../src/backend/compositor.js'
 import { compose_and_present_heads, flush_head_renders } from '../src/backend/head-present.js'
@@ -9,13 +9,20 @@ import { randr_configure, randr_rescan } from '../src/backend/modeset.js'
 import { route_drm_event } from '../src/backend/drm-drain.js'
 import { DRM_EVENT_HOTPLUG } from '../src/backend/drm_common.js'
 import { HOTPLUG_DEBOUNCE_MS } from '../src/backend/hotplug.js'
-import { connector, makeCard, mode, change_of, setup, target_of } from './fixtures/multihead-harness.js'
+import { change_of, connector, makeCard, mode, setup, target_of } from './fixtures/multihead-harness.js'
 
 const enable = async (state, ops, connectorId, options = {}) => {
   const target = target_of(state, connectorId)
-  const result = await randr_configure(state, change_of(target, {
-    x: options.x ?? 0, y: options.y ?? 0, primary: options.primary === true, mode: target.modes[0],
-  }), ops)
+  const result = await randr_configure(
+    state,
+    change_of(target, {
+      x: options.x ?? 0,
+      y: options.y ?? 0,
+      primary: options.primary === true,
+      mode: target.modes[0],
+    }),
+    ops,
+  )
   assert.equal(result.ok, true)
 }
 
@@ -27,7 +34,10 @@ const commit_flip_ops = (ops, flips = []) => ({
   atomic_flip: async () => ({ ok: false }),
   commit_plane: async (head, fbId) => {
     const result = await ops.set_crtc(head.cardFd, {
-      crtcId: head.drmCrtcId, fbId, connectors: [head.connectorId], mode: head.mode,
+      crtcId: head.drmCrtcId,
+      fbId,
+      connectors: [head.connectorId],
+      mode: head.mode,
     })
     return result instanceof Error ? result : null
   },

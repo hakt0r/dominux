@@ -1,11 +1,11 @@
 // tray-activation — opt-in D-Bus activation files for notify/sni, canonical
 // systemd units, duplicate-start safety and socket/name readiness fixtures.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { mkdir, readFile, remove, stat, writeFile } from 'rt:io'
 import { BY_NAME } from '../tools/service/catalog/index.js'
 import { render_definition } from '../tools/service/render.js'
-import { render_activation, activation_files, install_units, uninstall_units } from '../tools/service/install.js'
+import { activation_files, install_units, render_activation, uninstall_units } from '../tools/service/install.js'
 import { parse_service_file } from '../src/dbusd/services.js'
 import { create_ipc_client, create_ipc_server } from '../src/tray/ipc/socket.js'
 import { create_watcher } from '../src/tray/sni/watcher.js'

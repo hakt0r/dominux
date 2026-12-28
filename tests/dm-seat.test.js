@@ -1,12 +1,6 @@
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { mkdir, readFile, remove, stat } from 'rt:io'
-import {
-  DEFAULT_RUN_DIR,
-  pam_tty_of,
-  seat_descriptor,
-  seat_environment,
-  seat_paths,
-} from '../tools/dm/seat.js'
+import { DEFAULT_RUN_DIR, pam_tty_of, seat_descriptor, seat_environment, seat_paths } from '../tools/dm/seat.js'
 import { render_dm_unit } from '../tools/dm/units.js'
 import { session_environment } from '../tools/dm/greeter.js'
 import {
@@ -177,14 +171,14 @@ await test('login cookies use a fresh root file and user copy per login and rota
   assert.equal(rotated.root, `${authDir}/root-new-login`)
   assert.equal(rotated.user, `${authDir}/user-new-login`)
   assert.notEqual(rotated.root, first.root)
-  assert.equal((await readFile(first.root).catch(() => null)), null)
-  assert.equal((await readFile(first.user).catch(() => null)), null)
+  assert.equal(await readFile(first.root).catch(() => null), null)
+  assert.equal(await readFile(first.user).catch(() => null), null)
   const second_entries = decode_entries(await readFile(rotated.root))
   assert.notDeepEqual([...second_entries[0].data], [...root_entries[0].data])
 
   const removed = await remove_login_cookies(rotated)
   assert.ok(removed.ok)
-  assert.equal((await readFile(rotated.root).catch(() => null)), null)
+  assert.equal(await readFile(rotated.root).catch(() => null), null)
   assert.equal((await remove_login_cookies(rotated)).ok, true)
   await cleanup()
 })
@@ -253,8 +247,25 @@ await test('fresh_login_cycle starts a fresh cookie and server for every login',
     ['cleanup', `${seat.authDir}/root-2-login`, `${seat.authDir}/user-2-login`],
   ])
 
-  const launch = session_launch({ prefix: ['dominux'], seat, profile: 'dominux', user: user(), cookie: `${seat.authDir}/user-1-login` })
-  assert.deepEqual(launch.argv, ['dominux', 'session', '--attach', ':2', '--session', 'dominux', '--user', 'alice', '--seat', 'seat1'])
+  const launch = session_launch({
+    prefix: ['dominux'],
+    seat,
+    profile: 'dominux',
+    user: user(),
+    cookie: `${seat.authDir}/user-1-login`,
+  })
+  assert.deepEqual(launch.argv, [
+    'dominux',
+    'session',
+    '--attach',
+    ':2',
+    '--session',
+    'dominux',
+    '--user',
+    'alice',
+    '--seat',
+    'seat1',
+  ])
   assert.equal(launch.env.XDG_SEAT, 'seat1')
   assert.equal(launch.env.XDG_VTNR, '2')
   assert.equal(session_argv(['dominux'], 2, 'dominux', 'alice', seat).at(-2), '--seat')
@@ -279,7 +290,9 @@ await test('the graphical DM passes the seat descriptor to cookie, server, greet
       seen.push(['start', args.display, args.cookie, args.seat.id, args.seat.vt, args.seat.log])
       return server()
     },
-    stop_server: async () => { seen.push(['stop']) },
+    stop_server: async () => {
+      seen.push(['stop'])
+    },
     ask: async (args) => {
       seen.push(['ask', args.display, args.cookie, args.seat.id, args.seat.vt])
       return actions.shift()
@@ -298,8 +311,20 @@ await test('the graphical DM passes the seat descriptor to cookie, server, greet
     prefix: async () => ['dominux'],
   })
   assert.equal(code, 0)
-  assert.deepEqual(seen[0], ['cookie', { display: 2, seat: 'seat1', root: '/run/dominux/seats/seat1/auth', stem: 'root' }])
-  assert.deepEqual(seen[1], ['start', 2, '/run/dominux/seats/seat1/auth/root-test', 'seat1', 2, '/run/dominux/seats/seat1/dm-server.log'])
+  assert.deepEqual(seen[0], ['cookie', {
+    display: 2,
+    seat: 'seat1',
+    root: '/run/dominux/seats/seat1/auth',
+    stem: 'root',
+  }])
+  assert.deepEqual(seen[1], [
+    'start',
+    2,
+    '/run/dominux/seats/seat1/auth/root-test',
+    'seat1',
+    2,
+    '/run/dominux/seats/seat1/dm-server.log',
+  ])
   assert.equal(seen[2][0], 'ask')
   assert.equal(seen[2][3], 'seat1')
   assert.equal(seen[2][4], 2)
@@ -317,7 +342,15 @@ await test('per-display session locks are separate, valid and clearable', async 
   assert.equal(is_session_lock_file('session-2.lock'), true)
   assert.equal(is_session_lock_file('session.lock'), false)
 
-  const record = { pid: 1234, display: 2, session: 'dominux', seat: 'seat1', version: '1.0', pids: [1235], startedAt: '2025-01-01T00:00:00Z' }
+  const record = {
+    pid: 1234,
+    display: 2,
+    session: 'dominux',
+    seat: 'seat1',
+    version: '1.0',
+    pids: [1235],
+    startedAt: '2025-01-01T00:00:00Z',
+  }
   const serialized = serialize_session_lock(record)
   assert.ok(serialized.ok)
   assert.ok(serialized.text.endsWith('\n'))

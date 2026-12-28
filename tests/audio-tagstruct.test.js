@@ -1,6 +1,6 @@
 // audio tagstruct — golden PulseAudio tag bytes, roundtrips, partials, malformed cases.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import {
   ENCODING_PCM,
   MAX_PROPERTY_BYTES,
@@ -54,9 +54,16 @@ test('writers emit exact big-endian tagged scalar bytes', () => {
 
 test('sample spec, channel map, cvolume and format info have exact layouts', () => {
   assert.equal(TO_HEX(encoded((writer) => writer.sample_spec(sample_spec))), '61 03 02 00 00 bb 80')
-  assert.equal(TO_HEX(encoded((writer) => writer.sample_spec({
-    format: SAMPLE_FLOAT32LE, channels: 1, rate: 44100,
-  }))), '61 05 01 00 00 ac 44')
+  assert.equal(
+    TO_HEX(encoded((writer) =>
+      writer.sample_spec({
+        format: SAMPLE_FLOAT32LE,
+        channels: 1,
+        rate: 44100,
+      })
+    )),
+    '61 05 01 00 00 ac 44',
+  )
   assert.equal(TO_HEX(encoded((writer) => writer.channel_map(stereo_map))), '6d 02 01 02')
   assert.equal(
     TO_HEX(encoded((writer) => writer.cvolume(stereo_volume))),
@@ -75,7 +82,7 @@ test('proplists write tagged NUL-terminated keys and length-prefixed values', ()
   assert.equal(
     TO_HEX(text),
     '50 74 61 70 70 6c 69 63 61 74 69 6f 6e 2e 6e 61 6d 65 00 ' +
-    '4c 00 00 00 07 78 00 00 00 07 70 61 70 6c 61 79 00 4e',
+      '4c 00 00 00 07 78 00 00 00 07 70 61 70 6c 61 79 00 4e',
   )
   assert.equal(TO_HEX(encoded((writer) => writer.proplist(new Map()))), '50 4e')
 })
@@ -188,9 +195,20 @@ test('proplist value length mismatch and oversized keys fail', () => {
   const bad_length = Uint8Array.from([0x50, 0x74, 0x61, 0x00, 0x4c, 0, 0, 0, 2, 0x78, 0, 0, 0, 1, 0x62, 0x4e])
   assert.ok(decode_value(bad_length).error instanceof Error)
   const too_long = Uint8Array.from([
-    0x50, 0x74, 0x61, 0x00,
-    0x4c, 0x00, 0x01, 0x00, 0x01,
-    0x78, 0x00, 0x01, 0x00, 0x01,
+    0x50,
+    0x74,
+    0x61,
+    0x00,
+    0x4c,
+    0x00,
+    0x01,
+    0x00,
+    0x01,
+    0x78,
+    0x00,
+    0x01,
+    0x00,
+    0x01,
     ...new Array(MAX_PROPERTY_BYTES + 1).fill(0x62),
     0x4e,
   ])

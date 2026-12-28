@@ -1,8 +1,8 @@
 // wayland-constraints — pointer constraints, relative pointer deltas and the
 // seat's lock/confine motion gating.
 
-import { test, assert } from 'test:runner'
-import { create_constraint_bridge, clamp_to_region, region_contains } from '../src/wayland/constraints.js'
+import { assert, test } from 'test:runner'
+import { clamp_to_region, create_constraint_bridge, region_contains } from '../src/wayland/constraints.js'
 import { EVENT_TYPES } from '../src/wayland/events.js'
 import { create_relative_pointer_bridge, encode_motion, split_utime } from '../src/wayland/relative_pointer.js'
 import { create_seat } from '../src/wayland/seat.js'
@@ -21,8 +21,7 @@ const recorder = ({ supported = [] } = {}) => {
   }
 }
 
-const surface = (id, x, y, width, height) =>
-  ({ id, window: 0x300 + id, x, y, width, height, mapped: true })
+const surface = (id, x, y, width, height) => ({ id, window: 0x300 + id, x, y, width, height, mapped: true })
 
 await test('constraint events track region, hint, lock/confine state and lifetime', async () => {
   const host = recorder()
@@ -115,7 +114,10 @@ await test('a confined pointer clamps motion into its region and stays inside', 
 await test('relative pointer encodes fixed deltas and splits microsecond uptime', async () => {
   assert.deepEqual(split_utime(1000), { hi: 0, lo: 1000000 })
   assert.deepEqual(encode_motion(2.5, -1.25), {
-    dx: 640, dy: -320, dxUnaccel: 640, dyUnaccel: -320,
+    dx: 640,
+    dy: -320,
+    dxUnaccel: 640,
+    dyUnaccel: -320,
   })
   const calls = []
   const bridge = create_relative_pointer_bridge({ call: (name, ...args) => (calls.push([name, ...args]), 0) })

@@ -1,19 +1,19 @@
 // mesh-mdns — own mDNS/DNS-SD wire codec and discovery state over a fake
 // multicast UDP transport (no Avahi and no real network).
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import {
-  DNS_FLAGS,
-  DNS_TYPE,
-  MDNS_ADDRESS,
-  MDNS_PORT,
-  MESH_SERVICE_TYPE,
   create_mdns,
   decode_dns_message,
   decode_name,
+  DNS_FLAGS,
+  DNS_TYPE,
   encode_dns_message,
   encode_name,
   instance_name,
+  MDNS_ADDRESS,
+  MDNS_PORT,
+  MESH_SERVICE_TYPE,
   parse_txt_entries,
   txt_entries_for,
 } from '../src/mesh/mdns.js'
@@ -66,7 +66,6 @@ class FakeSocket {
   }
 }
 
-
 const create_network = () => {
   const sockets = new Set()
   const sent = []
@@ -100,8 +99,21 @@ await test('DNS wire codec round-trips name, pointer, SRV, TXT, PTR and A record
     questions: [{ name: MESH_SERVICE_TYPE, type: DNS_TYPE.PTR }],
     answers: [
       { name: MESH_SERVICE_TYPE, type: DNS_TYPE.PTR, ttl: 120, target: instance_name('desktop-a') },
-      { name: instance_name('desktop-a'), type: DNS_TYPE.SRV, ttl: 120, priority: 0, weight: 0, port: 7444, target: 'desktop-a.local' },
-      { name: instance_name('desktop-a'), type: DNS_TYPE.TXT, ttl: 120, entries: txt_entries_for({ id: 'desktop-a', displays: [':1', ':2'] }) },
+      {
+        name: instance_name('desktop-a'),
+        type: DNS_TYPE.SRV,
+        ttl: 120,
+        priority: 0,
+        weight: 0,
+        port: 7444,
+        target: 'desktop-a.local',
+      },
+      {
+        name: instance_name('desktop-a'),
+        type: DNS_TYPE.TXT,
+        ttl: 120,
+        entries: txt_entries_for({ id: 'desktop-a', displays: [':1', ':2'] }),
+      },
       { name: 'desktop-a.local', type: DNS_TYPE.A, ttl: 120, address: '192.0.2.10' },
     ],
   })
@@ -119,10 +131,32 @@ await test('DNS wire codec round-trips name, pointer, SRV, TXT, PTR and A record
   assert.deepEqual(parse_txt_entries(decoded.message.answers[2].entries).displays_list, [':1', ':2'])
 
   const record = (name, type, rdata) => [
-    ...encode_name(name), 0, type, 0, 1, 0, 0, 0, 60, 0, rdata.length, ...rdata,
+    ...encode_name(name),
+    0,
+    type,
+    0,
+    1,
+    0,
+    0,
+    0,
+    60,
+    0,
+    rdata.length,
+    ...rdata,
   ]
   const compressed = Uint8Array.from([
-    0, 0, 0x84, 0x00, 0, 0, 0, 2, 0, 0, 0, 0,
+    0,
+    0,
+    0x84,
+    0x00,
+    0,
+    0,
+    0,
+    2,
+    0,
+    0,
+    0,
+    0,
     ...record('desktop-a.local', DNS_TYPE.A, [192, 0, 2, 7]),
     ...record('alias.local', DNS_TYPE.PTR, [0xc0, 0x0c]),
   ])
@@ -138,10 +172,20 @@ await test('two agents on a fake multicast transport discover each other and sto
   const network = create_network()
   const transport = { bind: () => network.bind() }
   const a = create_mdns({
-    id: 'desktop-a', port: 7444, displays: [':1'], address: '192.0.2.1', transport, announce_ms: 0,
+    id: 'desktop-a',
+    port: 7444,
+    displays: [':1'],
+    address: '192.0.2.1',
+    transport,
+    announce_ms: 0,
   })
   const b = create_mdns({
-    id: 'laptop', port: 7445, displays: [':2'], address: '192.0.2.2', transport, announce_ms: 0,
+    id: 'laptop',
+    port: 7445,
+    displays: [':2'],
+    address: '192.0.2.2',
+    transport,
+    announce_ms: 0,
   })
   assert.ok(!(a instanceof Error), a?.message)
   assert.ok(!(b instanceof Error), b?.message)
@@ -169,13 +213,20 @@ await test('queries get an announcement, malformed packets are recorded and TTL 
   const network = create_network()
   let now = 1000
   const a = create_mdns({
-    id: 'desktop-a', port: 7444, displays: [':1'], address: '192.0.2.1',
-    transport: { bind: () => network.bind() }, now: () => now, announce_ms: 0,
+    id: 'desktop-a',
+    port: 7444,
+    displays: [':1'],
+    address: '192.0.2.1',
+    transport: { bind: () => network.bind() },
+    now: () => now,
+    announce_ms: 0,
   })
   assert.equal((await a.start()).ok, true)
   const before = network.sent.length
   const query = encode_dns_message({
-    id: 0, flags: DNS_FLAGS.QUERY, questions: [{ name: MESH_SERVICE_TYPE, type: DNS_TYPE.PTR }],
+    id: 0,
+    flags: DNS_FLAGS.QUERY,
+    questions: [{ name: MESH_SERVICE_TYPE, type: DNS_TYPE.PTR }],
   })
   const handled = a.handle_packet(query, { host: '192.0.2.9', port: MDNS_PORT })
   assert.equal(handled.ok, true)
@@ -228,7 +279,8 @@ await test('manager starts optional mdns, reports discovered peers and stops cle
   assert.equal(manager.status().mdns.running, true)
   assert.ok(manager.mdns !== null)
   const response = encode_dns_message({
-    id: 0, flags: DNS_FLAGS.RESPONSE,
+    id: 0,
+    flags: DNS_FLAGS.RESPONSE,
     answers: [
       { name: MESH_SERVICE_TYPE, type: DNS_TYPE.PTR, ttl: 120, target: instance_name('laptop') },
       { name: instance_name('laptop'), type: DNS_TYPE.SRV, ttl: 120, port: 7445, target: 'laptop.local' },
@@ -266,7 +318,8 @@ await test('mdns validates configuration and reports bind failures', async () =>
   assert.ok(create_mdns({ id: '' }) instanceof Error)
   assert.ok(create_mdns({ id: 'desktop-a', port: 0 }) instanceof Error)
   const failing = create_mdns({
-    id: 'desktop-a', port: 7444,
+    id: 'desktop-a',
+    port: 7444,
     transport: { bind: () => new Error('bind refused') },
   })
   const started = await failing.start()

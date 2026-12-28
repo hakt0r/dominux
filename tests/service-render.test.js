@@ -1,7 +1,7 @@
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { render_definition } from '../tools/service/render.js'
 import { BY_NAME } from '../tools/service/catalog/index.js'
-import { argv_for_exec, service_argv, builtin_argv } from '../tools/service/exec.js'
+import { argv_for_exec, builtin_argv, service_argv } from '../tools/service/exec.js'
 import { normalize } from '../src/service/definition.js'
 
 const root = '/opt/dominux'
@@ -73,7 +73,14 @@ await test('bluetooth renders system capabilities, limits and scope differences'
   assert.ok(system.service.includes('StartLimitBurst=3'))
   assert.ok(system.service.includes('RestartSec=2s'))
   assert.ok(system.service.includes('WantedBy=multi-user.target'))
-  const user_raw = { ...BY_NAME.bluetooth, scope: 'user', user: undefined, capabilities: [], runtimeDir: 'bluetooth', stateDir: 'bluetooth' }
+  const user_raw = {
+    ...BY_NAME.bluetooth,
+    scope: 'user',
+    user: undefined,
+    capabilities: [],
+    runtimeDir: 'bluetooth',
+    stateDir: 'bluetooth',
+  }
   assert.equal(normalize(user_raw).ok, true)
   const user = rendered(user_raw)
   assert.ok(user.service.includes('PartOf=dominux.service'))
@@ -98,10 +105,13 @@ await test('dbus-system renders a 0666 notify socket in the system scope', () =>
 
 await test('environment values are quoted and escaped', () => {
   const raw = {
-    name: 'quote', description: 'quote test', scope: 'session',
+    name: 'quote',
+    description: 'quote test',
+    scope: 'session',
     exec: { binary: '/bin/true', args: ['a b', 'x"y'] },
     env: { QUOTED: 'a"b\\c', MULTI: 'line1\nline2' },
-    ready: 'immediate', restart: 'no',
+    ready: 'immediate',
+    restart: 'no',
   }
   const result = rendered(raw)
   assert.ok(result.service.includes('ExecStart=/bin/true "a b" "x\\"y"'))
@@ -110,9 +120,16 @@ await test('environment values are quoted and escaped', () => {
 })
 
 await test('exec argv is built for compiled and source checkouts without a shell', async () => {
-  const compiled = await service_argv({ exec: { builtin: 'dbus' } }, { compiled: true, exe: '/opt/dominux/current/bin/dominux' })
+  const compiled = await service_argv({ exec: { builtin: 'dbus' } }, {
+    compiled: true,
+    exe: '/opt/dominux/current/bin/dominux',
+  })
   assert.deepEqual(compiled, ['/opt/dominux/current/bin/dominux', 'service', 'exec', 'dbus'])
-  const dev = await service_argv({ exec: { builtin: 'audio' } }, { compiled: false, exe: '/usr/bin/jsrex', share: '/share/dominux' })
+  const dev = await service_argv({ exec: { builtin: 'audio' } }, {
+    compiled: false,
+    exe: '/usr/bin/jsrex',
+    share: '/share/dominux',
+  })
   assert.deepEqual(dev, ['/usr/bin/jsrex', 'run', '/share/dominux/tools/dominux.js', 'service', 'exec', 'audio'])
   assert.deepEqual(builtin_argv('notify', { compiled: true, exe: 'dominux' }), ['dominux', 'service', 'exec', 'notify'])
   assert.deepEqual(await argv_for_exec({ binary: 'dbus-daemon', args: ['--session'] }), ['dbus-daemon', '--session'])

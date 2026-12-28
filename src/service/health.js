@@ -1,5 +1,5 @@
 import { stat } from 'rt:io'
-const the_error = (error) => error, attempt = (fn) => Promise.resolve().then(fn).catch(the_error)
+import { attempt, the_error } from '../async.js'
 export const HEALTH_KINDS = Object.freeze(['socket', 'dbus-name', 'path', 'watchdog'])
 const runtime_of = (options) => options.roots?.runtime ?? options.runtime ?? ''
 export const health_path = (path, runtime) => {
@@ -23,8 +23,11 @@ export const health_boolean = (value) => {
   return Boolean(value)
 }
 const check_of = (checks, key) => (typeof checks?.[key] === 'function' ? checks[key] : null)
-const default_exists = async (path) => !((await attempt(() => stat(path))) instanceof Error), on_demand_socket = (definition, resolved_path, runtime) =>
-  (definition?.sockets ?? []).some((socket) => socket?.activation === 'on-demand' && health_path(socket.path, runtime) === resolved_path)
+const default_exists = async (path) => !((await attempt(() => stat(path))) instanceof Error),
+  on_demand_socket = (definition, resolved_path, runtime) =>
+    (definition?.sockets ?? []).some((socket) =>
+      socket?.activation === 'on-demand' && health_path(socket.path, runtime) === resolved_path
+    )
 const checked = async (check, ...args) => health_boolean(await attempt(() => check(...args)))
 const probe_socket = async (health, options) => {
   if (typeof health.path !== 'string' || health.path === '') return null
@@ -40,7 +43,8 @@ const probe_socket = async (health, options) => {
 }
 const probe_path = async (health, options) => {
   if (typeof health.path !== 'string' || health.path === '') return null
-  const path = health_path(health.path, runtime_of(options)), check = check_of(options.checks ?? {}, 'path') ?? check_of(options.checks ?? {}, 'exists')
+  const path = health_path(health.path, runtime_of(options)),
+    check = check_of(options.checks ?? {}, 'path') ?? check_of(options.checks ?? {}, 'exists')
   return check !== null ? checked(check, path) : default_exists(path)
 }
 const probe_dbus_name = async (health, options) => {
@@ -55,7 +59,9 @@ const probe_watchdog = async (options) => {
   return options.record.active === 'active' && options.record.lastError !== 'watchdog-timeout'
 }
 export const probe_health = async (health, options = {}) => {
-  if (health === null || health === undefined || typeof health.kind !== 'string' || !HEALTH_KINDS.includes(health.kind)) return null
+  if (
+    health === null || health === undefined || typeof health.kind !== 'string' || !HEALTH_KINDS.includes(health.kind)
+  ) return null
   if (health.kind === 'socket') return probe_socket(health, options)
   if (health.kind === 'path') return probe_path(health, options)
   if (health.kind === 'dbus-name') return probe_dbus_name(health, options)

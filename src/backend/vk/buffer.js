@@ -1,17 +1,20 @@
 import { NULL, read_bytes, write_bytes } from '../shim.js'
 import * as V from '../vkstructs.js'
 import { BUFFER_CREATE, write_buffer_create } from './transfer.js'
-import { entry, check, read_u64, choose_memory_type } from './abi.js'
-import { MEMORY_HOST_VISIBLE, MEMORY_HOST_COHERENT } from './consts.js'
-export const create_buffer = async (renderer, size, usage) => { const ctx = renderer.ctx
+import { check, choose_memory_type, entry, read_u64 } from './abi.js'
+import { MEMORY_HOST_COHERENT, MEMORY_HOST_VISIBLE } from './consts.js'
+export const create_buffer = async (renderer, size, usage) => {
+  const ctx = renderer.ctx
   const shim = renderer.shim, info = await shim.alloc(BUFFER_CREATE.size)
   await write_buffer_create(info, { size: BigInt(size), usage })
   const create = await entry(ctx, 'vkCreateBuffer', 'i32(i64, ptr, ptr, ptr)'), out = await shim.alloc(8)
   check(await create(ctx.device, info, NULL, out), 'vkCreateBuffer')
   const handle = await read_u64(out), memory = await allocate(renderer, handle)
   const ptr = await map(renderer, memory.handle, memory.bytes)
-  return { handle, memory: memory.handle, bytes: memory.bytes, ptr, size }}
-const allocate = async (renderer, buffer) => { const ctx = renderer.ctx
+  return { handle, memory: memory.handle, bytes: memory.bytes, ptr, size }
+}
+const allocate = async (renderer, buffer) => {
+  const ctx = renderer.ctx
   const shim = renderer.shim, requirements = await shim.alloc(V.MEMORY_REQUIREMENTS.size)
   const getRequirements = await entry(ctx, 'vkGetBufferMemoryRequirements', 'void(i64, i64, ptr)')
   await getRequirements(ctx.device, buffer, requirements)
@@ -24,21 +27,28 @@ const allocate = async (renderer, buffer) => { const ctx = renderer.ctx
   check(await alloc(ctx.device, allocateInfo, NULL, out), 'vkAllocateMemory')
   const handle = await read_u64(out), bind = await entry(ctx, 'vkBindBufferMemory', 'i32(i64, i64, i64, i64)')
   check(await bind(ctx.device, buffer, handle, 0n), 'vkBindBufferMemory')
-  return { handle, bytes: Number(limits.bytes) }}
-const map = async (renderer, memory, size) => { const ctx = renderer.ctx
+  return { handle, bytes: Number(limits.bytes) }
+}
+const map = async (renderer, memory, size) => {
+  const ctx = renderer.ctx
   const shim = renderer.shim, out = await shim.alloc(8)
   const call = await entry(ctx, 'vkMapMemory', 'i32(i64, i64, i64, i64, i32, ptr)')
   check(await call(ctx.device, memory, 0n, BigInt(size), 0, out), 'vkMapMemory')
   const ptr = await shim.peek_ptr(out, 0)
   await shim.free(out)
-  return ptr}
+  return ptr
+}
 // vkMapMemory yields a raw address through an out param; dx_peek_ptr re-interns it as an FFI pointer.
-export const write_buffer = async (buffer, bytes) => { await write_bytes(buffer.ptr, bytes)}
+export const write_buffer = async (buffer, bytes) => {
+  await write_bytes(buffer.ptr, bytes)
+}
 export const read_buffer = (buffer, length) => read_bytes(buffer.ptr, length)
-export const free_buffer = async (renderer, buffer) => { const ctx = renderer.ctx
+export const free_buffer = async (renderer, buffer) => {
+  const ctx = renderer.ctx
   const unmap = await ctx.loader.resolve(ctx.instance, 'vkUnmapMemory', 'void(i64, i64)')
   if (unmap !== null) await unmap(ctx.device, buffer.memory)
   const destroy = await ctx.loader.resolve(ctx.instance, 'vkDestroyBuffer', 'void(i64, i64, ptr)')
   if (destroy !== null) await destroy(ctx.device, buffer.handle, NULL)
   const free = await ctx.loader.resolve(ctx.instance, 'vkFreeMemory', 'void(i64, i64, ptr)')
-  if (free !== null) await free(ctx.device, buffer.memory, NULL)}
+  if (free !== null) await free(ctx.device, buffer.memory, NULL)
+}

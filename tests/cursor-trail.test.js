@@ -1,6 +1,6 @@
 // cursor-trail — a moved sprite is erased by the box it was painted in.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { compose_damage } from '../src/backend/compositor.js'
 import { renderer_of } from '../src/server/render_ops.js'
 import { take_screen_damage } from '../src/server/damage-frame.js'
@@ -20,15 +20,35 @@ const headless_state = () => {
 const terminal = (state) => {
   const id = 0x430001
   const record = {
-    type: 'window', id, width: WIDTH, height: HEIGHT, depth: 24, visual: 0x21,
-    parent: state.screen.root, mapped: true, class: 1, x: 0, y: 0,
-    borderWidth: 0, children: [], attributes: { backgroundPixel: 0, borderPixel: 0 },
+    type: 'window',
+    id,
+    width: WIDTH,
+    height: HEIGHT,
+    depth: 24,
+    visual: 0x21,
+    parent: state.screen.root,
+    mapped: true,
+    class: 1,
+    x: 0,
+    y: 0,
+    borderWidth: 0,
+    children: [],
+    attributes: { backgroundPixel: 0, borderPixel: 0 },
   }
   state.resources.set(id, record)
   state.resources.get(state.screen.root).children.push(id)
   const renderer = renderer_of(state)
   const image = renderer.image(WIDTH, HEIGHT)
-  renderer.queue({ kind: 'fill', target: image, x: 0, y: 0, width: WIDTH, height: HEIGHT, color: { r: 0, g: 0, b: 0, a: 1 }, op: 'src' })
+  renderer.queue({
+    kind: 'fill',
+    target: image,
+    x: 0,
+    y: 0,
+    width: WIDTH,
+    height: HEIGHT,
+    color: { r: 0, g: 0, b: 0, a: 1 },
+    op: 'src',
+  })
   return record
 }
 
@@ -90,8 +110,11 @@ await test('a cursor image or hotspot change repaints the sprite it replaced', a
   assert.deepEqual(inked(state), ['4,4', '5,4', '4,5', '5,5'], 'the first sprite is painted')
   sprite(state, 3, 1, 2, 0)
   const damage = await frame(state)
-  assert.deepEqual(damage, [{ x: 2, y: 4, width: 2, height: 1 }, { x: 4, y: 4, width: 2, height: 2 }],
-    'the old and new boxes are dirty once each, without overlap')
+  assert.deepEqual(
+    damage,
+    [{ x: 2, y: 4, width: 2, height: 1 }, { x: 4, y: 4, width: 2, height: 2 }],
+    'the old and new boxes are dirty once each, without overlap',
+  )
   assert.deepEqual(inked(state), ['2,4', '3,4', '4,4'], 'the replaced sprite is gone')
 })
 

@@ -1,11 +1,14 @@
 // mesh-manager-x — the manager builds real X source/proxy/input adapters when
 // given an X connection and reports invalid connections as errors.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { create_manager } from '../src/mesh/manager.js'
 
 const config = () => ({
-  id: 'desktop-a', displays: [':1'], listen: '127.0.0.1:7444', peers: {},
+  id: 'desktop-a',
+  displays: [':1'],
+  listen: '127.0.0.1:7444',
+  peers: {},
 })
 
 const fake_connection = () => {
@@ -66,21 +69,27 @@ await test('a connection wires the X source, proxy backend and injector into the
 
 await test('invalid X connections are reported at construction time', () => {
   const bad_source = create_manager({
-    config: config(), connection: { send: async () => null }, listen: false,
+    config: config(),
+    connection: { send: async () => null },
+    listen: false,
   })
   assert.ok(bad_source instanceof Error)
   assert.ok(bad_source.message.includes('roundtrip'))
 
   const bad_proxy = create_manager({
-    config: config(), source: { list_windows: async () => [] },
-    proxy_connection: { send: 5 }, listen: false,
+    config: config(),
+    source: { list_windows: async () => [] },
+    proxy_connection: { send: 5 },
+    listen: false,
   })
   assert.ok(bad_proxy instanceof Error)
   assert.ok(bad_proxy.message.includes('proxy'))
 
   const bad_input = create_manager({
-    config: config(), source: { list_windows: async () => [] },
-    inject_connection: {}, listen: false,
+    config: config(),
+    source: { list_windows: async () => [] },
+    inject_connection: {},
+    listen: false,
   })
   assert.ok(bad_input instanceof Error)
   assert.ok(bad_input.message.includes('inject'))

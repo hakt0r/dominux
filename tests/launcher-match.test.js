@@ -1,6 +1,6 @@
 // launcher match — text scoring, the usage blend and the ranked order.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { create_usage } from '../src/launcher/usage.js'
 import { valid_actions, valid_objects } from '../src/launcher/model.js'
 import {

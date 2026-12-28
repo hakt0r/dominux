@@ -1,6 +1,6 @@
 // wayland-gestures — swipe/pinch/hold command encoding and seat forwarding.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { create_gesture_bridge } from '../src/wayland/gestures.js'
 import { create_seat } from '../src/wayland/seat.js'
 
@@ -62,8 +62,15 @@ await test('touchpad gesture updates begin lazily and end with a finish hint', a
 
 await test('the seat forwards gestures only while a pointer is focused', () => {
   const host = recorder({
-    supported: ['gesture_swipe_begin', 'gesture_swipe_update', 'gesture_swipe_end',
-      'gesture_pinch_begin', 'gesture_pinch_end', 'gesture_hold_begin', 'gesture_hold_end'],
+    supported: [
+      'gesture_swipe_begin',
+      'gesture_swipe_update',
+      'gesture_swipe_end',
+      'gesture_pinch_begin',
+      'gesture_pinch_end',
+      'gesture_hold_begin',
+      'gesture_hold_end',
+    ],
   })
   const seat = create_seat(host)
   seat.swipe_begin(10, 3)

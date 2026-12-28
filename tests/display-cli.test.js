@@ -1,7 +1,7 @@
 // display — the CLI reads and sets the scale file, and remembers the dpi for
 // the next session.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { mkdir, readFile, remove, writeFile } from 'rt:io'
 import { run } from '../tools/cli/display.js'
 

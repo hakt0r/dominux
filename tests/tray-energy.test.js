@@ -1,7 +1,7 @@
 // tray energy — a fake UPower, logind and PowerProfiles bus. No daemon, no
 // sysfs, no commands: every read and action is asserted at the D-Bus boundary.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { create_energy } from '../src/tray/energy/index.js'
 
 const UPOWER = 'org.freedesktop.UPower'
@@ -222,14 +222,12 @@ test('the provider subscribes to UPower devices, logind sleep and profiles', asy
   )
   assert.ok(
     rules.some(
-      (rule) =>
-        rule.path === LOGIND_PATH && rule.interface === LOGIND_IFACE && rule.member === 'PrepareForSleep',
+      (rule) => rule.path === LOGIND_PATH && rule.interface === LOGIND_IFACE && rule.member === 'PrepareForSleep',
     ),
   )
   assert.ok(
     rules.some(
-      (rule) =>
-        rule.path === PROFILES_PATH && rule.interface === PROPERTIES && rule.member === 'PropertiesChanged',
+      (rule) => rule.path === PROFILES_PATH && rule.interface === PROPERTIES && rule.member === 'PropertiesChanged',
     ),
   )
 })
@@ -350,7 +348,13 @@ test('no D-Bus still renders a dim element and a read-only sysfs profile list', 
   })
   await provider.refresh(1)
   assert.deepEqual(provider.element(), {
-    text: '󰂃', tone: 'dim', title: 'No power supply', level: null, levels: null, badge: 0, pulse: false,
+    text: '󰂃',
+    tone: 'dim',
+    title: 'No power supply',
+    level: null,
+    levels: null,
+    badge: 0,
+    pulse: false,
   })
   const model = provider.menu()
   assert.deepEqual([item_of(model, 'Battery').detail, item_of(model, 'Battery').tone], ['UPower unavailable', 'bad'])

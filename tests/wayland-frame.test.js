@@ -1,6 +1,6 @@
 // wayland-frame — frame callbacks and wp_presentation ride the vblank clock.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { create_state } from '../src/server/state.js'
 import { create_frame_clock } from '../src/wayland/frames.js'
 import { record_vblank } from '../src/backend/vblank.js'

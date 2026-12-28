@@ -1,7 +1,7 @@
 // native-release — release/CI foundations: module selection, manifest staging,
 // offline verification and reproducibility helpers.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { Command } from 'rt:process'
 import { mkdir, readFile, remove, writeFile } from 'rt:io'
 import { sha256 } from '../tools/cli/manifest.js'
@@ -37,22 +37,25 @@ const write_fixture = async (path, text) => {
 
 const exists = async (path) => !((await readFile(path).catch(the_error)) instanceof Error)
 
-const library_script = (body) => `set -eu
+const library_script = (body) =>
+  `set -eu
 DOMINUX_STAGE_LIBRARY=1 . "$TEST_SCRIPTS/build-release.sh"
 ${body}
 `
 
-const run_library = (body, env) =>
-  sh(['-c', library_script(body)], { env: { TEST_SCRIPTS: SCRIPTS, ...env } })
+const run_library = (body, env) => sh(['-c', library_script(body)], { env: { TEST_SCRIPTS: SCRIPTS, ...env } })
 
 const module_fixture = async (root, jsroot) => {
-  await write_fixture(`${root}/src/main.js`, [
-    "import { x } from 'rt:x11'",
-    "import { y } from 'rt:auth'",
-    "const z = import('rt:service')",
-    "// import 'rt:gpu'",
-    '',
-  ].join('\n'))
+  await write_fixture(
+    `${root}/src/main.js`,
+    [
+      "import { x } from 'rt:x11'",
+      "import { y } from 'rt:auth'",
+      "const z = import('rt:service')",
+      "// import 'rt:gpu'",
+      '',
+    ].join('\n'),
+  )
   await write_fixture(`${jsroot}/js/rt/x11.js`, "import { open } from './x11/channel.js'\n")
   await write_fixture(`${jsroot}/js/rt/x11/channel.js`, "import { read } from 'rt:ffi'\n")
   await write_fixture(`${jsroot}/js/rt/auth.js`, 'export const available = 1\n')
@@ -129,13 +132,24 @@ const staging_fixture = async () => {
   await write_fixture(`${root}/LICENSE`, 'MIT\n')
   await write_fixture(`${root}/README.md`, '# dominux\n')
   await write_fixture(`${root}/THIRD_PARTY_NOTICES.md`, '# notices\n')
-  await write_fixture(`${root}/native/libs.manifest`, await readFile(`${ROOT}/native/libs.manifest`, { encoding: 'utf8' }))
+  await write_fixture(
+    `${root}/native/libs.manifest`,
+    await readFile(`${ROOT}/native/libs.manifest`, { encoding: 'utf8' }),
+  )
   await write_fixture(`${root}/native/vendor/manifest.json`, JSON.stringify({ version: 1, vendors: [] }))
   await write_fixture(`${root}/native/vendor/sample/LICENSE`, 'MIT\n')
   await write_fixture(`${root}/native/vendor/sample/SOURCE`, 'sample\n')
   await write_fixture(`${jsroot}/third-party-notices.md`, '# jsrex notices\n')
   await write_fixture(`${jsroot}/LICENSE-MIT`, 'MIT\n')
-  for (const name of ['libdominux.so', 'libdominux-wl.so', 'libdominux-popup.so', 'libdominux-audio.so', 'libdominux-bt.so']) {
+  for (
+    const name of [
+      'libdominux.so',
+      'libdominux-wl.so',
+      'libdominux-popup.so',
+      'libdominux-audio.so',
+      'libdominux-bt.so',
+    ]
+  ) {
     await writeFile(`${root}/native/${name}`, encoder.encode(name))
   }
   return { root, jsroot }
@@ -146,33 +160,46 @@ await test('shared staging helpers write all 5 native libs, manifest, notices, j
   const modules = await module_fixture(root, jsroot)
   const stage = `${root}/stage`
   await mkdir(stage)
-  const result = await run_library([
-    'ROOT="$TEST_ROOT"',
-    'JSREX_ROOT="$TEST_JSREX"',
-    'FEATURES="wayland popup audio bt"',
-    'STRIP=0',
-    'AUDIT_LOG="$TEST_ROOT/audit.log"',
-    'stage_native_libraries "$TEST_STAGE" "$TEST_ROOT/native/libs.manifest"',
-    'stage_release_docs "$TEST_STAGE"',
-    'stage_modules_from "$TEST_MODULES" "$TEST_STAGE/modules" "$TEST_ROOT" "$TEST_JSREX" 0',
-  ].join('\n'), { TEST_ROOT: root, TEST_JSREX: jsroot, TEST_STAGE: stage, TEST_MODULES: modules })
+  const result = await run_library(
+    [
+      'ROOT="$TEST_ROOT"',
+      'JSREX_ROOT="$TEST_JSREX"',
+      'FEATURES="wayland popup audio bt"',
+      'STRIP=0',
+      'AUDIT_LOG="$TEST_ROOT/audit.log"',
+      'stage_native_libraries "$TEST_STAGE" "$TEST_ROOT/native/libs.manifest"',
+      'stage_release_docs "$TEST_STAGE"',
+      'stage_modules_from "$TEST_MODULES" "$TEST_STAGE/modules" "$TEST_ROOT" "$TEST_JSREX" 0',
+    ].join('\n'),
+    { TEST_ROOT: root, TEST_JSREX: jsroot, TEST_STAGE: stage, TEST_MODULES: modules },
+  )
   assert.ok(!(result instanceof Error), String(result))
   assert.equal(result.code, 0, result.stderr)
-  for (const name of ['libdominux.so.1', 'libdominux-wl.so.1', 'libdominux-popup.so.1', 'libdominux-audio.so.1', 'libdominux-bt.so.1']) {
+  for (
+    const name of [
+      'libdominux.so.1',
+      'libdominux-wl.so.1',
+      'libdominux-popup.so.1',
+      'libdominux-audio.so.1',
+      'libdominux-bt.so.1',
+    ]
+  ) {
     assert.equal(await exists(`${stage}/native/${name}`), true, `${name} is staged`)
   }
-  for (const path of [
-    'native/libs.manifest',
-    'THIRD_PARTY_NOTICES.md',
-    'LICENSE',
-    'README.md',
-    'native/vendor/manifest.json',
-    'native/vendor/sample/LICENSE',
-    'native/vendor/sample/SOURCE',
-    'jsrex/third-party-notices.md',
-    'jsrex/LICENSE-MIT',
-    'modules/modules.manifest',
-  ]) {
+  for (
+    const path of [
+      'native/libs.manifest',
+      'THIRD_PARTY_NOTICES.md',
+      'LICENSE',
+      'README.md',
+      'native/vendor/manifest.json',
+      'native/vendor/sample/LICENSE',
+      'native/vendor/sample/SOURCE',
+      'jsrex/third-party-notices.md',
+      'jsrex/LICENSE-MIT',
+      'modules/modules.manifest',
+    ]
+  ) {
     assert.equal(await exists(`${stage}/${path}`), true, `${path} is staged`)
   }
   const manifest = await readFile(`${stage}/modules/modules.manifest`, { encoding: 'utf8' })
@@ -187,14 +214,17 @@ await test('feature selection stages only selected feature libs and rejects unkn
   const { root, jsroot } = await staging_fixture()
   const stage = `${root}/stage`
   await mkdir(stage)
-  const selected = await run_library([
-    'ROOT="$TEST_ROOT"',
-    'JSREX_ROOT="$TEST_JSREX"',
-    'FEATURES="wayland"',
-    'STRIP=0',
-    'AUDIT_LOG="$TEST_ROOT/audit.log"',
-    'stage_native_libraries "$TEST_STAGE" "$TEST_ROOT/native/libs.manifest"',
-  ].join('\n'), { TEST_ROOT: root, TEST_JSREX: jsroot, TEST_STAGE: stage })
+  const selected = await run_library(
+    [
+      'ROOT="$TEST_ROOT"',
+      'JSREX_ROOT="$TEST_JSREX"',
+      'FEATURES="wayland"',
+      'STRIP=0',
+      'AUDIT_LOG="$TEST_ROOT/audit.log"',
+      'stage_native_libraries "$TEST_STAGE" "$TEST_ROOT/native/libs.manifest"',
+    ].join('\n'),
+    { TEST_ROOT: root, TEST_JSREX: jsroot, TEST_STAGE: stage },
+  )
   assert.ok(!(selected instanceof Error), String(selected))
   assert.equal(selected.code, 0, selected.stderr)
   assert.equal(await exists(`${stage}/native/libdominux.so.1`), true)
@@ -202,10 +232,13 @@ await test('feature selection stages only selected feature libs and rejects unkn
   assert.equal(await exists(`${stage}/native/libdominux-popup.so.1`), false)
   assert.equal(await exists(`${stage}/native/libdominux-audio.so.1`), false)
   assert.equal(await exists(`${stage}/native/libdominux-bt.so.1`), false)
-  const bad = await run_library('ROOT="$TEST_ROOT"\nJSREX_ROOT="$TEST_JSREX"\nFEATURES="bogus"\nvalidate_features "$TEST_ROOT/native/libs.manifest"', {
-    TEST_ROOT: root,
-    TEST_JSREX: jsroot,
-  })
+  const bad = await run_library(
+    'ROOT="$TEST_ROOT"\nJSREX_ROOT="$TEST_JSREX"\nFEATURES="bogus"\nvalidate_features "$TEST_ROOT/native/libs.manifest"',
+    {
+      TEST_ROOT: root,
+      TEST_JSREX: jsroot,
+    },
+  )
   assert.ok(!(bad instanceof Error), String(bad))
   assert.notEqual(bad.code, 0)
   assert.match(bad.stderr, /unknown native feature 'bogus'/)
@@ -222,20 +255,28 @@ await test('offline vendor verification fails clearly when a pinned source is mi
   await mkdir(`${vendor}/sample`)
   await write_fixture(`${vendor}/sample/LICENSE`, 'MIT\n')
   await write_fixture(`${vendor}/sample/SOURCE`, `sha256 ${hash}\n`)
-  await write_fixture(manifest, JSON.stringify({
-    version: 1,
-    vendors: [{
-      name: 'sample',
-      version: '1.0',
-      license: 'MIT',
-      linkage: 'static',
-      source_sha256: hash,
-      archive: 'sample.tar.xz',
-    }],
-  }))
+  await write_fixture(
+    manifest,
+    JSON.stringify({
+      version: 1,
+      vendors: [{
+        name: 'sample',
+        version: '1.0',
+        license: 'MIT',
+        linkage: 'static',
+        source_sha256: hash,
+        archive: 'sample.tar.xz',
+      }],
+    }),
+  )
   const missing = await sh([
-    'scripts/vendor.sh', '--verify', '--offline',
-    '--manifest', manifest, '--vendor-dir', vendor,
+    'scripts/vendor.sh',
+    '--verify',
+    '--offline',
+    '--manifest',
+    manifest,
+    '--vendor-dir',
+    vendor,
   ])
   assert.ok(!(missing instanceof Error), String(missing))
   assert.notEqual(missing.code, 0)
@@ -243,8 +284,13 @@ await test('offline vendor verification fails clearly when a pinned source is mi
   assert.match(missing.stderr, /--no-network/)
   await writeFile(`${vendor}/sample/sample.tar.xz`, archive_bytes)
   const present = await sh([
-    'scripts/vendor.sh', '--verify', '--offline',
-    '--manifest', manifest, '--vendor-dir', vendor,
+    'scripts/vendor.sh',
+    '--verify',
+    '--offline',
+    '--manifest',
+    manifest,
+    '--vendor-dir',
+    vendor,
   ])
   assert.ok(!(present instanceof Error), String(present))
   assert.equal(present.code, 0, present.stderr)
@@ -292,16 +338,19 @@ await test('repro-native helper validates its epoch and builds twice in an isola
   const fake = await temp_dir('repro-native')
   const native = `${fake}/native`
   await mkdir(native)
-  await writeFile(`${native}/Makefile`, [
-    'all: libdominux-fake.so',
-    '',
-    'libdominux-fake.so:',
-    '\tprintf "%s" "$$SOURCE_DATE_EPOCH" > libdominux-fake.so',
-    '',
-    'clean:',
-    '\trm -f libdominux-fake.so',
-    '',
-  ].join('\n'))
+  await writeFile(
+    `${native}/Makefile`,
+    [
+      'all: libdominux-fake.so',
+      '',
+      'libdominux-fake.so:',
+      '\tprintf "%s" "$$SOURCE_DATE_EPOCH" > libdominux-fake.so',
+      '',
+      'clean:',
+      '\trm -f libdominux-fake.so',
+      '',
+    ].join('\n'),
+  )
   const built = await sh(['scripts/repro-native.sh', '--epoch', '1234567890'], {
     env: { NATIVE_DIR: native },
   })
@@ -313,7 +362,17 @@ await test('repro-native helper validates its epoch and builds twice in an isola
 })
 
 await test('release checks script syntax and help without building', async () => {
-  for (const name of ['build-release.sh', 'build-standalone.sh', 'repro-native.sh', 'vendor.sh', 'audit-native.sh', 'license-check.sh', 'size-budget.sh']) {
+  for (
+    const name of [
+      'build-release.sh',
+      'build-standalone.sh',
+      'repro-native.sh',
+      'vendor.sh',
+      'audit-native.sh',
+      'license-check.sh',
+      'size-budget.sh',
+    ]
+  ) {
     const syntax = await sh(['-n', `scripts/${name}`])
     assert.ok(!(syntax instanceof Error), String(syntax))
     assert.equal(syntax.code, 0, `${name}: ${syntax.stderr}`)

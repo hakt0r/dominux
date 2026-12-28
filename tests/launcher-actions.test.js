@@ -1,8 +1,8 @@
 // launcher actions and catalog — the shared verbs, the per-application verbs a
 // .desktop file declares, and the merge of several object sources.
 
-import { test, assert } from 'test:runner'
-import { GENERIC_ACTIONS, actions_for_objects, desktop_actions } from '../src/launcher/actions.js'
+import { assert, test } from 'test:runner'
+import { actions_for_objects, desktop_actions, GENERIC_ACTIONS } from '../src/launcher/actions.js'
 import { build_catalog, merge_objects } from '../src/launcher/catalog.js'
 import { applies, valid_objects } from '../src/launcher/model.js'
 import { actions_for } from '../src/launcher/results.js'

@@ -3,13 +3,28 @@ import { onSignal, SIG } from 'rt:os'
 import { effect } from 'rt:signals'
 import { notify as systemd_notify } from 'rt:systemd'
 import { WORKERS } from '../subsystems/index.js'
-import { listener_map, listen_fds } from './activation.js'
-const ENV_KEYS = Object.freeze(['DOMINUX_SERVICE', 'DOMINUX_SCOPE', 'DOMINUX_RUNTIME_DIR', 'DOMINUX_SERVICE_STATE_DIR',
-  'DOMINUX_SESSION_ID', 'DOMINUX_STANDALONE', 'DOMINUX_ACTIVATION', 'DOMINUX_LISTEN_FDS',
-  'DOMINUX_LISTEN_NAMES', 'NOTIFY_SOCKET', 'LISTEN_FDS', 'LISTEN_FDNAMES', 'LISTEN_PID',])
-const the_error = (error) => error, as_zero = () => 0, sanitize_status = (text) => String(text ?? '').replace(/[\r\n]+/g, ' ').slice(0, 1024)
+import { listen_fds, listener_map } from './activation.js'
+import { sanitize_status } from './notify.js'
+import { as_zero, the_error } from '../async.js'
+const ENV_KEYS = Object.freeze([
+  'DOMINUX_SERVICE',
+  'DOMINUX_SCOPE',
+  'DOMINUX_RUNTIME_DIR',
+  'DOMINUX_SERVICE_STATE_DIR',
+  'DOMINUX_SESSION_ID',
+  'DOMINUX_STANDALONE',
+  'DOMINUX_ACTIVATION',
+  'DOMINUX_LISTEN_FDS',
+  'DOMINUX_LISTEN_NAMES',
+  'NOTIFY_SOCKET',
+  'LISTEN_FDS',
+  'LISTEN_FDNAMES',
+  'LISTEN_PID',
+])
 const read_var = (key, options) => {
-  if (options.env !== undefined && options.env !== null) return Object.hasOwn(options.env, key) ? options.env[key] : null
+  if (options.env !== undefined && options.env !== null) {
+    return Object.hasOwn(options.env, key) ? options.env[key] : null
+  }
   return env(key)
 }
 const make_notify = (env_map, options) => {
@@ -18,8 +33,12 @@ const make_notify = (env_map, options) => {
     if (!env_map.NOTIFY_SOCKET) return null
     return Promise.resolve().then(() => systemd_notify(state)).catch(the_error)
   }
-  return { ready: () => send({ ready: true }), status: (text) => send({ status: sanitize_status(text) }),
-    stopping: () => send({ stopping: true }), watchdog: () => send({ watchdog: true }),}
+  return {
+    ready: () => send({ ready: true }),
+    status: (text) => send({ status: sanitize_status(text) }),
+    stopping: () => send({ stopping: true }),
+    watchdog: () => send({ watchdog: true }),
+  }
 }
 const default_signals = (on_stop) => {
   const interrupt = onSignal(SIG.SIGINT), terminate = onSignal(SIG.SIGTERM)
@@ -36,11 +55,24 @@ const build_context = async (name, env_map, options) => {
   const runtime = env_map.DOMINUX_RUNTIME_DIR, state = env_map.DOMINUX_SERVICE_STATE_DIR
   if (typeof runtime !== 'string' || runtime === '') return new Error('DOMINUX_RUNTIME_DIR is not set')
   if (typeof state !== 'string' || state === '') return new Error('DOMINUX_SERVICE_STATE_DIR is not set')
-  const fds = await listen_fds(env_map, options), by_name = listener_map(fds), controller = new AbortController(), notify = make_notify(env_map, options)
-  const log = (message, fields) => console.error(`${name}: ${message}${fields === undefined ? '' : ` ${JSON.stringify(fields)}`}`)
-  return { abort: () => controller.abort(), ctx: {
-      env: { ...env_map, DOMINUX_SERVICE: env_map.DOMINUX_SERVICE ?? name, DOMINUX_SCOPE: env_map.DOMINUX_SCOPE ?? 'session' },
-      runtime, state, log, listen: (socket_name) => {
+  const fds = await listen_fds(env_map, options),
+    by_name = listener_map(fds),
+    controller = new AbortController(),
+    notify = make_notify(env_map, options)
+  const log = (message, fields) =>
+    console.error(`${name}: ${message}${fields === undefined ? '' : ` ${JSON.stringify(fields)}`}`)
+  return {
+    abort: () => controller.abort(),
+    ctx: {
+      env: {
+        ...env_map,
+        DOMINUX_SERVICE: env_map.DOMINUX_SERVICE ?? name,
+        DOMINUX_SCOPE: env_map.DOMINUX_SCOPE ?? 'session',
+      },
+      runtime,
+      state,
+      log,
+      listen: (socket_name) => {
         if (fds.source === 'none') return null
         const fd = by_name.get(socket_name)
         if (fd === undefined) {
@@ -49,7 +81,15 @@ const build_context = async (name, env_map, options) => {
           throw error
         }
         return fd
-      }, listen_fds: fds.count, ready: notify.ready, status: notify.status, stopping: notify.stopping, watchdog: notify.watchdog, signal: controller.signal,},}
+      },
+      listen_fds: fds.count,
+      ready: notify.ready,
+      status: notify.status,
+      stopping: notify.stopping,
+      watchdog: notify.watchdog,
+      signal: controller.signal,
+    },
+  }
 }
 export const worker_exit_code = (error) => {
   const code = error?.exitCode ?? error?.code
@@ -68,13 +108,17 @@ export const run_worker = async (name, options = {}) => {
   const worker = typeof options.worker === 'function'
     ? options.worker
     : options.workers && typeof options.workers[name] === 'function'
-      ? options.workers[name]
-      : Object.hasOwn(WORKERS, name) ? WORKERS[name] : null
+    ? options.workers[name]
+    : Object.hasOwn(WORKERS, name)
+    ? WORKERS[name]
+    : null
   if (worker === null) {
     console.error(`dominux: unknown service worker ${name}`)
     return 2
   }
-  const env_map = Object.fromEntries(ENV_KEYS.map((key) => [key, read_var(key, options)]).filter(([, value]) => value !== null && value !== undefined))
+  const env_map = Object.fromEntries(
+    ENV_KEYS.map((key) => [key, read_var(key, options)]).filter(([, value]) => value !== null && value !== undefined),
+  )
   const built = await build_context(name, env_map, options)
   if (built instanceof Error) {
     console.error(`dominux: ${built.message}`)
@@ -87,9 +131,10 @@ export const run_worker = async (name, options = {}) => {
     built.ctx.stopping()
     built.abort()
   }
-  const uninstall = (options.install_signals ?? default_signals)(stop), result = await Promise.resolve()
-    .then(() => worker(built.ctx))
-    .then(as_zero, (error) => report_worker_error(name, error))
+  const uninstall = (options.install_signals ?? default_signals)(stop),
+    result = await Promise.resolve()
+      .then(() => worker(built.ctx))
+      .then(as_zero, (error) => report_worker_error(name, error))
   if (typeof uninstall === 'function') uninstall()
   return result
 }

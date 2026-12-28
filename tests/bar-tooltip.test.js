@@ -1,8 +1,8 @@
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { create_bar } from '../src/bar/index.js'
 import { bar_model, normalize_icon } from '../src/bar/model.js'
 import { bar_draws, bar_layout } from '../src/bar/paint.js'
-import { palette_of, DEFAULT_THEME } from '../src/bar/theme.js'
+import { DEFAULT_THEME, palette_of } from '../src/bar/theme.js'
 import { create_atlas } from '../src/bar/atlas.js'
 import { bitmap_source } from '../src/bar/bitmap.js'
 
@@ -27,7 +27,13 @@ test('normalize_icon keeps tooltip text and attention/overlay descriptors', () =
 
 test('hovering an SNI icon paints its tooltip overlay and leaving clears it', async () => {
   const frames = []
-  const surface = { backend: 'test', render: (params) => { frames.push(params); return true } }
+  const surface = {
+    backend: 'test',
+    render: (params) => {
+      frames.push(params)
+      return true
+    },
+  }
   const bar = await create_bar({
     width: 800,
     height: 24,

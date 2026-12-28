@@ -1,10 +1,5 @@
-import { test, assert } from 'test:runner'
-import {
-  NAME_FLAGS,
-  RELEASE_REPLY,
-  REQUEST_REPLY,
-  create_names,
-} from '../src/dbusd/names.js'
+import { assert, test } from 'test:runner'
+import { create_names, NAME_FLAGS, RELEASE_REPLY, REQUEST_REPLY } from '../src/dbusd/names.js'
 
 const recorder = () => {
   const events = []
@@ -123,7 +118,10 @@ await test('ALLOW_REPLACEMENT and REPLACE_EXISTING transfer ownership and keep o
   assert.equal(a.owned_names.has('org.example.Svc'), false)
   assert.equal(b.owned_names.has('org.example.Svc'), true)
   events.length = 0
-  assert.equal(names.request_name(c, 'org.example.Svc', NAME_FLAGS.REPLACE_EXISTING | NAME_FLAGS.DO_NOT_QUEUE), REQUEST_REPLY.EXISTS)
+  assert.equal(
+    names.request_name(c, 'org.example.Svc', NAME_FLAGS.REPLACE_EXISTING | NAME_FLAGS.DO_NOT_QUEUE),
+    REQUEST_REPLY.EXISTS,
+  )
   assert.deepEqual(events, [])
   assert.equal(names.request_name(c, 'org.example.Svc', NAME_FLAGS.REPLACE_EXISTING), REQUEST_REPLY.IN_QUEUE)
   events.length = 0

@@ -1,12 +1,23 @@
-// keys — raw terminal input via a `cat` child, decoded into key events.
 import { Command } from 'rt:process'
-const ESC = '\x1b', ESC_WAIT = 30, ARROWS = Object.freeze({ A: 'up', B: 'down', C: 'right', D: 'left' }), the_error = (error) => error
+import { the_error } from '../../src/async.js'
+const ESC = '\x1b'
+const ESC_WAIT = 30
+const ARROWS = Object.freeze({ A: 'up', B: 'down', C: 'right', D: 'left' })
+const KEY_KINDS = Object.freeze({
+  '\r': 'enter',
+  '\n': 'enter',
+  '\x03': 'interrupt',
+  '\t': 'tab',
+  '\x7f': 'backspace',
+  '\x08': 'backspace',
+})
 const stty = async (args) => {
-  const result = await new Command('stty', { args, stdin: 'inherit', stdout: { encoding: 'utf8' }, stderr: 'null',}).output().catch(the_error)
+  const result = await new Command('stty', { args, stdin: 'inherit', stdout: { encoding: 'utf8' }, stderr: 'null' })
+    .output().catch(the_error)
   if (result instanceof Error || !result.success) return null
   return String(result.stdout ?? '').trim()
 }
-const state = { saved: null, child: null, token: 0, buffer: '', timer: null, queue: [], waiter: null,}
+const state = { saved: null, child: null, token: 0, buffer: '', timer: null, queue: [], waiter: null }
 const push = (event) => {
   if (state.waiter !== null) {
     const resolve = state.waiter
@@ -23,11 +34,8 @@ export const next = () => {
   })
 }
 const key_of = (char) => {
-  if (char === '\r' || char === '\n') return { type: 'enter' }
-  if (char === '\x03') return { type: 'interrupt' }
-  if (char === '\t') return { type: 'tab' }
-  if (char === '\x7f' || char === '\x08') return { type: 'backspace' }
-  return { type: 'char', char }
+  const kind = KEY_KINDS[char]
+  return kind === undefined ? { type: 'char', char } : { type: kind }
 }
 const leave = () => {
   if (state.timer !== null) {
@@ -44,36 +52,29 @@ const arm_escape = () => {
     push({ type: 'escape' })
   }, ESC_WAIT)
 }
+const arrow_event = (letter) => {
+  const name = ARROWS[letter]
+  return name === undefined ? null : { type: name }
+}
+const consume_csi = (buffer) => {
+  const match = /^\x1b\[([0-9;]*)([A-Za-z~])/.exec(buffer)
+  if (match === null) return buffer.length > 8 ? { consumed: 1, event: { type: 'escape' } } : null
+  return { consumed: match[0].length, event: arrow_event(match[2]) }
+}
+const consume_one = (buffer) => {
+  if (buffer.startsWith(`${ESC}[`)) return consume_csi(buffer)
+  if (buffer === ESC) return { wait: true }
+  if (buffer.startsWith(ESC)) return { consumed: 1, event: { type: 'escape' } }
+  const char = String.fromCodePoint(buffer.codePointAt(0))
+  return { consumed: char.length, event: key_of(char) }
+}
 const drain = () => {
   while (state.buffer.length > 0) {
-    const buffer = state.buffer
-    if (buffer.startsWith(`${ESC}[`)) {
-      const match = /^\x1b\[([0-9;]*)([A-Za-z~])/.exec(buffer)
-      if (match === null) {
-        if (buffer.length > 8) {
-          state.buffer = buffer.slice(1)
-          push({ type: 'escape' })
-          continue
-        }
-        return
-      }
-      state.buffer = buffer.slice(match[0].length)
-      const name = ARROWS[match[2]]
-      if (name !== undefined) push({ type: name })
-      continue
-    }
-    if (buffer === ESC) {
-      arm_escape()
-      return
-    }
-    if (buffer.startsWith(ESC)) {
-      state.buffer = buffer.slice(1)
-      push({ type: 'escape' })
-      continue
-    }
-    const char = String.fromCodePoint(buffer.codePointAt(0))
-    state.buffer = buffer.slice(char.length)
-    push(key_of(char))
+    const step = consume_one(state.buffer)
+    if (step === null) return
+    if (step.wait === true) return arm_escape()
+    state.buffer = state.buffer.slice(step.consumed)
+    if (step.event !== null) push(step.event)
   }
 }
 const feed = (text) => {
@@ -91,7 +92,8 @@ const pump = async (child, token) => {
   }
 }
 const start = () => {
-  const token = ++state.token, child = new Command('cat', { stdin: 'inherit', stdout: 'piped', stderr: 'null' }).spawn()
+  const token = ++state.token
+  const child = new Command('cat', { stdin: 'inherit', stdout: 'piped', stderr: 'null' }).spawn()
   state.child = child
   pump(child, token).catch(the_error)
 }

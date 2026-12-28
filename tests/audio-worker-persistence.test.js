@@ -1,6 +1,6 @@
 // audio worker — persistent default/volume state load, apply and save.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { run_audio } from '../src/subsystems/audio/index.js'
 import {
   apply_persisted_state,

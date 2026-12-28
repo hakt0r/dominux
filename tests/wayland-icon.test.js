@@ -1,6 +1,6 @@
 // wayland-icon — xdg_toplevel_icon_v1 pixel buffers become _NET_WM_ICON.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { get_property } from 'rt:x11/server/properties.js'
 import { root_window } from 'rt:x11/server/windows.js'
 import { create_state } from '../src/server/state.js'
@@ -15,8 +15,18 @@ import {
 const setup = () => {
   const state = create_state({ width: 800, height: 600 })
   const window = {
-    type: 'window', id: 700, parent: root_window(state).id, children: [], x: 0, y: 0,
-    width: 100, height: 100, borderWidth: 0, mapped: true, owner: 1, properties: new Map(),
+    type: 'window',
+    id: 700,
+    parent: root_window(state).id,
+    children: [],
+    x: 0,
+    y: 0,
+    width: 100,
+    height: 100,
+    borderWidth: 0,
+    mapped: true,
+    owner: 1,
+    properties: new Map(),
     attributes: { overrideRedirect: false, eventMasks: new Map() },
   }
   state.resources.set(window.id, window)
@@ -41,7 +51,10 @@ await test('icon_property_bytes prefixes each ARGB image with its dimensions and
   padded.set([0xaa, 0xbb, 0xcc, 0xdd], 8)
   padded.set([0x40, 0x50, 0x60, 0x80, 0x41, 0x51, 0x61, 0x7f], 12)
   const property = icon_property_bytes([{
-    width: 2, height: 2, stride: 12, bytes: padded,
+    width: 2,
+    height: 2,
+    stride: 12,
+    bytes: padded,
   }])
   const view = new DataView(property.buffer)
   assert.equal(view.getUint32(0, true), 2)

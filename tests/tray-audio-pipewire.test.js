@@ -1,6 +1,6 @@
 // tray audio pipewire backend — dxpw_* symbol wrapper and selector fallback.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { create_audio_backend, select_backend } from '../src/tray/audio/backend.js'
 import { create_native_backend } from '../src/tray/audio/backend_pipewire.js'
 
@@ -126,7 +126,9 @@ test('a missing dxpw symbol propagates as a rejected backend factory', async () 
       },
     },
   }
-  const backend = await create_native_backend({ shim, readMemory: async () => new Uint8Array(0) }).catch((error) => error)
+  const backend = await create_native_backend({ shim, readMemory: async () => new Uint8Array(0) }).catch((error) =>
+    error
+  )
   assert.ok(backend instanceof Error)
   assert.ok(backend.message.includes('dxpw_set_port'))
 })

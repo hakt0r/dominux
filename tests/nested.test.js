@@ -1,6 +1,6 @@
 // nested — the -nested flag selects the host-X11 backend and no DRM is opened.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { defaults, merge_config } from '../src/config.js'
 
 await test('nested is off by default and enabled by -nested', () => {

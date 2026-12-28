@@ -2,15 +2,8 @@
 // the dmesg/kmsg kernel fallback. No journalctl, dmesg, kmsg or console in the
 // test process: every source is injected.
 
-import { test, assert } from 'test:runner'
-import {
-  classify,
-  count_states,
-  create_journal,
-  parse_kmsg,
-  service_line,
-  unit_list,
-} from '../src/backend/journal.js'
+import { assert, test } from 'test:runner'
+import { classify, count_states, create_journal, parse_kmsg, service_line, unit_list } from '../src/backend/journal.js'
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
 
@@ -125,7 +118,9 @@ await test('the current boot is replayed, then followed live, then stopped', asy
 
 await test('a non-zero journalctl backfills the kernel log with dmesg, then follows kmsg', async () => {
   const command = fake_command({ output: { success: false, stdout: '' }, lines: ['live kernel line'] })
-  const dmesg = fake_command({ output: { success: true, stdout: '[    0.100000] first kernel line\n[    0.200000] second kernel line\n' } })
+  const dmesg = fake_command({
+    output: { success: true, stdout: '[    0.100000] first kernel line\n[    0.200000] second kernel line\n' },
+  })
   const { journal, pushed } = harness({ command, dmesg, available: () => true })
   assert.equal(await journal.start(), 'kmsg')
   await settle()
@@ -142,9 +137,12 @@ await test('busybox dmesg is tried before the host dmesg', async () => {
   const dmesg_command = (name, args) => {
     calls.push([name, ...args])
     return {
-      output: () => Promise.resolve(name === 'busybox'
-        ? { success: false, stdout: '' }
-        : { success: true, stdout: '[    0.500000] kernel from dmesg\n' }),
+      output: () =>
+        Promise.resolve(
+          name === 'busybox'
+            ? { success: false, stdout: '' }
+            : { success: true, stdout: '[    0.500000] kernel from dmesg\n' },
+        ),
     }
   }
   const { journal, pushed } = harness({ available: () => false, extra: { dmesg_command } })

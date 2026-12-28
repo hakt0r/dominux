@@ -47,8 +47,10 @@
 #ifndef DOMINUX_BT_H
 #define DOMINUX_BT_H
 #include "../dominux_export.h"
+
 #include <stddef.h>
 #include <stdint.h>
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -81,36 +83,62 @@ extern "C" {
 #define DXBT_WATCH_WRITE 2
 #define DXBT_WATCH_BOTH 3
 #define DXBT_UHID_KIND_INPUT 1
+
 enum dxbt_event_kind { DXBT_EV_READY = 1, DXBT_EV_STATE = 2, DXBT_EV_OVERFLOW = 3, DXBT_EV_ERROR = 4 };
+
 /* Fixed 88-byte record. Offsets: kind 0, fd 4, token 8, error 12, len 16,
    reserved 20, data 24. */
-typedef struct { int32_t kind; int32_t fd; int32_t token; int32_t error; uint32_t len; uint32_t reserved;
-    uint8_t data[DXBT_EVENT_DATA_MAX]; } dxbt_event;
-typedef void (*dxbt_event_cb)(const dxbt_event *event, void *user); DX_EXPORT int dxbt_abi(void);
-DX_EXPORT const char *dxbt_error(void); DX_EXPORT int dxbt_start(void); DX_EXPORT void dxbt_stop(void);
-DX_EXPORT int dxbt_fd(void); DX_EXPORT int dxbt_dispatch(int timeout_ms);
-DX_EXPORT int dxbt_subscribe(dxbt_event_cb cb, void *user); DX_EXPORT int dxbt_events(void *out, int capacity);
-DX_EXPORT int dxbt_watch(int fd, int token, int kind); DX_EXPORT int dxbt_unwatch(int token);
-DX_EXPORT int dxbt_mgmt_open(void); DX_EXPORT long dxbt_mgmt_send(const void *frame, size_t len);
-DX_EXPORT long dxbt_mgmt_recv(void *buf, size_t cap); DX_EXPORT int dxbt_sock_open(int proto);
+typedef struct {
+    int32_t kind;
+    int32_t fd;
+    int32_t token;
+    int32_t error;
+    uint32_t len;
+    uint32_t reserved;
+    uint8_t data[DXBT_EVENT_DATA_MAX];
+} dxbt_event;
+
+typedef void (*dxbt_event_cb)(const dxbt_event *event, void *user);
+DX_EXPORT int dxbt_abi(void);
+DX_EXPORT const char *dxbt_error(void);
+DX_EXPORT int dxbt_start(void);
+DX_EXPORT void dxbt_stop(void);
+DX_EXPORT int dxbt_fd(void);
+DX_EXPORT int dxbt_dispatch(int timeout_ms);
+DX_EXPORT int dxbt_subscribe(dxbt_event_cb cb, void *user);
+DX_EXPORT int dxbt_events(void *out, int capacity);
+DX_EXPORT int dxbt_watch(int fd, int token, int kind);
+DX_EXPORT int dxbt_unwatch(int token);
+DX_EXPORT int dxbt_mgmt_open(void);
+DX_EXPORT long dxbt_mgmt_send(const void *frame, size_t len);
+DX_EXPORT long dxbt_mgmt_recv(void *buf, size_t cap);
+DX_EXPORT int dxbt_sock_open(int proto);
 DX_EXPORT int dxbt_l2cap_bind(int fd, const char *addr_text, int addr_type, int psm, int cid);
 DX_EXPORT int dxbt_l2cap_connect(int fd, const char *addr_text, int addr_type, int psm, int cid);
 DX_EXPORT int dxbt_rfcomm_bind(int fd, const char *addr_text, int channel);
 DX_EXPORT int dxbt_rfcomm_connect(int fd, const char *addr_text, int channel);
-DX_EXPORT int dxbt_sco_connect(int fd, const char *addr_text); DX_EXPORT int dxbt_accept(int fd);
-DX_EXPORT int dxbt_set_security(int fd, int level); DX_EXPORT long dxbt_send(int fd, const void *buf, size_t len);
-DX_EXPORT long dxbt_recv(int fd, void *buf, size_t cap); DX_EXPORT int dxbt_close(int fd);
+DX_EXPORT int dxbt_sco_connect(int fd, const char *addr_text);
+DX_EXPORT int dxbt_accept(int fd);
+DX_EXPORT int dxbt_set_security(int fd, int level);
+DX_EXPORT long dxbt_send(int fd, const void *buf, size_t len);
+DX_EXPORT long dxbt_recv(int fd, void *buf, size_t cap);
+DX_EXPORT int dxbt_close(int fd);
 DX_EXPORT int dxbt_set_nonblock(int fd);
-DX_EXPORT int dxbt_hidp_add(int ctrl_fd, int intr_fd, const void *rd, size_t rd_len,
-                            const char *name, int vendor, int product, int version, int subclass);
-DX_EXPORT int dxbt_hidp_del(const char *addr_text); DX_EXPORT int dxbt_uhid_open(void);
-DX_EXPORT int dxbt_uhid_create(int fd, const void *rd, size_t rd_len, const char *name,
-                               int vendor, int product, int bus);
+DX_EXPORT int dxbt_hidp_add(int ctrl_fd, int intr_fd, const void *rd, size_t rd_len, const char *name, int vendor,
+                            int product, int version, int subclass);
+DX_EXPORT int dxbt_hidp_del(const char *addr_text);
+DX_EXPORT int dxbt_uhid_open(void);
+DX_EXPORT int dxbt_uhid_create(int fd, const void *rd, size_t rd_len, const char *name, int vendor, int product,
+                               int bus);
 DX_EXPORT int dxbt_uhid_send(int fd, int kind, int report_id, const void *data, size_t len);
-DX_EXPORT int dxbt_uhid_close(int fd); DX_EXPORT int dxbt_uhid_destroy(int fd);
+DX_EXPORT int dxbt_uhid_close(int fd);
+DX_EXPORT int dxbt_uhid_destroy(int fd);
 DX_EXPORT int dxbt_media_start(int token, int ring_fd, int direction, int rate, int channels);
-DX_EXPORT int dxbt_media_stop(int token); DX_EXPORT int dxbt_media_set_volume(int token, int milli);
-DX_EXPORT int dxbt_audio_caps(void); DX_EXPORT int dxbt_snapshot(void); DX_EXPORT const void *dxbt_buffer(void);
+DX_EXPORT int dxbt_media_stop(int token);
+DX_EXPORT int dxbt_media_set_volume(int token, int milli);
+DX_EXPORT int dxbt_audio_caps(void);
+DX_EXPORT int dxbt_snapshot(void);
+DX_EXPORT const void *dxbt_buffer(void);
 #ifdef __cplusplus
 }
 #endif

@@ -1,4 +1,4 @@
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { decode_body } from '../src/dbus/codec.js'
 import {
   DEFAULT_MAX_MESSAGE_LENGTH,
@@ -99,7 +99,8 @@ const raw_message = (options = {}) => {
 const header_only = (options = {}) => {
   const out = new Uint8Array(16)
   const view = new DataView(out.buffer)
-  const { littleEndian = true, type = 1, flags = 0, version = 1, serial = 1, bodyLength = 0, fieldsLength = 0 } = options
+  const { littleEndian = true, type = 1, flags = 0, version = 1, serial = 1, bodyLength = 0, fieldsLength = 0 } =
+    options
   out[0] = littleEndian ? 0x6c : 0x42
   out[1] = type
   out[2] = flags
@@ -395,4 +396,3 @@ await test('replace_sender rejects malformed input and invalid sender names', ()
   assert.ok(replace_sender(valid, ':1') instanceof Error)
   assert.ok(replace_sender(valid.subarray(0, 10), ':1.2') instanceof Error)
 })
-

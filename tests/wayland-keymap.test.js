@@ -1,6 +1,6 @@
 // wayland-keymap — XKB repeat, keymap refresh and modifier propagation.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { create_state } from '../src/server/state.js'
 import { set_repeat } from '../src/server/input.js'
 import { open_wayland } from '../src/wayland/index.js'
@@ -25,7 +25,8 @@ const fake_host = (calls, keymaps) => ({
   fd: 9,
   socket: '/run/x/dominux-1-wayland',
   commands: commands_of(),
-  has: (name) => ['set_keymap', 'keyboard_repeat_info', 'keyboard_enter', 'keyboard_leave', 'keyboard_modifiers'].includes(name),
+  has: (name) =>
+    ['set_keymap', 'keyboard_repeat_info', 'keyboard_enter', 'keyboard_leave', 'keyboard_modifiers'].includes(name),
   call: async (name, ...args) => {
     calls.push([name, ...args])
     return 0
@@ -43,9 +44,17 @@ await test('repeat_info and modifiers derive from the XKB keyboard record', () =
   assert.deepEqual(repeat_info_of({ repeatDelay: 600, repeatInterval: 40 }), { delay: 600, interval: 40, rate: 25 })
   assert.deepEqual(repeat_info_of({ repeatDelay: 500, repeatInterval: 0 }), { delay: 500, interval: 0, rate: 0 })
   assert.deepEqual(repeat_info_of({}), { delay: 0, interval: 0, rate: 0 })
-  assert.deepEqual(modifier_state_of({
-    shift: true, control: true, mod4: true, latchedMods: 0x01, lockedMods: 0x02, group: 3,
-  }), { depressed: 0x45, latched: 1, locked: 2, group: 3 })
+  assert.deepEqual(
+    modifier_state_of({
+      shift: true,
+      control: true,
+      mod4: true,
+      latchedMods: 0x01,
+      lockedMods: 0x02,
+      group: 3,
+    }),
+    { depressed: 0x45, latched: 1, locked: 2, group: 3 },
+  )
 })
 
 await test('open_wayland sends the XKB keymap, repeat_info and focused modifiers', async () => {

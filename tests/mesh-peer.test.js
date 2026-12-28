@@ -1,4 +1,4 @@
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import {
   ack_message,
   acknowledge_frame,
@@ -18,7 +18,15 @@ import {
   subscription_of,
   unsubscribe,
 } from '../src/mesh/peer.js'
-import { MESSAGE_TYPES, frame, paint_ack, ping, pong, subscribe as subscribe_message, window_ack } from '../src/mesh/protocol.js'
+import {
+  frame,
+  MESSAGE_TYPES,
+  paint_ack,
+  ping,
+  pong,
+  subscribe as subscribe_message,
+  window_ack,
+} from '../src/mesh/protocol.js'
 
 const WINDOW = 'desktop-a/1/0x400001'
 const OTHER = 'desktop-a/1/0x400002'
@@ -246,7 +254,14 @@ await test('transport failures roll back the sequence and are reported as values
 await test('peer helpers build valid ack and frame messages', () => {
   assert.equal(ack_message(WINDOW, 3).type, MESSAGE_TYPES.WINDOW_ACK)
   assert.equal(paint_ack_message(WINDOW, 4).type, MESSAGE_TYPES.PAINT_ACK)
-  const built = frame_message({ window: WINDOW, serial: 1, width: 1, height: 1, rects: [{ x: 0, y: 0, w: 1, h: 1 }], payload: new Uint8Array(4) })
+  const built = frame_message({
+    window: WINDOW,
+    serial: 1,
+    width: 1,
+    height: 1,
+    rects: [{ x: 0, y: 0, w: 1, h: 1 }],
+    payload: new Uint8Array(4),
+  })
   assert.equal(built.type, MESSAGE_TYPES.FRAME)
   const peer = create_peer({ id: 'p', transport: fake_transport().transport })
   assert.equal(send_message(peer, subscribe_message({ window: WINDOW })).ok, true)

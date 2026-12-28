@@ -1,19 +1,19 @@
 // evdev-scroll — hi-res wheel accumulation, resolution-independent touchpad
 // scroll and XI2 Motion scroll valuators matching the Scroll classes.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { CORE } from 'rt:x11/server/protocol/opcodes.js'
 import { XINPUT, XINPUT_EVENT } from 'rt:x11/server/protocol/xinput.js'
 import {
   create_device,
-  gesture_events,
-  translate,
   EV_ABS,
   EV_REL,
+  gesture_events,
   REL_HWHEEL,
   REL_HWHEEL_HI_RES,
   REL_WHEEL,
   REL_WHEEL_HI_RES,
+  translate,
 } from '../src/backend/evdev_events.js'
 import { attach_evdev } from '../src/server/devices.js'
 import { scroll } from '../src/server/input.js'
@@ -34,17 +34,23 @@ const named_body = (name) => {
 const major_of = (state, client) =>
   send(state, client, request(CORE.QueryExtension, 0, named_body('XInputExtension'))).bytes[9]
 
-const mouse = () => create_device({
-  width: 1280,
-  height: 800,
-  caps: {
-    pointer: true, left: true, relative: true,
-    wheel: true, hwheel: true, wheelHiRes: true, hwheelHiRes: true, buttonCount: 5,
-  },
-})
+const mouse = () =>
+  create_device({
+    width: 1280,
+    height: 800,
+    caps: {
+      pointer: true,
+      left: true,
+      relative: true,
+      wheel: true,
+      hwheel: true,
+      wheelHiRes: true,
+      hwheelHiRes: true,
+      buttonCount: 5,
+    },
+  })
 
-const rel = (device, code, value) =>
-  translate(device, { type: EV_REL, code, value, sec: 0, usec: 0 })
+const rel = (device, code, value) => translate(device, { type: EV_REL, code, value, sec: 0, usec: 0 })
 
 const pressed_buttons = (events) =>
   events.filter((event) => event.type === 'button' && event.pressed).map((event) => event.button)
@@ -57,8 +63,16 @@ await test('REL_WHEEL_HI_RES accumulates 40x3 into one detent and keeps the rema
   const first = rel(device, REL_WHEEL_HI_RES, 40)
   const second = rel(device, REL_WHEEL_HI_RES, 40)
   const third = rel(device, REL_WHEEL_HI_RES, 40)
-  assert.deepEqual([first, second, third].map(scroll_vertical), [-40, -40, -40], 'fractional X-sign valuator deltas are preserved')
-  assert.deepEqual([...pressed_buttons([...first, ...second]), ...pressed_buttons(third)], [4], 'one detent after 120 wheel-up units')
+  assert.deepEqual(
+    [first, second, third].map(scroll_vertical),
+    [-40, -40, -40],
+    'fractional X-sign valuator deltas are preserved',
+  )
+  assert.deepEqual(
+    [...pressed_buttons([...first, ...second]), ...pressed_buttons(third)],
+    [4],
+    'one detent after 120 wheel-up units',
+  )
   const fourth = rel(device, REL_WHEEL_HI_RES, 40)
   assert.deepEqual(pressed_buttons(fourth), [], '40 more units stay below the next detent')
   assert.equal(device.wheelV, -40, 'the remainder is kept in X-sign units')
@@ -78,16 +92,20 @@ await test('hi-res horizontal wheel emits scroll valuators and preserves legacy 
   assert.equal(rel(device, REL_HWHEEL, 1).length, 0)
 })
 
-const pad = (width, height) => create_device({
-  width,
-  height,
-  abs: {
-    x: { minimum: 0, maximum: 1481, value: 694 },
-    y: { minimum: 0, maximum: 911, value: 467 },
-    xCode: ABS_MT_POSITION_X, yCode: ABS_MT_POSITION_Y, mt: true, tracking: true,
-  },
-  caps: { pointer: true, touch: true, left: true },
-})
+const pad = (width, height) =>
+  create_device({
+    width,
+    height,
+    abs: {
+      x: { minimum: 0, maximum: 1481, value: 694 },
+      y: { minimum: 0, maximum: 911, value: 467 },
+      xCode: ABS_MT_POSITION_X,
+      yCode: ABS_MT_POSITION_Y,
+      mt: true,
+      tracking: true,
+    },
+    caps: { pointer: true, touch: true, left: true },
+  })
 
 const ev = (type, code, value) => ({ type, code, value, sec: 0, usec: 0 })
 const feed = (device, events) => {
@@ -96,17 +114,25 @@ const feed = (device, events) => {
 
 const two_finger_contact = (device) => {
   feed(device, [
-    ev(EV_ABS, ABS_MT_SLOT, 0), ev(EV_ABS, ABS_MT_TRACKING_ID, 1),
-    ev(EV_ABS, ABS_MT_POSITION_X, 600), ev(EV_ABS, ABS_MT_POSITION_Y, 400),
-    ev(EV_ABS, ABS_MT_SLOT, 1), ev(EV_ABS, ABS_MT_TRACKING_ID, 2),
-    ev(EV_ABS, ABS_MT_POSITION_X, 800), ev(EV_ABS, ABS_MT_POSITION_Y, 400),
+    ev(EV_ABS, ABS_MT_SLOT, 0),
+    ev(EV_ABS, ABS_MT_TRACKING_ID, 1),
+    ev(EV_ABS, ABS_MT_POSITION_X, 600),
+    ev(EV_ABS, ABS_MT_POSITION_Y, 400),
+    ev(EV_ABS, ABS_MT_SLOT, 1),
+    ev(EV_ABS, ABS_MT_TRACKING_ID, 2),
+    ev(EV_ABS, ABS_MT_POSITION_X, 800),
+    ev(EV_ABS, ABS_MT_POSITION_Y, 400),
   ])
 }
 
 const two_finger_move = (device, dx, dy) => {
   feed(device, [
-    ev(EV_ABS, ABS_MT_SLOT, 0), ev(EV_ABS, ABS_MT_POSITION_X, 600 + dx), ev(EV_ABS, ABS_MT_POSITION_Y, 400 + dy),
-    ev(EV_ABS, ABS_MT_SLOT, 1), ev(EV_ABS, ABS_MT_POSITION_X, 800 + dx), ev(EV_ABS, ABS_MT_POSITION_Y, 400 + dy),
+    ev(EV_ABS, ABS_MT_SLOT, 0),
+    ev(EV_ABS, ABS_MT_POSITION_X, 600 + dx),
+    ev(EV_ABS, ABS_MT_POSITION_Y, 400 + dy),
+    ev(EV_ABS, ABS_MT_SLOT, 1),
+    ev(EV_ABS, ABS_MT_POSITION_X, 800 + dx),
+    ev(EV_ABS, ABS_MT_POSITION_Y, 400 + dy),
   ])
 }
 
@@ -160,8 +186,18 @@ await test('XI2 Motion reports scroll valuators 2 and 3 matching the Scroll incr
   const query = send(state, client, request(major, XINPUT.XIQueryDevice, [...u16(device.id), 0, 0])).bytes
   const classes = scroll_classes(query)
   assert.deepEqual(classes.map((entry) => [entry.number, entry.scrollType]), [[2, 1], [3, 2]])
-  send(state, client, request(major, XINPUT.XISelectEvents,
-    [...u32(state.screen.root), ...u16(1), ...u16(0), ...u16(ALL_DEVICES), ...u16(1), ...u32(1 << XINPUT_EVENT.Motion)]))
+  send(
+    state,
+    client,
+    request(major, XINPUT.XISelectEvents, [
+      ...u32(state.screen.root),
+      ...u16(1),
+      ...u16(0),
+      ...u16(ALL_DEVICES),
+      ...u16(1),
+      ...u32(1 << XINPUT_EVENT.Motion),
+    ]),
+  )
   client.out.length = 0
 
   scroll(state, 120, 360, { deviceid: 2, sourceid: device.id, master: true })
@@ -177,7 +213,9 @@ await test('XI2 Motion reports scroll valuators 2 and 3 matching the Scroll incr
   assert.ok(Math.abs(120 / horizontal.increment - 1) < 1e-6, 'the horizontal delta matches one scroll unit')
   client.out.length = 0
   scroll(state, 0, 360, { deviceid: 2, sourceid: device.id, master: true })
-  const second = view(client.out.find((bytes) => bytes[0] === 35 && view(bytes).getUint16(8, true) === XINPUT_EVENT.Motion))
+  const second = view(
+    client.out.find((bytes) => bytes[0] === 35 && view(bytes).getUint16(8, true) === XINPUT_EVENT.Motion),
+  )
   assert.equal(second.getUint32(84, true), 1 << 2, 'only the changed axis is in the valuator mask')
   assert.equal(second.getInt32(88, true), 720, 'the next event carries the new absolute scroll position')
 })

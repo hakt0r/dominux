@@ -2,12 +2,8 @@
 // node, clicked/opened/closed events and live LayoutUpdated/ItemsProperties
 // updates, driven by a fake com.canonical.dbusmenu service.
 
-import { test, assert } from 'test:runner'
-import {
-  MENU_IFACE,
-  PROPERTIES_IFACE,
-  create_menu_client,
-} from '../src/tray/sni/menu.js'
+import { assert, test } from 'test:runner'
+import { create_menu_client, MENU_IFACE, PROPERTIES_IFACE } from '../src/tray/sni/menu.js'
 import { apply_props_update, parse_tree } from '../src/tray/sni/menu-tree.js'
 import { item, menu, section } from '../src/tray/provider.js'
 
@@ -81,12 +77,14 @@ const base_replies = () => {
     [`${MENU_IFACE}.Event`, () => []],
     [`${MENU_IFACE}.AboutToShowGroup`, () => [[], []]],
     [`${MENU_IFACE}.GetGroupProperties`, () => []],
-    [`${PROPERTIES_IFACE}.GetAll`, () => [new Map([
-      ['Version', variant(3)],
-      ['TextDirection', variant('ltr')],
-      ['Status', variant('normal')],
-      ['IconThemePath', variant('/menu/icons')],
-    ])]],
+    [`${PROPERTIES_IFACE}.GetAll`, () => [
+      new Map([
+        ['Version', variant(3)],
+        ['TextDirection', variant('ltr')],
+        ['Status', variant('normal')],
+        ['IconThemePath', variant('/menu/icons')],
+      ]),
+    ]],
   ])
   return { state, replies }
 }

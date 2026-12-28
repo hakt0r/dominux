@@ -1,7 +1,7 @@
 // tray audio provider — a mocked backend records every call: no PipeWire
 // socket, no libdominux shim, no real audio state changes.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { create_audio } from '../src/tray/audio/index.js'
 import { volume_of } from '../src/tray/audio/scale.js'
 
@@ -27,20 +27,50 @@ const SNAPSHOT = {
   }],
   nodes: [
     {
-      id: 63, name: 'speaker', description: 'Speaker', class: 'Audio/Sink',
-      volume: 0.0688, mute: false, channels: 2, state: 1, device: 10,
+      id: 63,
+      name: 'speaker',
+      description: 'Speaker',
+      class: 'Audio/Sink',
+      volume: 0.0688,
+      mute: false,
+      channels: 2,
+      state: 1,
+      device: 10,
     },
     {
-      id: 61, name: 'hdmi', description: 'HDMI', class: 'Audio/Sink',
-      volume: 1, mute: true, channels: 2, state: 1, device: 10,
+      id: 61,
+      name: 'hdmi',
+      description: 'HDMI',
+      class: 'Audio/Sink',
+      volume: 1,
+      mute: true,
+      channels: 2,
+      state: 1,
+      device: 10,
     },
     {
-      id: 65, name: 'mic', description: 'Mic', class: 'Audio/Source',
-      volume: 0.729, mute: false, channels: 2, state: 1, device: 10,
+      id: 65,
+      name: 'mic',
+      description: 'Mic',
+      class: 'Audio/Source',
+      volume: 0.729,
+      mute: false,
+      channels: 2,
+      state: 1,
+      device: 10,
     },
     {
-      id: 70, name: 'firefox', description: 'Firefox', class: 'Stream/Output/Audio',
-      app: 'Firefox', media: 'Video', volume: 0.125, mute: false, channels: 2, state: 3, device: 10,
+      id: 70,
+      name: 'firefox',
+      description: 'Firefox',
+      class: 'Stream/Output/Audio',
+      app: 'Firefox',
+      media: 'Video',
+      volume: 0.125,
+      mute: false,
+      channels: 2,
+      state: 3,
+      device: 10,
     },
   ],
 }
@@ -118,7 +148,13 @@ test('the provider reads one snapshot and exposes the bar element', async () => 
   assert.equal(provider.title, 'Audio')
   assert.equal(provider.interval, 1000)
   assert.deepEqual(provider.element(), {
-    text: '󰕾 41', tone: 'text', title: 'Speaker · 41%', level: 0.41, levels: null, badge: 0, pulse: false,
+    text: '󰕾 41',
+    tone: 'text',
+    title: 'Speaker · 41%',
+    level: 0.41,
+    levels: null,
+    badge: 0,
+    pulse: false,
   })
   assert.equal(called(calls, 'reconcile').length, 1)
   assert.equal(called(calls, 'poll').length, 1)

@@ -1,7 +1,7 @@
 // readback — a GetImage must see the composited scene, including before the
 // first client frame has ever reached the scanout.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { compose_for_readback, readback_pending } from '../src/backend/display.js'
 import { drawable_image, window_background } from '../src/server/drawables.js'
 import { renderer_of } from '../src/server/render_ops.js'
@@ -55,15 +55,40 @@ await test('a capture before the first client frame shows the wallpaper and wind
   root.attributes.backgroundPixel = 0x00556677
   const wallpaper = { type: 'pixmap', id: 0x500010, width: 2, height: 2, depth: 24, attributes: {}, children: [] }
   state.resources.set(wallpaper.id, wallpaper)
-  upload(renderer, drawable_image(state, wallpaper), 2, 2, new Uint8Array([
-    0x01, 0x02, 0x03, 0xff, 0x04, 0x05, 0x06, 0xff,
-    0x07, 0x08, 0x09, 0xff, 0x0a, 0x0b, 0x0c, 0xff,
-  ]))
+  upload(
+    renderer,
+    drawable_image(state, wallpaper),
+    2,
+    2,
+    new Uint8Array([
+      0x01,
+      0x02,
+      0x03,
+      0xff,
+      0x04,
+      0x05,
+      0x06,
+      0xff,
+      0x07,
+      0x08,
+      0x09,
+      0xff,
+      0x0a,
+      0x0b,
+      0x0c,
+      0xff,
+    ]),
+  )
   root.attributes.backgroundPixmap = wallpaper.id
   window_background(state, root)
   const child = add_window(state, 0x400001, {
-    x: 2, y: 2, width: 4, height: 2, borderWidth: 1,
-    backgroundPixel: 0x00332211, borderPixel: 0x00443322,
+    x: 2,
+    y: 2,
+    width: 4,
+    height: 2,
+    borderWidth: 1,
+    backgroundPixel: 0x00332211,
+    borderPixel: 0x00443322,
   })
   window_background(state, child)
 

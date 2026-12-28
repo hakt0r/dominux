@@ -1,6 +1,12 @@
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { normalize, normalize_all } from '../src/service/definition.js'
-import { scope_roots, service_environment, service_log_file, service_runtime_dir, service_state_dir } from '../src/service/settings.js'
+import {
+  scope_roots,
+  service_environment,
+  service_log_file,
+  service_runtime_dir,
+  service_state_dir,
+} from '../src/service/settings.js'
 
 const base = (extra = {}) => ({ name: 'demo', scope: 'session', exec: { binary: 'true' }, ...extra })
 
@@ -62,17 +68,36 @@ await test('definition defaults cover the schema table', () => {
 })
 
 await test('builtin, oneshot and socket defaults follow the schema', () => {
-  const builtin = ok({ name: 'dbus', scope: 'session', exec: { builtin: 'dbus' }, sockets: [{ name: 'bus', path: 'bus' }] })
+  const builtin = ok({
+    name: 'dbus',
+    scope: 'session',
+    exec: { builtin: 'dbus' },
+    sockets: [{ name: 'bus', path: 'bus' }],
+  })
   assert.equal(builtin.prefer, 'builtin')
   assert.equal(builtin.ready, 'notify')
-  assert.deepEqual(builtin.sockets, [{ name: 'bus', path: 'bus', mode: 0o600, accept: false, activation: 'eager', type: 'unix-stream' }])
+  assert.deepEqual(builtin.sockets, [{
+    name: 'bus',
+    path: 'bus',
+    mode: 0o600,
+    accept: false,
+    activation: 'eager',
+    type: 'unix-stream',
+  }])
   const external = ok(base({ sockets: [{ name: 'ctl', path: 'ctl' }] }))
   assert.equal(external.ready, 'socket')
   const oneshot = ok(base({ kind: 'oneshot' }))
   assert.equal(oneshot.restart, 'no')
   const session = ok(base({ kind: 'session' }))
   assert.equal(session.fatal, true)
-  const inproc = ok({ name: 'wayland', scope: 'session', kind: 'inproc', exec: null, ready: 'immediate', restart: 'no' })
+  const inproc = ok({
+    name: 'wayland',
+    scope: 'session',
+    kind: 'inproc',
+    exec: null,
+    ready: 'immediate',
+    restart: 'no',
+  })
   assert.equal(inproc.exec, null)
 })
 
@@ -90,12 +115,20 @@ await test('bad identity, scope, kind and enum values are error values', () => {
 })
 
 await test('socket validation rejects accept:true, duplicates, bad modes and .. paths', () => {
-  assert.ok(error_fields(base({ sockets: [{ name: 'a', path: 'a', accept: true }] })).some((field) => field.includes('accept')))
+  assert.ok(
+    error_fields(base({ sockets: [{ name: 'a', path: 'a', accept: true }] })).some((field) => field.includes('accept')),
+  )
   assert.ok(error_fields(base({ sockets: [{ name: 'a', path: 'a' }, { name: 'a', path: 'b' }] })).includes('sockets'))
   assert.ok(error_fields(base({ sockets: [{ name: 'a', path: 'a' }, { name: 'b', path: 'a' }] })).includes('sockets'))
   assert.ok(error_fields(base({ sockets: [{ name: 'a', path: '../a' }] })).some((field) => field.includes('path')))
-  assert.ok(error_fields(base({ sockets: [{ name: 'a', path: 'a', mode: 'nope' }] })).some((field) => field.includes('mode')))
-  assert.ok(error_fields(base({ sockets: [{ name: 'a', path: 'a', activation: 'when-ready' }] })).some((field) => field.includes('activation')))
+  assert.ok(
+    error_fields(base({ sockets: [{ name: 'a', path: 'a', mode: 'nope' }] })).some((field) => field.includes('mode')),
+  )
+  assert.ok(
+    error_fields(base({ sockets: [{ name: 'a', path: 'a', activation: 'when-ready' }] })).some((field) =>
+      field.includes('activation')
+    ),
+  )
   assert.equal(normalize(base({ sockets: [{ name: 'a', path: '/run/abs' }] })).ok, true)
 })
 
@@ -114,8 +147,13 @@ await test('scope restrictions reject privileges on session and user scopes', ()
     assert.ok(error_fields(base({ scope, capabilities: ['CAP_NET_BIND_SERVICE'] })).includes('capabilities'))
   }
   const system = ok({
-    name: 'bluetooth', scope: 'system', exec: { builtin: 'bluetooth' },
-    user: 'root', group: 'root', groups: ['audio'], capabilities: ['CAP_NET_ADMIN', 'CAP_NET_BIND_SERVICE'],
+    name: 'bluetooth',
+    scope: 'system',
+    exec: { builtin: 'bluetooth' },
+    user: 'root',
+    group: 'root',
+    groups: ['audio'],
+    capabilities: ['CAP_NET_ADMIN', 'CAP_NET_BIND_SERVICE'],
   })
   assert.equal(system.user, 'root')
   assert.deepEqual(system.capabilities, ['CAP_NET_ADMIN', 'CAP_NET_BIND_SERVICE'])
@@ -154,7 +192,9 @@ await test('settings resolve scope roots and expand service environment', () => 
   const system = scope_roots({ scope: 'system' })
   assert.deepEqual([system.runtime, system.state, system.log], ['/run/dominux', '/var/lib/dominux', '/var/log/dominux'])
   const audio = ok({
-    name: 'audio', scope: 'session', exec: { builtin: 'audio' },
+    name: 'audio',
+    scope: 'session',
+    exec: { builtin: 'audio' },
     env: { PULSE_RUNTIME_PATH: '{runtime}/pulse', PULSE_STATE: '{state}' },
   })
   const env = service_environment(audio, session, { session_id: 'dominux-1' })

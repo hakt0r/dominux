@@ -1,6 +1,6 @@
 // audio sample — sample spec, channel map, cvolume codecs and cubic volume maths.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import {
   CHANNEL_POSITION_FRONT_CENTER,
   CHANNEL_POSITION_FRONT_LEFT,
@@ -105,8 +105,12 @@ test('channel map golden bytes and channel position checks', () => {
   const surround = {
     channels: 6,
     positions: [
-      CHANNEL_POSITION_FRONT_LEFT, CHANNEL_POSITION_FRONT_RIGHT, CHANNEL_POSITION_FRONT_CENTER,
-      CHANNEL_POSITION_LFE, CHANNEL_POSITION_SIDE_LEFT, CHANNEL_POSITION_REAR_LEFT,
+      CHANNEL_POSITION_FRONT_LEFT,
+      CHANNEL_POSITION_FRONT_RIGHT,
+      CHANNEL_POSITION_FRONT_CENTER,
+      CHANNEL_POSITION_LFE,
+      CHANNEL_POSITION_SIDE_LEFT,
+      CHANNEL_POSITION_REAR_LEFT,
     ],
   }
   assert.deepEqual(decode_channel_map(encode_channel_map(surround)).value, surround)

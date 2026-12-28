@@ -3,7 +3,7 @@
 // PictOpOutReverse followed by PictOpAdd. A depth-8 pixmap is an alpha mask,
 // never an opaque colour surface, so its coverage must survive the round trip.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { create_state, ROOT_WINDOW } from '../src/server/state.js'
 import { install_extensions } from '../src/server/extensions.js'
 import { create_client, receive, take_output } from '../src/server/connection.js'
@@ -13,7 +13,7 @@ import { drawable_image } from '../src/server/drawables.js'
 import { renderer_of } from '../src/server/render_ops.js'
 import { create_vulkan } from '../src/backend/vulkan.js'
 import { create_renderer } from '../src/backend/vk/renderer.js'
-import { named_body, request, send, setup_request, u16, u32, i16 } from './wire.js'
+import { i16, named_body, request, send, setup_request, u16, u32 } from './wire.js'
 
 const MASK = 0x200301
 const TARGET = 0x200302
@@ -61,7 +61,8 @@ const open = (use_vk) => {
   return { state, client }
 }
 
-const extension_major = (state, client, name) => send(state, client, request(CORE.QueryExtension, 0, named_body(name))).bytes[9]
+const extension_major = (state, client, name) =>
+  send(state, client, request(CORE.QueryExtension, 0, named_body(name))).bytes[9]
 
 const color = (red, green, blue, alpha = 0xffff) => [...u16(red), ...u16(green), ...u16(blue), ...u16(alpha)]
 
@@ -74,34 +75,83 @@ const create_picture = (state, client, render, id, drawable, depth) =>
 const solid = (state, client, render, id, rgb) =>
   send(state, client, request(render, 33, [...u32(id), ...color(...rgb)]))
 
-const composite = (state, client, render, { op, src, mask = 0, dst, srcX = 0, srcY = 0, maskX = 0, maskY = 0, dstX = 0, dstY = 0, width = SIZE, height = SIZE }) =>
-  send(state, client, request(render, 8, [
-    op, 0, 0, 0, ...u32(src), ...u32(mask), ...u32(dst),
-    ...i16(srcX), ...i16(srcY), ...i16(maskX), ...i16(maskY), ...i16(dstX), ...i16(dstY),
-    ...u16(width), ...u16(height),
-  ]))
+const composite = (
+  state,
+  client,
+  render,
+  { op, src, mask = 0, dst, srcX = 0, srcY = 0, maskX = 0, maskY = 0, dstX = 0, dstY = 0, width = SIZE, height = SIZE },
+) =>
+  send(
+    state,
+    client,
+    request(render, 8, [
+      op,
+      0,
+      0,
+      0,
+      ...u32(src),
+      ...u32(mask),
+      ...u32(dst),
+      ...i16(srcX),
+      ...i16(srcY),
+      ...i16(maskX),
+      ...i16(maskY),
+      ...i16(dstX),
+      ...i16(dstY),
+      ...u16(width),
+      ...u16(height),
+    ]),
+  )
 
 const glyph_body = () => {
   const rows = []
   for (let y = 0; y < SIZE; y++) for (let x = 0; x < SIZE; x++) rows.push(COVERAGE[y * SIZE + x])
   return [
-    ...u32(GLYPH_SET), ...u32(1), ...u32(1),
-    ...u16(SIZE), ...u16(SIZE), ...i16(0), ...i16(0), ...i16(SIZE), ...i16(0), ...rows,
+    ...u32(GLYPH_SET),
+    ...u32(1),
+    ...u32(1),
+    ...u16(SIZE),
+    ...u16(SIZE),
+    ...i16(0),
+    ...i16(0),
+    ...i16(SIZE),
+    ...i16(0),
+    ...rows,
   ]
 }
 
 const draw_glyph = (state, client, render) =>
-  send(state, client, request(render, 23, [
-    3, 0, 0, 0, ...u32(WHITE), ...u32(MASK_PICTURE), ...u32(0), ...u32(GLYPH_SET), ...i16(0), ...i16(0),
-    1, 0, 0, 0, ...i16(0), ...i16(0), 1,
-  ]))
+  send(
+    state,
+    client,
+    request(render, 23, [
+      3,
+      0,
+      0,
+      0,
+      ...u32(WHITE),
+      ...u32(MASK_PICTURE),
+      ...u32(0),
+      ...u32(GLYPH_SET),
+      ...i16(0),
+      ...i16(0),
+      1,
+      0,
+      0,
+      0,
+      ...i16(0),
+      ...i16(0),
+      1,
+    ]),
+  )
 
 const pixel = (bytes, x, y) => {
   const offset = (y * SIZE + x) * 4
   return { b: bytes[offset], g: bytes[offset + 1], r: bytes[offset + 2], a: bytes[offset + 3] }
 }
 
-const close_to = (actual, expected) => [actual.r, actual.g, actual.b].every((value, index) => Math.abs(value - expected[index]) <= TOLERANCE)
+const close_to = (actual, expected) =>
+  [actual.r, actual.g, actual.b].every((value, index) => Math.abs(value - expected[index]) <= TOLERANCE)
 
 const run = async (use_vk) => {
   const { state, client } = open(use_vk)
@@ -135,7 +185,10 @@ const run = async (use_vk) => {
       const covered = COVERAGE[y * SIZE + x] === 255
       const expected = covered ? INK_RGB : CYAN_RGB
       const at = pixel(pixels, x, y)
-      assert.ok(close_to(at, expected), `${x},${y} keeps ${covered ? 'the ink' : 'the background'} (got ${JSON.stringify(at)})`)
+      assert.ok(
+        close_to(at, expected),
+        `${x},${y} keeps ${covered ? 'the ink' : 'the background'} (got ${JSON.stringify(at)})`,
+      )
     }
   }
   return { pixels, mask }
@@ -151,7 +204,10 @@ await test('the Vulkan renderer agrees on the component-alpha glyph mask', async
   for (let y = 0; y < SIZE; y++) {
     for (let x = 0; x < SIZE; x++) {
       const covered = COVERAGE[y * SIZE + x] === 255
-      assert.ok(close_to(pixel(pixels, x, y), covered ? INK_RGB : CYAN_RGB), `${x},${y} matches the software glyph mask`)
+      assert.ok(
+        close_to(pixel(pixels, x, y), covered ? INK_RGB : CYAN_RGB),
+        `${x},${y} matches the software glyph mask`,
+      )
     }
   }
 })

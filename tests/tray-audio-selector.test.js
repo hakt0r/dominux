@@ -1,7 +1,7 @@
 // tray audio selector — builtin service vs PipeWire selection by env/socket,
 // plus builtin snapshot menu/state and resolved backend footer.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { create_audio_backend, select_backend } from '../src/tray/audio/backend.js'
 import { create_audio } from '../src/tray/audio/index.js'
 import { audio_menu } from '../src/tray/audio/menu.js'
@@ -161,10 +161,11 @@ test('an explicit pipewire mode wins even when the audio socket exists', async (
 
 test('env may be a reader function and unnamed factories are named by the selector', async () => {
   const selected = await select_backend({
-    env: (key) => ({
-      DOMINUX_AUDIO_SERVER: 'builtin',
-      DOMINUX_RUNTIME_DIR: '/runtime',
-    })[key] ?? null,
+    env: (key) =>
+      ({
+        DOMINUX_AUDIO_SERVER: 'builtin',
+        DOMINUX_RUNTIME_DIR: '/runtime',
+      })[key] ?? null,
     exists: async () => false,
   })
   assert.deepEqual(selected, { name: 'audio', socket: '/runtime/audio/control' })

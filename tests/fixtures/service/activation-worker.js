@@ -1,5 +1,5 @@
 import { env } from 'rt:io'
-import { onSignal, SIG, exit } from 'rt:os'
+import { exit, onSignal, SIG } from 'rt:os'
 import { effect } from 'rt:signals'
 import { notify as systemd_notify } from 'rt:systemd'
 import { create_worker_activation } from '../../../src/service/activation.js'
@@ -10,10 +10,17 @@ const notify_socket = env('NOTIFY_SOCKET')
 const send_notify = (state) => Promise.resolve().then(() => systemd_notify(state)).catch(() => null)
 
 const env_map = {}
-for (const key of [
-  'DOMINUX_ACTIVATION', 'DOMINUX_LISTEN_FDS', 'DOMINUX_LISTEN_NAMES',
-  'LISTEN_PID', 'LISTEN_FDS', 'LISTEN_FDNAMES', 'DOMINUX_RUNTIME_DIR',
-]) {
+for (
+  const key of [
+    'DOMINUX_ACTIVATION',
+    'DOMINUX_LISTEN_FDS',
+    'DOMINUX_LISTEN_NAMES',
+    'LISTEN_PID',
+    'LISTEN_FDS',
+    'LISTEN_FDNAMES',
+    'DOMINUX_RUNTIME_DIR',
+  ]
+) {
   const value = env(key)
   if (value !== null) env_map[key] = value
 }
@@ -45,7 +52,9 @@ if (notify_socket !== null) {
 }
 const watchdog_ms = Number(env('FIXTURE_WATCHDOG_MS') ?? 0)
 if (notify_socket !== null && watchdog_ms > 0) {
-  setInterval(() => { send_notify({ watchdog: true }) }, watchdog_ms)
+  setInterval(() => {
+    send_notify({ watchdog: true })
+  }, watchdog_ms)
 }
 
 const clients = new Map()

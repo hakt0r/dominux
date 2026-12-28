@@ -1,6 +1,6 @@
 // config — transports and the input-device filter.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { merge_config } from '../src/config.js'
 
 await test('the default listens on unix only', () => {

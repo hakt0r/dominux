@@ -1,7 +1,7 @@
 // layout-source — a compiled install's docs-only share directory must not shadow
 // the embedded theme and wallpaper assets.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { mkdir, remove } from 'rt:io'
 import { share_has_assets } from '../tools/cli/layout.js'
 

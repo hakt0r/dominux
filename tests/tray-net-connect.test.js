@@ -1,7 +1,7 @@
 // net connection intents — open networks, password dialogs, saved-profile
 // preference and the volatile retry after a failed permanent create.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { create_net } from '../src/tray/net/index.js'
 
 const NM = 'org.freedesktop.NetworkManager'
@@ -76,12 +76,15 @@ const address = () =>
 
 const home_profile = () =>
   new Map([
-    ['connection', section([
-      ['id', 'Home'],
-      ['uuid', 'uuid-home'],
-      ['type', '802-11-wireless'],
-      ['autoconnect', true, 'b'],
-    ])],
+    [
+      'connection',
+      section([
+        ['id', 'Home'],
+        ['uuid', 'uuid-home'],
+        ['type', '802-11-wireless'],
+        ['autoconnect', true, 'b'],
+      ]),
+    ],
     ['802-11-wireless', new Map([['ssid', variant('ay', bytes('Home'))]])],
     ['802-11-wireless-security', section([['key-mgmt', 'wpa-psk']])],
   ])

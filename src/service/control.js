@@ -1,16 +1,25 @@
 import { remove } from 'rt:io'
 import { create_listener_at } from './activation.js'
 import * as sock from '../backend/sock.js'
+import { attempt, noop, the_error } from '../async.js'
 export const MAX_LINE = 64 * 1024
 const CONTROL_MODE = 0o600
 export const CONTROL_OPS = Object.freeze(['list', 'status', 'start', 'stop', 'restart', 'reload', 'log'])
-const NAMED_OPS = new Set(['status', 'start', 'stop', 'restart', 'log']), DEFAULT_LOG_LINES = 20, the_error = (error) => error, noop = () => {}
-const attempt = (fn) => Promise.resolve().then(fn).catch(the_error), decoder = new TextDecoder(), encoder = new TextEncoder()
-const real_timer = Object.freeze({ setTimeout: (callback, ms) => setTimeout(callback, ms), clearTimeout: (id) => clearTimeout(id),})
+const NAMED_OPS = new Set(['status', 'start', 'stop', 'restart', 'log'])
+const DEFAULT_LOG_LINES = 20
+const decoder = new TextDecoder(), encoder = new TextEncoder()
+const real_timer = Object.freeze({
+  setTimeout: (callback, ms) => setTimeout(callback, ms),
+  clearTimeout: (id) => clearTimeout(id),
+})
 const is_plain = (value) => typeof value === 'object' && value !== null && !Array.isArray(value)
 export const error_code_of = (error) => (typeof error?.code === 'string' ? error.code : 'failed')
 export const ok_response = (id, result) => ({ id: id ?? null, ok: true, result: result ?? null })
-export const error_response = (id, code, message) => ({ id: id ?? null, ok: false, error: { code, message: String(message ?? code) },})
+export const error_response = (id, code, message) => ({
+  id: id ?? null,
+  ok: false,
+  error: { code, message: String(message ?? code) },
+})
 const parse_json = (line) => {
   try {
     return JSON.parse(line)
@@ -23,13 +32,22 @@ export const validate_request = (raw) => {
   if (!is_plain(raw)) return bad(null, 'invalid-request', 'request must be a JSON object')
   const id = Number.isInteger(raw.id) ? raw.id : null
   if (id === null) return bad(null, 'invalid-request', 'request id must be an integer')
-  if (typeof raw.op !== 'string' || !CONTROL_OPS.includes(raw.op)) return bad(id, 'unknown-op', `unknown control op ${String(raw.op)}`)
-  if (NAMED_OPS.has(raw.op) && (typeof raw.name !== 'string' || raw.name === '')) return bad(id, 'invalid-request', `op ${raw.op} requires a service name`)
-  if (raw.scope !== undefined && raw.scope !== 'user' && raw.scope !== 'system') return bad(id, 'invalid-request', 'scope must be user or system')
+  if (typeof raw.op !== 'string' || !CONTROL_OPS.includes(raw.op)) {
+    return bad(id, 'unknown-op', `unknown control op ${String(raw.op)}`)
+  }
+  if (NAMED_OPS.has(raw.op) && (typeof raw.name !== 'string' || raw.name === '')) {
+    return bad(id, 'invalid-request', `op ${raw.op} requires a service name`)
+  }
+  if (raw.scope !== undefined && raw.scope !== 'user' && raw.scope !== 'system') {
+    return bad(id, 'invalid-request', 'scope must be user or system')
+  }
   if (raw.lines !== undefined && (!Number.isInteger(raw.lines) || raw.lines <= 0 || raw.lines > 10000)) {
     return bad(id, 'invalid-request', 'lines must be a positive integer')
   }
-  return { ok: true, request: { id, op: raw.op, name: raw.name, scope: raw.scope, lines: raw.lines ?? DEFAULT_LOG_LINES } }
+  return {
+    ok: true,
+    request: { id, op: raw.op, name: raw.name, scope: raw.scope, lines: raw.lines ?? DEFAULT_LOG_LINES },
+  }
 }
 export const dispatch_request = async (raw, control, options = {}) => {
   const checked = validate_request(raw)
@@ -37,22 +55,29 @@ export const dispatch_request = async (raw, control, options = {}) => {
   const { id, op, name, lines } = checked.request
   const method = typeof control?.[op] === 'function' ? control[op].bind(control) : null
   if (method === null) return error_response(id, 'not-managable', `op ${op} is not available`)
-  const args = op === 'list' || op === 'reload' ? [] : op === 'log' ? [name, { lines }] : [name], value = await attempt(() => method(...args))
+  const args = op === 'list' || op === 'reload' ? [] : op === 'log' ? [name, { lines }] : [name],
+    value = await attempt(() => method(...args))
   if (value instanceof Error) return error_response(id, error_code_of(value), value.message)
-  if (op === 'status' && (value === null || value === undefined)) return error_response(id, 'unknown-unit', `unknown service unit ${name}`)
+  if (op === 'status' && (value === null || value === undefined)) {
+    return error_response(id, 'unknown-unit', `unknown service unit ${name}`)
+  }
   return ok_response(id, value)
 }
 const uid_allowed = (uid, allowed, scope) => uid === allowed || (scope === 'system' && uid === 0)
 export const create_control_server = async (options = {}) => {
   const handler = options.control ?? options.handler ?? options.handlers ?? options.ops ?? {}, path = options.path
   if (typeof path !== 'string' || path === '') return new Error('dominux control: path is required')
-  const scope = options.scope ?? 'session', mode = options.mode ?? CONTROL_MODE, poll_ms = options.poll_ms ?? 10, clock = options.clock ?? real_timer
+  const scope = options.scope ?? 'session',
+    mode = options.mode ?? CONTROL_MODE,
+    poll_ms = options.poll_ms ?? 10,
+    clock = options.clock ?? real_timer
   const sock_options = options.sock_options ?? {}, connections = new Map()
   let listener = null
   let timer = null
   let running = false
   let uid = options.allowed_uid
-  const peer_cred_of = options.peer_cred ?? ((fd) => sock.peer_cred(fd, sock_options)), close_fd = options.close ?? ((fd) => sock.close(fd, sock_options))
+  const peer_cred_of = options.peer_cred ?? ((fd) => sock.peer_cred(fd, sock_options)),
+    close_fd = options.close ?? ((fd) => sock.close(fd, sock_options))
   const accept_fd = options.accept ?? ((fd) => sock.accept_unix(fd, sock_options))
   const recv_chunk = options.recv ?? ((fd, max) => sock.recv_chunk(fd, max, sock_options))
   const send_chunk = options.send ?? ((fd, bytes) => sock.send_bytes(fd, bytes, sock_options))
@@ -73,7 +98,9 @@ export const create_control_server = async (options = {}) => {
       }
       conn.out = conn.out.subarray(Number(sent))
     }
-    if (conn.closing && conn.out.length === 0 && conn.queue.length === 0 && !conn.processing) await close_connection(conn)
+    if (conn.closing && conn.out.length === 0 && conn.queue.length === 0 && !conn.processing) {
+      await close_connection(conn)
+    }
     return null
   }
   const queue_response = (conn, response) => {
@@ -142,7 +169,15 @@ export const create_control_server = async (options = {}) => {
         await close_fd(fd)
         continue
       }
-      connections.set(fd, { fd, buffer: '', queue: [], out: new Uint8Array(0), processing: false, closing: false, closed: false })
+      connections.set(fd, {
+        fd,
+        buffer: '',
+        queue: [],
+        out: new Uint8Array(0),
+        processing: false,
+        closing: false,
+        closed: false,
+      })
     }
   }
   const tick = async () => {
@@ -168,8 +203,11 @@ export const create_control_server = async (options = {}) => {
       const value = await sock.getuid(sock_options)
       uid = value instanceof Error ? -1 : value
     }
-    const created = await create_listener_at({ name: 'service', path, mode, activation: 'eager' },
-      { ...options, stat: options.stat, probe_connect: options.probe_connect },)
+    const created = await create_listener_at({ name: 'service', path, mode, activation: 'eager' }, {
+      ...options,
+      stat: options.stat,
+      probe_connect: options.probe_connect,
+    })
     if (created.ok !== true) {
       const error = new Error(created.message ?? 'cannot bind control socket')
       error.code = created.code
@@ -199,8 +237,15 @@ export const create_control_server = async (options = {}) => {
     }
     return null
   }
-  return { start, stop, tick, path: () => listener?.path ?? path, listening: () => running,
-    fd: () => listener?.fd ?? null, connections: () => [...connections.values()],}
+  return {
+    start,
+    stop,
+    tick,
+    path: () => listener?.path ?? path,
+    listening: () => running,
+    fd: () => listener?.fd ?? null,
+    connections: () => [...connections.values()],
+  }
 }
 const transport_error = (message, code = 'not-running') => {
   const error = new Error(`dominux control: ${message}`)
@@ -211,11 +256,19 @@ export const connect_control = async (pathOrOptions, options = {}) => {
   const opts = typeof pathOrOptions === 'string' ? { ...options, path: pathOrOptions } : { ...(pathOrOptions ?? {}) }
   if (typeof opts.path !== 'string' || opts.path === '') return transport_error('path is required', 'invalid-request')
   const sock_options = opts.sock_options ?? {}, timeout_ms = opts.timeout_ms ?? 30000
-  const fd = await attempt(() => (opts.connect_unix ?? ((target) => sock.connect_unix(target, sock_options)))(opts.path))
+  const fd = await attempt(() =>
+    (opts.connect_unix ?? ((target) => sock.connect_unix(target, sock_options)))(opts.path)
+  )
   if (fd instanceof Error) {
-    if (fd.errno === sock.ERRNO.ENOENT || fd.code === 'ENOENT') return transport_error(`no control socket at ${opts.path}`, 'not-running')
-    if (fd.errno === sock.ERRNO.ECONNREFUSED || fd.code === 'ECONNREFUSED') return transport_error(`control socket at ${opts.path} is stale`, 'not-running')
-    if (fd.errno === sock.ERRNO.EACCES || fd.errno === sock.ERRNO.EPERM || fd.code === 'EACCES') return transport_error('permission denied', 'permission-denied')
+    if (fd.errno === sock.ERRNO.ENOENT || fd.code === 'ENOENT') {
+      return transport_error(`no control socket at ${opts.path}`, 'not-running')
+    }
+    if (fd.errno === sock.ERRNO.ECONNREFUSED || fd.code === 'ECONNREFUSED') {
+      return transport_error(`control socket at ${opts.path} is stale`, 'not-running')
+    }
+    if (fd.errno === sock.ERRNO.EACCES || fd.errno === sock.ERRNO.EPERM || fd.code === 'EACCES') {
+      return transport_error('permission denied', 'permission-denied')
+    }
     return fd
   }
   const close_fd = opts.close ?? ((value) => sock.close(value, sock_options))
@@ -281,11 +334,20 @@ export const connect_control = async (pathOrOptions, options = {}) => {
     await chain
     return Promise.resolve().then(() => close_fd(fd)).catch(noop)
   }
-  return { path: opts.path, fd, request, call, close, list: (request_options) => call('list', {}, request_options),
-    status: (name, request_options) => call('status', { name }, request_options), start: (name, request_options) => call('start', { name }, request_options),
-    stop: (name, request_options) => call('stop', { name }, request_options), restart: (name, request_options) => call('restart', { name }, request_options),
+  return {
+    path: opts.path,
+    fd,
+    request,
+    call,
+    close,
+    list: (request_options) => call('list', {}, request_options),
+    status: (name, request_options) => call('status', { name }, request_options),
+    start: (name, request_options) => call('start', { name }, request_options),
+    stop: (name, request_options) => call('stop', { name }, request_options),
+    restart: (name, request_options) => call('restart', { name }, request_options),
     reload: (request_options) => call('reload', {}, request_options),
-    log: (name, log_options = {}, request_options) => call('log', { name, ...log_options }, request_options),}
+    log: (name, log_options = {}, request_options) => call('log', { name, ...log_options }, request_options),
+  }
 }
 export const control_request = async (path, request, options = {}) => {
   const client = await connect_control(path, options)

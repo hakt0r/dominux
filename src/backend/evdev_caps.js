@@ -1,15 +1,26 @@
 const REL_X = 0, REL_Y = 1, REL_HWHEEL = 6, REL_WHEEL = 8, REL_WHEEL_HI_RES = 11, REL_HWHEEL_HI_RES = 12
 const INPUT_PROP_POINTER = 0x00, INPUT_PROP_DIRECT = 0x01, INPUT_PROP_BUTTONPAD = 0x02
 export const BTN_LEFT = 0x110, BTN_TOOL_PEN = 0x140, BTN_TOOL_RUBBER = 0x141, BTN_TOUCH = 0x14a
-export const BUTTONS = new Map([[0x110, 1], [0x111, 3], [0x112, 2], [0x113, 8], [0x114, 9], [0x115, 9], [0x116, 8],])
+export const BUTTONS = new Map([[0x110, 1], [0x111, 3], [0x112, 2], [0x113, 8], [0x114, 9], [0x115, 9], [0x116, 8]])
 export const EMPTY_CAPS = Object.freeze({
-  keyboard: false, pointer: false, touch: false, left: false, relative: false, pen: false,
-  wheel: false, hwheel: false, wheelHiRes: false, hwheelHiRes: false,})
+  keyboard: false,
+  pointer: false,
+  touch: false,
+  left: false,
+  relative: false,
+  pen: false,
+  wheel: false,
+  hwheel: false,
+  wheelHiRes: false,
+  hwheelHiRes: false,
+})
 export const has_bit = (bytes, bit) => (bytes[bit >> 3] & (1 << (bit & 7))) !== 0
 const rel_flag = (rel_bytes, ...codes) => rel_bytes !== null && codes.some((code) => has_bit(rel_bytes, code))
-const button_number = (key_bytes) => { let highest = 0
+const button_number = (key_bytes) => {
+  let highest = 0
   for (const [code, number] of BUTTONS) if (has_bit(key_bytes, code)) highest = Math.max(highest, number)
-  return highest}
+  return highest
+}
 export const capabilities = (key_bytes, rel_bytes) => {
   const relative = rel_bytes !== null && (has_bit(rel_bytes, REL_X) || has_bit(rel_bytes, REL_Y))
   const wheel = rel_flag(rel_bytes, REL_WHEEL, REL_WHEEL_HI_RES)
@@ -21,14 +32,30 @@ export const capabilities = (key_bytes, rel_bytes) => {
   const touch = has_bit(key_bytes, BTN_TOUCH)
   const pen = has_bit(key_bytes, BTN_TOOL_PEN) || has_bit(key_bytes, BTN_TOOL_RUBBER)
   const buttonCount = Math.max(button_number(key_bytes), touch ? 3 : 1, wheel ? 5 : 0, hwheel ? 7 : 0)
-  return { keyboard, pointer: buttons > 0 || touch || pen, touch, left: has_bit(key_bytes, BTN_LEFT), relative, pen,
-    wheel, hwheel, wheelHiRes, hwheelHiRes, buttonCount,}}
-export const is_direct = (props, abs, caps) => (props !== null && has_bit(props, INPUT_PROP_DIRECT)) ||
+  return {
+    keyboard,
+    pointer: buttons > 0 || touch || pen,
+    touch,
+    left: has_bit(key_bytes, BTN_LEFT),
+    relative,
+    pen,
+    wheel,
+    hwheel,
+    wheelHiRes,
+    hwheelHiRes,
+    buttonCount,
+  }
+}
+export const is_direct = (props, abs, caps) =>
+  (props !== null && has_bit(props, INPUT_PROP_DIRECT)) ||
   (props !== null && !has_bit(props, INPUT_PROP_POINTER) && caps.touch && !caps.left && !caps.relative) ||
   (props === null && caps.touch && !caps.left && !caps.relative && abs.x !== null)
-export const device_flags = (props, abs, caps) => ({ direct: is_direct(props, abs, caps),
-  buttonpad: props !== null && has_bit(props, INPUT_PROP_BUTTONPAD),})
-const is_pointer_companion = (device, other) => other !== device && device.phys !== '' && other.phys === device.phys &&
+export const device_flags = (props, abs, caps) => ({
+  direct: is_direct(props, abs, caps),
+  buttonpad: props !== null && has_bit(props, INPUT_PROP_BUTTONPAD),
+})
+const is_pointer_companion = (device, other) =>
+  other !== device && device.phys !== '' && other.phys === device.phys &&
   other.caps.relative !== true && (other.buttonpad === true || other.abs.mt === true)
 export const is_companion_mouse = (device, devices) =>
   device.caps.relative === true && device.abs.mt !== true && device.buttonpad !== true &&

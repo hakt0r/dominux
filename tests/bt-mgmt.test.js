@@ -1,30 +1,71 @@
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import {
-  HCI_DEV_NONE, MGMT_HDR_SIZE, MGMT_INDEX_NONE, create_accumulator, decode_frame,
-  decode_header, encode_frame, encode_header,
+  create_accumulator,
+  decode_frame,
+  decode_header,
+  encode_frame,
+  encode_header,
+  HCI_DEV_NONE,
+  MGMT_HDR_SIZE,
+  MGMT_INDEX_NONE,
 } from '../src/bt/mgmt/codec.js'
 import {
-  DISCOV_TYPE, IO_CAPABILITY, MGMT_OP, add_device, add_uuid, cancel_pair_device,
-  disconnect, expire_requests, get_connections, load_irks, load_link_keys, load_long_term_keys,
-  match_reply, pair_device, pin_code_neg_reply, pin_code_reply, read_commands, read_index_list,
-  read_info, read_version, remove_device, remove_uuid, request_key, set_bondable, set_connectable,
-  set_dev_class, set_device_id, set_discoverable, set_io_capability, set_le, set_local_name,
-  set_powered, set_privacy, set_scan_params, set_ssp, set_static_address, start_discovery,
-  stop_discovery, unpair_device, user_confirm_neg_reply, user_confirm_reply, user_passkey_neg_reply,
+  add_device,
+  add_uuid,
+  cancel_pair_device,
+  disconnect,
+  DISCOV_TYPE,
+  expire_requests,
+  get_connections,
+  IO_CAPABILITY,
+  load_irks,
+  load_link_keys,
+  load_long_term_keys,
+  match_reply,
+  MGMT_OP,
+  pair_device,
+  pin_code_neg_reply,
+  pin_code_reply,
+  read_commands,
+  read_index_list,
+  read_info,
+  read_version,
+  remove_device,
+  remove_uuid,
+  request_key,
+  set_bondable,
+  set_connectable,
+  set_dev_class,
+  set_device_id,
+  set_discoverable,
+  set_io_capability,
+  set_le,
+  set_local_name,
+  set_powered,
+  set_privacy,
+  set_scan_params,
+  set_ssp,
+  set_static_address,
+  start_discovery,
+  stop_discovery,
+  unpair_device,
+  user_confirm_neg_reply,
+  user_confirm_reply,
+  user_passkey_neg_reply,
   user_passkey_reply,
 } from '../src/bt/mgmt/ops.js'
 import {
-  ADDRESS_TYPE, MGMT_EV, SETTINGS, STATUS, decode_event, decode_raw_event, format_bdaddr,
-  parse_bdaddr, status_error,
+  ADDRESS_TYPE,
+  decode_event,
+  decode_raw_event,
+  format_bdaddr,
+  MGMT_EV,
+  parse_bdaddr,
+  SETTINGS,
+  STATUS,
+  status_error,
 } from '../src/bt/mgmt/events.js'
-
-const ADDR = 'AA:BB:CC:DD:EE:FF'
-const ADDR2 = '11:22:33:44:55:66'
-const B = (...values) => Uint8Array.from(values)
-const hex = (bytes) => [...bytes].map((value) => value.toString(16).padStart(2, '0')).join('')
-const range16 = (start = 0) => Uint8Array.from({ length: 16 }, (_, index) => start + index)
-const addr_info = (address, type = 0) => [...parse_bdaddr(address), type]
-
+import { ADDR, ADDR2, addr_info, B, hex, range16 } from './bt-mgmt-helpers.js'
 await test('mgmt header encodes and decodes litle-endian opcode, index and length', () => {
   const header = encode_header({ opcode: 0x0001, index: MGMT_INDEX_NONE, length: 3 })
   assert.equal(hex(header), '0100ffff0300')
@@ -35,7 +76,6 @@ await test('mgmt header encodes and decodes litle-endian opcode, index and lengt
   assert.ok(decode_header('nope') instanceof Error)
   assert.throws(() => encode_header({ opcode: 0x10000, index: 0, length: 0 }))
 })
-
 await test('mgmt frame encodes, decodes and rejects a length mismatch', () => {
   const frame = encode_frame({ opcode: 5, index: 2, payload: B(1) })
   assert.equal(hex(frame), '05000200010001')
@@ -43,7 +83,6 @@ await test('mgmt frame encodes, decodes and rejects a length mismatch', () => {
   assert.ok(decode_frame(B(5, 0, 2, 0, 2, 0, 1)) instanceof Error)
   assert.ok(decode_frame('nope') instanceof Error)
 })
-
 await test('mgmt accumulator joins partial chunks and yields complete frames', () => {
   const first = encode_frame({ opcode: 1, index: 0xffff, payload: B(0x01, 0x02) })
   const second = encode_frame({ opcode: 6, index: 0, payload: B(0xaa, 0xbb, 0xcc) })
@@ -59,7 +98,6 @@ await test('mgmt accumulator joins partial chunks and yields complete frames', (
   assert.deepEqual(frames, [{ opcode: 6, index: 0, payload: B(0xaa, 0xbb, 0xcc) }])
   assert.equal(accumulator.pending, 0)
 })
-
 await test('mgmt accumulator bounds errors on bad input and oversized payloads', () => {
   const accumulator = create_accumulator({ max_payload: 2 })
   const oversized = encode_frame({ opcode: 1, index: 0, payload: B(1, 2, 3) })
@@ -71,7 +109,6 @@ await test('mgmt accumulator bounds errors on bad input and oversized payloads',
   reset.reset()
   assert.equal(reset.pending, 0)
 })
-
 await test('read and settings opcode builders emit exact frames', () => {
   assert.equal(hex(read_version()), '0100ffff0000')
   assert.equal(hex(read_commands()), '0200ffff0000')
@@ -95,10 +132,11 @@ await test('read and settings opcode builders emit exact frames', () => {
   assert.equal(hex(privacy.slice(7)), hex(range16(0x10)))
   assert.equal(hex(set_static_address(0, ADDR2)), '2b0000000600665544332211')
   assert.equal(hex(set_scan_params(0, { interval: 0x0010, window: 0x0005 })), '2c000000040010000500')
-  assert.equal(hex(set_device_id(0, { source: 1, vendor: 0x000f, product: 0x1234, version: 0x0100 })),
-    '28000000080001000f0034120001')
+  assert.equal(
+    hex(set_device_id(0, { source: 1, vendor: 0x000f, product: 0x1234, version: 0x0100 })),
+    '28000000080001000f0034120001',
+  )
 })
-
 await test('UUID, discovery and device cache builders emit exact frames', () => {
   const uuid = range16()
   assert.equal(hex(add_uuid(1, uuid, 0x0b)), `100001001100${hex(uuid)}0b`)
@@ -107,12 +145,17 @@ await test('UUID, discovery and device cache builders emit exact frames', () => 
   assert.equal(hex(start_discovery(0, DISCOV_TYPE.LE)), '23000000010006')
   assert.equal(hex(start_discovery(0)), '23000000010007')
   assert.equal(hex(stop_discovery(0, DISCOV_TYPE.LE)), '24000000010006')
-  assert.equal(hex(disconnect(3, ADDR2)), `140003000700${addr_info(ADDR2).map((b) => b.toString(16).padStart(2, '0')).join('')}`)
+  assert.equal(
+    hex(disconnect(3, ADDR2)),
+    `140003000700${addr_info(ADDR2).map((b) => b.toString(16).padStart(2, '0')).join('')}`,
+  )
   assert.equal(hex(get_connections(0)), '150000000000')
-  assert.equal(hex(add_device(0, ADDR2, ADDRESS_TYPE.LE_PUBLIC, 1)), `330000000800${hex(Uint8Array.from([...addr_info(ADDR2, 1), 1]))}`)
+  assert.equal(
+    hex(add_device(0, ADDR2, ADDRESS_TYPE.LE_PUBLIC, 1)),
+    `330000000800${hex(Uint8Array.from([...addr_info(ADDR2, 1), 1]))}`,
+  )
   assert.equal(hex(remove_device(0, ADDR2)), `340000000700${hex(Uint8Array.from(addr_info(ADDR2)))}`)
 })
-
 await test('key loading builders match packed mgmt structures', () => {
   const key = range16(0x20)
   const link = load_link_keys(0, [{ address: ADDR, type: 5, key, pin_len: 4 }], true)
@@ -125,8 +168,14 @@ await test('key loading builders match packed mgmt structures', () => {
   assert.equal(link[33], 4)
 
   const ltk = load_long_term_keys(1, [{
-    address: ADDR2, address_type: 1, type: 1, initiator: 1, enc_size: 16, ediv: 0x1234,
-    rand: 0x1122334455667788n, key,
+    address: ADDR2,
+    address_type: 1,
+    type: 1,
+    initiator: 1,
+    enc_size: 16,
+    ediv: 0x1234,
+    rand: 0x1122334455667788n,
+    key,
   }])
   assert.equal(ltk[0], 0x13)
   assert.equal(ltk[2], 1)
@@ -144,12 +193,13 @@ await test('key loading builders match packed mgmt structures', () => {
   assert.equal(hex(irks.slice(6, 8)), '0100')
   assert.equal(hex(irks.slice(8, 31)), hex(Uint8Array.from([...addr_info(ADDR2), ...key])))
 })
-
 await test('pairing builders emit address info and passkeys in the kernel layout', () => {
   const pair = pair_device(0, ADDR)
   assert.equal(hex(pair), `190000000800${hex(Uint8Array.from([...addr_info(ADDR), 4]))}`)
-  assert.equal(hex(cancel_pair_device(0, ADDR, ADDRESS_TYPE.LE_PUBLIC)),
-    `1a0000000700${hex(Uint8Array.from(addr_info(ADDR, 1)))}`)
+  assert.equal(
+    hex(cancel_pair_device(0, ADDR, ADDRESS_TYPE.LE_PUBLIC)),
+    `1a0000000700${hex(Uint8Array.from(addr_info(ADDR, 1)))}`,
+  )
   assert.equal(hex(unpair_device(0, ADDR, 0, true)), `1b0000000800${hex(Uint8Array.from([...addr_info(ADDR), 1]))}`)
   assert.equal(hex(unpair_device(0, ADDR, 0, false)), `1b0000000800${hex(Uint8Array.from([...addr_info(ADDR), 0]))}`)
 
@@ -163,10 +213,12 @@ await test('pairing builders emit address info and passkeys in the kernel layout
 
   assert.equal(hex(user_confirm_reply(0, ADDR)), `1c0000000700${hex(Uint8Array.from(addr_info(ADDR)))}`)
   assert.equal(hex(user_confirm_neg_reply(0, ADDR)), `1d0000000700${hex(Uint8Array.from(addr_info(ADDR)))}`)
-  assert.equal(hex(user_passkey_reply(0, ADDR, 123456)), `1e0000000b00${hex(Uint8Array.from([...addr_info(ADDR), 0x40, 0xe2, 0x01, 0x00]))}`)
+  assert.equal(
+    hex(user_passkey_reply(0, ADDR, 123456)),
+    `1e0000000b00${hex(Uint8Array.from([...addr_info(ADDR), 0x40, 0xe2, 0x01, 0x00]))}`,
+  )
   assert.equal(hex(user_passkey_neg_reply(0, ADDR)), `1f0000000700${hex(Uint8Array.from(addr_info(ADDR)))}`)
 })
-
 await test('builders reject invalid addresses, keys, PINs and indexes', () => {
   assert.throws(() => pair_device(0, 'not-an-address'))
   assert.throws(() => add_uuid(0, new Uint8Array(15)))
@@ -176,10 +228,16 @@ await test('builders reject invalid addresses, keys, PINs and indexes', () => {
   assert.throws(() => load_link_keys(0, [{ address: ADDR, key: new Uint8Array(15) }]))
   assert.throws(() => load_irks(0, 'nope'))
 })
-
 await test('request/reply matching checks opcode, index and timeout purely', () => {
   const request = { opcode: MGMT_OP.SET_POWERED, index: 0, sent_at: 1000, timeout_ms: 500 }
-  const reply = { event: MGMT_EV.CMD_COMPLETE, index: 0, opcode: MGMT_OP.SET_POWERED, status: 0, error: null, data: B() }
+  const reply = {
+    event: MGMT_EV.CMD_COMPLETE,
+    index: 0,
+    opcode: MGMT_OP.SET_POWERED,
+    status: 0,
+    error: null,
+    data: B(),
+  }
   assert.equal(request_key(MGMT_OP.SET_POWERED, 3), 0x00050003)
   assert.equal(match_reply(request, reply, 1200), true)
   assert.equal(match_reply(request, reply, 1501), false)
@@ -191,7 +249,6 @@ await test('request/reply matching checks opcode, index and timeout purely', () 
   assert.equal(expired.length, 1)
   assert.equal(expired[0].sent_at, 1000)
 })
-
 await test('command complete and status events decode opcode, status and error names', () => {
   const complete = decode_event(MGMT_EV.CMD_COMPLETE, 1, B(0x04, 0x00, 0x00, 0x01, 0x0c))
   assert.equal(complete.event, MGMT_EV.CMD_COMPLETE)
@@ -215,7 +272,6 @@ await test('command complete and status events decode opcode, status and error n
   assert.equal(raw.error, 'org.bluez.Error.Rejected')
   assert.ok(decode_raw_event(B(0x02, 0x00)) instanceof Error)
 })
-
 await test('controller, index, settings and key events decode fixed layouts', () => {
   const broken = decode_event(MGMT_EV.CONTROLLER_ERROR, 0, B(0x04))
   assert.equal(broken.error_code, 4)
@@ -234,7 +290,24 @@ await test('controller, index, settings and key events decode fixed layouts', ()
   assert.deepEqual(link.key.key, key)
   assert.equal(link.key.pin_len, 4)
 
-  const ltk_payload = B(0, ...addr_info(ADDR2, 1), 1, 1, 16, 0x34, 0x12, 0x88, 0x77, 0x66, 0x55, 0x44, 0x33, 0x22, 0x11, ...key)
+  const ltk_payload = B(
+    0,
+    ...addr_info(ADDR2, 1),
+    1,
+    1,
+    16,
+    0x34,
+    0x12,
+    0x88,
+    0x77,
+    0x66,
+    0x55,
+    0x44,
+    0x33,
+    0x22,
+    0x11,
+    ...key,
+  )
   const ltk = decode_event(MGMT_EV.NEW_LONG_TERM_KEY, 1, ltk_payload)
   assert.equal(ltk.store_hint, false)
   assert.equal(ltk.key.address, ADDR2)
@@ -260,10 +333,13 @@ await test('controller, index, settings and key events decode fixed layouts', ()
   assert.equal(csrk.key.type, 2)
   assert.deepEqual(csrk.key.key, key)
 })
-
 await test('connection, discovery and prompt events decode fixed layouts', () => {
   const eir = B(0x02, 0x01, 0x06)
-  const connected = decode_event(MGMT_EV.DEVICE_CONNECTED, 0, Uint8Array.from([...addr_info(ADDR2, 1), 1, 0, 0, 0, 3, 0, ...eir]))
+  const connected = decode_event(
+    MGMT_EV.DEVICE_CONNECTED,
+    0,
+    Uint8Array.from([...addr_info(ADDR2, 1), 1, 0, 0, 0, 3, 0, ...eir]),
+  )
   assert.equal(connected.address, ADDR2)
   assert.equal(connected.address_type, 1)
   assert.equal(connected.flags, 1)
@@ -301,30 +377,12 @@ await test('connection, discovery and prompt events decode fixed layouts', () =>
   assert.equal(notify.passkey, 123456)
   assert.equal(notify.entered, 3)
 
-  for (const event of [MGMT_EV.DEVICE_BLOCKED, MGMT_EV.DEVICE_UNBLOCKED, MGMT_EV.DEVICE_UNPAIRED, MGMT_EV.DEVICE_REMOVED]) {
+  for (
+    const event of [MGMT_EV.DEVICE_BLOCKED, MGMT_EV.DEVICE_UNBLOCKED, MGMT_EV.DEVICE_UNPAIRED, MGMT_EV.DEVICE_REMOVED]
+  ) {
     const decoded = decode_event(event, 0, Uint8Array.from(addr_info(ADDR2)))
     assert.equal(decoded.address, ADDR2, `event 0x${event.toString(16)}`)
   }
   const added = decode_event(MGMT_EV.DEVICE_ADDED, 0, B(...addr_info(ADDR2), 1))
   assert.equal(added.action, 1)
-})
-
-await test('event decoders return bounds-safe error values for truncated and unknown frames', () => {
-  assert.ok(decode_event(MGMT_EV.CMD_COMPLETE, 0, B(1, 0)) instanceof Error)
-  assert.ok(decode_event(MGMT_EV.NEW_LINK_KEY, 0, B(1, 2, 3)) instanceof Error)
-  assert.ok(decode_event(MGMT_EV.DEVICE_FOUND, 0, B(...addr_info(ADDR), 0)) instanceof Error)
-  assert.ok(decode_event(MGMT_EV.DEVICE_FOUND, 0, B(...addr_info(ADDR), 0, 0, 0, 0, 0, 4, 0, 1, 2)) instanceof Error)
-  assert.ok(decode_event(0xffff, 0, B()) instanceof Error)
-  assert.ok(decode_event(MGMT_EV.NEW_SETTINGS, 0, 'nope') instanceof Error)
-  assert.ok(decode_event('x', 0, B()) instanceof Error)
-  assert.ok(format_bdaddr(B(1, 2, 3)) instanceof Error)
-  assert.ok(parse_bdaddr('ZZ:00:00:00:00:00') instanceof Error)
-})
-
-await test('BD_ADDR conversion flips byte order and round-trips text', () => {
-  const wire = parse_bdaddr('AA:BB:CC:DD:EE:FF')
-  assert.deepEqual([...wire], [0xff, 0xee, 0xdd, 0xcc, 0xbb, 0xaa])
-  assert.equal(format_bdaddr(wire), 'AA:BB:CC:DD:EE:FF')
-  assert.equal(format_bdaddr(parse_bdaddr('00:11:22:33:44:55')), '00:11:22:33:44:55')
-  assert.deepEqual([...parse_bdaddr('aa:bb:cc:dd:ee:ff')], [...wire])
 })

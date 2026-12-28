@@ -1,5 +1,5 @@
 import { execPath } from 'rt:process'
-import { SOURCE_SHARE, exe_path, is_compiled } from '../cli/layout.js'
+import { exe_path, is_compiled, SOURCE_SHARE } from '../cli/layout.js'
 const invocation_info = async (options = {}) => {
   const share = options.share ?? SOURCE_SHARE
   if (options.compiled ?? is_compiled()) return { compiled: true, exe: options.exe ?? await exe_path(), share }
@@ -12,7 +12,9 @@ export const builtin_argv = (worker, options = {}) => {
 }
 export const argv_for_exec = async (exec, options = {}) => {
   if (exec === null || exec === undefined) return null
-  if (typeof exec.builtin === 'string' && exec.builtin !== '') return builtin_argv(exec.builtin, await invocation_info(options))
+  if (typeof exec.builtin === 'string' && exec.builtin !== '') {
+    return builtin_argv(exec.builtin, await invocation_info(options))
+  }
   if (typeof exec.binary === 'string' && exec.binary !== '') return [exec.binary, ...(exec.args ?? []).map(String)]
   return null
 }

@@ -1,13 +1,13 @@
 // present-sync — the fence page reader, the dma-buf sync-file wait and the
 // Present 1.4 PixmapSynced wire layout.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import {
-  read_fence_value,
   fence_done,
   pixmap_ready,
-  wait_sync_file,
+  read_fence_value,
   wait_dmabuf_read,
+  wait_sync_file,
 } from '../src/server/present-fence.js'
 import { create_state } from '../src/server/state.js'
 import { install_extensions } from '../src/server/extensions.js'
@@ -17,7 +17,7 @@ import { wait_renderer } from '../src/backend/display.js'
 import { settle_ready } from '../src/backend/vk/submit.js'
 import { PRESENT } from 'rt:x11/server/protocol/present.js'
 import { ERROR } from 'rt:x11/server/protocol/opcodes.js'
-import { request, setup_request, u32, i16 } from './wire.js'
+import { i16, request, setup_request, u32 } from './wire.js'
 
 const POINTER = { at: 0 }
 const MASK_ALL = 7
@@ -160,9 +160,21 @@ const add_drawables = (state, client) => {
   const window = client.base | 0x100
   const pixmap = client.base | 0x101
   state.resources.set(window, {
-    type: 'window', id: window, owner: client.id, parent: state.screen.root, children: [],
-    x: 0, y: 0, width: 4, height: 4, borderWidth: 0, depth: 24, class: 1, mapped: true,
-    attributes: { backgroundPixel: 0, eventMasks: new Map() }, properties: new Map(),
+    type: 'window',
+    id: window,
+    owner: client.id,
+    parent: state.screen.root,
+    children: [],
+    x: 0,
+    y: 0,
+    width: 4,
+    height: 4,
+    borderWidth: 0,
+    depth: 24,
+    class: 1,
+    mapped: true,
+    attributes: { backgroundPixel: 0, eventMasks: new Map() },
+    properties: new Map(),
   })
   state.resources.set(pixmap, { type: 'pixmap', id: pixmap, owner: client.id, width: 4, height: 4, depth: 24 })
   select_input(state, client, client.base | 0x102, window, MASK_ALL)
@@ -170,20 +182,55 @@ const add_drawables = (state, client) => {
 }
 
 const plain_body = (window, pixmap, serial, options) => [
-  ...u32(window), ...u32(pixmap), ...u32(serial), ...u32(0), ...u32(0),
-  ...i16(0), ...i16(0), ...u32(0), ...u32(0), ...u32(0),
-  ...u32(options), 0, 0, 0, 0,
-  ...u32(0), ...u32(0), ...u32(0), ...u32(0), ...u32(0), ...u32(0),
+  ...u32(window),
+  ...u32(pixmap),
+  ...u32(serial),
+  ...u32(0),
+  ...u32(0),
+  ...i16(0),
+  ...i16(0),
+  ...u32(0),
+  ...u32(0),
+  ...u32(0),
+  ...u32(options),
+  0,
+  0,
+  0,
+  0,
+  ...u32(0),
+  ...u32(0),
+  ...u32(0),
+  ...u32(0),
+  ...u32(0),
+  ...u32(0),
 ]
 
 const synced_body = (window, pixmap, serial, options, target) => [
-  ...u32(window), ...u32(pixmap), ...u32(serial), ...u32(0x11111111), ...u32(0x22222222),
-  ...i16(-3), ...i16(7), ...u32(0x33333333),
-  ...u32(0x44444444), ...u32(0x55555555),
-  ...u32(0x66666666), ...u32(0x77777777), ...u32(0x88888888), ...u32(0x99999999),
-  ...u32(options), 0, 0, 0, 0,
-  ...u32(target & 0xffffffff), ...u32(Math.floor(target / 0x100000000)),
-  ...u32(0), ...u32(0), ...u32(0), ...u32(0),
+  ...u32(window),
+  ...u32(pixmap),
+  ...u32(serial),
+  ...u32(0x11111111),
+  ...u32(0x22222222),
+  ...i16(-3),
+  ...i16(7),
+  ...u32(0x33333333),
+  ...u32(0x44444444),
+  ...u32(0x55555555),
+  ...u32(0x66666666),
+  ...u32(0x77777777),
+  ...u32(0x88888888),
+  ...u32(0x99999999),
+  ...u32(options),
+  0,
+  0,
+  0,
+  0,
+  ...u32(target & 0xffffffff),
+  ...u32(Math.floor(target / 0x100000000)),
+  ...u32(0),
+  ...u32(0),
+  ...u32(0),
+  ...u32(0),
 ]
 
 await test('PixmapSynced is rejected while syncobj capability is off', async () => {
@@ -222,8 +269,12 @@ await test('a failed copy is reported while the present still completes', async 
 await test('the composition wait joins the fence instead of submitting again', async () => {
   let submits = 0
   const renderer = {
-    serial: Promise.resolve(), ops: [], pending: false,
-    flush: () => { submits += 1 },
+    serial: Promise.resolve(),
+    ops: [],
+    pending: false,
+    flush: () => {
+      submits += 1
+    },
   }
   assert.equal(await wait_renderer(renderer), undefined)
   assert.equal(submits, 0, 'an empty op queue is only settled')
@@ -239,7 +290,9 @@ await test('the composition wait queues behind an in-flight flush', async () => 
 })
 
 const fence_renderer = (status) => ({
-  pending: true, pendingBuffers: [], fence: 9n,
+  pending: true,
+  pendingBuffers: [],
+  fence: 9n,
   ctx: { device: 1n, instance: null, loader: { resolve: () => async () => status } },
 })
 

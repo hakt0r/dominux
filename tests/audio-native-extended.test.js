@@ -1,6 +1,6 @@
 // audio native extended — fixtures, S24_32LE, resampling, surround and diagnostics.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { mkdir, remove, writeFile } from 'rt:io'
 import { resolve_path } from '../src/backend/native.js'
 import { AUDIO_ALIASES, AUDIO_ENV, AUDIO_LIBRARY, DXA, open_audio_backend } from '../src/backend/audio.js'
@@ -29,11 +29,14 @@ const make_fixture = async () => {
   await write_text(`${fixture_root}/sys/class/sound/card1/eld`, '1\n')
   await mkdir(`${fixture_root}/proc`)
   await mkdir(`${fixture_root}/proc/asound`)
-  await write_text(`${fixture_root}/proc/asound/pcm`, [
-    '00-00: Analog : playback 1 : capture 1',
-    '01-03: HDMI 0 : playback 1',
-    '',
-  ].join('\n'))
+  await write_text(
+    `${fixture_root}/proc/asound/pcm`,
+    [
+      '00-00: Analog : playback 1 : capture 1',
+      '01-03: HDMI 0 : playback 1',
+      '',
+    ].join('\n'),
+  )
 }
 
 test('native fixture exposes stable names, HDMI profiles/ports, jack/ELD and low-latency diagnostics', async () => {

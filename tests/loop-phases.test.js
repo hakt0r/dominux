@@ -1,7 +1,7 @@
 // loop-phases — a present that is due this tick is composed this tick, and a
 // readback still waits for the frame the composer builds before it is flushed.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { build_phases, PHASE } from '../src/server/loop.js'
 
 const quiet_state = (calls, readbacks = []) => ({
@@ -37,7 +37,7 @@ await test('a pending readback keeps the pump after composition', () => {
   const calls = []
   const phases = build_phases(quiet_state(calls, [{ drawable: 1 }]), fake_display(calls), null)
   run(phases)
-  assert.ok(calls.indexOf('present') < calls.indexOf('pump'), 'the readback sees this tick\'s composed frame')
+  assert.ok(calls.indexOf('present') < calls.indexOf('pump'), "the readback sees this tick's composed frame")
   assert.equal(calls.filter((call) => call === 'pump').length, 1, 'one flush either way')
 })
 

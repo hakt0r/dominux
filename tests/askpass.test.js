@@ -1,6 +1,6 @@
 // askpass — the ask file parser, the prompt state machine and datagram framing.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import {
   apply_key,
   create_askpass,

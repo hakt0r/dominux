@@ -1,4 +1,4 @@
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { build_message, parse_message } from '../src/dbus/message.js'
 import { create_framer } from '../src/dbusd/framing.js'
 import { create_loopback_transport } from '../src/dbusd/loopback.js'
@@ -284,7 +284,9 @@ await test('queued owners, connection credentials, activation environment and ad
   const invalid_user = await driver_call(server, b.client, 'GetConnectionUnixUser', 's', ['not valid'])
   assert.equal(invalid_user.error.fields.errorName, 'org.freedesktop.DBus.Error.InvalidArgs')
 
-  const env_reply = await driver_call(server, b.client, 'UpdateActivationEnvironment', 'a{ss}', [new Map([['FOO', 'bar']])])
+  const env_reply = await driver_call(server, b.client, 'UpdateActivationEnvironment', 'a{ss}', [
+    new Map([['FOO', 'bar']]),
+  ])
   assert.ok(env_reply.reply !== null, env_reply.error?.body?.[0])
   assert.equal(server.activation_env.get('FOO'), 'bar')
   const bad_env = await driver_call(server, b.client, 'UpdateActivationEnvironment', 's', ['nope'])

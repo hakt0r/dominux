@@ -1,4 +1,4 @@
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { create_event_hub, failure_event, state_event, transitions_of } from '../src/service/events.js'
 import { attach_service_feed, feed_lines_of, feed_unit_name } from '../src/service/feed.js'
 
@@ -22,7 +22,9 @@ await test('state transitions emit only when active or sub state changes', () =>
 await test('the event hub delivers to subscribers and isolates throwing listeners', () => {
   const hub = create_event_hub()
   const seen = []
-  hub.subscribe(() => { throw new Error('listener boom') })
+  hub.subscribe(() => {
+    throw new Error('listener boom')
+  })
   const off = hub.subscribe((event) => seen.push(event))
   hub.emit({ type: 'state', name: 'a' })
   assert.equal(seen.length, 1)

@@ -1,11 +1,9 @@
 // wayland-touch — wl_touch down/motion/up/frame/cancel, seat capabilities and
 // hotplug, and the seat's touch forwarding helpers.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { create_seat } from '../src/wayland/seat.js'
-import {
-  KEYBOARD, POINTER, TOUCH, capabilities_of, create_touch_bridge, has_touch,
-} from '../src/wayland/touch.js'
+import { capabilities_of, create_touch_bridge, has_touch, KEYBOARD, POINTER, TOUCH } from '../src/wayland/touch.js'
 
 const recorder = ({ supported = [] } = {}) => {
   const calls = []

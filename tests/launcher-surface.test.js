@@ -3,7 +3,7 @@
 // order of the GPU upload, the Present and the map request; no PutImage packet
 // may be produced.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { open_surface } from '../src/launcher/surface.js'
 
 const MAP_WINDOW = 8

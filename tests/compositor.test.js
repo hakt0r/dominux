@@ -1,7 +1,7 @@
 // compositor — window content reaching the scanout, including XRGB alpha handling.
 
-import { test, assert } from 'test:runner'
-import { renderer_of, copy } from '../src/server/render_ops.js'
+import { assert, test } from 'test:runner'
+import { copy, renderer_of } from '../src/server/render_ops.js'
 import { drawable_image, window_background } from '../src/server/drawables.js'
 import { compose } from '../src/backend/compositor.js'
 import { create_state } from '../src/server/state.js'
@@ -15,9 +15,20 @@ const headless_state = () => {
 
 const attach_child = (state, id, width, height, { x = 0, y = 0, depth = 24 } = {}) => {
   const record = {
-    type: 'window', id, width, height, depth, visual: 0x21,
-    parent: state.screen.root, mapped: true, class: 1, x, y,
-    borderWidth: 0, children: [], painted: true,
+    type: 'window',
+    id,
+    width,
+    height,
+    depth,
+    visual: 0x21,
+    parent: state.screen.root,
+    mapped: true,
+    class: 1,
+    x,
+    y,
+    borderWidth: 0,
+    children: [],
+    painted: true,
     attributes: { backgroundPixel: 0, borderPixel: 0 },
   }
   state.resources.set(id, record)
@@ -37,7 +48,13 @@ const client_bytes = (width, height) => {
 
 const upload = (renderer, image, width, height) =>
   renderer.queue({
-    kind: 'upload', image, x: 0, y: 0, width, height, stride: width * 4,
+    kind: 'upload',
+    image,
+    x: 0,
+    y: 0,
+    width,
+    height,
+    stride: width * 4,
     bytes: client_bytes(width, height),
   })
 
@@ -120,8 +137,22 @@ await test('the root wallpaper pixmap is tiled across the scanout', async () => 
   const pixmap = { type: 'pixmap', id: 0x500002, width: 2, height: 2, depth: 24, attributes: {}, children: [] }
   state.resources.set(pixmap.id, pixmap)
   const bytes = new Uint8Array([
-    0x10, 0x20, 0x30, 0xff, 0x40, 0x50, 0x60, 0xff,
-    0x70, 0x80, 0x90, 0xff, 0xa0, 0xb0, 0xc0, 0xff,
+    0x10,
+    0x20,
+    0x30,
+    0xff,
+    0x40,
+    0x50,
+    0x60,
+    0xff,
+    0x70,
+    0x80,
+    0x90,
+    0xff,
+    0xa0,
+    0xb0,
+    0xc0,
+    0xff,
   ])
   upload_pixels(renderer, drawable_image(state, pixmap), 2, 2, bytes)
   const root = state.resources.get(state.screen.root)
@@ -174,7 +205,11 @@ await test('the root clears to its background pixel when no wallpaper is set', a
   await renderer.flush({ wait: true })
   const pixels = await scanout(state, renderer, 16, 8)
   assert.deepEqual([...pixels.subarray(0, 4)], [0x00, 0x15, 0x00, 0xff], 'the solid background pixel is used')
-  assert.deepEqual([...pixels.subarray((7 * 16 + 15) * 4, (7 * 16 + 15) * 4 + 4)], [0x00, 0x15, 0x00, 0xff], 'the whole screen is the backdrop')
+  assert.deepEqual(
+    [...pixels.subarray((7 * 16 + 15) * 4, (7 * 16 + 15) * 4 + 4)],
+    [0x00, 0x15, 0x00, 0xff],
+    'the whole screen is the backdrop',
+  )
 })
 
 const overlaps = (left, right) =>

@@ -1,7 +1,7 @@
 // launcher warm — the resident loop: a toggle maps a pre-painted window, a run
 // hides it again, and only `quit` or a dead server ends the process.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { create_command } from '../src/launcher/command.js'
 import { KEYVAL } from '../src/launcher/keys.js'
 import { create_object, valid_actions, valid_objects } from '../src/launcher/model.js'

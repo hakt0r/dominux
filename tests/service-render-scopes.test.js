@@ -1,8 +1,13 @@
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { readFile } from 'rt:io'
 import { render_definition } from '../tools/service/render.js'
-import { render_main_service, render_session_target, render_update_service, render_update_timer } from '../tools/service/install.js'
-import { unit_dir, unit_path, unit_name } from '../tools/service/systemd.js'
+import {
+  render_main_service,
+  render_session_target,
+  render_update_service,
+  render_update_timer,
+} from '../tools/service/install.js'
+import { unit_dir, unit_name, unit_path } from '../tools/service/systemd.js'
 import { BY_NAME } from '../tools/service/catalog/index.js'
 import { service_argv } from '../tools/service/exec.js'
 
@@ -20,9 +25,18 @@ await test('unit directories and names split user and system scopes', () => {
   assert.equal(unit_dir('user', { xdg_config_home: '/cfg' }), '/cfg/systemd/user')
   assert.equal(unit_dir('system', { root: '' }), '/etc/systemd/system')
   assert.equal(unit_dir('system', { root: '/tmp/root' }), '/tmp/root/etc/systemd/system')
-  assert.equal(unit_path('dbus', 'user', 'service', { home: '/home/alice' }), '/home/alice/.config/systemd/user/dominux-dbus.service')
-  assert.equal(unit_path('dbus', 'user', 'socket', { home: '/home/alice' }), '/home/alice/.config/systemd/user/dominux-dbus.socket')
-  assert.equal(unit_path('dominux', 'user', 'service', { home: '/home/alice' }), '/home/alice/.config/systemd/user/dominux.service')
+  assert.equal(
+    unit_path('dbus', 'user', 'service', { home: '/home/alice' }),
+    '/home/alice/.config/systemd/user/dominux-dbus.service',
+  )
+  assert.equal(
+    unit_path('dbus', 'user', 'socket', { home: '/home/alice' }),
+    '/home/alice/.config/systemd/user/dominux-dbus.socket',
+  )
+  assert.equal(
+    unit_path('dominux', 'user', 'service', { home: '/home/alice' }),
+    '/home/alice/.config/systemd/user/dominux.service',
+  )
   assert.equal(unit_name('dbus', 'service', { template: true }), 'dominux-dbus@.service')
   assert.equal(unit_name('dbus', 'socket', { template: true }), 'dominux-dbus@.socket')
 })
@@ -58,7 +72,12 @@ await test('user and system snapshots match the canonical systemd copies', async
   assert.equal(render_update_service(), await read_unit('dominux-update.service'))
   assert.equal(render_update_timer(), await read_unit('dominux-update.timer'))
   assert.equal(
-    render_session_target(['dominux-dbus.socket', 'dominux-audio.socket', 'dominux-notify.socket', 'dominux-sni.socket']),
+    render_session_target([
+      'dominux-dbus.socket',
+      'dominux-audio.socket',
+      'dominux-notify.socket',
+      'dominux-sni.socket',
+    ]),
     await read_unit('dominux-session.target'),
   )
 })
@@ -114,8 +133,15 @@ await test('the session unit is notify with delegation and the session target', 
 await test('builtin render and compiled argv stay in agreement', async () => {
   const result = rendered('dbus', { root: '/opt/dominux' })
   assert.ok(result.service.includes('ExecStart=/opt/dominux/current/bin/dominux service exec dbus'))
-  const compiled = await service_argv({ exec: { builtin: 'dbus' } }, { compiled: true, exe: '/opt/dominux/current/bin/dominux' })
+  const compiled = await service_argv({ exec: { builtin: 'dbus' } }, {
+    compiled: true,
+    exe: '/opt/dominux/current/bin/dominux',
+  })
   assert.deepEqual(compiled, ['/opt/dominux/current/bin/dominux', 'service', 'exec', 'dbus'])
-  const source = await service_argv({ exec: { builtin: 'dbus' } }, { compiled: false, exe: '/usr/bin/jsrex', share: '/share/dominux' })
+  const source = await service_argv({ exec: { builtin: 'dbus' } }, {
+    compiled: false,
+    exe: '/usr/bin/jsrex',
+    share: '/share/dominux',
+  })
   assert.deepEqual(source, ['/usr/bin/jsrex', 'run', '/share/dominux/tools/dominux.js', 'service', 'exec', 'dbus'])
 })

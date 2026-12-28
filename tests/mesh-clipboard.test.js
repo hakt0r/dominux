@@ -1,10 +1,10 @@
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import {
-  INCR_CHUNK_BYTES,
-  MAX_CLIPBOARD_BYTES,
   allow_peer,
   clipboard_chunks,
   create_clipboard,
+  INCR_CHUNK_BYTES,
+  MAX_CLIPBOARD_BYTES,
   offer_for,
   peer_allowed,
   receive_text,

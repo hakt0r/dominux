@@ -1,16 +1,10 @@
 // audio native smoke — real libdominux-audio.so.1 through the dxa_* adapter.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { resolve_path } from '../src/backend/native.js'
 import { run_audio } from '../src/subsystems/audio/index.js'
 import { create_memory_transport } from '../src/audio/transport.js'
-import {
-  AUDIO_ALIASES,
-  AUDIO_ENV,
-  AUDIO_LIBRARY,
-  DXA,
-  open_audio_backend,
-} from '../src/backend/audio.js'
+import { AUDIO_ALIASES, AUDIO_ENV, AUDIO_LIBRARY, DXA, open_audio_backend } from '../src/backend/audio.js'
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 const COOKIE = Uint8Array.from({ length: 256 }, (_, index) => index)

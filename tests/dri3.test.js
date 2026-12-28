@@ -1,6 +1,6 @@
 // dri3 — the render node handle, dma-buf pixmap import/export and fences.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { DRI3 } from 'rt:x11/server/protocol/dri3.js'
 import { CORE, ERROR } from 'rt:x11/server/protocol/opcodes.js'
 import { create_state } from '../src/server/state.js'
@@ -52,21 +52,48 @@ const drawable_body = (state, client, id, width, height) => {
 }
 
 const pixmap_body = (pixmap, drawable, size, width, height, stride, depth = 24, bpp = 32) => [
-  ...u32(pixmap), ...u32(drawable), ...u32(size),
-  ...u16(width), ...u16(height), ...u16(stride), ...u8(depth), ...u8(bpp),
+  ...u32(pixmap),
+  ...u32(drawable),
+  ...u32(size),
+  ...u16(width),
+  ...u16(height),
+  ...u16(stride),
+  ...u8(depth),
+  ...u8(bpp),
 ]
 
 const fence_body = (drawable, fence, triggered = 0) => [
-  ...u32(drawable), ...u32(fence), ...u8(triggered), 0, 0, 0,
+  ...u32(drawable),
+  ...u32(fence),
+  ...u8(triggered),
+  0,
+  0,
+  0,
 ]
 
 const pixmap_from_buffers_body = (pixmap, drawable, width, height, stride, depth = 24, bpp = 32) => [
-  ...u32(pixmap), ...u32(drawable), 1, 0, 0, 0,
-  ...u16(width), ...u16(height),
-  ...u32(stride), ...u32(0),
-  ...u32(0), ...u32(0), ...u32(0), ...u32(0), ...u32(0), ...u32(0),
-  ...u8(depth), ...u8(bpp), 0, 0,
-  ...u32(0), ...u32(0),
+  ...u32(pixmap),
+  ...u32(drawable),
+  1,
+  0,
+  0,
+  0,
+  ...u16(width),
+  ...u16(height),
+  ...u32(stride),
+  ...u32(0),
+  ...u32(0),
+  ...u32(0),
+  ...u32(0),
+  ...u32(0),
+  ...u32(0),
+  ...u32(0),
+  ...u8(depth),
+  ...u8(bpp),
+  0,
+  0,
+  ...u32(0),
+  ...u32(0),
 ]
 
 const make_buffer = async (shim, bytes, size = bytes.length) => {
@@ -116,7 +143,12 @@ if (shim !== null) {
     const pixmap = client.base | 0x101
     const pixels = Uint8Array.from([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16])
     const fd = await make_buffer(shim, pixels)
-    assert.equal(await deliver(state, client, packet(state, DRI3.PixmapFromBuffer, pixmap_body(pixmap, drawable, 16, 2, 2, 8)), [fd]), null)
+    assert.equal(
+      await deliver(state, client, packet(state, DRI3.PixmapFromBuffer, pixmap_body(pixmap, drawable, 16, 2, 2, 8)), [
+        fd,
+      ]),
+      null,
+    )
     const record = state.resources.get(pixmap)
     assert.ok(record !== undefined, 'the pixmap is a resource')
     assert.equal(record.width, 2)
@@ -133,7 +165,12 @@ if (shim !== null) {
     const { state, client } = open()
     const drawable = drawable_body(state, client, client.base | 0x110, 2, 2)
     const fd = await make_buffer(shim, new Uint8Array(16))
-    const output = await deliver(state, client, packet(state, DRI3.PixmapFromBuffer, pixmap_body(0x400000, drawable, 16, 2, 2, 8)), [fd])
+    const output = await deliver(
+      state,
+      client,
+      packet(state, DRI3.PixmapFromBuffer, pixmap_body(0x400000, drawable, 16, 2, 2, 8)),
+      [fd],
+    )
     is_error(output, ERROR.IDChoice)
     assert.equal(client.closed, false, 'the connection survives')
   })
@@ -141,7 +178,12 @@ if (shim !== null) {
   await test('PixmapFromBuffer with an unknown drawable is BadDrawable', async () => {
     const { state, client } = open()
     const fd = await make_buffer(shim, new Uint8Array(16))
-    const output = await deliver(state, client, packet(state, DRI3.PixmapFromBuffer, pixmap_body(client.base | 0x120, client.base | 0x121, 16, 2, 2, 8)), [fd])
+    const output = await deliver(
+      state,
+      client,
+      packet(state, DRI3.PixmapFromBuffer, pixmap_body(client.base | 0x120, client.base | 0x121, 16, 2, 2, 8)),
+      [fd],
+    )
     is_error(output, ERROR.Drawable)
     assert.equal(state.resources.has(client.base | 0x120), false, 'no resource on the error path')
   })
@@ -150,7 +192,12 @@ if (shim !== null) {
     const { state, client } = open()
     const drawable = drawable_body(state, client, client.base | 0x130, 2, 2)
     const fd = await make_buffer(shim, new Uint8Array(16))
-    const output = await deliver(state, client, packet(state, DRI3.PixmapFromBuffer, pixmap_body(client.base | 0x131, drawable, 8, 2, 2, 8)), [fd])
+    const output = await deliver(
+      state,
+      client,
+      packet(state, DRI3.PixmapFromBuffer, pixmap_body(client.base | 0x131, drawable, 8, 2, 2, 8)),
+      [fd],
+    )
     is_error(output, ERROR.Alloc)
     assert.equal(client.closed, false, 'the connection survives')
   })

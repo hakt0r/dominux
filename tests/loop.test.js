@@ -1,17 +1,10 @@
 // loop — the per-tick guard swallows and rate-limits backend failures, and the
 // poll bookkeeping reuses its entries instead of allocating per tick.
 
-import { test, assert } from 'test:runner'
-import {
-  flush_client,
-  reap,
-  tick_error_reporter,
-  fill_entries,
-  clear_entries,
-  woken_of,
-} from '../src/server/loop.js'
+import { assert, test } from 'test:runner'
+import { clear_entries, fill_entries, flush_client, reap, tick_error_reporter, woken_of } from '../src/server/loop.js'
 import { create_state } from '../src/server/state.js'
-import { create_client, close_client } from '../src/server/connection.js'
+import { close_client, create_client } from '../src/server/connection.js'
 
 const POLLIN = 1
 const POLLOUT = 4
@@ -32,7 +25,14 @@ await test('a repeated tick failure is logged once and does not throw', () => {
 })
 
 const client_of = (fd, pending = 0) => ({
-  id: fd, fd, pending: new Uint8Array(pending), out: [], outFds: [], fds: [], stalledSince: 0, closed: false,
+  id: fd,
+  fd,
+  pending: new Uint8Array(pending),
+  out: [],
+  outFds: [],
+  fds: [],
+  stalledSince: 0,
+  closed: false,
 })
 const display_fds = [{ fd: 7, kind: 'drm' }]
 const wayland = { fd: 8 }
@@ -90,7 +90,10 @@ const sending_shim = (written, closed = []) => ({
   write_bytes: async () => {},
   send: async (fd, buffer, count) => written(count),
   send_fds: async () => 0,
-  close: async (fd) => { closed.push(fd); return 0 },
+  close: async (fd) => {
+    closed.push(fd)
+    return 0
+  },
   alloc: async () => 0,
 })
 
@@ -159,7 +162,12 @@ await test('a stalled client closes its queued reply fds and claimed request fds
 
 await test('reaping a closed client closes its socket and descriptor queues', async () => {
   const closed = []
-  const shim = { close: async (fd) => { closed.push(fd); return 0 } }
+  const shim = {
+    close: async (fd) => {
+      closed.push(fd)
+      return 0
+    },
+  }
   const log = { debug: () => {}, warn: () => {} }
   const state = create_state({ width: 64, height: 64 })
   state.backend = { headless: true }
@@ -180,8 +188,16 @@ const pixmap_client = (state) => {
   const id = client.base | 0x100
   const image = { width: 2, height: 2 }
   state.resources.set(id, {
-    type: 'pixmap', id, owner: client.id, width: 2, height: 2, depth: 24,
-    image, imageWidth: 2, imageHeight: 2, release: () => released.push(id),
+    type: 'pixmap',
+    id,
+    owner: client.id,
+    width: 2,
+    height: 2,
+    depth: 24,
+    image,
+    imageWidth: 2,
+    imageHeight: 2,
+    release: () => released.push(id),
   })
   return { client, id, image, freed, released }
 }

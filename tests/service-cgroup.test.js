@@ -1,9 +1,9 @@
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { create_cgroup, detect_cgroup, limit_entries, parse_self_cgroup } from '../src/service/cgroup.js'
 import { normalize } from '../src/service/definition.js'
 import { build_plan } from '../src/service/plan.js'
 import { create_supervisor } from '../src/service/supervisor.js'
-import { fake_clock, fake_child, flush_microtasks } from './fixtures/service/helpers.js'
+import { fake_child, fake_clock, flush_microtasks } from './fixtures/service/helpers.js'
 
 const error_of = (code) => Object.assign(new Error(code), { code })
 
@@ -65,10 +65,14 @@ const delegated_fs = (extra = {}) => {
   return { own, fs: fake_fs({ files, stats, dirs: [own] }) }
 }
 
-const audio_definition = () => normalize({
-  name: 'audio', scope: 'session', exec: { builtin: 'audio' }, ready: 'immediate',
-  cgroup: { memoryMax: '256M', memoryHigh: '128M', tasksMax: 64, cpuWeight: 250 },
-}).definition
+const audio_definition = () =>
+  normalize({
+    name: 'audio',
+    scope: 'session',
+    exec: { builtin: 'audio' },
+    ready: 'immediate',
+    cgroup: { memoryMax: '256M', memoryHigh: '128M', tasksMax: 64, cpuWeight: 250 },
+  }).definition
 
 await test('self cgroup parsing and limit file mapping are pure', () => {
   assert.equal(parse_self_cgroup('0::/user.slice/session-1.scope\n'), '/user.slice/session-1.scope')
@@ -124,7 +128,10 @@ await test('root mode creates the scope slice directory under the cgroup root', 
   const status = await detect_cgroup({ root: '/cg', fs, uid: 0 })
   assert.equal(status.mode, 'root')
   const definition = normalize({
-    name: 'bluetooth', scope: 'system', exec: { builtin: 'bluetooth' }, ready: 'immediate',
+    name: 'bluetooth',
+    scope: 'system',
+    exec: { builtin: 'bluetooth' },
+    ready: 'immediate',
     cgroup: { memoryMax: '64M' },
   }).definition
   const adapter = await create_cgroup(definition, { root: '/cg', fs, uid: 0 })
@@ -172,20 +179,45 @@ await test('non-delegated hosts return null while read-only mounts return a safe
 })
 
 await test('the supervisor uses an available adapter and continues when there is none', async () => {
-  const definition = normalize({ name: 'worker', scope: 'session', exec: { binary: 'true' }, ready: 'immediate' }).definition
+  const definition =
+    normalize({ name: 'worker', scope: 'session', exec: { binary: 'true' }, ready: 'immediate' }).definition
   const plan = build_plan([definition], { known: [definition] })
-  const roots = { scope: 'session', session_id: 't', runtime: '/tmp/cg-run', state: '/tmp/cg-state', log: '/tmp/cg-log' }
+  const roots = {
+    scope: 'session',
+    session_id: 't',
+    runtime: '/tmp/cg-run',
+    state: '/tmp/cg-state',
+    log: '/tmp/cg-log',
+  }
   const calls = []
   const adapter = {
-    ensure: async () => { calls.push('ensure') },
-    apply_limits: async () => { calls.push('limits') },
-    add_pid: async (pid) => { calls.push(`pid:${pid}`) },
-    sweep: async (signal) => { calls.push(`sweep:${signal}`) },
-    remove: async () => { calls.push('remove') },
+    ensure: async () => {
+      calls.push('ensure')
+    },
+    apply_limits: async () => {
+      calls.push('limits')
+    },
+    add_pid: async (pid) => {
+      calls.push(`pid:${pid}`)
+    },
+    sweep: async (signal) => {
+      calls.push(`sweep:${signal}`)
+    },
+    remove: async () => {
+      calls.push('remove')
+    },
   }
   const supervisor = create_supervisor(plan, {
-    roots, session_id: 't', clock: fake_clock(), ensure_dir: async () => {}, rotate_log: false,
-    write_state: async () => {}, bind_sockets: false, bind_notify: false, control: false, sweep: true,
+    roots,
+    session_id: 't',
+    clock: fake_clock(),
+    ensure_dir: async () => {},
+    rotate_log: false,
+    write_state: async () => {},
+    bind_sockets: false,
+    bind_notify: false,
+    control: false,
+    sweep: true,
     spawn: async () => fake_child(77),
     cgroup_factory: async () => adapter,
   })
@@ -199,8 +231,16 @@ await test('the supervisor uses an available adapter and continues when there is
   assert.ok(calls.includes('remove'))
 
   const fallback = create_supervisor(plan, {
-    roots, session_id: 't', clock: fake_clock(), ensure_dir: async () => {}, rotate_log: false,
-    write_state: async () => {}, bind_sockets: false, bind_notify: false, control: false, sweep: true,
+    roots,
+    session_id: 't',
+    clock: fake_clock(),
+    ensure_dir: async () => {},
+    rotate_log: false,
+    write_state: async () => {},
+    bind_sockets: false,
+    bind_notify: false,
+    control: false,
+    sweep: true,
     spawn: async () => fake_child(78),
     cgroup_factory: async () => null,
   })

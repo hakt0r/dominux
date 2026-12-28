@@ -1,7 +1,7 @@
 // tray audio service backend — JSON-lines control framing, snapshot
 // adaptation, action mapping, reconnect/backoff and provider degradation.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { create_service_backend } from '../src/tray/audio/backend_service.js'
 import { create_audio } from '../src/tray/audio/index.js'
 import { normalize_state } from '../src/tray/audio/state.js'
@@ -165,7 +165,14 @@ test('snapshot adaptation accepts aliases and clamps levels for the tray normali
       form_factor: 'headset',
       profile: '1',
       profiles: [{ index: '0', name: 'off', description: 'Off', available: 'yes' }],
-      ports: [{ index: '3', direction: 'output', name: 'Speakers', description: 'Speakers', available: 'no', active: true }],
+      ports: [{
+        index: '3',
+        direction: 'output',
+        name: 'Speakers',
+        description: 'Speakers',
+        available: 'no',
+        active: true,
+      }],
     }],
     nodes: [{
       id: '0',
@@ -279,7 +286,8 @@ test('a dropped service socket reports an Error, closes, and reconnects after ba
     connections += 1
     if (connections === 1) {
       const made = make_connection((request, state) =>
-        state.requests.length >= 2 ? DROP : { ok: true, state: BUILTIN_SNAPSHOT })
+        state.requests.length >= 2 ? DROP : { ok: true, state: BUILTIN_SNAPSHOT }
+      )
       first_state = made.state
       return made.connection
     }
@@ -317,7 +325,7 @@ test('control error responses, malformed JSON and invalid actions become Error v
   assert.equal((await backend.set_volume(9999, 0.5)) instanceof Error, true)
   assert.equal((await backend.set_port(9999, 0)) instanceof Error, true)
   assert.equal((await backend.set_mute(9999, true)) instanceof Error, true)
-  assert.equal((await backend.close()), null)
+  assert.equal(await backend.close(), null)
 })
 
 test('the provider degrades to offline while the service is absent and recovers on retry', async () => {

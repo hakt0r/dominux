@@ -1,4 +1,4 @@
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { create_host } from '../src/tray/host.js'
 import { create_menu_proxy } from '../src/tray/menu-proxy.js'
 import { item, menu, section } from '../src/tray/provider.js'
@@ -7,8 +7,7 @@ const flush = async (rounds = 24) => {
   for (let index = 0; index < rounds; index += 1) await Promise.resolve()
 }
 
-const model_of = (title) =>
-  menu({ title, sections: [section('', [item({ action: 'a', label: 'A' })])] })
+const model_of = (title) => menu({ title, sections: [section('', [item({ action: 'a', label: 'A' })])] })
 
 const fake_popup = () => {
   const calls = []

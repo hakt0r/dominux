@@ -1,0 +1,55 @@
+import { absolute_position, destroy_subtree } from 'rt:x11/server/windows.js'
+import { free_resource } from 'rt:x11/server/resources.js'
+import { mark_damage } from 'rt:x11/server/damage.js'
+import { notify_destroy } from 'rt:x11/server/events.js'
+import { release_client_grabs } from 'rt:x11/server/grabs.js'
+import { noop } from '../../async.js'
+import { release_client_id } from '../connection.js'
+import { drawable_destroy, scene_changed } from '../drawables.js'
+import { sync_pointer_cursor } from '../input.js'
+import { master_pairs } from '../input/state.js'
+import { close_fds } from './io.js'
+const outer_box = (state, window) => {
+  const origin = absolute_position(state, window)
+  const width = window.width + window.borderWidth * 2, height = window.height + window.borderWidth * 2
+  return { x: origin.x - window.borderWidth, y: origin.y - window.borderWidth, width, height }
+}
+export const destroy_window = (state, window, silent = false) => {
+  const box = outer_box(state, window)
+  if (!silent) notify_destroy(state, window)
+  destroy_subtree(state, window, destroy_window)
+  drawable_destroy(state, window)
+  free_resource(state, window.id)
+  mark_damage(state, state.screen.root, box.x, box.y, box.width, box.height)
+  scene_changed(state)
+}
+const free_client = (state, client) => {
+  const owned = [...state.resources.values()].filter((record) => record.owner === client.id)
+  const retained = client?.closeDownMode === 1 || client?.closeDownMode === 2
+  for (const record of owned) {
+    if (record.id === state.screen.root) continue
+    if (record.type === 'window') {
+      if (!retained) destroy_window(state, record)
+      else record.owner = 0
+      continue
+    }
+    if (record.type === 'pixmap' && !retained) drawable_destroy(state, record)
+    free_resource(state, record.id)
+  }
+}
+export const reap = async (state, shim, log) => {
+  const closed = state.clients.filter((client) => client.closed)
+  for (const client of closed) {
+    release_client_id(state, client.id)
+    release_client_grabs(state, client)
+    free_client(state, client)
+    await close_fds(shim, client.outFds)
+    await close_fds(shim, client.fds)
+    client.outFds = []
+    client.fds = []
+    await Promise.resolve().then(() => shim.close(client.fd)).catch(noop)
+    state.clients = state.clients.filter((other) => other !== client)
+    log.debug('client', 'closed', { id: client.id })
+  }
+  if (closed.length > 0) { for (const pair of master_pairs(state)) sync_pointer_cursor(state, undefined, pair) }
+}

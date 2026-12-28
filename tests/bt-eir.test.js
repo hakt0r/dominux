@@ -1,4 +1,4 @@
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { AD_TYPE, parse_eir } from '../src/bt/eir.js'
 
 const B = (...values) => Uint8Array.from(values)
@@ -12,21 +12,22 @@ const UUID_HR = `0000180d${BASE}`
 const UUID_128 = '00112233-4455-6677-8899-aabbccddeeff'
 const UUID_128_WIRE = [0xff, 0xee, 0xdd, 0xcc, 0xbb, 0xaa, 0x99, 0x88, 0x77, 0x66, 0x55, 0x44, 0x33, 0x22, 0x11, 0x00]
 
-const full_eir = () => pack(
-  ad(AD_TYPE.FLAGS, 0x06),
-  ad(AD_TYPE.COMPLETE_NAME, ...new TextEncoder().encode('dominux')),
-  ad(AD_TYPE.TX_POWER, 0xfc),
-  ad(AD_TYPE.CLASS_OF_DEVICE, 0x18, 0x04, 0x24),
-  ad(AD_TYPE.UUID16_COMPLETE, 0x0b, 0x11, 0x24, 0x11),
-  ad(AD_TYPE.UUID32_COMPLETE, 0x78, 0x56, 0x34, 0x12),
-  ad(AD_TYPE.UUID128_COMPLETE, ...UUID_128_WIRE),
-  ad(AD_TYPE.MANUFACTURER, 0x4c, 0x00, 0xaa, 0xbb),
-  ad(AD_TYPE.SERVICE_DATA_16, 0x0d, 0x18, 0x40),
-  ad(AD_TYPE.APPEARANCE, 0xc0, 0x03),
-  ad(AD_TYPE.LE_ADDRESS, 0x66, 0x55, 0x44, 0x33, 0x22, 0x11, 0x01),
-  ad(0xfe, 0x01, 0x02, 0x03),
-  [0, 0, 0],
-)
+const full_eir = () =>
+  pack(
+    ad(AD_TYPE.FLAGS, 0x06),
+    ad(AD_TYPE.COMPLETE_NAME, ...new TextEncoder().encode('dominux')),
+    ad(AD_TYPE.TX_POWER, 0xfc),
+    ad(AD_TYPE.CLASS_OF_DEVICE, 0x18, 0x04, 0x24),
+    ad(AD_TYPE.UUID16_COMPLETE, 0x0b, 0x11, 0x24, 0x11),
+    ad(AD_TYPE.UUID32_COMPLETE, 0x78, 0x56, 0x34, 0x12),
+    ad(AD_TYPE.UUID128_COMPLETE, ...UUID_128_WIRE),
+    ad(AD_TYPE.MANUFACTURER, 0x4c, 0x00, 0xaa, 0xbb),
+    ad(AD_TYPE.SERVICE_DATA_16, 0x0d, 0x18, 0x40),
+    ad(AD_TYPE.APPEARANCE, 0xc0, 0x03),
+    ad(AD_TYPE.LE_ADDRESS, 0x66, 0x55, 0x44, 0x33, 0x22, 0x11, 0x01),
+    ad(0xfe, 0x01, 0x02, 0x03),
+    [0, 0, 0],
+  )
 
 await test('parse_eir decodes hand-built EIR fields and preserves unknown elements', () => {
   const parsed = parse_eir(full_eir())

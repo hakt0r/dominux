@@ -1,33 +1,44 @@
-// actions — the graphical greeter protocol and the graphical/TUI choice. Pure:
-// one JSON line goes in, a login or a session verb comes out.
-export const ACTIONS = Object.freeze(['login', 'console', 'reboot', 'poweroff', 'unavailable']), DEFAULT_DISPLAY = 1
-const the_error = (error) => error, as_value = (text) => Promise.resolve().then(() => JSON.parse(text)).catch(the_error), last_line = (text) =>
+import { attempt } from '../../src/async.js'
+export const ACTIONS = Object.freeze(['login', 'console', 'reboot', 'poweroff', 'unavailable'])
+export const DEFAULT_DISPLAY = 1
+const as_value = (text) => attempt(() => JSON.parse(text))
+const trim_line = (line) => line.trim()
+const non_empty = (line) => line !== ''
+const last_line = (text) =>
   String(text ?? '')
     .split('\n')
-    .map((line) => line.trim())
-    .filter((line) => line !== '')
+    .map(trim_line)
+    .filter(non_empty)
     .pop() ?? null
+const is_action = (value) =>
+  value instanceof Error || value === null || typeof value !== 'object' ? false : ACTIONS.includes(value.action)
+const valid_login = (value) => typeof value.user === 'string' && value.user !== ''
 const usable = (value) => {
-  if (value instanceof Error || value === null || typeof value !== 'object') return null
-  if (!ACTIONS.includes(value.action)) return null
+  if (!is_action(value)) return null
   if (value.action !== 'login') return value
-  return typeof value.user === 'string' && value.user !== '' ? value : null
+  return valid_login(value) ? value : null
 }
 export const parse_action = async (text) => {
   const line = last_line(text)
-  if (line === null) return null
-  return usable(await as_value(line))
+  return line === null ? null : usable(await as_value(line))
 }
-export const login_account = (action) => ({ name: action.user, uid: Number.isInteger(action.uid) && action.uid >= 0 ? action.uid : null,
-  gid: Number.isInteger(action.gid) && action.gid >= 0 ? action.gid : null,})
+const id_of = (value) => (Number.isInteger(value) && value >= 0 ? value : null)
+export const login_account = (action) => ({
+  name: action.user,
+  uid: id_of(action.uid),
+  gid: id_of(action.gid),
+})
+const display_text = (raw) => String(raw).replace(/^:/, '').split('.')[0]
+const display_number = (raw) => (/^\d+$/.test(display_text(raw)) ? Number.parseInt(display_text(raw), 10) : null)
 export const display_of = (flags = {}, state = {}) => {
-  const raw = flags.display ?? state.display ?? DEFAULT_DISPLAY, text = String(raw).replace(/^:/, '').split('.')[0]
-  return /^\d+$/.test(text) ? Number.parseInt(text, 10) : null
+  const raw = flags.display ?? state.display ?? DEFAULT_DISPLAY
+  return display_number(raw)
 }
+const graphical_mode = (greeter) => (greeter ? 'graphical' : 'tui')
 export const select_mode = ({ flags = {}, state = {}, drm = false, greeter = false } = {}) => {
   if (flags.tui === true) return 'tui'
-  if (flags.graphical === true) return greeter ? 'graphical' : 'tui'
+  if (flags.graphical === true) return graphical_mode(greeter)
   if (state.graphical === false) return 'tui'
-  if (state.graphical === true) return greeter ? 'graphical' : 'tui'
+  if (state.graphical === true) return graphical_mode(greeter)
   return drm && greeter ? 'graphical' : 'tui'
 }

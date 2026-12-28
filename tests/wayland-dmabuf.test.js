@@ -1,11 +1,23 @@
 // wayland-dmabuf — format/modifier tables, multi-plane decoding, the per-buffer
 // import cache and release ordering.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import {
-  DMABUF_FORMATS, MODIFIER_INVALID, MODIFIER_LINEAR, buffer_planes, dmabuf_config_text,
-  dmabuf_format_planes, dmabuf_format_supported, dmabuf_formats, drop_buffer, forget_buffer,
-  modifier_supported, parse_format_table, plane_image, safe_modifier, sync_dmabuf,
+  buffer_planes,
+  dmabuf_config_text,
+  dmabuf_format_planes,
+  dmabuf_format_supported,
+  DMABUF_FORMATS,
+  dmabuf_formats,
+  drop_buffer,
+  forget_buffer,
+  MODIFIER_INVALID,
+  MODIFIER_LINEAR,
+  modifier_supported,
+  parse_format_table,
+  plane_image,
+  safe_modifier,
+  sync_dmabuf,
   sync_syncobj_device,
 } from '../src/wayland/dmabuf.js'
 
@@ -15,11 +27,17 @@ const shim_probe = await import('../src/backend/shim.js')
   .catch(the_null)
 
 await test('formats cover ABGR/XBGR, 10-bit and multi-plane NV12/P010', () => {
-  for (const format of [
-    DMABUF_FORMATS.ARGB8888, DMABUF_FORMATS.XRGB8888,
-    DMABUF_FORMATS.ABGR8888, DMABUF_FORMATS.XBGR8888,
-    DMABUF_FORMATS.XRGB2101010, DMABUF_FORMATS.ABGR2101010, DMABUF_FORMATS.XBGR2101010,
-  ]) {
+  for (
+    const format of [
+      DMABUF_FORMATS.ARGB8888,
+      DMABUF_FORMATS.XRGB8888,
+      DMABUF_FORMATS.ABGR8888,
+      DMABUF_FORMATS.XBGR8888,
+      DMABUF_FORMATS.XRGB2101010,
+      DMABUF_FORMATS.ABGR2101010,
+      DMABUF_FORMATS.XBGR2101010,
+    ]
+  ) {
     assert.equal(dmabuf_format_supported(format), true)
     assert.equal(dmabuf_format_planes(format), 1)
   }

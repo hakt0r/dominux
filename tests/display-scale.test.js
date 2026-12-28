@@ -1,7 +1,7 @@
 // server scale — the live display record: it is published at start-up, only
 // republished when the file actually changes, and never throws into the loop.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { create_scale_control, current_scale } from '../src/server/scale.js'
 
 const scale = (milli) => ({ milli, dpi: Math.round((milli * 96) / 1000), at: 1 })

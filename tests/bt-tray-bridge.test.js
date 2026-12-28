@@ -1,9 +1,9 @@
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { create_service } from '../src/bt/service.js'
 import { create_rfkill } from '../src/bt/rfkill.js'
 import { create_bt } from '../src/tray/bt/index.js'
 import { decode_frame, encode_frame } from '../src/bt/mgmt/codec.js'
-import { MGMT_EV, SETTINGS, parse_bdaddr } from '../src/bt/mgmt/events.js'
+import { MGMT_EV, parse_bdaddr, SETTINGS } from '../src/bt/mgmt/events.js'
 import { MGMT_OP } from '../src/bt/mgmt/ops.js'
 import { AGENT_PATH } from '../src/tray/bt/bluez.js'
 import { BLUEZ_NAME } from '../src/bt/dbus/names.js'
@@ -12,9 +12,10 @@ const ADAPTER = 'BC:76:70:1A:2B:3C'
 const HEADSET = '11:22:33:44:55:66'
 const HEADSET_PATH = '/org/bluez/hci0/dev_11_22_33_44_55_66'
 const v = (signature, value) => ({ signature, value })
-const settle = () => new Promise((resolve) => {
-  setTimeout(resolve, 0)
-})
+const settle = () =>
+  new Promise((resolve) => {
+    setTimeout(resolve, 0)
+  })
 const enc = new TextEncoder()
 const addr_info = (address, type = 0) => Uint8Array.from([...parse_bdaddr(address), type])
 const ad = (type, ...data) => [data.length + 1, type, ...data]
@@ -154,8 +155,12 @@ const create_mgmt = () => {
   info[6] = 0x0b
   view.setUint16(7, 0x000f, true)
   view.setUint32(9, 0x000fffff, true)
-  view.setUint32(13, SETTINGS.POWERED | SETTINGS.CONNECTABLE | SETTINGS.BONDABLE | SETTINGS.SSP |
-    SETTINGS.SECURE_CONN | SETTINGS.LE | SETTINGS.BREDR, true)
+  view.setUint32(
+    13,
+    SETTINGS.POWERED | SETTINGS.CONNECTABLE | SETTINGS.BONDABLE | SETTINGS.SSP |
+      SETTINGS.SECURE_CONN | SETTINGS.LE | SETTINGS.BREDR,
+    true,
+  )
   info.set(enc.encode('dominux'), 20)
   const push = (event, index, payload) => {
     const frame = encode_frame({ opcode: event, index, payload })
@@ -215,9 +220,17 @@ const push_confirm = (mgmt, value) => {
 
 const push_new_link_key = (mgmt) => {
   const key = Uint8Array.from({ length: 16 }, (_, index) => index)
-  return mgmt.push_event(MGMT_EV.NEW_LINK_KEY, 0, Uint8Array.from([
-    1, ...addr_info(HEADSET, 0), 5, ...key, 0,
-  ]))
+  return mgmt.push_event(
+    MGMT_EV.NEW_LINK_KEY,
+    0,
+    Uint8Array.from([
+      1,
+      ...addr_info(HEADSET, 0),
+      5,
+      ...key,
+      0,
+    ]),
+  )
 }
 
 const setup = async () => {

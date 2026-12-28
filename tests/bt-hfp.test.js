@@ -1,12 +1,32 @@
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { DXBT } from '../src/backend/bt.js'
 import {
-  SDP_ATTR, SDP_PDU, SDP_UUID, decode_pdu, encode_attribute_lists, encode_continuation, encode_pdu,
-  sdp_bool, sdp_sequence, sdp_text, sdp_uint, sdp_uuid,
+  decode_pdu,
+  encode_attribute_lists,
+  encode_continuation,
+  encode_pdu,
+  SDP_ATTR,
+  sdp_bool,
+  SDP_PDU,
+  sdp_sequence,
+  sdp_text,
+  sdp_uint,
+  SDP_UUID,
+  sdp_uuid,
 } from '../src/bt/profiles/sdp/index.js'
 import {
-  HFP_CODEC, HFP_DEFERRED, create_at_parser, create_hfp_audio, create_hfp_host, create_hfp_session,
-  create_msbc_codec, encode_command, encode_response, encode_result, is_hfp_device, parse_line,
+  create_at_parser,
+  create_hfp_audio,
+  create_hfp_host,
+  create_hfp_session,
+  create_msbc_codec,
+  encode_command,
+  encode_response,
+  encode_result,
+  HFP_CODEC,
+  HFP_DEFERRED,
+  is_hfp_device,
+  parse_line,
 } from '../src/bt/profiles/hfp/index.js'
 import { create_memory_channel_pair } from '../src/bt/profiles/l2cap.js'
 
@@ -32,19 +52,26 @@ const wait_for = async (predicate, timeout = 1000) => {
   }
 }
 
-const hfp_attributes = () => new Map([
-  [SDP_ATTR.SERVICE_CLASS_ID_LIST, sdp_sequence([sdp_uuid(SDP_UUID.HFP)])],
-  [SDP_ATTR.PROTOCOL_DESCRIPTOR_LIST, sdp_sequence([
-    sdp_sequence([sdp_uuid(SDP_UUID.L2CAP), sdp_uint(3, 2)]),
-    sdp_sequence([sdp_uuid(SDP_UUID.RFCOMM), sdp_uint(1, 1)]),
-  ])],
-  [SDP_ATTR.BLUETOOTH_PROFILE_DESCRIPTOR_LIST, sdp_sequence([
-    sdp_sequence([sdp_uuid(SDP_UUID.HFP), sdp_uint(0x0107, 2)]),
-  ])],
-  [SDP_ATTR.SUPPORTED_FEATURES, sdp_uint(0x003f, 2)],
-  [SDP_ATTR.NETWORK, sdp_bool(true)],
-  [SDP_ATTR.SERVICE_NAME, sdp_text('Headset')],
-])
+const hfp_attributes = () =>
+  new Map([
+    [SDP_ATTR.SERVICE_CLASS_ID_LIST, sdp_sequence([sdp_uuid(SDP_UUID.HFP)])],
+    [
+      SDP_ATTR.PROTOCOL_DESCRIPTOR_LIST,
+      sdp_sequence([
+        sdp_sequence([sdp_uuid(SDP_UUID.L2CAP), sdp_uint(3, 2)]),
+        sdp_sequence([sdp_uuid(SDP_UUID.RFCOMM), sdp_uint(1, 1)]),
+      ]),
+    ],
+    [
+      SDP_ATTR.BLUETOOTH_PROFILE_DESCRIPTOR_LIST,
+      sdp_sequence([
+        sdp_sequence([sdp_uuid(SDP_UUID.HFP), sdp_uint(0x0107, 2)]),
+      ]),
+    ],
+    [SDP_ATTR.SUPPORTED_FEATURES, sdp_uint(0x003f, 2)],
+    [SDP_ATTR.NETWORK, sdp_bool(true)],
+    [SDP_ATTR.SERVICE_NAME, sdp_text('Headset')],
+  ])
 
 const sdp_response = (tid) => {
   const lists = encode_attribute_lists([hfp_attributes()])
@@ -146,7 +173,11 @@ await test('HFP AT codec encodes commands and parses responses, CIND definitions
   assert.equal(encode_result('OK'), 'OK\r\n')
 
   const brsf = parse_line('+BRSF: 63')
-  assert.deepEqual({ kind: brsf.kind, name: brsf.name, args: brsf.args }, { kind: 'response', name: '+BRSF', args: [63] })
+  assert.deepEqual({ kind: brsf.kind, name: brsf.name, args: brsf.args }, {
+    kind: 'response',
+    name: '+BRSF',
+    args: [63],
+  })
   const cind = parse_line('+CIND: ("service",(0-1)),("call",(0-1)),("battchg",(0-5))')
   assert.equal(cind.definitions.length, 3)
   assert.deepEqual(cind.definitions[0], { name: 'service', min: 0, max: 1 })
@@ -155,8 +186,10 @@ await test('HFP AT codec encodes commands and parses responses, CIND definitions
   assert.deepEqual(values.args, [1, 0, 4])
   assert.deepEqual(parse_line('AT+CHUP'), { kind: 'command', name: '+CHUP', args: [], query: false, raw: 'AT+CHUP' })
   assert.equal(parse_line('AT+CMER=3,0,0,1').args.join(','), '3,0,0,1')
-  assert.deepEqual({ name: parse_line('AT+CIND=?').name, test: parse_line('AT+CIND=?').test },
-    { name: '+CIND', test: true })
+  assert.deepEqual({ name: parse_line('AT+CIND=?').name, test: parse_line('AT+CIND=?').test }, {
+    name: '+CIND',
+    test: true,
+  })
   assert.deepEqual(parse_line('ATD>5551234').args, ['>5551234'])
   assert.equal(parse_line('OK').status, 'OK')
   assert.equal(parse_line(''), null)
@@ -197,7 +230,9 @@ await test('HFP session performs the AT handshake, tracks indicators, volume and
   const events = []
   peer_script(right, received)
   const session = create_hfp_session({
-    role: 'audio_gateway', channel: left, on_event: (event) => events.push(event),
+    role: 'audio_gateway',
+    channel: left,
+    on_event: (event) => events.push(event),
   })
   await session.start()
   await wait_for(() => session.state === 'ready')

@@ -1,4 +1,4 @@
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { create_cache, create_lru } from '../src/icon/cache.js'
 
 test('the LRU evicts the least recently used entry past capacity', () => {

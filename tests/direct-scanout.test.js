@@ -1,7 +1,7 @@
 // scanout — the direct-scanout predicate must reject anything the compositor
 // still owes pixels to: borders, siblings, children, geometry and cursors.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { create_state } from '../src/server/state.js'
 import { direct_scanout_eligible, software_cursor_visible } from '../src/backend/scanout.js'
 import { flush_direct_queue, present_direct } from '../src/backend/direct.js'
@@ -155,11 +155,19 @@ await test('the pixmap must match the window and the scanout format', () => {
   const state = state_for()
   const window = fullscreen(state)
   assert.equal(direct_scanout_eligible(state, window, pixmap_for({ width: WIDTH - 1 })), false, 'size mismatch')
-  assert.equal(direct_scanout_eligible(state, window, pixmap_for({ depth: 32 })), false, '32-bit depth without an opaque region is composed')
+  assert.equal(
+    direct_scanout_eligible(state, window, pixmap_for({ depth: 32 })),
+    false,
+    '32-bit depth without an opaque region is composed',
+  )
   assert.equal(direct_scanout_eligible(state, window, pixmap_for({ bpp: 16 })), false, 'bpp must be 32')
   assert.equal(direct_scanout_eligible(state, window, pixmap_for({ stride: 4 })), false, 'short stride')
   assert.equal(direct_scanout_eligible(state, window, pixmap_for({ fd: -1 })), false, 'no dma-buf fd')
-  assert.equal(direct_scanout_eligible(state, window, pixmap_for({ offsets: [4] })), true, 'a plane offset is carried by the framebuffer')
+  assert.equal(
+    direct_scanout_eligible(state, window, pixmap_for({ offsets: [4] })),
+    true,
+    'a plane offset is carried by the framebuffer',
+  )
   assert.equal(direct_scanout_eligible(state, window, null), false, 'no pixmap')
 })
 
@@ -205,7 +213,11 @@ await test('a fullscreen WM frame may stand between the client and the root', ()
   const state = state_for()
   const frame = add_window(state, 0x400010)
   const client = add_window(state, 0x400011, { parent: frame.id })
-  assert.equal(direct_scanout_eligible(state, client, pixmap_for()), true, 'an undecorated fullscreen frame is transparent to the rule')
+  assert.equal(
+    direct_scanout_eligible(state, client, pixmap_for()),
+    true,
+    'an undecorated fullscreen frame is transparent to the rule',
+  )
   frame.borderWidth = 1
   assert.equal(direct_scanout_eligible(state, client, pixmap_for()), false, 'a decorated frame is not')
 })
@@ -231,8 +243,11 @@ await test('an opaque fullscreen child inherits its top-level declaration', () =
   const toplevel = fullscreen(state, { depth: 32 })
   const child = add_window(state, 0x400011, { parent: toplevel.id, depth: 32 })
   declare_opaque(state, toplevel, 0, 0, WIDTH, HEIGHT)
-  assert.equal(direct_scanout_eligible(state, child, pixmap_for({ depth: 32 })), true,
-    'the client declared the whole displayed surface opaque')
+  assert.equal(
+    direct_scanout_eligible(state, child, pixmap_for({ depth: 32 })),
+    true,
+    'the client declared the whole displayed surface opaque',
+  )
 })
 
 await test('a partial top-level declaration does not cover the child', () => {
@@ -240,8 +255,11 @@ await test('a partial top-level declaration does not cover the child', () => {
   const toplevel = fullscreen(state, { depth: 32 })
   const child = add_window(state, 0x400011, { parent: toplevel.id, depth: 32 })
   declare_opaque(state, toplevel, 0, 0, WIDTH - 1, HEIGHT)
-  assert.equal(direct_scanout_eligible(state, child, pixmap_for({ depth: 32 })), false,
-    'the alpha channel is still unknown')
+  assert.equal(
+    direct_scanout_eligible(state, child, pixmap_for({ depth: 32 })),
+    false,
+    'the alpha channel is still unknown',
+  )
 })
 
 await test('the reject reason is reported once per window and guard', () => {
@@ -256,8 +274,11 @@ await test('the reject reason is reported once per window and guard', () => {
   } finally {
     console.log = original
   }
-  assert.equal(lines.filter((line) => line.includes('scanout:reject alpha')).length, 1,
-    'the repeating present is not logged at the panel rate')
+  assert.equal(
+    lines.filter((line) => line.includes('scanout:reject alpha')).length,
+    1,
+    'the repeating present is not logged at the panel rate',
+  )
 })
 
 await test('direct stays off while a composed frame owns the CRTC', async () => {

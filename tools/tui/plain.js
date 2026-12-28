@@ -1,4 +1,3 @@
-// plain — the launcher summary used off a terminal.
 import { DATA_DIR, HOMEPAGE_URL, VERSION } from '../cli/paths.js'
 export const plain = (installed) => {
   console.log(`dominux ${VERSION} — launcher

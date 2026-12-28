@@ -1,6 +1,6 @@
 // scene-damage — window tree changes wake the display so the scene delta is recomposed.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { CORE } from 'rt:x11/server/protocol/opcodes.js'
 import { create_state, ROOT_WINDOW } from '../src/server/state.js'
 import { install_extensions } from '../src/server/extensions.js'
@@ -22,10 +22,23 @@ const open_scene = (width, height) => {
   return { state, client }
 }
 
-const create = (state, client, id, x, y, width, height) => send(state, client, request(CORE.CreateWindow, 0, [
-  ...u32(id), ...u32(ROOT_WINDOW), ...i16(x), ...i16(y), ...u16(width), ...u16(height),
-  ...u16(0), ...u16(1), ...u32(0), ...u32(0),
-]))
+const create = (state, client, id, x, y, width, height) =>
+  send(
+    state,
+    client,
+    request(CORE.CreateWindow, 0, [
+      ...u32(id),
+      ...u32(ROOT_WINDOW),
+      ...i16(x),
+      ...i16(y),
+      ...u16(width),
+      ...u16(height),
+      ...u16(0),
+      ...u16(1),
+      ...u32(0),
+      ...u32(0),
+    ]),
+  )
 
 const map = (state, client, id) => send(state, client, request(CORE.MapWindow, 0, u32(id)))
 const unmap = (state, client, id) => send(state, client, request(CORE.UnmapWindow, 0, u32(id)))
@@ -93,8 +106,7 @@ await test('unmapping a mapped window marks the scene dirty and damages the vaca
   unmap(state, client, id)
 
   assert.equal(state.backend.sceneDirty, true, 'unmapping marks the scene dirty')
-  assert.deepEqual(take_screen_damage(state), [{ x: 2, y: 1, width: 2, height: 2 }],
-    'the vacated rect is dirty')
+  assert.deepEqual(take_screen_damage(state), [{ x: 2, y: 1, width: 2, height: 2 }], 'the vacated rect is dirty')
 })
 
 await test('window handlers tolerate a drawables hook without scene_changed', () => {

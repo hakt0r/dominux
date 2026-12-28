@@ -1,5 +1,5 @@
-import { readFile, writeFile, env } from 'rt:io'
-import { onSignal, SIG, exit } from 'rt:os'
+import { env, readFile, writeFile } from 'rt:io'
+import { exit, onSignal, SIG } from 'rt:os'
 import { effect } from 'rt:signals'
 
 const counter = env('FLAKY_COUNTER')
@@ -16,7 +16,9 @@ console.log('fixture-stable')
 const terminate = onSignal(SIG.SIGTERM)
 const interrupt = onSignal(SIG.SIGINT)
 let finish = () => {}
-const done = new Promise((resolve) => { finish = () => resolve() })
+const done = new Promise((resolve) => {
+  finish = () => resolve()
+})
 const stop = effect(() => {
   if (terminate.value > 0 || interrupt.value > 0) finish()
 })

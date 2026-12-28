@@ -1,13 +1,14 @@
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { create_host } from '../src/tray/host.js'
 import { menu_document } from '../src/tray/kit.js'
 import { item, menu, section } from '../src/tray/provider.js'
 
-const model_of = (width) => menu({
-  title: 'T',
-  width,
-  sections: [section('', [item({ action: 'a', label: 'A' })])],
-})
+const model_of = (width) =>
+  menu({
+    title: 'T',
+    width,
+    sections: [section('', [item({ action: 'a', label: 'A' })])],
+  })
 
 const fake_popup = () => {
   const calls = []

@@ -2,7 +2,7 @@
 // and the rule that a grab owns the device even for clients that only select
 // XI2 masks. The byte offsets come straight from XI2proto.h's xXIDeviceEvent.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { CORE } from 'rt:x11/server/protocol/opcodes.js'
 import { XINPUT, XINPUT_EVENT } from 'rt:x11/server/protocol/xinput.js'
 import { XTEST } from 'rt:x11/server/protocol/xtest.js'
@@ -36,13 +36,23 @@ const major_of = (state, client) =>
 const mask_entry = (deviceid, mask) => [...u16(deviceid), ...u16(1), ...u32(mask)]
 
 const select = (state, client, major, window, mask) =>
-  send(state, client, request(major, XINPUT.XISelectEvents,
-    [...u32(window), ...u16(1), ...u16(0), ...mask_entry(ALL_MASTER, mask)]))
+  send(
+    state,
+    client,
+    request(major, XINPUT.XISelectEvents, [...u32(window), ...u16(1), ...u16(0), ...mask_entry(ALL_MASTER, mask)]),
+  )
 
 const add_window = (state, client, id, box) => {
   const record = create_window(state, client, state.resources.get(state.screen.root), id, {
-    x: box.x, y: box.y, width: box.width, height: box.height, borderWidth: 0,
-    depth: 24, windowClass: 1, visual: state.screen.rootVisual, attributes: {},
+    x: box.x,
+    y: box.y,
+    width: box.width,
+    height: box.height,
+    borderWidth: 0,
+    depth: 24,
+    windowClass: 1,
+    visual: state.screen.rootVisual,
+    attributes: {},
   })
   record.mapped = true
   return record
@@ -158,7 +168,7 @@ await test('an XI2 Motion always carries a non-empty valuator mask with both axe
   assert.equal(m.getUint16(48, true), 1, 'one button-mask word')
   assert.equal(m.getUint16(50, true), 1, 'one valuator-mask word, never zero')
   assert.equal(m.getUint32(84, true), 3, 'valuator_mask[0] names both axes')
-  assert.equal((m.getUint32(84, true) & 3), 3, 'GPUI reads valuator_mask[0] & 3')
+  assert.equal(m.getUint32(84, true) & 3, 3, 'GPUI reads valuator_mask[0] & 3')
 })
 
 await test('XTest fake motion reaches XI2 clients with the same valuator mask', () => {
@@ -168,7 +178,20 @@ await test('XTest fake motion reaches XI2 clients with the same valuator mask', 
   select(state, client, major, window.id, MOTION)
   client.out.length = 0
   const xtest = send(state, client, request(CORE.QueryExtension, 0, named_body('XTEST'))).bytes[9]
-  const body = [6, 0, 0, 0, ...u32(0), ...u32(state.screen.root), ...u32(0), ...u32(0), ...u16(150), ...u16(160), ...u32(0), ...u32(0)]
+  const body = [
+    6,
+    0,
+    0,
+    0,
+    ...u32(0),
+    ...u32(state.screen.root),
+    ...u32(0),
+    ...u32(0),
+    ...u16(150),
+    ...u16(160),
+    ...u32(0),
+    ...u32(0),
+  ]
   receive(state, client, request(xtest, XTEST.FakeInput, body))
   const event = pick(client, XINPUT_EVENT.Motion)
   assert.ok(event !== undefined, 'XTest motion is delivered as XI2 Motion')
@@ -180,11 +203,16 @@ await test('XIWarpPointer reads dst_x/dst_y, not the source rectangle', () => {
   const { state, client } = open_client()
   const major = major_of(state, client)
   const body = [
-    ...u32(0), ...u32(state.screen.root),
-    ...u32(0), ...u32(0),
-    ...u16(50), ...u16(60),
-    ...u32(300 * SLOT), ...u32(220 * SLOT),
-    ...u16(MASTER_POINTER), ...u16(0),
+    ...u32(0),
+    ...u32(state.screen.root),
+    ...u32(0),
+    ...u32(0),
+    ...u16(50),
+    ...u16(60),
+    ...u32(300 * SLOT),
+    ...u32(220 * SLOT),
+    ...u16(MASTER_POINTER),
+    ...u16(0),
   ]
   send(state, client, request(major, XINPUT.XIWarpPointer, body))
   assert.equal(state.input.pointer.x, 300, 'dst_x is the FP1616 field after the source rectangle')
@@ -218,9 +246,16 @@ await test('a key during an XI2 keyboard grab is delivered only to the grab owne
   const major = major_of(state, client)
   const focus = add_focus(state, major)
   const body = [
-    ...u32(state.screen.root), ...u32(0), ...u32(0),
-    ...u16(MASTER_KEYBOARD), 1, 1, 1, 0,
-    ...u16(1), ...u32(KEY_PRESS),
+    ...u32(state.screen.root),
+    ...u32(0),
+    ...u32(0),
+    ...u16(MASTER_KEYBOARD),
+    1,
+    1,
+    1,
+    0,
+    ...u16(1),
+    ...u32(KEY_PRESS),
   ]
   send(state, client, request(major, XINPUT.XIGrabDevice, body))
   assert.equal(state.input.grabs.keyboard.client, client, 'XIGrabDevice installs the keyboard grab')
@@ -241,7 +276,12 @@ await test('a core owner-events keyboard grab does not leak the key to the XI2 f
   const major = major_of(state, client)
   const focus = add_focus(state, major)
   grab_keyboard(state, {
-    client, window: state.screen.root, ownerEvents: true, pointerMode: 1, keyboardMode: 1, time: 0,
+    client,
+    window: state.screen.root,
+    ownerEvents: true,
+    pointerMode: 1,
+    keyboardMode: 1,
+    time: 0,
   })
 
   key(state, 40, true)

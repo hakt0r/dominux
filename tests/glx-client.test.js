@@ -1,6 +1,6 @@
 // glx-client — the ES profile ANGLE needs and the drawable a pbuffer promises.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { GLX, GLX_STRING } from 'rt:x11/server/protocol/glx.js'
 import { CORE, ERROR } from 'rt:x11/server/protocol/opcodes.js'
 import { open_client, request, send, u32 } from './wire.js'
@@ -23,9 +23,14 @@ const string_of = (bytes) => {
 }
 
 const pbuffer_body = (pbuffer, config, width, height) => [
-  ...u32(0), ...u32(config), ...u32(pbuffer), ...u32(2),
-  ...u32(PBUFFER_WIDTH), ...u32(width),
-  ...u32(PBUFFER_HEIGHT), ...u32(height),
+  ...u32(0),
+  ...u32(config),
+  ...u32(pbuffer),
+  ...u32(2),
+  ...u32(PBUFFER_WIDTH),
+  ...u32(width),
+  ...u32(PBUFFER_HEIGHT),
+  ...u32(height),
 ]
 
 await test('GLX advertises the ES profile extensions ANGLE requires', () => {
@@ -40,7 +45,10 @@ await test('a pbuffer is a resource GetGeometry can measure', () => {
   const { state, client } = open_client()
   const pbuffer = client.base | 0x200
   const config = state.screen.rootVisual
-  assert.equal(send(state, client, request(major(state), GLX.CreatePbuffer, pbuffer_body(pbuffer, config, 64, 32))), null)
+  assert.equal(
+    send(state, client, request(major(state), GLX.CreatePbuffer, pbuffer_body(pbuffer, config, 64, 32))),
+    null,
+  )
 
   const record = state.resources.get(pbuffer)
   assert.ok(record !== undefined, 'the pbuffer is an X resource')

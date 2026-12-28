@@ -1,10 +1,23 @@
 // wayland-idle — idle inhibition and ext-idle-notify deadlines on the poll timer.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { create_idle_bridge } from '../src/wayland/idle.js'
 import { EVENT_TYPES } from '../src/wayland/events.js'
 
-const event = (type, fields = {}) => ({ type, a: 0, b: 0, c: 0, d: 0, width: 0, height: 0, stride: 0, format: 0, fd: -1, text: '', ...fields })
+const event = (type, fields = {}) => ({
+  type,
+  a: 0,
+  b: 0,
+  c: 0,
+  d: 0,
+  width: 0,
+  height: 0,
+  stride: 0,
+  format: 0,
+  fd: -1,
+  text: '',
+  ...fields,
+})
 
 const setup = ({ surfaces = new Map([[7, { id: 7, mapped: true }]]) } = {}) => {
   const calls = []

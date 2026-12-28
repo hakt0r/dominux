@@ -1,19 +1,32 @@
-import { readDir, readFile, remove, writeFile } from 'rt:io'
-import { is_seat_id } from './model.js'
-const SESSION_LOCK_PREFIX = 'session-', SESSION_LOCK_SUFFIX = '.lock', LOCK_FILE = /^session-(\d+)\.lock$/, the_error = (error) => error, as_empty = () => []
-const is_object = (value) => value !== null && typeof value === 'object' && !Array.isArray(value)
-const positive_pid = (value) => Number.isInteger(value) && value > 0, nonempty = (value) => value === null || (typeof value === 'string' && value !== '')
-export const session_lock_path = (state_dir, display) => `${state_dir}/${SESSION_LOCK_PREFIX}${display}${SESSION_LOCK_SUFFIX}`
+import { readDir, remove, writeFile } from 'rt:io'
+import { is_object, is_seat_id } from './model.js'
+import { parse_json, read_text } from './json-file.js'
+import { as_empty_array, the_error } from '../async.js'
+const SESSION_LOCK_PREFIX = 'session-',
+  SESSION_LOCK_SUFFIX = '.lock',
+  LOCK_FILE = /^session-(\d+)\.lock$/
+
+const positive_pid = (value) => Number.isInteger(value) && value > 0,
+  nonempty = (value) => value === null || (typeof value === 'string' && value !== '')
+export const session_lock_path = (state_dir, display) =>
+  `${state_dir}/${SESSION_LOCK_PREFIX}${display}${SESSION_LOCK_SUFFIX}`
 export const display_of_lock = (name) => {
-  const value = typeof name === 'string' ? name : name?.name ?? '', match = LOCK_FILE.exec(value.slice(value.lastIndexOf('/') + 1))
+  const value = typeof name === 'string' ? name : name?.name ?? '',
+    match = LOCK_FILE.exec(value.slice(value.lastIndexOf('/') + 1))
   return match === null ? null : Number(match[1])
 }
 export const is_session_lock_file = (name) => display_of_lock(name) !== null
 export const normalize_session_lock = (raw = {}) => {
   const source = is_object(raw) ? raw : {}
-  return { pid: source.pid ?? null, display: source.display ?? null, session: source.session ?? null,
-    seat: source.seat ?? null, version: source.version ?? null,
-    pids: Array.isArray(source.pids) ? source.pids.filter(positive_pid) : [], startedAt: source.startedAt ?? null,}
+  return {
+    pid: source.pid ?? null,
+    display: source.display ?? null,
+    session: source.session ?? null,
+    seat: source.seat ?? null,
+    version: source.version ?? null,
+    pids: Array.isArray(source.pids) ? source.pids.filter(positive_pid) : [],
+    startedAt: source.startedAt ?? null,
+  }
 }
 const lock_errors = (lock) => {
   const errors = []
@@ -34,20 +47,13 @@ export const serialize_session_lock = (raw = {}) => {
   const checked = validate_session_lock(raw)
   return checked.ok ? { ok: true, text: `${JSON.stringify(checked.lock)}\n` } : checked
 }
-const parse_json = (text) => {
-  try {
-    return { ok: true, value: JSON.parse(text) }
-  } catch (error) {
-    return { ok: false, errors: [`invalid session lock JSON: ${error.message}`] }
-  }
-}
 export const parse_session_lock = (text) => {
   if (typeof text !== 'string') return { ok: false, errors: ['session lock text must be a string'] }
-  const parsed = parse_json(text)
+  const parsed = parse_json(text, 'session lock')
   return parsed.ok ? validate_session_lock(parsed.value) : parsed
 }
 export const read_session_lock = async (path, io = {}) => {
-  const read = io.read ?? readFile, text = await Promise.resolve().then(() => read(path, { encoding: 'utf8' })).catch(the_error)
+  const text = await read_text(io, path)
   if (text instanceof Error) return { ok: false, errors: [`cannot read ${path}: ${text.message}`] }
   return parse_session_lock(text)
 }
@@ -64,7 +70,7 @@ export const clear_session_lock = async (path, io = {}) => {
   return { ok: true, path }
 }
 export const list_session_locks = async (state_dir, io = {}) => {
-  const entries = await Promise.resolve().then(() => (io.readDir ?? readDir)(state_dir)).catch(as_empty)
+  const entries = await Promise.resolve().then(() => (io.readDir ?? readDir)(state_dir)).catch(as_empty_array)
   return (Array.isArray(entries) ? entries : []).map((entry) => {
     const name = typeof entry === 'string' ? entry : entry?.name, display = display_of_lock(name)
     return display === null ? null : { name, display, path: `${state_dir}/${name}` }

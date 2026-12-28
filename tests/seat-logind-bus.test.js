@@ -1,7 +1,7 @@
 // seat-logind-bus — the real src/dbus login1 client path: TakeDevice/ReleaseDevice
 // over UNIX_FD, Pause/ResumeDevice signals, and the input device adapter.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { connect } from '../src/dbus/bus.js'
 import { build_message, parse_message } from '../src/dbus/message.js'
 import {
@@ -26,7 +26,7 @@ const create_link = (calls) => {
   const reply = (incoming, options = {}) => ({
     bytes: build_message({
       type: 'method_return',
-      serial: (serial += 1),
+      serial: serial += 1,
       replySerial: incoming.serial,
       destination: incoming.fields.sender,
       signature: options.signature ?? '',
@@ -155,16 +155,19 @@ await test('PauseDevice releases the device and ResumeDevice delivers the passed
   assert.deepEqual(seen[0], ['pause', { major: 13, minor: 64, type: 'pause' }, 'release'])
   assert.deepEqual(calls.filter((entry) => entry.member === 'ReleaseDevice').at(-1).body, [13, 64])
 
-  link.push(build_message({
-    type: 'signal',
-    serial: 701,
-    path: SESSION_PATH,
-    interface: LOGIND_SESSION,
-    member: 'ResumeDevice',
-    signature: 'uuh',
-    body: [13, 64, 0],
-    unixFds: 1,
-  }), [91])
+  link.push(
+    build_message({
+      type: 'signal',
+      serial: 701,
+      path: SESSION_PATH,
+      interface: LOGIND_SESSION,
+      member: 'ResumeDevice',
+      signature: 'uuh',
+      body: [13, 64, 0],
+      unixFds: 1,
+    }),
+    [91],
+  )
   await controller.pump({ timeout: 0 })
   assert.deepEqual(seen[1], ['resume', 91, 'resume'])
   watched.close()

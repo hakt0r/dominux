@@ -1,7 +1,7 @@
 // cursor-alpha — ARGB cursor pixmaps keep their alpha and are straightened
 // from premultiplied XRender colour before they reach the cursor plane.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { cursor_from_pixmaps, set_cursor } from '../src/backend/cursor.js'
 import { renderer_of } from '../src/server/render_ops.js'
 import { drawable_image } from '../src/server/drawables.js'
@@ -24,8 +24,12 @@ const pixmap = (state, depth, width, height) => {
 const upload = async (state, record, bytes) => {
   const image = drawable_image(state, record)
   await renderer_of(state).upload(image, {
-    x: 0, y: 0, width: record.width, height: record.height,
-    stride: record.width * 4, bytes: Uint8Array.from(bytes),
+    x: 0,
+    y: 0,
+    width: record.width,
+    height: record.height,
+    stride: record.width * 4,
+    bytes: Uint8Array.from(bytes),
   })
 }
 

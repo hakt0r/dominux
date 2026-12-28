@@ -106,14 +106,31 @@ export const PW_KEY_LINK_OUTPUT_NODE = 'link.output.node'
 export const PW_KEY_LINK_OUTPUT_PORT = 'link.output.port', PW_KEY_LINK_INPUT_NODE = 'link.input.node'
 export const PW_KEY_LINK_INPUT_PORT = 'link.input.port', PW_KEY_LINK_FEEDBACK = 'link.feedback'
 export const PW_KEY_SEC_GID = 'pipewire.sec.gid'
-export const PW_METADATA_DEFAULT_KEYS = Object.freeze({ sink: 'default.audio.sink', source: 'default.audio.source',
-  configuredSink: 'default.configured.audio.sink', configuredSource: 'default.configured.audio.source', })
+export const PW_METADATA_DEFAULT_KEYS = Object.freeze({
+  sink: 'default.audio.sink',
+  source: 'default.audio.source',
+  configuredSink: 'default.configured.audio.sink',
+  configuredSource: 'default.configured.audio.source',
+})
 export const AUDIO_FORMAT_NAMES = Object.freeze({
-  [SPA_AUDIO_FORMAT_S16_LE]: 'S16LE', [SPA_AUDIO_FORMAT_S16_BE]: 'S16BE',
-  [SPA_AUDIO_FORMAT_S24_32_LE]: 'S24_32LE', [SPA_AUDIO_FORMAT_S32_LE]: 'S32LE', [SPA_AUDIO_FORMAT_S32_BE]: 'S32BE',
-  [SPA_AUDIO_FORMAT_S24_LE]: 'S24LE', [SPA_AUDIO_FORMAT_F32_LE]: 'F32LE', [SPA_AUDIO_FORMAT_F32_BE]: 'F32BE', })
+  [SPA_AUDIO_FORMAT_S16_LE]: 'S16LE',
+  [SPA_AUDIO_FORMAT_S16_BE]: 'S16BE',
+  [SPA_AUDIO_FORMAT_S24_32_LE]: 'S24_32LE',
+  [SPA_AUDIO_FORMAT_S32_LE]: 'S32LE',
+  [SPA_AUDIO_FORMAT_S32_BE]: 'S32BE',
+  [SPA_AUDIO_FORMAT_S24_LE]: 'S24LE',
+  [SPA_AUDIO_FORMAT_F32_LE]: 'F32LE',
+  [SPA_AUDIO_FORMAT_F32_BE]: 'F32BE',
+})
 export const CHANNEL_NAMES = Object.freeze({
-  [SPA_AUDIO_CHANNEL_MONO]: 'MONO', [SPA_AUDIO_CHANNEL_FL]: 'FL', [SPA_AUDIO_CHANNEL_FR]: 'FR',
-  [SPA_AUDIO_CHANNEL_FC]: 'FC', [SPA_AUDIO_CHANNEL_LFE]: 'LFE', [SPA_AUDIO_CHANNEL_SL]: 'SL',
-  [SPA_AUDIO_CHANNEL_SR]: 'SR', [SPA_AUDIO_CHANNEL_RC]: 'RC', [SPA_AUDIO_CHANNEL_RL]: 'RL',
-  [SPA_AUDIO_CHANNEL_RR]: 'RR', })
+  [SPA_AUDIO_CHANNEL_MONO]: 'MONO',
+  [SPA_AUDIO_CHANNEL_FL]: 'FL',
+  [SPA_AUDIO_CHANNEL_FR]: 'FR',
+  [SPA_AUDIO_CHANNEL_FC]: 'FC',
+  [SPA_AUDIO_CHANNEL_LFE]: 'LFE',
+  [SPA_AUDIO_CHANNEL_SL]: 'SL',
+  [SPA_AUDIO_CHANNEL_SR]: 'SR',
+  [SPA_AUDIO_CHANNEL_RC]: 'RC',
+  [SPA_AUDIO_CHANNEL_RL]: 'RL',
+  [SPA_AUDIO_CHANNEL_RR]: 'RR',
+})

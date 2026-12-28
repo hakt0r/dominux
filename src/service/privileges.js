@@ -1,15 +1,52 @@
 import { readFile, stat } from 'rt:io'
-const the_error = (error) => error, attempt = (fn) => Promise.resolve().then(fn).catch(the_error)
-export const SYSTEM_HINT = 'run the coordinator as root or install the system units: sudo dominux subsystem install --scope=system'
+import { attempt, the_error } from '../async.js'
+export const SYSTEM_HINT =
+  'run the coordinator as root or install the system units: sudo dominux subsystem install --scope=system'
 export const SETPRIV_HINT = 'install util-linux (setpriv) or use the systemd units'
 const SETPRIV_PATHS = Object.freeze(['/usr/bin/setpriv', '/bin/setpriv', '/usr/sbin/setpriv', '/sbin/setpriv'])
-const CAPABILITY_NAMES = ['CAP_CHOWN', 'CAP_DAC_OVERRIDE', 'CAP_DAC_READ_SEARCH', 'CAP_FOWNER', 'CAP_FSETID', 'CAP_KILL', 'CAP_SETGID',
-  'CAP_SETUID', 'CAP_SETPCAP', 'CAP_LINUX_IMMUTABLE', 'CAP_NET_BIND_SERVICE', 'CAP_NET_BROADCAST', 'CAP_NET_ADMIN',
-  'CAP_NET_RAW', 'CAP_IPC_LOCK', 'CAP_IPC_OWNER', 'CAP_SYS_MODULE', 'CAP_SYS_RAWIO', 'CAP_SYS_CHROOT',
-  'CAP_SYS_PTRACE', 'CAP_SYS_PACCT', 'CAP_SYS_ADMIN', 'CAP_SYS_BOOT', 'CAP_SYS_NICE', 'CAP_SYS_RESOURCE',
-  'CAP_SYS_TIME', 'CAP_SYS_TTY_CONFIG', 'CAP_MKNOD', 'CAP_LEASE', 'CAP_AUDIT_WRITE', 'CAP_AUDIT_CONTROL',
-  'CAP_SETFCAP', 'CAP_MAC_OVERRIDE', 'CAP_MAC_ADMIN', 'CAP_SYSLOG', 'CAP_WAKE_ALARM', 'CAP_BLOCK_SUSPEND',
-  'CAP_AUDIT_READ', 'CAP_PERFMON', 'CAP_BPF', 'CAP_CHECKPOINT_RESTORE',]
+const CAPABILITY_NAMES = [
+  'CAP_CHOWN',
+  'CAP_DAC_OVERRIDE',
+  'CAP_DAC_READ_SEARCH',
+  'CAP_FOWNER',
+  'CAP_FSETID',
+  'CAP_KILL',
+  'CAP_SETGID',
+  'CAP_SETUID',
+  'CAP_SETPCAP',
+  'CAP_LINUX_IMMUTABLE',
+  'CAP_NET_BIND_SERVICE',
+  'CAP_NET_BROADCAST',
+  'CAP_NET_ADMIN',
+  'CAP_NET_RAW',
+  'CAP_IPC_LOCK',
+  'CAP_IPC_OWNER',
+  'CAP_SYS_MODULE',
+  'CAP_SYS_RAWIO',
+  'CAP_SYS_CHROOT',
+  'CAP_SYS_PTRACE',
+  'CAP_SYS_PACCT',
+  'CAP_SYS_ADMIN',
+  'CAP_SYS_BOOT',
+  'CAP_SYS_NICE',
+  'CAP_SYS_RESOURCE',
+  'CAP_SYS_TIME',
+  'CAP_SYS_TTY_CONFIG',
+  'CAP_MKNOD',
+  'CAP_LEASE',
+  'CAP_AUDIT_WRITE',
+  'CAP_AUDIT_CONTROL',
+  'CAP_SETFCAP',
+  'CAP_MAC_OVERRIDE',
+  'CAP_MAC_ADMIN',
+  'CAP_SYSLOG',
+  'CAP_WAKE_ALARM',
+  'CAP_BLOCK_SUSPEND',
+  'CAP_AUDIT_READ',
+  'CAP_PERFMON',
+  'CAP_BPF',
+  'CAP_CHECKPOINT_RESTORE',
+]
 export const CAPABILITY_NUMBERS = Object.freeze(Object.fromEntries(CAPABILITY_NAMES.map((name, bit) => [name, bit])))
 const hex_mask = (value) => {
   const text = String(value ?? '0').replace(/^0x/i, '')
@@ -17,7 +54,9 @@ const hex_mask = (value) => {
 }
 export const capabilities_of_mask = (value) => {
   const mask = typeof value === 'bigint' ? value : hex_mask(value)
-  return Object.entries(CAPABILITY_NUMBERS).filter(([, bit]) => ((mask >> BigInt(bit)) & 1n) === 1n).map(([name]) => name)
+  return Object.entries(CAPABILITY_NUMBERS).filter(([, bit]) => ((mask >> BigInt(bit)) & 1n) === 1n).map(([name]) =>
+    name
+  )
 }
 const first_number = (value) => {
   const parsed = Number.parseInt(String(value ?? '').split(/\s+/)[0], 10)
@@ -30,14 +69,24 @@ export const parse_proc_status = (text) => {
     if (index > 0) fields.set(line.slice(0, index), line.slice(index + 1).trim())
   }
   const cap_eff = fields.get('CapEff') ?? null
-  return { uid: first_number(fields.get('Uid')), gid: first_number(fields.get('Gid')), cap_eff,
-    cap_bnd: fields.get('CapBnd') ?? null, capabilities: cap_eff === null ? [] : capabilities_of_mask(cap_eff),}
+  return {
+    uid: first_number(fields.get('Uid')),
+    gid: first_number(fields.get('Gid')),
+    cap_eff,
+    cap_bnd: fields.get('CapBnd') ?? null,
+    capabilities: cap_eff === null ? [] : capabilities_of_mask(cap_eff),
+  }
 }
 const normalize_identity = (value) => {
   const source = value !== null && typeof value === 'object' ? value : {}
   const from_mask = source.cap_eff !== undefined && source.cap_eff !== null ? capabilities_of_mask(source.cap_eff) : []
-  return { uid: source.uid ?? null, gid: source.gid ?? null, cap_eff: source.cap_eff ?? null, cap_bnd: source.cap_bnd ?? null,
-    capabilities: Array.isArray(source.capabilities) ? [...source.capabilities] : from_mask,}
+  return {
+    uid: source.uid ?? null,
+    gid: source.gid ?? null,
+    cap_eff: source.cap_eff ?? null,
+    cap_bnd: source.cap_bnd ?? null,
+    capabilities: Array.isArray(source.capabilities) ? [...source.capabilities] : from_mask,
+  }
 }
 
 export const current_identity = async (options = {}) => {
@@ -57,10 +106,18 @@ export const effective_capabilities = (identity) => normalize_identity(identity)
 export const validate_privileges = (definition) => {
   const source = definition ?? {}, errors = []
   if ((source.scope ?? 'session') !== 'system') {
-    if (source.user !== undefined && source.user !== null) errors.push({ field: 'user', message: 'only allowed for system scope' })
-    if (source.group !== undefined && source.group !== null) errors.push({ field: 'group', message: 'only allowed for system scope' })
-    if (Array.isArray(source.groups) && source.groups.length > 0) errors.push({ field: 'groups', message: 'only allowed for system scope' })
-    if (Array.isArray(source.capabilities) && source.capabilities.length > 0) errors.push({ field: 'capabilities', message: 'only allowed for system scope' })
+    if (source.user !== undefined && source.user !== null) {
+      errors.push({ field: 'user', message: 'only allowed for system scope' })
+    }
+    if (source.group !== undefined && source.group !== null) {
+      errors.push({ field: 'group', message: 'only allowed for system scope' })
+    }
+    if (Array.isArray(source.groups) && source.groups.length > 0) {
+      errors.push({ field: 'groups', message: 'only allowed for system scope' })
+    }
+    if (Array.isArray(source.capabilities) && source.capabilities.length > 0) {
+      errors.push({ field: 'capabilities', message: 'only allowed for system scope' })
+    }
   }
   return { ok: errors.length === 0, errors }
 }
@@ -90,13 +147,19 @@ export const find_setpriv = async (options = {}) => {
 }
 export const check_system_privileges = async (definition, options = {}) => {
   const validation = validate_privileges(definition)
-  if (!validation.ok) return { ok: false, code: 'config-invalid', message: 'invalid service privileges', errors: validation.errors }
+  if (!validation.ok) {
+    return { ok: false, code: 'config-invalid', message: 'invalid service privileges', errors: validation.errors }
+  }
   if ((definition?.scope ?? 'session') !== 'system') return { ok: true, setpriv: null }
   const identity = await current_identity(options)
-  if (identity.uid !== 0) return { ok: false, code: 'needs-root', message: 'system service needs root', hint: SYSTEM_HINT }
+  if (identity.uid !== 0) {
+    return { ok: false, code: 'needs-root', message: 'system service needs root', hint: SYSTEM_HINT }
+  }
   if (!system_privileges_required(definition)) return { ok: true, setpriv: null }
   const setpriv = await find_setpriv(options)
-  if (setpriv === null) return { ok: false, code: 'permission-denied', message: 'setpriv is missing', hint: SETPRIV_HINT }
+  if (setpriv === null) {
+    return { ok: false, code: 'permission-denied', message: 'setpriv is missing', hint: SETPRIV_HINT }
+  }
   return { ok: true, setpriv }
 }
 const cap_name = (value) => String(value).replace(/^CAP_/i, '').toLowerCase()

@@ -1,13 +1,35 @@
-import { mkdir, chmod, readFile, remove, rename, writeFile, env } from 'rt:io'
-import { VERSION, STATE_DIR } from './paths.js'
+import { chmod, env, mkdir, readFile, remove, rename, writeFile } from 'rt:io'
+import { STATE_DIR, VERSION } from './paths.js'
 import { run_trimmed } from './exec.js'
 import { PAM_PATH, read_pam_service } from './pam.js'
 import { stage_text } from './stage.js'
 import { sha256_file } from './manifest.js'
-import { BUNDLE_ROOT, DOC_ITEMS, NATIVE_LIBS, SHIM_NAME, TREE_ITEMS, SOURCE_SHARE, build_manifest, copy_path,
-  data_dir, exe_path, flag_set, instantiate, is_compiled, pid_alive, read_lock, read_manifest_share,
-  self_pid, share_root, stat_of, version_root, versions_dir, write_manifest, module_names,} from './layout.js'
-const the_error = (error) => error
+import {
+  build_manifest,
+  BUNDLE_ROOT,
+  copy_path,
+  data_dir,
+  DOC_ITEMS,
+  exe_path,
+  flag_set,
+  instantiate,
+  is_compiled,
+  module_names,
+  NATIVE_LIBS,
+  pid_alive,
+  read_lock,
+  read_manifest_share,
+  self_pid,
+  share_root,
+  SHIM_NAME,
+  SOURCE_SHARE,
+  stat_of,
+  TREE_ITEMS,
+  version_root,
+  versions_dir,
+  write_manifest,
+} from './layout.js'
+import { as_true, the_error } from '../../src/async.js'
 const WRAPPER = `#!/bin/sh
 set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
@@ -128,7 +150,7 @@ const publish = async (staging, prefix, version, flags) => {
   }
   say(flags, `move ${staging} -> ${target}`)
   if (flags.dryRun) return true
-  if (await rename(staging, target).then(() => true, the_error) === false) {
+  if (await rename(staging, target).then(as_true, the_error) === false) {
     await rename(`${target}.old`, target).catch(the_error)
     console.error('dominux: could not move the staging tree into place')
     return false
@@ -139,31 +161,56 @@ const publish = async (staging, prefix, version, flags) => {
 export const write_install_manifest = async (staging, meta = {}, { version = VERSION, flags = {} } = {}) => {
   if (flags.dryRun) return null
   await mkdir(share_root(staging)).catch(the_error)
-  const manifest = await build_manifest(staging, { version, commit: meta.commit, builtAt: meta.builtAt, sourceDateEpoch: meta.sourceDateEpoch, tools: meta.tools })
+  const manifest = await build_manifest(staging, {
+    version,
+    commit: meta.commit,
+    builtAt: meta.builtAt,
+    sourceDateEpoch: meta.sourceDateEpoch,
+    tools: meta.tools,
+  })
   await write_manifest(staging, manifest)
   return manifest
 }
 const install_service = async (flags) => {
   if (flag_set(flags, 'noService')) return
-  if (flags.dryRun) { console.log('would: install systemd units (use --no-service to skip)'); return }
+  if (flags.dryRun) {
+    console.log('would: install systemd units (use --no-service to skip)')
+    return
+  }
   const { run: service_run } = await import('./service.js')
-  const code = await service_run(['install'], { scope: flag_set(flags, 'system') ? 'system' : 'user', prefix: flags.prefix }).catch(the_error)
-  if (code instanceof Error || code !== 0) console.warn('dominux: systemd units were not enabled; run `dominux service install`')
+  const code = await service_run(['install'], {
+    scope: flag_set(flags, 'system') ? 'system' : 'user',
+    prefix: flags.prefix,
+  }).catch(the_error)
+  if (code instanceof Error || code !== 0) {
+    console.warn('dominux: systemd units were not enabled; run `dominux service install`')
+  }
 }
 const install_pam = async (flags) => {
-  if (flags.dryRun) { console.log(`would: install ${PAM_PATH} (needs root)`); return }
+  if (flags.dryRun) {
+    console.log(`would: install ${PAM_PATH} (needs root)`)
+    return
+  }
   if (!await is_root()) {
     console.warn(`dominux: not root; ${PAM_PATH} was not installed (run \`sudo dominux dm install\` after this)`)
     return
   }
   const text = await read_pam_service()
-  if (text instanceof Error) { console.warn(`dominux: ${PAM_PATH} source is missing; PAM login will fall back to su`); return }
+  if (text instanceof Error) {
+    console.warn(`dominux: ${PAM_PATH} source is missing; PAM login will fall back to su`)
+    return
+  }
   const installed = await stage_text(PAM_PATH, text)
-  if (installed instanceof Error) { console.warn(`dominux: could not install ${PAM_PATH}: ${installed.message}`); return }
+  if (installed instanceof Error) {
+    console.warn(`dominux: could not install ${PAM_PATH}: ${installed.message}`)
+    return
+  }
   console.log(`dominux: installed ${PAM_PATH}`)
 }
 const run_install = async (flags = {}) => {
-  const prefix = data_dir(flags), meta = (await read_manifest_share(SOURCE_SHARE)) ?? {}, version = meta.version ?? VERSION
+  const prefix = data_dir(flags),
+    meta = (await read_manifest_share(SOURCE_SHARE)) ?? {},
+    version = meta.version ?? VERSION
   const staging = `${versions_dir(prefix)}/.install-${await self_pid()}`
   if (await running_version(version)) {
     console.error(`dominux: version ${version} is running; stop the session before reinstalling`)
@@ -184,10 +231,15 @@ const run_install = async (flags = {}) => {
   if (flags.dryRun) return 0
   await mkdir(`${env('HOME') ?? '/'}/.local/bin`).catch(the_error)
   await mkdir(prefix).catch(the_error)
-  if (!await instantiate(prefix, version)) { console.error('dominux: could not update the current/bin links'); return 1 }
+  if (!await instantiate(prefix, version)) {
+    console.error('dominux: could not update the current/bin links')
+    return 1
+  }
   console.log(`dominux: ${version} installed; run \`dominux doctor\``)
   await install_service(flags)
-  if (flag_set(flags, 'system')) say(flags, `display manager: sudo ${prefix}/current/bin/dominux dm enable --now --prefix ${prefix}`)
+  if (flag_set(flags, 'system')) {
+    say(flags, `display manager: sudo ${prefix}/current/bin/dominux dm enable --now --prefix ${prefix}`)
+  }
   return 0
 }
 export const run = async (argv, flags = {}) => run_install(flags)

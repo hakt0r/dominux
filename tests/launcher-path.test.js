@@ -1,14 +1,24 @@
 // launcher path — executables on $PATH: directory order, name filters, the
 // executable bit, and "first wins" dedupe.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { is_executable, scan_path, search_dirs } from '../src/launcher/catalogs/path.js'
 
 const env_of = (table) => (key) => table[key]
 
 test('search dirs are $PATH followed by the user bins', () => {
-  assert.deepEqual(search_dirs(env_of({ HOME: '/home/u', PATH: '/a:/b' })), ['/a', '/b', '/home/u/.local/bin', '/home/u/bin'])
-  assert.deepEqual(search_dirs(env_of({ HOME: '/home/u', PATH: '/a::/b' })), ['/a', '/b', '/home/u/.local/bin', '/home/u/bin'])
+  assert.deepEqual(search_dirs(env_of({ HOME: '/home/u', PATH: '/a:/b' })), [
+    '/a',
+    '/b',
+    '/home/u/.local/bin',
+    '/home/u/bin',
+  ])
+  assert.deepEqual(search_dirs(env_of({ HOME: '/home/u', PATH: '/a::/b' })), [
+    '/a',
+    '/b',
+    '/home/u/.local/bin',
+    '/home/u/bin',
+  ])
 })
 
 test('only regular files with an executable bit qualify', () => {
@@ -64,7 +74,11 @@ test('a non-executable in an early directory does not shadow a later one', async
 test('dot and dash names are allowed', async () => {
   const objects = await scan(
     { '/a': ['g++', 'a.b', 'x-y'] },
-    { '/a/g++': { is_file: true, mode: 0o100755 }, '/a/a.b': { is_file: true, mode: 0o100755 }, '/a/x-y': { is_file: true, mode: 0o100755 } },
+    {
+      '/a/g++': { is_file: true, mode: 0o100755 },
+      '/a/a.b': { is_file: true, mode: 0o100755 },
+      '/a/x-y': { is_file: true, mode: 0o100755 },
+    },
   )
   assert.deepEqual(objects.map((object) => object.label), ['g++', 'a.b', 'x-y'])
 })

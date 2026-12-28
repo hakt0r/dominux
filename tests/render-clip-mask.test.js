@@ -2,7 +2,7 @@
 // stops clipping. xterm clears each text row this way; if the stale region
 // survives, every later FillRectangles is clipped away and text accumulates.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { ROOT_WINDOW } from '../src/server/state.js'
 import { picture_format } from 'rt:x11/server/pictures.js'
 import { drawable_image } from '../src/server/drawables.js'
@@ -28,24 +28,61 @@ const render_of = (state, client) => {
 }
 
 const create_window = (state, client) =>
-  send(state, client, request(CORE.CreateWindow, 0, [
-    ...u32(WINDOW), ...u32(ROOT_WINDOW), ...u16(0), ...u16(0), ...u16(SIZE), ...u16(SIZE),
-    ...u16(0), ...u16(1), ...u32(0), ...u32(0),
-  ]))
+  send(
+    state,
+    client,
+    request(CORE.CreateWindow, 0, [
+      ...u32(WINDOW),
+      ...u32(ROOT_WINDOW),
+      ...u16(0),
+      ...u16(0),
+      ...u16(SIZE),
+      ...u16(SIZE),
+      ...u16(0),
+      ...u16(1),
+      ...u32(0),
+      ...u32(0),
+    ]),
+  )
 
 const create_picture = (state, client, render) =>
   send(state, client, request(render, 4, [...u32(PICTURE), ...u32(WINDOW), ...u32(picture_format(32).id), ...u32(0)]))
 
 const fill_whole = (state, client, render, value) =>
-  send(state, client, request(render, 26, [
-    1, 0, 0, 0, ...u32(PICTURE), ...u16(value), ...u16(value), ...u16(value), ...u16(0xffff),
-    ...u16(0), ...u16(0), ...u16(SIZE), ...u16(SIZE),
-  ]))
+  send(
+    state,
+    client,
+    request(render, 26, [
+      1,
+      0,
+      0,
+      0,
+      ...u32(PICTURE),
+      ...u16(value),
+      ...u16(value),
+      ...u16(value),
+      ...u16(0xffff),
+      ...u16(0),
+      ...u16(0),
+      ...u16(SIZE),
+      ...u16(SIZE),
+    ]),
+  )
 
 const clip_row = (state, client, render) =>
-  send(state, client, request(render, 6, [
-    ...u32(PICTURE), ...u16(0), ...u16(0), ...u16(0), ...u16(0), ...u16(SIZE), ...u16(ROW),
-  ]))
+  send(
+    state,
+    client,
+    request(render, 6, [
+      ...u32(PICTURE),
+      ...u16(0),
+      ...u16(0),
+      ...u16(0),
+      ...u16(0),
+      ...u16(SIZE),
+      ...u16(ROW),
+    ]),
+  )
 
 const clear_clip = (state, client, render) =>
   send(state, client, request(render, 5, [...u32(PICTURE), ...u32(CP.ClipMask), ...u32(0)]))

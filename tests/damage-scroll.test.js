@@ -1,7 +1,7 @@
 // damage-scroll — a scroll tick's whole wheel burst and its redraw become one
 // damage set, and a cursor move damages two sprite boxes, never the screen.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { create_state, ROOT_WINDOW } from '../src/server/state.js'
 import { create_client, take_output } from '../src/server/connection.js'
 import { button } from '../src/server/input.js'
@@ -28,8 +28,20 @@ const scene = () => {
 const attach = (state, client, x, y, width, height) => {
   const id = client.base | 0x30
   const window = {
-    type: 'window', id, owner: client.id, parent: ROOT_WINDOW, children: [],
-    x, y, width, height, borderWidth: 0, depth: 24, class: 1, mapped: true, painted: true,
+    type: 'window',
+    id,
+    owner: client.id,
+    parent: ROOT_WINDOW,
+    children: [],
+    x,
+    y,
+    width,
+    height,
+    borderWidth: 0,
+    depth: 24,
+    class: 1,
+    mapped: true,
+    painted: true,
     attributes: { eventMasks: new Map([[client.id, BUTTONS]]), cursor: 0, dontPropagate: 0, backgroundPixel: 0 },
   }
   state.resources.set(id, window)
@@ -90,7 +102,11 @@ await test('a hardware cursor move damages nothing at all', () => {
   state.input.pointer = { x: 1, y: 1 }
   take_screen_damage(state)
   state.backend.cursorInHardware = true
-  assert.deepEqual(take_screen_damage(state), [{ x: 1, y: 1, width: 2, height: 2 }], 'the vacated software box is erased')
+  assert.deepEqual(
+    take_screen_damage(state),
+    [{ x: 1, y: 1, width: 2, height: 2 }],
+    'the vacated software box is erased',
+  )
   state.input.pointer = { x: 6, y: 6 }
   assert.deepEqual(take_screen_damage(state), [], 'the plane moves the sprite, so the composed frame does not change')
 })
@@ -118,8 +134,7 @@ await test('the scene snapshot is rewritten in place, not rebuilt per tick', () 
   assert.equal(slot.id, window.id, 'and it still names the window')
   window.x = 3
   const damage = take_screen_damage(state)
-  assert.deepEqual(damage, [{ x: 1, y: 2, width: 14, height: 10 }],
-    'the old and new boxes coalesce to their union')
+  assert.deepEqual(damage, [{ x: 1, y: 2, width: 14, height: 10 }], 'the old and new boxes coalesce to their union')
   take_screen_damage(state)
   assert.equal(state.backend.sceneBoxes[0], slot, 'even a move reuses the slot')
 })

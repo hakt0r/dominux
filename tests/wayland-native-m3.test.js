@@ -1,165 +1,31 @@
 // wayland-native-m3 — raw wire client checks the M3 globals, text-input-v3
 // handshake and input-method-v2/popup/idle/activation events.
 
-import { test, assert } from 'test:runner'
-import { dlopen, readMemory, writeMemory } from 'rt:ffi'
+import { assert, test } from 'test:runner'
+import { dlopen, writeMemory } from 'rt:ffi'
 import { mkdir, remove } from 'rt:io'
-
-const the_null = () => null
-const noop = () => {}
-const CANDIDATES = Object.freeze([
-  'native/libdominux-wl.so.1',
-  'projects/dominux/native/libdominux-wl.so.1',
-  '../native/libdominux-wl.so.1',
-])
-const AF_UNIX = 1
-const SOCK_STREAM = 1
-const POLLIN = 1
-const SOCKADDR_UN_PATH = 2
-const SOCKADDR_UN_SIZE = 110
-const encoder = new TextEncoder()
-const decoder = new TextDecoder()
-
-const open_native = async () => {
-  for (const path of CANDIDATES) {
-    const lib = await dlopen(path).catch(the_null)
-    if (lib !== null) return { lib, path }
-  }
-  return null
-}
-
-const probe = async () => {
-  const found = await open_native()
-  if (found === null) return null
-  const wayland = await dlopen('libwayland-server.so.0').catch(the_null)
-  if (wayland === null) {
-    await found.lib.close().catch(noop)
-    return null
-  }
-  await wayland.close().catch(noop)
-  return found
-}
-
-const decode_cstr = (bytes) => {
-  const end = bytes.indexOf(0)
-  return decoder.decode(end < 0 ? bytes : bytes.subarray(0, end))
-}
-
-const poll_readable = async (libc, fd, timeout) => {
-  const memory = await libc.malloc.call(8n)
-  if (memory === null) return false
-  const bytes = new Uint8Array(8)
-  const view = new DataView(bytes.buffer)
-  view.setInt32(0, fd, true)
-  view.setInt16(4, POLLIN, true)
-  await writeMemory(memory, bytes)
-  const ready = Number(await libc.poll.call(memory, 1, timeout))
-  const out = ready > 0 ? await readMemory(memory, 8) : null
-  const revents = out === null ? 0 : new DataView(out.buffer, out.byteOffset, out.byteLength).getInt16(6, true)
-  await libc.free.call(memory)
-  return (revents & POLLIN) !== 0
-}
-
-const u32 = (value) => {
-  const bytes = new Uint8Array(4)
-  new DataView(bytes.buffer).setUint32(0, value >>> 0, true)
-  return bytes
-}
-
-const i32 = (value) => {
-  const bytes = new Uint8Array(4)
-  new DataView(bytes.buffer).setInt32(0, value, true)
-  return bytes
-}
-
-const text = (value) => {
-  const bytes = encoder.encode(`${value}\0`)
-  const pad = (4 - (bytes.length % 4)) % 4
-  const out = new Uint8Array(4 + bytes.length + pad)
-  new DataView(out.buffer).setUint32(0, bytes.length, true)
-  out.set(bytes, 4)
-  return out
-}
-
-const concat = (parts) => {
-  const total = parts.reduce((sum, part) => sum + part.length, 0)
-  const out = new Uint8Array(total)
-  let offset = 0
-  for (const part of parts) {
-    out.set(part, offset)
-    offset += part.length
-  }
-  return out
-}
-
-const request = (object, opcode, ...payload) => {
-  const body = concat(payload)
-  const total = 8 + body.length
-  const header = new Uint8Array(8)
-  const view = new DataView(header.buffer)
-  view.setUint32(0, object, true)
-  view.setUint32(4, ((total << 16) | opcode) >>> 0, true)
-  return concat([header, body])
-}
-
-const write_bytes = async (libc, fd, bytes) => {
-  const memory = await libc.malloc.call(BigInt(bytes.length))
-  await writeMemory(memory, bytes)
-  const written = Number(await libc.write.call(fd, memory, BigInt(bytes.length)))
-  await libc.free.call(memory)
-  return written
-}
-
-const read_string = (payload, offset) => {
-  const view = new DataView(payload.buffer, payload.byteOffset, payload.byteLength)
-  const length = view.getUint32(offset, true)
-  const raw = payload.subarray(offset + 4, offset + 4 + Math.max(0, length - 1))
-  return { value: decoder.decode(raw), next: offset + 4 + ((length + 3) & ~3) }
-}
-
-const create_reader = (symbols, libc, fd) => {
-  const frames = []
-  let pending = new Uint8Array(0)
-  let input = null
-  const parse = () => {
-    while (pending.length >= 8) {
-      const view = new DataView(pending.buffer, pending.byteOffset, pending.byteLength)
-      const size = view.getUint32(4, true) >>> 16
-      if (size < 8 || pending.length < size) break
-      frames.push({ object: view.getUint32(0, true), opcode: view.getUint32(4, true) & 0xffff, payload: pending.slice(8, size) })
-      pending = pending.slice(size)
-    }
-  }
-  const read = async () => {
-    if (input === null) input = await libc.malloc.call(4096n)
-    const got = Number(await libc.read.call(fd, input, 4096n))
-    if (got <= 0) return
-    pending = concat([pending, await readMemory(input, got)])
-    parse()
-  }
-  const until = async (predicate, timeoutMs = 1500) => {
-    const deadline = Date.now() + timeoutMs
-    while (Date.now() < deadline) {
-      await symbols.dispatch.call(0)
-      await symbols.flush.call()
-      if (await poll_readable(libc, fd, 10)) await read()
-      else await libc.sleep_us.call(2000)
-      if (predicate(frames)) break
-    }
-    return frames
-  }
-  const close = async () => {
-    if (input !== null) await libc.free.call(input)
-    input = null
-  }
-  return { frames, until, close }
-}
-
-const probed = await probe()
+import {
+  AF_UNIX,
+  concat,
+  create_reader,
+  encoder,
+  i32,
+  noop,
+  probed,
+  read_string,
+  request,
+  SOCK_STREAM,
+  SOCKADDR_UN_PATH,
+  SOCKADDR_UN_SIZE,
+  text,
+  u32,
+  write_bytes,
+} from './wayland-native-m3-helpers.js'
 
 if (probed === null) {
   test.skip('wayland native M3 integration (libdominux-wl.so.1 or libwayland-server unavailable)', () => {})
-} else {
+}
+if (probed !== null) {
   await test('native host serves text-input-v3, input-method-v2, activation, icons and idle', async () => {
     const { lib } = probed
     const libcApi = await dlopen('libc.so.6')
@@ -219,9 +85,16 @@ if (probed === null) {
 
       await write_bytes(libc, client_fd, request(1, 1, u32(2)))
       const wanted = [
-        'zwp_text_input_manager_v3', 'zwp_input_method_manager_v2', 'zwp_input_panel_v1',
-        'zwp_virtual_keyboard_manager_v1', 'xdg_activation_v1', 'xdg_toplevel_icon_manager_v1',
-        'zwp_idle_inhibit_manager_v1', 'ext_idle_notifier_v1', 'wl_compositor', 'wl_seat',
+        'zwp_text_input_manager_v3',
+        'zwp_input_method_manager_v2',
+        'zwp_input_panel_v1',
+        'zwp_virtual_keyboard_manager_v1',
+        'xdg_activation_v1',
+        'xdg_toplevel_icon_manager_v1',
+        'zwp_idle_inhibit_manager_v1',
+        'ext_idle_notifier_v1',
+        'wl_compositor',
+        'wl_seat',
       ]
       await reader.until((frames) => {
         const names = frames.filter((frame) => frame.object === 2 && frame.opcode === 0)
@@ -243,32 +116,43 @@ if (probed === null) {
       const bind = (name, iface, version, id) => request(2, 0, u32(name), text(iface), u32(version), u32(id))
       const compositor = globals.get('wl_compositor').name
       const seat = globals.get('wl_seat').name
-      await write_bytes(libc, client_fd, concat([
-        bind(compositor, 'wl_compositor', 6, 3),
-        bind(seat, 'wl_seat', 5, 4),
-        bind(globals.get('zwp_text_input_manager_v3').name, 'zwp_text_input_manager_v3', 2, 5),
-        bind(globals.get('zwp_input_method_manager_v2').name, 'zwp_input_method_manager_v2', 1, 6),
-        bind(globals.get('xdg_activation_v1').name, 'xdg_activation_v1', 1, 7),
-        bind(globals.get('xdg_toplevel_icon_manager_v1').name, 'xdg_toplevel_icon_manager_v1', 1, 8),
-        bind(globals.get('ext_idle_notifier_v1').name, 'ext_idle_notifier_v1', 2, 9),
-        request(3, 0, u32(10)),
-        request(5, 1, u32(11), u32(4)),
-      ]))
+      await write_bytes(
+        libc,
+        client_fd,
+        concat([
+          bind(compositor, 'wl_compositor', 6, 3),
+          bind(seat, 'wl_seat', 5, 4),
+          bind(globals.get('zwp_text_input_manager_v3').name, 'zwp_text_input_manager_v3', 2, 5),
+          bind(globals.get('zwp_input_method_manager_v2').name, 'zwp_input_method_manager_v2', 1, 6),
+          bind(globals.get('xdg_activation_v1').name, 'xdg_activation_v1', 1, 7),
+          bind(globals.get('xdg_toplevel_icon_manager_v1').name, 'xdg_toplevel_icon_manager_v1', 1, 8),
+          bind(globals.get('ext_idle_notifier_v1').name, 'ext_idle_notifier_v1', 2, 9),
+          request(3, 0, u32(10)),
+          request(5, 1, u32(11), u32(4)),
+        ]),
+      )
       await reader.until((frames) => frames.some((frame) => frame.object === 8 && frame.opcode === 1))
-      assert.ok(reader.frames.some((frame) => frame.object === 8 && frame.opcode === 0), 'icon manager advertised a preferred size')
+      assert.ok(
+        reader.frames.some((frame) => frame.object === 8 && frame.opcode === 0),
+        'icon manager advertised a preferred size',
+      )
 
       assert.equal(Number(await symbols.keyboard_enter.call(1, 1)), 0)
       await reader.until((frames) => frames.some((frame) => frame.object === 11 && frame.opcode === 0))
       const enter = reader.frames.find((frame) => frame.object === 11 && frame.opcode === 0)
       assert.equal(new DataView(enter.payload.buffer, enter.payload.byteOffset, 4).getUint32(0, true), 10)
 
-      await write_bytes(libc, client_fd, concat([
-        request(11, 1),
-        request(11, 3, text('hello'), i32(5), i32(5)),
-        request(11, 5, u32(0x200), u32(0)),
-        request(11, 6, i32(10), i32(20), i32(30), i32(40)),
-        request(11, 7),
-      ]))
+      await write_bytes(
+        libc,
+        client_fd,
+        concat([
+          request(11, 1),
+          request(11, 3, text('hello'), i32(5), i32(5)),
+          request(11, 5, u32(0x200), u32(0)),
+          request(11, 6, i32(10), i32(20), i32(30), i32(40)),
+          request(11, 7),
+        ]),
+      )
       await reader.until((frames) => frames.some((frame) => frame.object === 11 && frame.opcode === 5))
       const done = reader.frames.find((frame) => frame.object === 11 && frame.opcode === 5)
       assert.equal(new DataView(done.payload.buffer, done.payload.byteOffset, 4).getUint32(0, true), 1)
@@ -282,8 +166,14 @@ if (probed === null) {
       const preedit = text_frames.find((frame) => frame.opcode === 2)
       const preedit_view = read_string(preedit.payload, 0)
       assert.equal(preedit_view.value, 'ni')
-      assert.equal(new DataView(preedit.payload.buffer, preedit.payload.byteOffset).getInt32(preedit_view.next, true), 2)
-      assert.equal(new DataView(preedit.payload.buffer, preedit.payload.byteOffset).getInt32(preedit_view.next + 4, true), 2)
+      assert.equal(
+        new DataView(preedit.payload.buffer, preedit.payload.byteOffset).getInt32(preedit_view.next, true),
+        2,
+      )
+      assert.equal(
+        new DataView(preedit.payload.buffer, preedit.payload.byteOffset).getInt32(preedit_view.next + 4, true),
+        2,
+      )
       const committed = text_frames.find((frame) => frame.opcode === 3)
       assert.equal(read_string(committed.payload, 0).value, '你')
       const deleted = text_frames.find((frame) => frame.opcode === 4)
@@ -311,16 +201,26 @@ if (probed === null) {
       const surround = im_frames.find((frame) => frame.opcode === 2)
       const surround_view = read_string(surround.payload, 0)
       assert.equal(surround_view.value, 'hello')
-      assert.equal(new DataView(surround.payload.buffer, surround.payload.byteOffset).getUint32(surround_view.next, true), 5)
-      assert.equal(new DataView(surround.payload.buffer, surround.payload.byteOffset).getUint32(surround_view.next + 4, true), 5)
+      assert.equal(
+        new DataView(surround.payload.buffer, surround.payload.byteOffset).getUint32(surround_view.next, true),
+        5,
+      )
+      assert.equal(
+        new DataView(surround.payload.buffer, surround.payload.byteOffset).getUint32(surround_view.next + 4, true),
+        5,
+      )
       assert.equal(Number(await symbols.popup_rect.call(1, 10, 20, 30, 40)), -1, 'no popup exists yet')
 
       await write_bytes(libc, client_fd, request(7, 1, u32(13)))
-      await write_bytes(libc, client_fd, concat([
-        request(13, 0, u32(77), u32(4)),
-        request(13, 1, text('org.test')),
-        request(13, 3),
-      ]))
+      await write_bytes(
+        libc,
+        client_fd,
+        concat([
+          request(13, 0, u32(77), u32(4)),
+          request(13, 1, text('org.test')),
+          request(13, 3),
+        ]),
+      )
       await reader.until((frames) => frames.some((frame) => frame.object === 13 && frame.opcode === 0))
       const token_event = reader.frames.find((frame) => frame.object === 13 && frame.opcode === 0)
       assert.equal(read_string(token_event.payload, 0).value, 'dominux-activate-1')
@@ -334,55 +234,81 @@ if (probed === null) {
       await reader.until((frames) => frames.some((frame) => frame.object === 14 && frame.opcode === 1))
       assert.ok(reader.frames.some((frame) => frame.object === 14 && frame.opcode === 1))
 
-      await write_bytes(libc, client_fd, concat([
-        request(3, 0, u32(15)),
-        request(12, 4, u32(16), u32(15)),
-      ]))
+      await write_bytes(
+        libc,
+        client_fd,
+        concat([
+          request(3, 0, u32(15)),
+          request(12, 4, u32(16), u32(15)),
+        ]),
+      )
       await reader.until(() => false, 30)
-      await write_bytes(libc, client_fd, concat([
-        request(11, 6, i32(1), i32(2), i32(3), i32(4)),
-        request(11, 7),
-        request(10, 6),
-      ]))
+      await write_bytes(
+        libc,
+        client_fd,
+        concat([
+          request(11, 6, i32(1), i32(2), i32(3), i32(4)),
+          request(11, 7),
+          request(10, 6),
+        ]),
+      )
       await reader.until((frames) => frames.some((frame) => frame.object === 16 && frame.opcode === 0))
       const rectangle = reader.frames.find((frame) => frame.object === 16 && frame.opcode === 0)
       const rect_view = new DataView(rectangle.payload.buffer, rectangle.payload.byteOffset, 16)
       assert.deepEqual([
-        rect_view.getInt32(0, true), rect_view.getInt32(4, true),
-        rect_view.getInt32(8, true), rect_view.getInt32(12, true),
+        rect_view.getInt32(0, true),
+        rect_view.getInt32(4, true),
+        rect_view.getInt32(8, true),
+        rect_view.getInt32(12, true),
       ], [1, 2, 3, 4])
       assert.equal(Number(await symbols.popup_rect.call(1, 5, 6, 7, 8)), 0)
       await reader.until((frames) => frames.filter((frame) => frame.object === 16 && frame.opcode === 0).length === 2)
       const forced = reader.frames.filter((frame) => frame.object === 16 && frame.opcode === 0).at(-1)
       const forced_view = new DataView(forced.payload.buffer, forced.payload.byteOffset, 16)
       assert.deepEqual([
-        forced_view.getInt32(0, true), forced_view.getInt32(4, true),
-        forced_view.getInt32(8, true), forced_view.getInt32(12, true),
+        forced_view.getInt32(0, true),
+        forced_view.getInt32(4, true),
+        forced_view.getInt32(8, true),
+        forced_view.getInt32(12, true),
       ], [5, 6, 7, 8])
 
       assert.equal(globals.get('zwp_input_panel_v1').version, 1)
       assert.equal(globals.get('zwp_virtual_keyboard_manager_v1').version, 1)
-      await write_bytes(libc, client_fd, concat([
-        bind(globals.get('zwp_input_panel_v1').name, 'zwp_input_panel_v1', 1, 17),
-        bind(globals.get('zwp_virtual_keyboard_manager_v1').name, 'zwp_virtual_keyboard_manager_v1', 1, 18),
-        request(17, 0, u32(19), u32(15)),
-        request(18, 0, u32(4), u32(20)),
-        request(19, 1),
-        request(20, 1, u32(100), u32(30), u32(1)),
-        request(20, 2, u32(0), u32(0), u32(0), u32(0)),
-        request(1, 0, u32(21)),
-      ]))
+      await write_bytes(
+        libc,
+        client_fd,
+        concat([
+          bind(globals.get('zwp_input_panel_v1').name, 'zwp_input_panel_v1', 1, 17),
+          bind(globals.get('zwp_virtual_keyboard_manager_v1').name, 'zwp_virtual_keyboard_manager_v1', 1, 18),
+          request(17, 0, u32(19), u32(15)),
+          request(18, 0, u32(4), u32(20)),
+          request(19, 1),
+          request(20, 1, u32(100), u32(30), u32(1)),
+          request(20, 2, u32(0), u32(0), u32(0), u32(0)),
+          request(1, 0, u32(21)),
+        ]),
+      )
       await reader.until((frames) => frames.some((frame) => frame.object === 21 && frame.opcode === 0))
-      assert.ok(reader.frames.some((frame) => frame.object === 21 && frame.opcode === 0), 'input panel and virtual keyboard requests kept the client alive')
+      assert.ok(
+        reader.frames.some((frame) => frame.object === 21 && frame.opcode === 0),
+        'input panel and virtual keyboard requests kept the client alive',
+      )
 
-      await write_bytes(libc, client_fd, concat([
-        bind(globals.get('zwp_idle_inhibit_manager_v1').name, 'zwp_idle_inhibit_manager_v1', 1, 22),
-        request(22, 1, u32(23), u32(15)),
-        request(23, 0),
-        request(1, 0, u32(24)),
-      ]))
+      await write_bytes(
+        libc,
+        client_fd,
+        concat([
+          bind(globals.get('zwp_idle_inhibit_manager_v1').name, 'zwp_idle_inhibit_manager_v1', 1, 22),
+          request(22, 1, u32(23), u32(15)),
+          request(23, 0),
+          request(1, 0, u32(24)),
+        ]),
+      )
       await reader.until((frames) => frames.some((frame) => frame.object === 24 && frame.opcode === 0))
-      assert.ok(reader.frames.some((frame) => frame.object === 24 && frame.opcode === 0), 'idle inhibitor destroyed cleanly')
+      assert.ok(
+        reader.frames.some((frame) => frame.object === 24 && frame.opcode === 0),
+        'idle inhibitor destroyed cleanly',
+      )
     } finally {
       if (reader !== null) await reader.close().catch(noop)
       if (client_fd >= 0) await libc.close.call(client_fd)

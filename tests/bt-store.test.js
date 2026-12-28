@@ -1,10 +1,21 @@
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { chmod, mkdir, readDir, readFile, remove, rename, stat, writeFile } from 'rt:io'
 import {
-  DIR_MODE, FILE_MODE, create_store, default_settings, device_path, devices_path, empty_keys,
-  keys_path, normalize_address, settings_path, validate_device, validate_keys, validate_settings,
+  create_store,
+  default_settings,
+  device_path,
+  devices_path,
+  DIR_MODE,
+  empty_keys,
+  FILE_MODE,
+  keys_path,
+  normalize_address,
+  settings_path,
+  validate_device,
+  validate_keys,
+  validate_settings,
 } from '../src/bt/store.js'
-import { MGMT_EV, decode_event, parse_bdaddr } from '../src/bt/mgmt/events.js'
+import { decode_event, MGMT_EV, parse_bdaddr } from '../src/bt/mgmt/events.js'
 
 const ADDR = 'AA:BB:CC:DD:EE:FF'
 const ADDR2 = '11:22:33:44:55:66'
@@ -21,9 +32,10 @@ const ignore = () => {}
 const temp_dir = () => `/tmp/dominux-bt-store-${Date.now()}-${counter++}`
 const mode_of = async (path) => (await stat(path)).mode & 0o777
 const cleanup = (path) => remove(path, { recursive: true }).catch(ignore)
-const leftovers = async (dir) => (await Promise.resolve().then(() => readDir(dir)).catch(the_null) ?? [])
-  .map((entry) => (typeof entry === 'string' ? entry : entry.name))
-  .filter((name) => name.includes('.tmp-'))
+const leftovers = async (dir) =>
+  (await Promise.resolve().then(() => readDir(dir)).catch(the_null) ?? [])
+    .map((entry) => (typeof entry === 'string' ? entry : entry.name))
+    .filter((name) => name.includes('.tmp-'))
 
 await test('settings round-trip with defaults, validation and 0700/0600 permissions', async () => {
   const root = temp_dir()
@@ -51,8 +63,15 @@ await test('device save, load, list and remove round-trip with perms and validat
   const root = temp_dir()
   const store = create_store({ dir: root })
   const device = {
-    address: 'aa:bb:cc:dd:ee:ff', name: 'Headset', alias: 'WH-1000', icon: 'audio-headset',
-    trusted: true, paired: true, blocked: false, class: 0x240418, address_type: 2,
+    address: 'aa:bb:cc:dd:ee:ff',
+    name: 'Headset',
+    alias: 'WH-1000',
+    icon: 'audio-headset',
+    trusted: true,
+    paired: true,
+    blocked: false,
+    class: 0x240418,
+    address_type: 2,
     uuids: ['0000110b-0000-1000-8000-00805f9b34fb'],
   }
   assert.equal(await store.save_device(device), true)
@@ -108,12 +127,21 @@ await test('atomic writes chmod and rename a temporary file and keep the old one
   const store = create_store({ dir: root, io })
   assert.equal(await store.save_settings({ powered: false }), true)
   const names = calls.map((entry) => entry[0])
-  assert.deepEqual(names.slice(names.indexOf('writeFile'), names.indexOf('rename') + 1),
-    ['writeFile', 'chmod', 'writeFile', 'rename'])
+  assert.deepEqual(names.slice(names.indexOf('writeFile'), names.indexOf('rename') + 1), [
+    'writeFile',
+    'chmod',
+    'writeFile',
+    'rename',
+  ])
   assert.ok(calls.some((entry) => entry[0] === 'chmod' && entry[2] === FILE_MODE))
 
   calls.length = 0
-  const failing = { ...io, rename: async () => { throw new Error('rename denied') } }
+  const failing = {
+    ...io,
+    rename: async () => {
+      throw new Error('rename denied')
+    },
+  }
   const blocked = create_store({ dir: root, io: failing })
   const result = await blocked.save_settings({ powered: true })
   assert.ok(result instanceof Error)
@@ -130,8 +158,14 @@ await test('keys round-trip, validate secrets and normalize hex fields', async (
     version: 1,
     link_keys: [{ address: ADDR, address_type: 0, type: 5, key: KEY_HEX, pin_len: 4 }],
     long_term_keys: [{
-      address: ADDR2, address_type: 1, type: 1, initiator: 1, enc_size: 16, ediv: 0x1234,
-      rand: '1122334455667788', key: KEY2_HEX,
+      address: ADDR2,
+      address_type: 1,
+      type: 1,
+      initiator: 1,
+      enc_size: 16,
+      ediv: 0x1234,
+      rand: '1122334455667788',
+      key: KEY2_HEX,
     }],
     irks: [{ address: ADDR2, address_type: 0, key: KEY_HEX }],
     csrks: [{ address: ADDR, address_type: 0, type: 2, key: KEY2_HEX }],
@@ -146,7 +180,9 @@ await test('keys round-trip, validate secrets and normalize hex fields', async (
   assert.ok(validate_keys({ link_keys: {} }) instanceof Error)
   assert.ok(validate_keys({ link_keys: [{ address: ADDR, key: '00ff' }] }) instanceof Error)
   assert.ok(validate_keys({ irks: [{ address: 'nope', key: KEY_HEX }] }) instanceof Error)
-  assert.ok(validate_keys({ long_term_keys: [{ address: ADDR, address_type: 0, key: KEY_HEX, rand: 'zz' }] }) instanceof Error)
+  assert.ok(
+    validate_keys({ long_term_keys: [{ address: ADDR, address_type: 0, key: KEY_HEX, rand: 'zz' }] }) instanceof Error,
+  )
   const leaked = validate_keys({ link_keys: [{ address: ADDR, address_type: 0, type: 0, pin_len: 999, key: KEY_HEX }] })
   assert.ok(leaked instanceof Error)
   assert.ok(!leaked.message.includes(KEY_HEX))
@@ -177,8 +213,11 @@ await test('key events persist only when store_hint is set and merge by identity
 
   const replacement = decode_event(MGMT_EV.NEW_LINK_KEY, 0, B(1, ...addr_info(ADDR), 5, ...KEY2, 4))
   await store.apply_key_event(replacement)
-  const ltk_event = decode_event(MGMT_EV.NEW_LONG_TERM_KEY, 0,
-    B(1, ...addr_info(ADDR2, 1), 1, 1, 16, 0x34, 0x12, 0x88, 0x77, 0x66, 0x55, 0x44, 0x33, 0x22, 0x11, ...KEY))
+  const ltk_event = decode_event(
+    MGMT_EV.NEW_LONG_TERM_KEY,
+    0,
+    B(1, ...addr_info(ADDR2, 1), 1, 1, 16, 0x34, 0x12, 0x88, 0x77, 0x66, 0x55, 0x44, 0x33, 0x22, 0x11, ...KEY),
+  )
   const ltk = await store.apply_key_event(ltk_event)
   assert.equal(ltk.keys.long_term_keys[0].rand, '1122334455667788')
   assert.equal(ltk.keys.long_term_keys[0].key, KEY_HEX)

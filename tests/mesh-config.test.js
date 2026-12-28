@@ -1,12 +1,11 @@
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import {
+  decode_token,
   DEFAULT_DISPLAYS,
   DEFAULT_FPS,
   DEFAULT_LISTEN,
   DEFAULT_MAX_FRAME_BYTES,
   DEFAULT_SHARE,
-  TOKEN_BYTES,
-  decode_token,
   encode_token,
   is_loopback,
   load_config,
@@ -16,6 +15,7 @@ import {
   parse_host_port,
   save_config,
   serialize_config,
+  TOKEN_BYTES,
   validate_config,
 } from '../src/mesh/config.js'
 
@@ -66,7 +66,11 @@ await test('a full config validates, normalizes peers and decodes its token', ()
   const decoded = decode_token(peer.token)
   assert.ok(decoded.ok)
   assert.deepEqual([...decoded.bytes], [...token_bytes])
-  const normalized = normalize_config({ id: ' x ', displays: [':1', ':1'], peers: { b: { address: 'h:1', token }, a: { address: 'h:2', token } } })
+  const normalized = normalize_config({
+    id: ' x ',
+    displays: [':1', ':1'],
+    peers: { b: { address: 'h:1', token }, a: { address: 'h:2', token } },
+  })
   assert.equal(normalized.id, 'x')
   assert.deepEqual(normalized.displays, [':1'])
   assert.deepEqual(Object.keys(normalized.peers), ['a', 'b'])
@@ -110,7 +114,19 @@ await test('id, displays, listen and share validation collects errors', () => {
     mdns: 'no',
   })
   assert.equal(bad.ok, false)
-  for (const needle of ['id must be', 'displays repeats :1', 'displays[2]', 'listen must be', 'share.mode', 'share.include_override_redirect', 'fps must be', 'max_frame_bytes', 'mdns must be']) {
+  for (
+    const needle of [
+      'id must be',
+      'displays repeats :1',
+      'displays[2]',
+      'listen must be',
+      'share.mode',
+      'share.include_override_redirect',
+      'fps must be',
+      'max_frame_bytes',
+      'mdns must be',
+    ]
+  ) {
     assert.ok(bad.errors.some((error) => error.includes(needle)), `${needle} error present`)
   }
   assert.equal(validate_config({ id: 'ok', displays: [] }).ok, false)
@@ -153,7 +169,14 @@ await test('parse, serialize and load config use injectable IO', async () => {
   const loaded = await load_config({ path: '/tmp/mesh.json', io: { read: async () => serialized.text } })
   assert.ok(loaded.ok)
   assert.equal(loaded.config.id, 'desktop-a')
-  const failed = await load_config({ path: '/tmp/mesh.json', io: { read: async () => { throw new Error('ENOENT') } } })
+  const failed = await load_config({
+    path: '/tmp/mesh.json',
+    io: {
+      read: async () => {
+        throw new Error('ENOENT')
+      },
+    },
+  })
   assert.equal(failed.ok, false)
   assert.ok(failed.errors[0].includes('cannot read /tmp/mesh.json'))
   const env = (key) => ({ HOME: '/home/me', XDG_CONFIG_HOME: '/cfg' }[key])
@@ -168,11 +191,25 @@ const memory_io = () => {
     files,
     calls,
     io: {
-      mkdir: async (path) => { calls.push(['mkdir', path]) },
-      write: async (path, text) => { calls.push(['write', path]); files.set(path, text) },
-      chmod: async (path, mode) => { calls.push(['chmod', path, mode]) },
-      rename: async (from, to) => { calls.push(['rename', from, to]); files.set(to, files.get(from)); files.delete(from) },
-      remove: async (path) => { calls.push(['remove', path]); files.delete(path) },
+      mkdir: async (path) => {
+        calls.push(['mkdir', path])
+      },
+      write: async (path, text) => {
+        calls.push(['write', path])
+        files.set(path, text)
+      },
+      chmod: async (path, mode) => {
+        calls.push(['chmod', path, mode])
+      },
+      rename: async (from, to) => {
+        calls.push(['rename', from, to])
+        files.set(to, files.get(from))
+        files.delete(from)
+      },
+      remove: async (path) => {
+        calls.push(['remove', path])
+        files.delete(path)
+      },
       suffix: 'save',
     },
   }
@@ -189,7 +226,12 @@ await test('save_config writes atomically with mode 0600 and cleans up on failur
   failing.files.set('/cfg/dominux/mesh.json', 'old')
   const failed = await save_config(config(), {
     path: '/cfg/dominux/mesh.json',
-    io: { ...failing.io, rename: async () => { throw new Error('EXDEV') } },
+    io: {
+      ...failing.io,
+      rename: async () => {
+        throw new Error('EXDEV')
+      },
+    },
   })
   assert.equal(failed.ok, false)
   assert.equal(failing.files.get('/cfg/dominux/mesh.json'), 'old')

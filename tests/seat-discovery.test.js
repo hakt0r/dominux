@@ -1,4 +1,4 @@
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import {
   DEFAULT_SEAT,
   device_kind,
@@ -11,7 +11,9 @@ import {
 const card = (path, connectors = []) => ({ path, connectors, shared: false })
 
 await test('parse_udev_data reads E: properties and the N: devnode fallback', () => {
-  const props = parse_udev_data('# comment\nE:ID_SEAT=seat1\nE:DEVNAME=/dev/input/event4\nE:ID_INPUT=1\nN:input/event4\n')
+  const props = parse_udev_data(
+    '# comment\nE:ID_SEAT=seat1\nE:DEVNAME=/dev/input/event4\nE:ID_INPUT=1\nN:input/event4\n',
+  )
   assert.equal(props.ID_SEAT, 'seat1')
   assert.equal(props.DEVNAME, '/dev/input/event4')
   assert.equal(props.ID_INPUT, '1')
@@ -157,12 +159,16 @@ await test('explicit paths are kept even when hardware is absent and readers deg
     },
   }
   const result = await discover_devices(raw, {
-    read_udev: async () => { throw new Error('no udev') },
+    read_udev: async () => {
+      throw new Error('no udev')
+    },
     read_sysfs: async () => ({
       inputs: [{ path: '/dev/input/event0', name: 'Keyboard' }],
       cards: [{ path: '/dev/dri/card0' }],
     }),
-    read_logind: async () => { throw new Error('no logind') },
+    read_logind: async () => {
+      throw new Error('no logind')
+    },
   })
   assert.ok(result.ok)
   assert.deepEqual(result.seats.seat0.inputs, ['/dev/input/event9'])

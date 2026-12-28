@@ -1,7 +1,6 @@
-// attach — reuse a display another process owns: parse the flag, name the
-// socket, and describe a plan that starts components but never a server.
 export const DEFAULT_DISPLAY = 1
-const DIGITS = /^\d+$/, has_value = (value) => value !== undefined && value !== null && value !== true && value !== false
+const DIGITS = /^\d+$/
+const has_value = (value) => value !== undefined && value !== null && value !== true && value !== false
 export const display_number = (value) => {
   if (!has_value(value)) return null
   const number = String(value).replace(/^:/, '').split('.')[0]
@@ -17,6 +16,13 @@ export const attach_display = ({ flags = {}, envDisplay = null } = {}) => {
   if (flags.existing === true) return display_number(envDisplay)
   return null
 }
-export const attach_plan = (prepared = {}) => ({...prepared, mode: 'attach', server: null, argv: null, release: false, lock: false,})
+export const attach_plan = (prepared = {}) => ({
+  ...prepared,
+  mode: 'attach',
+  server: null,
+  argv: null,
+  release: false,
+  lock: false,
+})
 export const missing_socket = (display) =>
   `dominux: ${socket_of(display)} is missing; start the X server or pass --attach :${display}`

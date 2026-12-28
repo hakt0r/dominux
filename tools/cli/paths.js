@@ -1,10 +1,12 @@
-// paths — install layout, XDG directories and the running version.
 import { env, readFile } from 'rt:io'
 import { Command } from 'rt:process'
-const HOMEPAGE = 'https://dominux.hktr.de', the_null = () => null, the_error = (error) => error, home = () => env('HOME') ?? '/'
+import { attempt, the_error, the_null } from '../../src/async.js'
+const HOMEPAGE = 'https://dominux.hktr.de'
+const home = () => env('HOME') ?? '/'
 const xdg = (key, fallback) => env(key) ?? `${home()}/${fallback}`
 const share_of_url = () => {
-  const url = String(import.meta.url), path = url.startsWith('file://') ? url.slice('file://'.length) : new URL('.', import.meta.url).pathname
+  const url = String(import.meta.url),
+    path = url.startsWith('file://') ? url.slice('file://'.length) : new URL('.', import.meta.url).pathname
   return path.replace(/\/tools\/cli\/[^/]*$/, '').replace(/\/tools\/cli\/?$/, '')
 }
 const roots = () => {
@@ -28,12 +30,10 @@ export const LATEST_URL = `${HOMEPAGE}/latest.json`
 const read_manifest = async () => {
   const text = await readFile(MANIFEST_PATH, { encoding: 'utf8' }).catch(the_null)
   if (text === null) return null
-  const parsed = await Promise.resolve()
-    .then(() => JSON.parse(text))
-    .catch(the_error)
+  const parsed = await attempt(() => JSON.parse(text))
   return parsed instanceof Error ? null : parsed
 }
-async function version_from_source () {
+async function version_from_source() {
   const text = await readFile(`${SHARE}/src/version.js`, { encoding: 'utf8' }).catch(the_null)
   const match = text === null ? null : text.match(/VERSION\s*=\s*'([^']+)'/)
   return match === null ? 'dev' : match[1]
@@ -50,7 +50,12 @@ export const self_exe = async () => {
   return env('DOMINUX_JSREX') ?? 'jsrex'
 }
 export const is_tty = async () => {
-  const result = await new Command('sh', { args: ['-c', 'test -t 0'], stdin: 'inherit', stdout: 'null', stderr: 'null',}).status().catch(the_error)
+  const result = await new Command('sh', {
+    args: ['-c', 'test -t 0'],
+    stdin: 'inherit',
+    stdout: 'null',
+    stderr: 'null',
+  }).status().catch(the_error)
   return result instanceof Error ? false : result.success === true
 }
 export const terminal_size = async () => {
@@ -58,7 +63,12 @@ export const terminal_size = async () => {
     const rows = Number(env('LINES')), columns = Number(env('COLUMNS'))
     return rows > 0 && columns > 0 ? { rows, columns } : null
   }
-  const result = await new Command('stty', { args: ['size'], stdin: 'inherit', stdout: { encoding: 'utf8' }, stderr: 'null',}).output().catch(the_error)
+  const result = await new Command('stty', {
+    args: ['size'],
+    stdin: 'inherit',
+    stdout: { encoding: 'utf8' },
+    stderr: 'null',
+  }).output().catch(the_error)
   if (!(result instanceof Error) && result.success) {
     const [rows, columns] = String(result.stdout).trim().split(/\s+/).map(Number)
     if (rows > 0 && columns > 0) return { rows, columns }

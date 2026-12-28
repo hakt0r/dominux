@@ -1,6 +1,6 @@
 import { connect } from '../../dbus/bus.js'
-import { BUS_NAME, OBJECT_PATH, INTERFACE, METHODS, decode_unit_properties, error_code_of,} from './interface.js'
-const the_error = (error) => error
+import { BUS_NAME, decode_unit_properties, error_code_of, INTERFACE, METHODS, OBJECT_PATH } from './interface.js'
+import { the_error } from '../../async.js'
 export const map_dbus_error = (error) => {
   if (!(error instanceof Error)) return error
   const name = error.dbusName ?? error.name ?? '', mapped = new Error(error.message)
@@ -12,7 +12,9 @@ export const map_dbus_error = (error) => {
 }
 const call_method = async (bus, member, signature = '', body = [], timeout = 5000) => {
   const reply = await Promise.resolve()
-    .then(() => bus.call({ destination: BUS_NAME, path: OBJECT_PATH, interface: INTERFACE, member, signature, body, timeout }))
+    .then(() =>
+      bus.call({ destination: BUS_NAME, path: OBJECT_PATH, interface: INTERFACE, member, signature, body, timeout })
+    )
     .catch(the_error)
   if (reply instanceof Error) return map_dbus_error(reply)
   return Array.isArray(reply) ? reply : [reply]
@@ -21,7 +23,9 @@ export const create_manager_client = (bus, options = {}) => {
   const timeout = options.timeout ?? 5000
   let closed = false
   const call = (member, signature, body) => {
-    if (closed) return Promise.resolve(Object.assign(new Error('dominux service manager client is closed'), { code: 'failed' }))
+    if (closed) {
+      return Promise.resolve(Object.assign(new Error('dominux service manager client is closed'), { code: 'failed' }))
+    }
     return call_method(bus, member, signature, body, options.timeout ?? timeout)
   }
   const get_unit = async (name) => {
@@ -40,14 +44,23 @@ export const create_manager_client = (bus, options = {}) => {
     }
     return null
   }
-  return { bus, list_units: async () => {
+  return {
+    bus,
+    list_units: async () => {
       const reply = await call('ListUnits', METHODS.ListUnits.signature, [])
       return reply instanceof Error ? reply : Array.isArray(reply[0]) ? reply[0].map(String) : []
-    }, get_unit, start_unit: (name) => action('StartUnit', name), stop_unit: (name) => action('StopUnit', name),
-    restart_unit: (name) => action('RestartUnit', name), reload: async () => {
+    },
+    get_unit,
+    start_unit: (name) => action('StartUnit', name),
+    stop_unit: (name) => action('StopUnit', name),
+    restart_unit: (name) => action('RestartUnit', name),
+    reload: async () => {
       const reply = await call('Reload', METHODS.Reload.signature, [])
       return reply instanceof Error ? reply : {}
-    }, close, call_method: (member, signature, body) => call(member, signature, body),}
+    },
+    close,
+    call_method: (member, signature, body) => call(member, signature, body),
+  }
 }
 export const connect_manager = async (options = {}) => {
   if (options.bus !== undefined && options.bus !== null) return create_manager_client(options.bus, options)

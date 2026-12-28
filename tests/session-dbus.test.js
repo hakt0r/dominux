@@ -1,19 +1,33 @@
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { BY_NAME } from '../tools/service/catalog/index.js'
 import { normalize } from '../src/service/definition.js'
 import { build_plan } from '../src/service/plan.js'
 import { create_supervisor } from '../src/service/supervisor.js'
 import { BUILTIN, normalize_profile } from '../tools/session/profile.js'
-import { COMPONENTS, MODES, component_env, resolve } from '../tools/session/components.js'
+import { component_env, COMPONENTS, MODES, resolve } from '../tools/session/components.js'
 import { build_session_services, load_session_overrides } from '../tools/session/services.js'
 import { flag_service_choices, preference } from '../tools/session/config.js'
 import { session_env } from '../tools/session/plan.js'
 import { fake_child, flush_microtasks } from './fixtures/service/helpers.js'
 
-const ROOTS = Object.freeze({ scope: 'session', session_id: 'test', runtime: '/run/dominus-test', state: '/state/dominus-test', log: '/log/dominus-test' })
+const ROOTS = Object.freeze({
+  scope: 'session',
+  session_id: 'test',
+  runtime: '/run/dominus-test',
+  state: '/state/dominus-test',
+  log: '/log/dominus-test',
+})
 const CONTEXT = Object.freeze({
-  profile: 'dominux', managed_by: 'session', systemd_probe: false, uid: 1000,
-  binaries: new Set(), paths: new Set(), bundle: {}, sockets: new Set(), env: {}, nested: false,
+  profile: 'dominux',
+  managed_by: 'session',
+  systemd_probe: false,
+  uid: 1000,
+  binaries: new Set(),
+  paths: new Set(),
+  bundle: {},
+  sockets: new Set(),
+  env: {},
+  nested: false,
 })
 
 const prepared_of = (overrides = {}, extra = {}) => ({
@@ -113,12 +127,31 @@ await test('profile off disables the bus and nested hosts inherit without a unit
 })
 
 await test('legacy component resolution supports builtin, external, disabled and inherit', () => {
-  const context = (extra = {}) => ({ binaries: new Set(), bundle: {}, sockets: new Set(), env: {}, nested: false, ...extra })
+  const context = (extra = {}) => ({
+    binaries: new Set(),
+    bundle: {},
+    sockets: new Set(),
+    env: {},
+    nested: false,
+    ...extra,
+  })
   assert.equal(resolve(COMPONENTS.dbus, context()).mode, MODES.BUILTIN)
-  assert.equal(resolve(COMPONENTS.dbus, context({ nested: true, env: { DBUS_SESSION_BUS_ADDRESS: 'unix:path=/h/bus' } })).mode, MODES.INHERIT)
+  assert.equal(
+    resolve(COMPONENTS.dbus, context({ nested: true, env: { DBUS_SESSION_BUS_ADDRESS: 'unix:path=/h/bus' } })).mode,
+    MODES.INHERIT,
+  )
   assert.equal(resolve(COMPONENTS.dbus, context({ prefer: 'inherit' })).mode, MODES.INHERIT)
-  assert.equal(resolve(COMPONENTS.dbus, context({ services: { dbus: 'builtin' }, nested: true, env: { DBUS_SESSION_BUS_ADDRESS: 'unix:path=/h/bus' } })).mode, MODES.BUILTIN)
-  const external = resolve(COMPONENTS.dbus, context({ services: { dbus: 'external' }, binaries: new Set(['dbus-daemon']) }))
+  assert.equal(
+    resolve(
+      COMPONENTS.dbus,
+      context({ services: { dbus: 'builtin' }, nested: true, env: { DBUS_SESSION_BUS_ADDRESS: 'unix:path=/h/bus' } }),
+    ).mode,
+    MODES.BUILTIN,
+  )
+  const external = resolve(
+    COMPONENTS.dbus,
+    context({ services: { dbus: 'external' }, binaries: new Set(['dbus-daemon']) }),
+  )
   assert.equal(external.mode, MODES.SYSTEM)
   assert.equal(external.binary, 'dbus-daemon')
   assert.equal(resolve(COMPONENTS.dbus, context({ services: { dbus: 'off' } })).mode, MODES.DISABLED)
@@ -128,8 +161,20 @@ await test('legacy component resolution supports builtin, external, disabled and
 })
 
 await test('a non-fatal dbus failure leaves the session server running and receives NOTIFY_SOCKET', async () => {
-  const server = normalize({ name: 'server', scope: 'session', kind: 'session', exec: { binary: '/bin/true' }, ready: 'immediate' })
-  const dbus = normalize({ ...BY_NAME.dbus, exec: { builtin: 'dbus' }, ready: 'notify', readyTimeoutSec: 1, restart: 'no' })
+  const server = normalize({
+    name: 'server',
+    scope: 'session',
+    kind: 'session',
+    exec: { binary: '/bin/true' },
+    ready: 'immediate',
+  })
+  const dbus = normalize({
+    ...BY_NAME.dbus,
+    exec: { builtin: 'dbus' },
+    ready: 'notify',
+    readyTimeoutSec: 1,
+    restart: 'no',
+  })
   assert.equal(server.ok, true)
   assert.equal(dbus.ok, true)
   const plan = build_plan([server.definition, dbus.definition], { known: [server.definition, dbus.definition] })
@@ -138,8 +183,16 @@ await test('a non-fatal dbus failure leaves the session server running and recei
   const children = new Map()
   let dbus_spawns = 0
   const supervisor = create_supervisor(plan, {
-    roots: ROOTS, session_id: 'test', clock: null, sweep: false, control: false, bind_sockets: false,
-    bind_notify: false, rotate_log: false, write_state: async () => {}, ensure_dir: async () => {},
+    roots: ROOTS,
+    session_id: 'test',
+    clock: null,
+    sweep: false,
+    control: false,
+    bind_sockets: false,
+    bind_notify: false,
+    rotate_log: false,
+    write_state: async () => {},
+    ensure_dir: async () => {},
     spawn: async (unit, context) => {
       spawned.push({ name: unit.name, context })
       if (unit.name === 'dbus') {

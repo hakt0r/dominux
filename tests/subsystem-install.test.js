@@ -1,12 +1,52 @@
-import { test, assert } from 'test:runner'
-import { readFile, remove, writeFile, mkdir } from 'rt:io'
-import { run, list_rows, status_entries } from '../tools/cli/subsystem.js'
+import { assert, test } from 'test:runner'
+import { mkdir, readFile, remove, writeFile } from 'rt:io'
+import { list_rows, run, status_entries } from '../tools/cli/subsystem.js'
 
 const CATALOG = Object.freeze([
-  { name: 'dbus', description: 'bus', scope: 'session', kind: 'daemon', exec: { builtin: 'dbus' }, provides: ['dbus'], sockets: [{ name: 'bus', path: 'bus' }], enabledBy: ['dominux'], ready: 'immediate' },
-  { name: 'audio', description: 'sound', scope: 'session', kind: 'daemon', exec: { builtin: 'audio' }, provides: ['pulse'], wants: ['dbus'], after: ['dbus'], sockets: [{ name: 'pulse', path: 'pulse/native' }], enabledBy: ['dominux'], ready: 'immediate' },
-  { name: 'mesh', description: 'mesh', scope: 'user', kind: 'daemon', exec: { builtin: 'mesh' }, enabledBy: [], ready: 'immediate' },
-  { name: 'bluetooth', description: 'bt', scope: 'system', kind: 'daemon', exec: { builtin: 'bluetooth' }, user: 'root', capabilities: ['CAP_NET_RAW'], enabledBy: [], ready: 'immediate' },
+  {
+    name: 'dbus',
+    description: 'bus',
+    scope: 'session',
+    kind: 'daemon',
+    exec: { builtin: 'dbus' },
+    provides: ['dbus'],
+    sockets: [{ name: 'bus', path: 'bus' }],
+    enabledBy: ['dominux'],
+    ready: 'immediate',
+  },
+  {
+    name: 'audio',
+    description: 'sound',
+    scope: 'session',
+    kind: 'daemon',
+    exec: { builtin: 'audio' },
+    provides: ['pulse'],
+    wants: ['dbus'],
+    after: ['dbus'],
+    sockets: [{ name: 'pulse', path: 'pulse/native' }],
+    enabledBy: ['dominux'],
+    ready: 'immediate',
+  },
+  {
+    name: 'mesh',
+    description: 'mesh',
+    scope: 'user',
+    kind: 'daemon',
+    exec: { builtin: 'mesh' },
+    enabledBy: [],
+    ready: 'immediate',
+  },
+  {
+    name: 'bluetooth',
+    description: 'bt',
+    scope: 'system',
+    kind: 'daemon',
+    exec: { builtin: 'bluetooth' },
+    user: 'root',
+    capabilities: ['CAP_NET_RAW'],
+    enabledBy: [],
+    ready: 'immediate',
+  },
 ])
 
 const CONTEXT = Object.freeze({
@@ -98,9 +138,18 @@ await test('--scope=system routes system services through the system manager', a
   await mkdir(root)
   const config_path = `${root}/services.json`
   const runner = fake_runner()
-  const result = await capture(() => run(['enable', 'bluetooth'], { scope: 'system' }, deps({
-    config_path, run: runner, root: `${root}/sys`, uid: 1000,
-  })))
+  const result = await capture(() =>
+    run(
+      ['enable', 'bluetooth'],
+      { scope: 'system' },
+      deps({
+        config_path,
+        run: runner,
+        root: `${root}/sys`,
+        uid: 1000,
+      }),
+    )
+  )
   assert.equal(result.code, 0, result.stderr.join('\n'))
   assert.ok(runner.calls.some((argv) => argv.join(' ') === 'systemctl enable dominux-bluetooth.service'))
   const config = JSON.parse(await readFile(config_path, { encoding: 'utf8' }))
@@ -113,15 +162,22 @@ await test('install and uninstall write and remove enabled user units', async ()
   await mkdir(root)
   const unit_dir = `${root}/units`
   const runner = fake_runner()
-  const result = await capture(() => run(['install'], { scope: 'user', unit_dir, uid: 0 }, deps({ run: runner, root: '/opt/dominux' })))
+  const result = await capture(() =>
+    run(['install'], { scope: 'user', unit_dir, uid: 0 }, deps({ run: runner, root: '/opt/dominux' }))
+  )
   assert.equal(result.code, 0, result.stderr.join('\n'))
   const dbus = await readFile(`${unit_dir}/dominux-dbus.service`, { encoding: 'utf8' })
   assert.ok(dbus.includes('ExecStart=/opt/dominux/current/bin/dominux service exec dbus'))
   const target = await readFile(`${unit_dir}/dominux-session.target`, { encoding: 'utf8' })
   assert.ok(target.includes('dominux-audio.socket'))
-  const removed = await capture(() => run(['uninstall'], { scope: 'user', unit_dir, uid: 0 }, deps({ run: runner, root: '/opt/dominux' })))
+  const removed = await capture(() =>
+    run(['uninstall'], { scope: 'user', unit_dir, uid: 0 }, deps({ run: runner, root: '/opt/dominux' }))
+  )
   assert.equal(removed.code, 0, removed.stderr.join('\n'))
-  assert.equal(await readFile(`${unit_dir}/dominux-dbus.service`, { encoding: 'utf8' }).then(() => true, () => false), false)
+  assert.equal(
+    await readFile(`${unit_dir}/dominux-dbus.service`, { encoding: 'utf8' }).then(() => true, () => false),
+    false,
+  )
   await remove(root, { recursive: true })
 })
 

@@ -3,7 +3,7 @@
 // elementFromPoint and `devicePixelRatio`, so the generated document can be
 // exercised directly.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { menu_document } from '../src/tray/kit.js'
 import { item, menu, section } from '../src/tray/provider.js'
 

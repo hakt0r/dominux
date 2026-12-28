@@ -1,6 +1,6 @@
 // launcher dpi — the pure geometry behind the scaled launcher and bar.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { create_painter, metrics_of } from '../src/launcher/paint.js'
 import { view_height } from '../src/launcher/main.js'
 import { normalize_config, scaled_geometry } from '../src/bar/config.js'

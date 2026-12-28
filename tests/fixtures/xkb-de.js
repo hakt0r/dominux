@@ -1,7 +1,11 @@
-import { KEYSYM, KEYCODE_MAX, KEYCODE_MIN } from 'rt:x11/server/keymap.js'
+import { KEYCODE_MAX, KEYCODE_MIN, KEYSYM } from 'rt:x11/server/keymap.js'
 import {
-  attach_modifiers, create_type_registry, default_indicators,
-  finalize_model, key_record, standard_compat,
+  attach_modifiers,
+  create_type_registry,
+  default_indicators,
+  finalize_model,
+  key_record,
+  standard_compat,
 } from 'rt:x11/server/ext/xkb-model.js'
 
 const ALPHA4 = [[0, 3], [1, 2], [128, 131], [129, 130]]
@@ -44,13 +48,21 @@ export const de_model = () => {
     keys.set(code, key_record({ code, groups: entry[1], levelMasks: entry[2], registry }))
   }
   const model = {
-    rules: 'evdev', model: 'pc105', layout: 'de', variant: 'deadacute', options: '',
-    groups: 2, groupNames: ['German (dead acute)', 'English (US)'],
-    types: registry.types, keys, modmap: null, vmods: null,
-    compat: standard_compat(2), indicators: default_indicators(), width: 4,
+    rules: 'evdev',
+    model: 'pc105',
+    layout: 'de',
+    variant: 'deadacute',
+    options: '',
+    groups: 2,
+    groupNames: ['German (dead acute)', 'English (US)'],
+    types: registry.types,
+    keys,
+    modmap: null,
+    vmods: null,
+    compat: standard_compat(2),
+    indicators: default_indicators(),
+    width: 4,
   }
   attach_modifiers(model)
   return finalize_model(model)
 }
-
-

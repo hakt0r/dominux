@@ -1,7 +1,7 @@
 // xfixes-cursor — GetCursorImage/GetCursorImageAndName return the live backend
 // cursor pixels, hotspot, name and a serial that moves on each cursor load.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { set_cursor } from '../src/backend/cursor.js'
 import { CORE } from 'rt:x11/server/protocol/opcodes.js'
 import { XFIXES } from 'rt:x11/server/protocol/xfixes.js'
@@ -37,9 +37,12 @@ await test('GetCursorImage captures the backend cursor pixels and hotspot', () =
   assert.equal(view.getUint16(18, true), state.cursor.hotspotY, 'yhot')
   const serial = view.getUint32(20, true)
   assert.ok(serial > 0, 'a serial is assigned')
-  for (const index of [0, (1 * 32 + 24), (10 * 32 + 16), 1023]) {
-    assert.equal(view.getUint32(32 + index * 4, true), expected_argb(state.cursorPixels, index * 4),
-      `pixel ${index} matches the backend cursor`)
+  for (const index of [0, 1 * 32 + 24, 10 * 32 + 16, 1023]) {
+    assert.equal(
+      view.getUint32(32 + index * 4, true),
+      expected_argb(state.cursorPixels, index * 4),
+      `pixel ${index} matches the backend cursor`,
+    )
   }
 })
 

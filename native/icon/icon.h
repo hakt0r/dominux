@@ -1,6 +1,7 @@
 #ifndef DOMINUX_ICON_H
 #define DOMINUX_ICON_H
 #include "../dominux_export.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -16,9 +17,12 @@ extern "C" {
    `target` is the requested SVG raster long side; raster images keep their
    source dimensions and are scaled by the caller. Returns DXICON_OK and
    publishes width/height/data, or a negative DXICON_* code with error text. */
-DX_EXPORT int dxicon_abi(void); DX_EXPORT int dxicon_decode(const void *data, int length, const char *format,
-	int target, int max_side, int max_pixels); DX_EXPORT int dxicon_width(void); DX_EXPORT int dxicon_height(void);
-DX_EXPORT const unsigned char *dxicon_data(void); DX_EXPORT const char *dxicon_error(void);
+DX_EXPORT int dxicon_abi(void);
+DX_EXPORT int dxicon_decode(const void *data, int length, const char *format, int target, int max_side, int max_pixels);
+DX_EXPORT int dxicon_width(void);
+DX_EXPORT int dxicon_height(void);
+DX_EXPORT const unsigned char *dxicon_data(void);
+DX_EXPORT const char *dxicon_error(void);
 #ifdef __cplusplus
 }
 #endif

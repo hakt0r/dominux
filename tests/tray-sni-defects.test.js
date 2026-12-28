@@ -1,4 +1,4 @@
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { create_item } from '../src/tray/sni/item.js'
 import { create_watcher, WATCHER_IFACE, WATCHER_PATH } from '../src/tray/sni/watcher.js'
 import { button_action, root_point } from '../src/tray/sni/input.js'
@@ -287,7 +287,10 @@ test('NameOwnerChanged rebinds items to the new unique owner and drops vanished 
 
 test('menu_proxy keeps the cached model through a rerender and refreshes it after select', async () => {
   const first = menu({ title: 'First', sections: [section('', [item({ action: 'menu:1', label: 'One' })])] })
-  const second = menu({ title: 'Second', sections: [section('', [item({ action: 'menu:1', label: 'One', checked: true, kind: 'toggle' })])] })
+  const second = menu({
+    title: 'Second',
+    sections: [section('', [item({ action: 'menu:1', label: 'One', checked: true, kind: 'toggle' })])],
+  })
   const menus = new Map([['org.example.Item:/StatusNotifierItem', first]])
   const seen = []
   const watcher = {

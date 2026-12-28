@@ -1,7 +1,18 @@
-import { DEFAULT_SEAT, UDEV_DATA_DIR, device_kind, group_devices, parse_udev_entry, parse_udev_data, read_sysfs_devices, read_udev_data,} from './udev.js'
+import {
+  DEFAULT_SEAT,
+  device_kind,
+  group_devices,
+  parse_udev_data,
+  parse_udev_entry,
+  read_sysfs_devices,
+  read_udev_data,
+  sorted_unique,
+  UDEV_DATA_DIR,
+} from './udev.js'
 import { validate_config } from './model.js'
-export { DEFAULT_SEAT, UDEV_DATA_DIR, device_kind, group_devices, parse_udev_data, parse_udev_entry }
-const sorted_unique = (items) => [...new Set(items)].sort(), list_of = (value) => (Array.isArray(value) ? value : [])
+import { handler_for } from '../async.js'
+export { DEFAULT_SEAT, device_kind, group_devices, parse_udev_data, parse_udev_entry, UDEV_DATA_DIR }
+const list_of = (value) => (Array.isArray(value) ? value : [])
 const udev_entries = (reading) => {
   if (Array.isArray(reading)) return reading
   if (reading !== null && typeof reading === 'object') {
@@ -25,8 +36,12 @@ const sysfs_item = (item, kind) => {
   if (item === null || typeof item !== 'object') return null
   const path = typeof item.path === 'string' ? item.path : null
   if (path === null || device_kind(path) !== kind) return null
-  return { path, kind, seat: typeof item.seat === 'string' && item.seat.trim() !== '' ? item.seat.trim() : null,
-    name: typeof item.name === 'string' && item.name.trim() !== '' ? item.name.trim() : null,}
+  return {
+    path,
+    kind,
+    seat: typeof item.seat === 'string' && item.seat.trim() !== '' ? item.seat.trim() : null,
+    name: typeof item.name === 'string' && item.name.trim() !== '' ? item.name.trim() : null,
+  }
 }
 const devices_from_sysfs = (reading, devices) => {
   const source = reading !== null && typeof reading === 'object' ? reading : {}
@@ -43,12 +58,18 @@ const logind_seat_map = (reading) => {
   if (reading === null || reading === undefined || typeof reading !== 'object') return map
   const seats = reading.seats ?? reading
   if (Array.isArray(seats)) {
-    for (const seat of seats) if (seat !== null && typeof seat === 'object' && typeof seat.id === 'string' && seat.id !== '') map.set(seat.id, seat)
+    for (const seat of seats) {
+      if (seat !== null && typeof seat === 'object' && typeof seat.id === 'string' && seat.id !== '') {
+        map.set(seat.id, seat)
+      }
+    }
     return map
   }
   if (seats !== null && typeof seats === 'object') {
     for (const [key, seat] of Object.entries(seats)) {
-      if (seat !== null && typeof seat === 'object') map.set(typeof seat.id === 'string' && seat.id !== '' ? seat.id : key, seat)
+      if (seat !== null && typeof seat === 'object') {
+        map.set(typeof seat.id === 'string' && seat.id !== '' ? seat.id : key, seat)
+      }
     }
   }
   return map
@@ -64,14 +85,17 @@ const config_maps = (config) => {
   return maps
 }
 const mapped_by_config = (config, udev_seat) => {
-  const ids = Object.keys(config.seats).sort(), by_input_seat = ids.find((id) => config.seats[id].inputs.seat === udev_seat)
+  const ids = Object.keys(config.seats).sort(),
+    by_input_seat = ids.find((id) => config.seats[id].inputs.seat === udev_seat)
   if (by_input_seat !== undefined) return by_input_seat
   return ids.includes(udev_seat) ? udev_seat : null
 }
 const effective_seat = (config, maps, device) => {
   if (maps.input_paths.has(device.path)) return maps.input_paths.get(device.path)
   if (maps.card_paths.has(device.path)) return maps.card_paths.get(device.path)
-  if (device.kind === 'input' && device.name && maps.input_names.has(device.name)) return maps.input_names.get(device.name)
+  if (device.kind === 'input' && device.name && maps.input_names.has(device.name)) {
+    return maps.input_names.get(device.name)
+  }
   return mapped_by_config(config, device.seat) ?? device.seat
 }
 const explicit_inputs = (seat, devices, maps) => {
@@ -87,32 +111,59 @@ const explicit_inputs = (seat, devices, maps) => {
   return { inputs: sorted_unique([...paths]), names: sorted_unique([...names]) }
 }
 const seat_record = (id, seat, devices, maps, logind) => {
-  const owned = devices.filter((device) => device.effectiveSeat === id), discovered_inputs = owned.filter((device) => device.kind === 'input')
-  const discovered_cards = owned.filter((device) => device.kind === 'card'), input_paths = sorted_unique(discovered_inputs.map((device) => device.path))
+  const owned = devices.filter((device) => device.effectiveSeat === id),
+    discovered_inputs = owned.filter((device) => device.kind === 'input')
+  const discovered_cards = owned.filter((device) => device.kind === 'card'),
+    input_paths = sorted_unique(discovered_inputs.map((device) => device.path))
   const input_names = sorted_unique(discovered_inputs.filter((device) => device.name).map((device) => device.name))
   if (seat === null) {
-    return { id, configured: false, udevSeat: id, cards: sorted_unique(discovered_cards.map((device) => device.path)), inputs: input_paths, names: input_names, logind: logind.get(id) ?? null }
+    return {
+      id,
+      configured: false,
+      udevSeat: id,
+      cards: sorted_unique(discovered_cards.map((device) => device.path)),
+      inputs: input_paths,
+      names: input_names,
+      logind: logind.get(id) ?? null,
+    }
   }
   const explicit_input = seat.inputs.paths.length > 0 || seat.inputs.names.length > 0
-  const inputs = explicit_input ? explicit_inputs(seat, devices, maps) : { inputs: input_paths, names: input_names }, explicit_cards = seat.cards.length > 0
-  const cards = explicit_cards ? sorted_unique(seat.cards.map((card) => card.path)) : sorted_unique(discovered_cards.map((device) => device.path))
-  return { id, configured: true, udevSeat: seat.inputs.seat, cards, inputs: inputs.inputs, names: inputs.names,
-    logind: logind.get(id) ?? logind.get(seat.inputs.seat) ?? null,}
+  const inputs = explicit_input ? explicit_inputs(seat, devices, maps) : { inputs: input_paths, names: input_names },
+    explicit_cards = seat.cards.length > 0
+  const cards = explicit_cards
+    ? sorted_unique(seat.cards.map((card) => card.path))
+    : sorted_unique(discovered_cards.map((device) => device.path))
+  return {
+    id,
+    configured: true,
+    udevSeat: seat.inputs.seat,
+    cards,
+    inputs: inputs.inputs,
+    names: inputs.names,
+    logind: logind.get(id) ?? logind.get(seat.inputs.seat) ?? null,
+  }
 }
-const call_reader = (reader, fallback, args) => Promise.resolve().then(() => reader(...args)).catch(() => fallback)
+const call_reader = (reader, fallback, args) =>
+  Promise.resolve().then(() => reader(...args)).catch(handler_for(fallback))
 export const discover_devices = async (raw, options = {}) => {
   const validated = validate_config(raw)
   if (!validated.ok) return validated
-  const config = validated.config, udev_reading = await call_reader(options.read_udev ?? (() => read_udev_data()), [], [UDEV_DATA_DIR])
+  const config = validated.config,
+    udev_reading = await call_reader(options.read_udev ?? (() => read_udev_data()), [], [UDEV_DATA_DIR])
   const sysfs_reading = await call_reader(options.read_sysfs ?? (() => read_sysfs_devices()), {}, [])
-  const logind_reading = await call_reader(options.read_logind ?? (async () => null), null, []), devices_map = devices_from_udev(udev_reading)
+  const logind_reading = await call_reader(options.read_logind ?? (async () => null), null, []),
+    devices_map = devices_from_udev(udev_reading)
   devices_from_sysfs(sysfs_reading, devices_map)
   const devices = [...devices_map.values()], discovered = group_devices(devices), maps = config_maps(config)
   for (const device of devices) device.effectiveSeat = effective_seat(config, maps, device)
   const logind = logind_seat_map(logind_reading), ids = new Set(Object.keys(config.seats))
   for (const device of devices) {
-    if (!ids.has(device.effectiveSeat) && !Object.values(config.seats).some((seat) => seat.inputs.seat === device.seat)) ids.add(device.effectiveSeat)
+    if (
+      !ids.has(device.effectiveSeat) && !Object.values(config.seats).some((seat) => seat.inputs.seat === device.seat)
+    ) ids.add(device.effectiveSeat)
   }
-  const seats = Object.fromEntries([...ids].sort().map((id) => [id, seat_record(id, config.seats[id] ?? null, devices, maps, logind)]))
+  const seats = Object.fromEntries(
+    [...ids].sort().map((id) => [id, seat_record(id, config.seats[id] ?? null, devices, maps, logind)]),
+  )
   return { ok: true, seats, discovered, logind: logind_reading ?? null }
 }

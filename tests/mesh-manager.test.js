@@ -1,4 +1,4 @@
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { create_manager } from '../src/mesh/manager.js'
 import { create_source } from '../src/mesh/source.js'
 import { create_input } from '../src/mesh/input.js'
@@ -32,16 +32,23 @@ const meta = (window, title = 'Terminal') => ({
   parent: null,
 })
 
-const peer_config = (address, extra = {}) => ({ address, token: TOKEN, allow_clipboard: true, allow_input: true, ...extra })
-
-const full_frame = (serial) => frame({
-  window: WINDOW,
-  serial,
-  width: 10,
-  height: 10,
-  full: true,
-  payload: new Uint8Array(10 * 10 * 4).fill(serial),
+const peer_config = (address, extra = {}) => ({
+  address,
+  token: TOKEN,
+  allow_clipboard: true,
+  allow_input: true,
+  ...extra,
 })
+
+const full_frame = (serial) =>
+  frame({
+    window: WINDOW,
+    serial,
+    width: 10,
+    height: 10,
+    full: true,
+    payload: new Uint8Array(10 * 10 * 4).fill(serial),
+  })
 
 await test('share/unshare/list/status work without a listener and host-bound listen is allowed', async () => {
   const source = create_source({ windows: [meta(WINDOW, 'One'), meta(WINDOW_TWO, 'Two')] })
@@ -194,7 +201,11 @@ await test('two managers over loopback handshake, share, open, frame, ack, input
     const ghost_move = await managerB.move({ window: WINDOW, to: 'ghost' })
     assert.equal(ghost_move.ok, false)
     assert.ok(ghost_move.errors[0].includes('unknown peer'))
-    assert.deepEqual((await managerB.list()).views, [{ window: WINDOW, peer: 'tablet' }], 'a failed retarget keeps the view')
+    assert.deepEqual(
+      (await managerB.list()).views,
+      [{ window: WINDOW, peer: 'tablet' }],
+      'a failed retarget keeps the view',
+    )
     assert.equal((await managerB.move({ window: 'desktop-a/1/0x999', to: 'tablet' })).ok, false)
     const missing = await managerB.open({ peer: 'ghost', window: WINDOW })
     assert.equal(missing.ok, false)

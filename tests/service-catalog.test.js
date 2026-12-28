@@ -1,7 +1,7 @@
-import { test, assert } from 'test:runner'
-import { CATALOG, BY_NAME, PROVIDES } from '../tools/service/catalog/index.js'
+import { assert, test } from 'test:runner'
+import { BY_NAME, CATALOG, PROVIDES } from '../tools/service/catalog/index.js'
 import { normalize } from '../src/service/definition.js'
-import { WORKERS, WORKER_NAMES } from '../src/subsystems/index.js'
+import { WORKER_NAMES, WORKERS } from '../src/subsystems/index.js'
 import { COMPONENTS, packages_for } from '../tools/session/components.js'
 import { BUILTIN } from '../tools/session/profile.js'
 
@@ -58,8 +58,13 @@ await test('catalog records carry the specified control sockets, capabilities an
 
 await test('legacy component ids map to catalog definitions and packages stay intact', () => {
   const expected = {
-    wm: 'wm', launcher: 'launcher', dbus: 'dbus', sound: 'audio',
-    portal: 'portal', secrets: 'secrets', wallpaper: 'wallpaper',
+    wm: 'wm',
+    launcher: 'launcher',
+    dbus: 'dbus',
+    sound: 'audio',
+    portal: 'portal',
+    secrets: 'secrets',
+    wallpaper: 'wallpaper',
   }
   for (const [component, service] of Object.entries(expected)) {
     assert.ok(COMPONENTS[component] !== undefined, `${component} component exists`)

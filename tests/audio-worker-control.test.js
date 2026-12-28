@@ -1,6 +1,6 @@
 // audio worker — control socket JSON-lines interface, readiness and shutdown.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { run_audio } from '../src/subsystems/audio/index.js'
 import { create_memory_transport } from '../src/audio/transport.js'
 import { control_socket_path } from '../src/audio/control.js'
@@ -19,9 +19,7 @@ const start_worker = async (options = {}) => {
   const transport = options.transport ?? create_memory_transport({ peer_uid: UID })
   const notices = { ready: 0, status: [], log: [] }
   let live = null
-  const raw_mode = options.default_engine_mode === true
-    ? undefined
-    : (options.engine_mode ?? 'fake')
+  const raw_mode = options.default_engine_mode === true ? undefined : (options.engine_mode ?? 'fake')
   const running = run_audio({
     env: { DOMINUX_RUNTIME_DIR: RUNTIME, ...(options.env ?? {}) },
     runtime: RUNTIME,

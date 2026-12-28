@@ -2,28 +2,28 @@
 // icon target scaling at 1x/1.5x/2x, dynamic dbusmenu apps, XEmbed quirks and
 // multi-output/bar-restart service workers.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { mkdir, remove } from 'rt:io'
 import {
-  VERIFICATION_MATRIX,
-  VERIFY_SCALES,
   checklist_lines,
   matrix_rows,
   required_matrix_ids,
+  VERIFICATION_MATRIX,
+  VERIFY_SCALES,
 } from '../src/tray/verification-matrix.js'
 import { decode_pixmap, nearest_pixmap, scale_down, target_metrics } from '../src/icon/scale.js'
 import { status_metrics } from '../src/tray/metrics.js'
 import { create_menu_client, MENU_IFACE } from '../src/tray/sni/menu.js'
 import {
-  EVENT,
-  FOCUS,
-  SELECTION_CLEAR,
-  XEMBED,
   apply_event,
   create_dock_model,
+  EVENT,
+  FOCUS,
   grab_key,
   parse_xembed_info,
   request_focus,
+  SELECTION_CLEAR,
+  XEMBED,
 } from '../src/tray/xembed.js'
 import { client_message, parse_event } from 'rt:x11/wire.js'
 import { item, menu, section } from '../src/tray/provider.js'
@@ -63,7 +63,14 @@ test('the verification manifest covers every required app class and scale', () =
     }
   }
   const fixed = [
-    'nextcloud', 'dropbox', 'steam', 'gtk-status-icon', 'wine', 'java-swing', 'multi-output', 'bar-restart',
+    'nextcloud',
+    'dropbox',
+    'steam',
+    'gtk-status-icon',
+    'wine',
+    'java-swing',
+    'multi-output',
+    'bar-restart',
   ]
   for (const id of fixed) {
     assert.ok(rows.some((entry) => entry.id === id), id)
@@ -114,10 +121,11 @@ const node = (id, entries, children = []) => [
   props_of(entries),
   children.map((child) => ({ signature: '(ia{sv}av)', value: child })),
 ]
-const toggle_layout = (state) => node(0, { 'children-display': 'submenu' }, [
-  node(1, { label: 'Sync', 'toggle-type': 'checkmark', 'toggle-state': state }),
-  node(2, { label: 'Account', 'children-display': 'submenu' }, [node(3, { label: 'Settings' })]),
-])
+const toggle_layout = (state) =>
+  node(0, { 'children-display': 'submenu' }, [
+    node(1, { label: 'Sync', 'toggle-type': 'checkmark', 'toggle-state': state }),
+    node(2, { label: 'Account', 'children-display': 'submenu' }, [node(3, { label: 'Settings' })]),
+  ])
 
 const fake_menu_bus = (state) => {
   const calls = []
@@ -177,10 +185,11 @@ test('dynamic-menu fixtures cover Nextcloud toggles, Dropbox layout updates and 
   assert.deepEqual(shown, [[0], [2]])
   nextcloud.stop()
 
-  const dropbox_layout = (label) => node(0, { 'children-display': 'submenu' }, [
-    node(1, { label }),
-    node(2, { label: 'More', 'children-display': 'submenu' }, [node(3, { label: 'Sync' })]),
-  ])
+  const dropbox_layout = (label) =>
+    node(0, { 'children-display': 'submenu' }, [
+      node(1, { label }),
+      node(2, { label: 'More', 'children-display': 'submenu' }, [node(3, { label: 'Sync' })]),
+    ])
   const dropbox_state = { revision: 1, layout: dropbox_layout('Sync') }
   const dropbox_bus = fake_menu_bus(dropbox_state)
   const dropbox = create_menu_client({ bus: dropbox_bus, service: 'org.dropbox', path: '/MenuBar' })
@@ -188,7 +197,11 @@ test('dynamic-menu fixtures cover Nextcloud toggles, Dropbox layout updates and 
   dropbox_state.revision = 2
   dropbox_state.layout = dropbox_layout('Updated')
   await dropbox_bus.deliver({
-    sender: 'org.dropbox', path: '/MenuBar', interface: MENU_IFACE, member: 'LayoutUpdated', body: [2, 0],
+    sender: 'org.dropbox',
+    path: '/MenuBar',
+    interface: MENU_IFACE,
+    member: 'LayoutUpdated',
+    body: [2, 0],
   })
   assert.equal(dropbox.dirty(), true)
   const updated = await dropbox.model({ title: 'Dropbox' })
@@ -198,7 +211,11 @@ test('dynamic-menu fixtures cover Nextcloud toggles, Dropbox layout updates and 
   const events = dropbox_bus.calls.filter((call) => call.member === 'Event').map((call) => call.body[1])
   assert.deepEqual(events, ['opened', 'closed'])
   await dropbox_bus.deliver({
-    sender: 'org.dropbox', path: '/MenuBar', interface: MENU_IFACE, member: 'LayoutUpdated', body: [1, 0],
+    sender: 'org.dropbox',
+    path: '/MenuBar',
+    interface: MENU_IFACE,
+    member: 'LayoutUpdated',
+    body: [1, 0],
   })
   assert.equal(dropbox.revision(), 2, 'stale revisions are ignored')
   dropbox.stop()
@@ -285,10 +302,11 @@ test('service workers serve two outputs and survive a bar restart with their sta
   const watcher = {
     started: true,
     items: () => [record],
-    menu_for: async () => menu({
-      title: 'Fixture',
-      sections: [section('', [item({ action: 'menu:1', label: 'One' })])],
-    }),
+    menu_for: async () =>
+      menu({
+        title: 'Fixture',
+        sections: [section('', [item({ action: 'menu:1', label: 'One' })])],
+      }),
     select: async () => true,
     menu_about_to_show: async () => true,
     menu_dirty: () => false,
@@ -296,7 +314,9 @@ test('service workers serve two outputs and survive a bar restart with their sta
   const notifications = {
     centre_open: false,
     summary: () => ({
-      count: 1, unread: 1, seq: 2,
+      count: 1,
+      unread: 1,
+      seq: 2,
       latest: { id: 1, app: 'Mail', summary: 'Hi', body: 'Body', tone: 'warn' },
     }),
     capabilities: () => ['body', 'actions'],
@@ -312,16 +332,19 @@ test('service workers serve two outputs and survive a bar restart with their sta
   try {
     const left = create_service_backend({ sni_path, notify_path, output: { x: 0, y: 0, width: 1920, height: 1080 } })
     const right = create_service_backend({
-      sni_path, notify_path, output: { x: 1920, y: 0, width: 1920, height: 1080 },
+      sni_path,
+      notify_path,
+      output: { x: 1920, y: 0, width: 1920, height: 1080 },
     })
-    const synced = () => wait_for(async () => {
-      await left.poll()
-      await right.poll()
-      const left_state = left.state()
-      const right_state = right.state()
-      return left_state.items.length === 1 && right_state.items.length === 1 &&
-        left_state.notify.count === 1 && right_state.notify.count === 1
-    })
+    const synced = () =>
+      wait_for(async () => {
+        await left.poll()
+        await right.poll()
+        const left_state = left.state()
+        const right_state = right.state()
+        return left_state.items.length === 1 && right_state.items.length === 1 &&
+          left_state.notify.count === 1 && right_state.notify.count === 1
+      })
     assert.equal(await synced(), true)
     assert.equal(left.state().items[0].title, 'Fixture')
     assert.equal(right.state().items[0].title, 'Fixture')
@@ -337,12 +360,17 @@ test('service workers serve two outputs and survive a bar restart with their sta
     assert.equal(await wait_for(() => sni.status().clients === 0 && notify.status().clients === 0), true)
 
     const restarted = create_service_backend({
-      sni_path, notify_path, output: { x: 0, y: 0, width: 1920, height: 1080 },
+      sni_path,
+      notify_path,
+      output: { x: 0, y: 0, width: 1920, height: 1080 },
     })
-    assert.equal(await wait_for(async () => {
-      await restarted.poll()
-      return restarted.state().items.length === 1 && restarted.state().notify.count === 1
-    }), true)
+    assert.equal(
+      await wait_for(async () => {
+        await restarted.poll()
+        return restarted.state().items.length === 1 && restarted.state().notify.count === 1
+      }),
+      true,
+    )
     assert.equal(restarted.state().items[0].title, 'Fixture')
     assert.equal(restarted.state().notify.latest.summary, 'Hi')
     await restarted.close()

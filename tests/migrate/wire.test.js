@@ -1,6 +1,6 @@
 // wire — framing, versioning, checksums and byte strings.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { decode_snapshot, encode_snapshot, HEADER_BYTES, WIRE_VERSION } from '../../src/server/migrate/wire.js'
 
 const sample = () => ({

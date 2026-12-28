@@ -1,6 +1,6 @@
 // session pam — the PAM environment merge, without opening a real session.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { merge_pam_env, pam_env } from '../tools/session/pam.js'
 
 await test('pam_env keeps the session id and drops keys the runner owns', () => {

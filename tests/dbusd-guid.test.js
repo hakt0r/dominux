@@ -1,4 +1,4 @@
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { is_valid_guid, new_guid } from '../src/dbusd/guid.js'
 
 const HEX32 = /^[0-9a-f]{32}$/

@@ -1,20 +1,19 @@
-import { test, assert } from 'test:runner'
-import {
-  create_seat_watcher,
-  discover_seat_scope,
-  server_seat_config,
-} from '../src/seat/watch.js'
+import { assert, test } from 'test:runner'
+import { create_seat_watcher, discover_seat_scope, server_seat_config } from '../src/seat/watch.js'
 import { start_seat_discovery, stop_seat_discovery, tick_seat_discovery } from '../src/server/discovery.js'
 import { build_plan } from '../src/seat/plan.js'
 import { probe_seats } from '../src/seat/probe.js'
 
 const encoder = new TextEncoder()
-const uevent = (action, devpath, extra = []) => encoder.encode([
-  `${action}@${devpath}`,
-  `ACTION=${action}`,
-  `DEVPATH=${devpath}`,
-  ...extra,
-].join('\0') + '\0')
+const uevent = (action, devpath, extra = []) =>
+  encoder.encode(
+    [
+      `${action}@${devpath}`,
+      `ACTION=${action}`,
+      `DEVPATH=${devpath}`,
+      ...extra,
+    ].join('\0') + '\0',
+  )
 
 const fake_transport = (messages = []) => {
   const state = { queue: [...messages], fd: 12, closed: [] }
@@ -23,7 +22,10 @@ const fake_transport = (messages = []) => {
     open: async () => state.fd,
     bind: async () => null,
     recv: async () => (state.queue.length === 0 ? null : state.queue.shift()),
-    close: async (fd) => { state.closed.push(fd); return null },
+    close: async (fd) => {
+      state.closed.push(fd)
+      return null
+    },
   }
 }
 
@@ -100,11 +102,14 @@ await test('the watcher rescans on debounced ID_SEAT uevents and reports changes
 })
 
 await test('discover_seat_scope merges udev and sysfs into per-seat device lists', async () => {
-  const result = await discover_seat_scope(config(), readers([
-    { name: 'a', text: 'E:DEVNAME=/dev/input/event0\nE:ID_SEAT=seat0\n' },
-    { name: 'b', text: 'E:DEVNAME=/dev/input/event1\nE:ID_SEAT=seat1\n' },
-    { name: 'c', text: 'E:DEVNAME=/dev/dri/card1\nE:ID_SEAT=seat1\n' },
-  ], { inputs: [{ path: '/dev/input/event0', name: 'Keyboard A' }], cards: [] }))
+  const result = await discover_seat_scope(
+    config(),
+    readers([
+      { name: 'a', text: 'E:DEVNAME=/dev/input/event0\nE:ID_SEAT=seat0\n' },
+      { name: 'b', text: 'E:DEVNAME=/dev/input/event1\nE:ID_SEAT=seat1\n' },
+      { name: 'c', text: 'E:DEVNAME=/dev/dri/card1\nE:ID_SEAT=seat1\n' },
+    ], { inputs: [{ path: '/dev/input/event0', name: 'Keyboard A' }], cards: [] }),
+  )
   assert.equal(result.ok, true)
   assert.deepEqual(result.seats.seat0.inputs, ['/dev/input/event0'])
   assert.deepEqual(result.seats.seat0.names, ['Keyboard A'])

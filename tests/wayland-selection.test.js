@@ -1,7 +1,7 @@
 // wayland-selection — primary selection both ways, full mime streams and
 // bounded chunked supplies.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { selection_request_event } from 'rt:x11/server/protocol/events.js'
 import { change_property, get_property } from 'rt:x11/server/properties.js'
 import { decode_local_event } from 'rt:x11/server/selections.js'
@@ -149,9 +149,15 @@ await test('an X PRIMARY request reads the Wayland primary offer through primary
   const requestor = add_window(state, 0x5100, 6)
   host.answer('primary_read', () => 43)
   select_primary(bridge)
-  selections.installed.get(state.atoms.intern('PRIMARY'))(state, request_bytes(state, {
-    selection: 'PRIMARY', requestor: requestor.id, property: 'WL_PROP', target: 'UTF8_STRING',
-  }))
+  selections.installed.get(state.atoms.intern('PRIMARY'))(
+    state,
+    request_bytes(state, {
+      selection: 'PRIMARY',
+      requestor: requestor.id,
+      property: 'WL_PROP',
+      target: 'UTF8_STRING',
+    }),
+  )
   await settle()
   await bridge.sync()
   await bridge.sync()

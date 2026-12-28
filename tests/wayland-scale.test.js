@@ -1,6 +1,6 @@
 // wayland-scale — a live UI scale reaches every Wayland surface.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { create_state } from '../src/server/state.js'
 import { EVENT_TYPES } from '../src/wayland/events.js'
 import { apply_wayland_scale } from '../src/wayland/index.js'
@@ -144,16 +144,40 @@ await test('per-output scale config drives per-head outputs and surface preferre
     return 0
   }
   const commands = {
-    output_meta: record('output_meta'), output_add: record('output_add'),
-    output_logical: record('output_logical'), output_remove: record('output_remove'),
-    output_enter: record('output_enter'), output_leave: record('output_leave'),
+    output_meta: record('output_meta'),
+    output_add: record('output_add'),
+    output_logical: record('output_logical'),
+    output_remove: record('output_remove'),
+    output_enter: record('output_enter'),
+    output_leave: record('output_leave'),
     surface_scale: record('surface_scale'),
   }
   const heads = [
-    { name: 'eDP-1', outputId: 1, primary: true, active: true, x: 0, y: 0, width: 1920, height: 1080,
-      mmWidth: 300, mmHeight: 190, mode: { hdisplay: 1920, vdisplay: 1080, vrefresh: 60 } },
-    { name: 'DP-1', outputId: 2, active: true, x: 1920, y: 0, width: 1920, height: 1080,
-      mmWidth: 300, mmHeight: 190, mode: { hdisplay: 1920, vdisplay: 1080, vrefresh: 60 } },
+    {
+      name: 'eDP-1',
+      outputId: 1,
+      primary: true,
+      active: true,
+      x: 0,
+      y: 0,
+      width: 1920,
+      height: 1080,
+      mmWidth: 300,
+      mmHeight: 190,
+      mode: { hdisplay: 1920, vdisplay: 1080, vrefresh: 60 },
+    },
+    {
+      name: 'DP-1',
+      outputId: 2,
+      active: true,
+      x: 1920,
+      y: 0,
+      width: 1920,
+      height: 1080,
+      mmWidth: 300,
+      mmHeight: 190,
+      mode: { hdisplay: 1920, vdisplay: 1080, vrefresh: 60 },
+    },
   ]
   const surface = { id: 1, x: 2000, y: 10, width: 500, height: 300, mapped: true }
   const state = {

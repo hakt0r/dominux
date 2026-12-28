@@ -1,16 +1,16 @@
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import {
-  LEASE_FD_TOKEN,
-  MAX_LEASE_LINE_BYTES,
-  SEATD_SOCKET,
   decode_lease_frame,
   encode_lease_frame,
   error_reply,
   lease_fd,
+  LEASE_FD_TOKEN,
   lease_request,
+  MAX_LEASE_LINE_BYTES,
   ok_reply,
   release_request,
   revoke_request,
+  SEATD_SOCKET,
   status_request,
   validate_lease_objects,
   validate_lease_reply,
@@ -108,7 +108,11 @@ await test('fd lists are bounded and must be non-negative integers', () => {
 
 await test('encode rejects large metadata frames', () => {
   const planes = Array.from({ length: 20000 }, (_, index) => index + 1)
-  const request = lease_request({ seat: 'seat1', card: '/dev/dri/card0', objects: { crtcs: [1], connectors: [1], planes } })
+  const request = lease_request({
+    seat: 'seat1',
+    card: '/dev/dri/card0',
+    objects: { crtcs: [1], connectors: [1], planes },
+  })
   const rejected = encode_lease_frame(request)
   assert.equal(rejected.ok, false)
   assert.ok(rejected.errors[0].includes('exceeds'))

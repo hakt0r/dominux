@@ -1,6 +1,3 @@
-// runtime — one private runtime directory per seat, session and display. A
-// session that is killed must never hand its stale bus or sound socket to the
-// next one.
 export const session_label = (session, display, seat = null) =>
   seat === null || seat === undefined || seat === '' ? `${session}-${display}` : `${session}-${seat}-${display}`
 export const session_runtime = (root, session, display, seat = null) =>

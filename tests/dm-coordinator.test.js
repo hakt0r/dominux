@@ -1,7 +1,7 @@
 // dm-coordinator — the root DM seat plan, lease fallback, per-seat worker
 // spawning and the fresh-cookie per-seat worker lifecycle.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import {
   coordinator_plan,
   lease_fallback,
@@ -10,12 +10,7 @@ import {
   seat_worker_argv,
   worker_env,
 } from '../tools/dm/coordinator.js'
-import {
-  run_fresh_seat,
-  seat_state_record,
-  worker_flags,
-  write_seat_state,
-} from '../tools/dm/worker.js'
+import { run_fresh_seat, seat_state_record, worker_flags, write_seat_state } from '../tools/dm/worker.js'
 import { parse_state } from '../src/seat/state.js'
 
 const roots = { stateDir: '/state', runDir: '/run' }
@@ -64,12 +59,16 @@ const memory_io = () => {
     files,
     io: {
       mkdir: async () => {},
-      write: async (path, text) => { files.set(path, text) },
+      write: async (path, text) => {
+        files.set(path, text)
+      },
       rename: async (from, to) => {
         files.set(to, files.get(from))
         files.delete(from)
       },
-      remove: async (path) => { files.delete(path) },
+      remove: async (path) => {
+        files.delete(path)
+      },
       suffix: 'test',
     },
   }
@@ -101,7 +100,11 @@ await test('lease fallback keeps one active handover seat per shared card', asyn
   assert.equal(shared.plans[0].server.env.DOMINUX_VT_MODE, 'handover')
   assert.equal(shared.plans[0].server.env.DOMINUX_SEAT_LEASE, undefined)
   assert.equal(shared.plans[0].leaseRequired, false)
-  assert.deepEqual(shared.deferred, [{ seat: 'seat1', card: '/dev/dri/card0', reason: 'lease unavailable for shared card' }])
+  assert.deepEqual(shared.deferred, [{
+    seat: 'seat1',
+    card: '/dev/dri/card0',
+    reason: 'lease unavailable for shared card',
+  }])
   const direct = lease_fallback(shared.plans, { leaseAvailable: false })
   assert.equal(direct.plans.length, 1)
 })
@@ -111,8 +114,21 @@ await test('per-seat worker argv carries seat, display, VT, VT mode and profile'
   const seat1 = planned.plans.find((plan) => plan.id === 'seat1')
   const argv = seat_worker_argv(['dominux'], seat1)
   assert.deepEqual(argv, [
-    'dominux', 'dm', 'greeter', '--seat', 'seat1', '--display', ':2',
-    '--vt', '2', '--vt-mode', 'seat', '--session', 'minimal', '--fresh', '--no-auto-activate',
+    'dominux',
+    'dm',
+    'greeter',
+    '--seat',
+    'seat1',
+    '--display',
+    ':2',
+    '--vt',
+    '2',
+    '--vt-mode',
+    'seat',
+    '--session',
+    'minimal',
+    '--fresh',
+    '--no-auto-activate',
   ])
   const env = worker_env(seat1)
   assert.equal(env.DOMINUX_SEAT, 'seat1')
@@ -122,13 +138,21 @@ await test('per-seat worker argv carries seat, display, VT, VT mode and profile'
   assert.equal(env.DOMINUX_SEAT_CARDS, '/dev/dri/card1')
   assert.equal(env.DOMINUX_SEAT_OUTPUTS, 'HDMI-A-1')
   assert.equal(env.DOMINUX_DISPLAY, '/run/seats/seat1/display.json')
-  assert.equal(worker_flags({ ...seat1, id: 'seat1', display: 2, vt: 2, vtMode: 'seat', profile: 'minimal' }).fresh, true)
+  assert.equal(
+    worker_flags({ ...seat1, id: 'seat1', display: 2, vt: 2, vtMode: 'seat', profile: 'minimal' }).fresh,
+    true,
+  )
 })
 
 await test('the coordinator starts the hosted broker and spawns one worker per seat', async () => {
   const spawned = []
   const brokerOptions = []
-  const broker = { stopped: false, stop: async () => { broker.stopped = true } }
+  const broker = {
+    stopped: false,
+    stop: async () => {
+      broker.stopped = true
+    },
+  }
   const code = await run_coordinator({}, {
     loaded: { ok: true, config: shared_config() },
     probe: {},
@@ -183,8 +207,14 @@ await test('dry-run prints the broker and worker commands without spawning', asy
       loaded: { ok: true, config: shared_config() },
       probe: {},
       prefix: ['dominux'],
-      start_broker: async () => { started += 1; return null },
-      spawn: async () => { spawned += 1; return { status: Promise.resolve({ code: 0 }) } },
+      start_broker: async () => {
+        started += 1
+        return null
+      },
+      spawn: async () => {
+        spawned += 1
+        return { status: Promise.resolve({ code: 0 }) }
+      },
     })
     assert.equal(code, 0)
   } finally {
@@ -307,7 +337,11 @@ await test('worker state records include per-seat paths and server pid updates',
     log: '/run/dominux/seats/seat1/dm-server.log',
     stateFile: '/run/dominux/seats/seat1.json',
   }
-  const record = seat_state_record(seat, 'greeter', { dmPid: 12, serverPid: 13, cookieRoot: '/run/dominux/seats/seat1/auth/root-a' })
+  const record = seat_state_record(seat, 'greeter', {
+    dmPid: 12,
+    serverPid: 13,
+    cookieRoot: '/run/dominux/seats/seat1/auth/root-a',
+  })
   assert.equal(record.seat, 'seat1')
   assert.equal(record.state, 'greeter')
   assert.equal(record.serverPid, 13)

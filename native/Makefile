@@ -51,9 +51,11 @@ PW_OBJECTS = $(BUILD)/pw.o $(BUILD)/pw_load.o $(BUILD)/pw_registry.o \
 PW_LINK = -pthread -ldl
 endif
 
-WAYLAND_MODULES = activation buffers commands constraints core data dmabuf \
-	decoration icon idle input input_extra input_method input_panel interfaces \
-	output presentation seat shm start subsurface surface syncobj text_input \
+WAYLAND_MODULES = activation buffers capture capture_frame commands compositor \
+	constraints core cursor_shape data data_device data_dnd data_primary data_stream \
+	dmabuf dmabuf_config decoration events icon idle input input_extra input_method \
+	input_panel interfaces interfaces_ext interfaces_m4 layer output presentation \
+	screencopy seat shm start subsurface surface syncobj text_input text_input_cmds \
 	toplevel xdg xdg_output
 WAYLAND_WL_SOURCES = wayland-util wayland-server wayland-shm event-loop \
 	connection wayland-os wayland-protocol
@@ -80,9 +82,10 @@ WAYLAND_SCANNER := $(shell command -v wayland-scanner 2>/dev/null)
 POPUP_PC := $(shell pkg-config --exists gtk+-3.0 webkit2gtk-4.1 2>/dev/null && echo yes)
 POPUP_PKG_CFLAGS := $(shell pkg-config --cflags gtk+-3.0 webkit2gtk-4.1 2>/dev/null)
 POPUP_PKG_LIBS := $(shell pkg-config --libs gtk+-3.0 webkit2gtk-4.1 2>/dev/null)
-POPUP_OBJECTS = $(BUILD)/popup.o
+POPUP_OBJECTS = $(BUILD)/popup.o $(BUILD)/popup_document.o $(BUILD)/popup_window.o \
+	$(BUILD)/popup_focus.o $(BUILD)/popup_input.o $(BUILD)/popup_snapshot.o
 
-AUDIO_OBJECTS = $(BUILD)/audio/audio.o $(BUILD)/audio/audio_device.o \
+AUDIO_OBJECTS = $(BUILD)/audio/audio.o $(BUILD)/audio/audio_device.o $(BUILD)/audio/audio_device_scan.o \
 	$(BUILD)/audio/audio_engine.o $(BUILD)/audio/audio_stream.o \
 	$(BUILD)/audio/audio_worker.o $(BUILD)/audio/audio_alsa.o \
 	$(BUILD)/audio/audio_pcm.o $(BUILD)/audio/audio_load.o \
@@ -139,13 +142,18 @@ $(BUILD)/vendor/libffi/x86: $(BUILD)/vendor/libffi
 $(BUILD)/vendor:
 	mkdir -p $(BUILD)/vendor
 
-$(BUILD)/dominux_shim.o: dominux_shim.c dominux_shim.h dominux_export.h | $(BUILD)
+SHIM_OBJECTS = $(BUILD)/dominux_shim.o $(BUILD)/shim_socket.o $(BUILD)/shim_io.o $(BUILD)/shim_proc.o
+
+$(BUILD)/dominux_shim.o: dominux_shim.c dominux_shim.h dominux_shim_internal.h dominux_export.h | $(BUILD)
 	$(CC) $(CFLAGS) -I. -c -o $@ dominux_shim.c
+
+$(BUILD)/shim_%.o: shim_%.c dominux_shim.h dominux_shim_internal.h dominux_export.h | $(BUILD)
+	$(CC) $(CFLAGS) -I. -c -o $@ $<
 
 $(PW_OBJECTS): $(BUILD)/%.o: %.c pw.h dominux_export.h | $(BUILD)
 	$(CC) $(CFLAGS) $(PW_CFLAGS) -pthread -c -o $@ $<
 
-$(LIB): $(BUILD)/dominux_shim.o $(PW_OBJECTS) $(CURDIR)/dominux_shim.map
+$(LIB): $(SHIM_OBJECTS) $(PW_OBJECTS) $(CURDIR)/dominux_shim.map
 	$(CC) $(LDFLAGS_COMMON) -Wl,-soname,$(SONAME) \
 		-Wl,--version-script=$(CURDIR)/dominux_shim.map \
 		-o $@ $(filter %.o,$^) $(PW_LINK)
@@ -199,7 +207,7 @@ $(ICON_LIB): $(ICON_OBJECTS) $(CURDIR)/icon/icon.map
 $(ICON_SONAME): $(ICON_LIB)
 	ln -sf $(ICON_LIB) $@
 
-$(BUILD)/wayland/%.o: wayland/%.c wayland/internal.h wayland.h \
+$(BUILD)/wayland/%.o: wayland/%.c $(wildcard wayland/internal*.h) wayland_event.h wayland.h \
 	protocol/xdg-shell-server-protocol.h \
 	protocol/fractional-scale-v1-server-protocol.h \
 	protocol/linux-dmabuf-unstable-v1-server-protocol.h \
@@ -252,8 +260,11 @@ $(WL_SONAME): $(WL_LIB)
 	ln -sf $(WL_LIB) $@
 
 ifeq ($(POPUP_PC),yes)
-$(BUILD)/popup.o: popup/popup.c popup/popup.h dominux_export.h | $(BUILD)
+$(BUILD)/popup.o: popup/popup.c popup/popup.h popup/popup_internal.h dominux_export.h | $(BUILD)
 	$(CC) $(POPUP_CFLAGS) $(POPUP_PKG_CFLAGS) -I. -c -o $@ popup/popup.c
+
+$(BUILD)/popup_%.o: popup/popup_%.c popup/popup.h popup/popup_internal.h dominux_export.h | $(BUILD)
+	$(CC) $(POPUP_CFLAGS) $(POPUP_PKG_CFLAGS) -I. -c -o $@ $<
 
 $(POPUP_LIB): $(POPUP_OBJECTS) $(CURDIR)/popup/popup.map
 	$(CC) $(LDFLAGS_COMMON) -Wl,-soname,$(POPUP_SONAME) \

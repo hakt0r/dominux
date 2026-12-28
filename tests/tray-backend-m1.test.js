@@ -1,4 +1,4 @@
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { create_embedded_backend, icon_hash } from '../src/tray/backend.js'
 import { item, menu, section } from '../src/tray/provider.js'
 

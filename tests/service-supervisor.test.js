@@ -1,16 +1,23 @@
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { normalize } from '../src/service/definition.js'
 import { build_plan } from '../src/service/plan.js'
 import { create_supervisor, result_code } from '../src/service/supervisor.js'
-import { fake_clock, fake_child, flush_microtasks } from './fixtures/service/helpers.js'
+import { fake_child, fake_clock, flush_microtasks } from './fixtures/service/helpers.js'
 
-const ROOTS = Object.freeze({ scope: 'session', session_id: 'test', runtime: '/run/dominux-test', state: '/state/dominux-test', log: '/log/dominux-test' })
-
-const definitions_of = (defs) => defs.map((raw) => {
-  const normalized = normalize({ scope: 'session', exec: { binary: 'true' }, ready: 'immediate', ...raw })
-  assert.equal(normalized.ok, true, `${raw.name}: ${JSON.stringify(normalized.errors)}`)
-  return normalized.definition
+const ROOTS = Object.freeze({
+  scope: 'session',
+  session_id: 'test',
+  runtime: '/run/dominux-test',
+  state: '/state/dominux-test',
+  log: '/log/dominux-test',
 })
+
+const definitions_of = (defs) =>
+  defs.map((raw) => {
+    const normalized = normalize({ scope: 'session', exec: { binary: 'true' }, ready: 'immediate', ...raw })
+    assert.equal(normalized.ok, true, `${raw.name}: ${JSON.stringify(normalized.errors)}`)
+    return normalized.definition
+  })
 
 const until = async (predicate) => {
   for (let index = 0; index < 400; index++) {
@@ -55,7 +62,9 @@ const harness = (raw_defs, options = {}) => {
     spawn,
     ensure_dir: async () => {},
     rotate_log: false,
-    write_state: async (doc) => { docs.push(doc) },
+    write_state: async (doc) => {
+      docs.push(doc)
+    },
     sweep: false,
     bind_sockets: false,
     bind_notify: false,
@@ -236,13 +245,23 @@ await test('requires failure propagates while wants is best effort', async () =>
 await test('attach passes sweep:false and never sweeps the cgroup', async () => {
   const calls = []
   const ctx = harness([{ name: 'worker' }], {
-    supervisor: { sweep: false, cgroup_sweep: async (signal) => { calls.push(signal) } },
+    supervisor: {
+      sweep: false,
+      cgroup_sweep: async (signal) => {
+        calls.push(signal)
+      },
+    },
   })
   await ctx.supervisor.start()
   await ctx.supervisor.stop()
   assert.deepEqual(calls, [])
   const normal = harness([{ name: 'worker' }], {
-    supervisor: { sweep: true, cgroup_sweep: async (signal) => { calls.push(signal) } },
+    supervisor: {
+      sweep: true,
+      cgroup_sweep: async (signal) => {
+        calls.push(signal)
+      },
+    },
   })
   await normal.supervisor.start()
   await normal.supervisor.stop()
@@ -251,7 +270,12 @@ await test('attach passes sweep:false and never sweeps the cgroup', async () => 
 
 await test('dbus-name readiness activates when the probe reports ownership', async () => {
   const seen = []
-  const ctx = harness([{ name: 'notify', ready: 'dbus-name', readyName: 'org.freedesktop.Notifications', readyBus: 'system' }], {
+  const ctx = harness([{
+    name: 'notify',
+    ready: 'dbus-name',
+    readyName: 'org.freedesktop.Notifications',
+    readyBus: 'system',
+  }], {
     supervisor: {
       probe: {
         dbus_name: async (name, bus) => {

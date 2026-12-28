@@ -1,8 +1,8 @@
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { valid_signature } from '../src/dbus/codec.js'
 import {
-  MAX_NAME_LENGTH,
   decode_utf8,
+  MAX_NAME_LENGTH,
   validate_bus_name,
   validate_bus_namespace,
   validate_error_name,
@@ -82,7 +82,17 @@ await test('interface, member and error names follow their distinct grammars', (
 })
 
 await test('signature validation enforces syntax, length and nesting limits', () => {
-  accepted(validate_signature, ['', 'y', 'a{sv}', 'a{bs}', '(ii)', 'a{sa{sv}}', 'a{ii}', `${'a'.repeat(32)}y`, 'y'.repeat(255)])
+  accepted(validate_signature, [
+    '',
+    'y',
+    'a{sv}',
+    'a{bs}',
+    '(ii)',
+    'a{sa{sv}}',
+    'a{ii}',
+    `${'a'.repeat(32)}y`,
+    'y'.repeat(255),
+  ])
   rejected(validate_signature, [
     'a',
     '{sv}',

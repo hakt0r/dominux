@@ -1,4 +1,4 @@
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { build_message, peek_header } from '../src/dbus/message.js'
 import { create_framer } from '../src/dbusd/framing.js'
 
@@ -13,8 +13,7 @@ const concat = (parts) => {
   return out
 }
 
-const frame_call = (serial, member = 'Hi') =>
-  build_message({ type: 'method_call', serial, path: '/a', member })
+const frame_call = (serial, member = 'Hi') => build_message({ type: 'method_call', serial, path: '/a', member })
 
 const frame_signal = (serial, payload) =>
   build_message({

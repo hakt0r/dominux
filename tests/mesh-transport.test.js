@@ -1,28 +1,27 @@
-import { test, assert } from 'test:runner'
-import {
-  create_listener,
-  create_memory_pair,
-  connect_to,
-} from '../src/mesh/transport.js'
+import { assert, test } from 'test:runner'
+import { connect_to, create_listener, create_memory_pair } from '../src/mesh/transport.js'
 import { encode_frame, HEADER_BYTES, MAGIC, MAX_METADATA_BYTES } from '../src/mesh/wire.js'
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
-const once = (connection, kind, timeout_ms = 1000) => new Promise((resolve, reject) => {
-  let off = null
-  const timer = setTimeout(() => {
-    if (off !== null) off()
-    reject(new Error(`timed out waiting for ${kind}`))
-  }, timeout_ms)
-  const handler = (value) => {
-    clearTimeout(timer)
-    if (off !== null) off()
-    resolve(value)
-  }
-  off = kind === 'message' ? connection.on_message(handler)
-    : kind === 'close' ? connection.on_close(handler)
+const once = (connection, kind, timeout_ms = 1000) =>
+  new Promise((resolve, reject) => {
+    let off = null
+    const timer = setTimeout(() => {
+      if (off !== null) off()
+      reject(new Error(`timed out waiting for ${kind}`))
+    }, timeout_ms)
+    const handler = (value) => {
+      clearTimeout(timer)
+      if (off !== null) off()
+      resolve(value)
+    }
+    off = kind === 'message'
+      ? connection.on_message(handler)
+      : kind === 'close'
+      ? connection.on_close(handler)
       : connection.on_error(handler)
-})
+  })
 
 const malformed_ops = (chunks) => {
   const calls = { closed: 0, sends: [] }
@@ -49,7 +48,9 @@ const malformed_ops = (chunks) => {
         await sleep(1)
         return 0
       },
-      close: async () => { calls.closed += 1 },
+      close: async () => {
+        calls.closed += 1
+      },
       set_nodelay: async () => null,
       peer_addr: async () => '127.0.0.1:1',
     },
@@ -83,7 +84,9 @@ await test('memory pair delivers encoded frames both ways and closes both ends',
 
 await test('real loopback TCP listener and connector exchange DMSH frames', async () => {
   let resolve_accepted = null
-  const accepted = new Promise((resolve) => { resolve_accepted = resolve })
+  const accepted = new Promise((resolve) => {
+    resolve_accepted = resolve
+  })
   const listener = await create_listener({
     host: '127.0.0.1',
     port: 0,
@@ -196,7 +199,9 @@ await test('outbound queue backpressure and partial writes are bounded', async (
       await sleep(1)
       return 0
     },
-    close: async () => { calls.closed += 1 },
+    close: async () => {
+      calls.closed += 1
+    },
     set_nodelay: async () => null,
     peer_addr: async () => '127.0.0.1:2',
   }

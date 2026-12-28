@@ -1,6 +1,6 @@
 // displayfd — the parent reads the display number it must use, and nothing else.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { choose_display, encode_display, report_displayfd } from '../src/backend/displayfd.js'
 
 const bytes_of = (bytes) => [...bytes]

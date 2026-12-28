@@ -1,4 +1,4 @@
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { connect } from '../src/dbus/bus.js'
 import { build_message, parse_message } from '../src/dbus/message.js'
 import { reconnect_delay, reconnect_options } from '../src/dbus/reconnect.js'

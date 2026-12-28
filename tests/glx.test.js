@@ -1,7 +1,7 @@
 // GLX wire replies: counts are derived from the config table, alpha matches
 // the visual it names, and nested backends never advertise GLX or DRI3.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { GLX, GLX_FBCONFIG, GLX_STRING, GLX_TEXTURE_TARGET } from 'rt:x11/server/protocol/glx.js'
 import { EXTENSIONS } from 'rt:x11/server/protocol/extensions.js'
 import { open_client, request, send, u32 } from './wire.js'
@@ -114,7 +114,10 @@ await test('GLX version, vendor and extension strings agree', () => {
   const { state, client } = open_client()
   const major = glx_major(state)
 
-  const version = reply_bytes(send(state, client, request(major, GLX.QueryVersion, [...u32(1), ...u32(4)])), 'QueryVersion')
+  const version = reply_bytes(
+    send(state, client, request(major, GLX.QueryVersion, [...u32(1), ...u32(4)])),
+    'QueryVersion',
+  )
   const serverMajor = u32_at(version, 8)
   const serverMinor = u32_at(version, 12)
 

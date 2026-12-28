@@ -1,14 +1,11 @@
 // seat-lease-io — KMS lease struct/ioctl encoding, the leased-card open path
 // and the root DM broker's JSON+SCM_RIGHTS protocol.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { mkdir, remove } from 'rt:io'
 import {
+  acquire_lease,
   CREATE_LEASE,
-  GET_LEASE,
-  LEASE_FLAG_CLOEXEC,
-  LEASE_IOCTL,
-  REVOKE_LEASE,
   create_lease,
   decode_create_lease,
   decode_get_lease,
@@ -16,15 +13,18 @@ import {
   encode_create_lease,
   encode_get_lease,
   encode_revoke_lease,
+  GET_LEASE,
   get_lease,
-  acquire_lease,
   lease_card_config,
+  LEASE_FLAG_CLOEXEC,
+  LEASE_IOCTL,
   lease_object_ids,
   lease_objects_for_card,
   lease_status,
   open_lease_card,
   release_lease_request,
   request_lease,
+  REVOKE_LEASE,
   revoke_lease,
 } from '../src/backend/lease.js'
 import { load_shim } from '../src/backend/shim.js'
@@ -118,9 +118,15 @@ const make_lease_shim = () => {
     errno: () => 22,
     strerror: async () => 'Invalid argument',
     requests,
-    set_create: (value) => { create_response = value },
-    set_ids: (ids) => { get_ids = ids },
-    set_fail: (value) => { fail = value },
+    set_create: (value) => {
+      create_response = value
+    },
+    set_ids: (ids) => {
+      get_ids = ids
+    },
+    set_fail: (value) => {
+      fail = value
+    },
   }
 }
 
@@ -205,7 +211,12 @@ await test('a seat lease request derives its connector, CRTC and plane object se
   const closed = []
   const asked = []
   const acquired = await acquire_lease({ seat: 'seat1', card: '/dev/dri/card0', outputs: ['DP-1'] }, {
-    shim: { close: async (fd) => { closed.push(fd); return 0 } },
+    shim: {
+      close: async (fd) => {
+        closed.push(fd)
+        return 0
+      },
+    },
     open: async (path) => ({
       ...card,
       path,

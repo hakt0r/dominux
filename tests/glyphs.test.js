@@ -1,13 +1,15 @@
 // glyphs — atlas deduplication and rectangle reuse.
 
-import { test, assert } from 'test:runner'
-import { ensure_atlas, upload_glyph, release_glyph } from '../src/backend/glyphs.js'
+import { assert, test } from 'test:runner'
+import { ensure_atlas, release_glyph, upload_glyph } from '../src/backend/glyphs.js'
 
 const fake_state = () => {
   const uploads = []
   const renderer = {
     image: (width, height) => ({ width, height }),
-    upload: async (image, area) => { uploads.push(area) },
+    upload: async (image, area) => {
+      uploads.push(area)
+    },
     queue: () => {},
   }
   return { state: { backend: { renderer } }, uploads }

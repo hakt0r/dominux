@@ -1,6 +1,6 @@
 // log — the level filter, the injectable Sink and the -logfile path.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { readFile, remove } from 'rt:io'
 import { create_log, file_sink, open_log } from '../src/log.js'
 

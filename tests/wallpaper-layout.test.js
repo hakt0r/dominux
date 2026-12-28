@@ -1,4 +1,4 @@
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { readFile } from 'rt:io'
 import { MARK_GAP, MARK_OFFSET, MARK_SIZE, wallpaper_lockup } from '../contrib/wallpaper/lockup.js'
 

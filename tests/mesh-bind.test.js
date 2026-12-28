@@ -1,20 +1,20 @@
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import {
   AUTH_MODES,
   COOKIE_AUTH,
-  MESH_DEFAULT_BIND_HOST,
-  NO_AUTH,
-  X11_DEFAULT_BIND_HOST,
   format_host_port,
   is_loopback_host,
   is_wildcard_host,
   mesh_bind_policy,
+  MESH_DEFAULT_BIND_HOST,
+  NO_AUTH,
   parse_bind_host,
   parse_host_port,
   parse_x11_bind_flags,
   resolve_x11_bind_host,
   validate_bind_host,
   x11_auth_policy,
+  X11_DEFAULT_BIND_HOST,
 } from '../src/mesh/bind.js'
 import { normalize_config, validate_config } from '../src/mesh/config.js'
 import { merge_config } from '../src/config.js'
@@ -24,22 +24,40 @@ import { prepare_x_adapters } from '../src/mesh/service.js'
 
 await test('bind host parsing handles IPv4, IPv6, hostnames, wildcards and invalid text', () => {
   assert.deepEqual(parse_bind_host('127.0.0.1'), {
-    host: '127.0.0.1', family: 'ipv4', loopback: true, wildcard: false,
+    host: '127.0.0.1',
+    family: 'ipv4',
+    loopback: true,
+    wildcard: false,
   })
   assert.deepEqual(parse_bind_host('100.64.0.1'), {
-    host: '100.64.0.1', family: 'ipv4', loopback: false, wildcard: false,
+    host: '100.64.0.1',
+    family: 'ipv4',
+    loopback: false,
+    wildcard: false,
   })
   assert.deepEqual(parse_bind_host('0.0.0.0'), {
-    host: '0.0.0.0', family: 'wildcard', loopback: false, wildcard: true,
+    host: '0.0.0.0',
+    family: 'wildcard',
+    loopback: false,
+    wildcard: true,
   })
   assert.deepEqual(parse_bind_host('[::1]'), {
-    host: '::1', family: 'ipv6', loopback: true, wildcard: false,
+    host: '::1',
+    family: 'ipv6',
+    loopback: true,
+    wildcard: false,
   })
   assert.deepEqual(parse_bind_host('::'), {
-    host: '::', family: 'wildcard', loopback: false, wildcard: true,
+    host: '::',
+    family: 'wildcard',
+    loopback: false,
+    wildcard: true,
   })
   assert.deepEqual(parse_bind_host('2001:db8::1'), {
-    host: '2001:db8::1', family: 'ipv6', loopback: false, wildcard: false,
+    host: '2001:db8::1',
+    family: 'ipv6',
+    loopback: false,
+    wildcard: false,
   })
   assert.equal(parse_bind_host('localhost').loopback, true)
   assert.equal(parse_bind_host('wg0.example').family, 'hostname')
@@ -204,10 +222,17 @@ const memory_io = () => {
     files,
     io: {
       mkdir: async () => {},
-      write: async (path, text) => { files.set(path, text) },
+      write: async (path, text) => {
+        files.set(path, text)
+      },
       chmod: async () => {},
-      rename: async (from, to) => { files.set(to, files.get(from)); files.delete(from) },
-      remove: async (path) => { files.delete(path) },
+      rename: async (from, to) => {
+        files.set(to, files.get(from))
+        files.delete(from)
+      },
+      remove: async (path) => {
+        files.delete(path)
+      },
       read: async (path) => {
         if (!files.has(path)) throw new Error('ENOENT')
         return files.get(path)
@@ -228,7 +253,11 @@ await test('mesh CLI service init accepts --bind and --auth and warns on remote 
     out: (line) => out.push(line),
     err: (line) => err.push(line),
   }
-  const code = await run(['service', 'init', '--id', 'desktop-a', '--bind', '100.64.0.1', '--auth', 'none'], {}, options)
+  const code = await run(
+    ['service', 'init', '--id', 'desktop-a', '--bind', '100.64.0.1', '--auth', 'none'],
+    {},
+    options,
+  )
   assert.equal(code, 0, err.join('\n'))
   assert.ok(err.some((line) => line.includes('warning') && line.includes('WireGuard')))
   const saved = JSON.parse(memory.files.get('/cfg/dominux/mesh.json'))

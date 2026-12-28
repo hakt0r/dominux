@@ -1,9 +1,9 @@
 // theme-assets — the session copies the known theme files without listing the
 // source directory, so embedded (compiled-in) assets work.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { mkdir, readFile, remove, writeFile } from 'rt:io'
-import { THEME_FILES, ensure_theme } from '../tools/session/assets.js'
+import { ensure_theme, THEME_FILES } from '../tools/session/assets.js'
 
 const root = `/tmp/dominux-theme-${Date.now()}`
 
@@ -23,6 +23,10 @@ await test('ensure_theme copies the known files and keeps a user edit', async ()
   assert.equal(await readFile(`${target}/rofi.rasi`, { encoding: 'utf8' }), 'default rofi.rasi\n')
   await writeFile(`${target}/Xresources`, 'edited Xresources\n')
   await ensure_theme(source, target)
-  assert.equal(await readFile(`${target}/Xresources`, { encoding: 'utf8' }), 'edited Xresources\n', 'a user edit survives')
+  assert.equal(
+    await readFile(`${target}/Xresources`, { encoding: 'utf8' }),
+    'edited Xresources\n',
+    'a user edit survives',
+  )
   await remove(root, { recursive: true })
 })

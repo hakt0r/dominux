@@ -1,6 +1,7 @@
 #ifndef DOMINUX_POPUP_H
 #define DOMINUX_POPUP_H
 #include "../dominux_export.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -15,10 +16,14 @@ extern "C" {
 DX_EXPORT int dx_popup_open(const char *html, int x, int y, int width, int height);
 DX_EXPORT int dx_popup_update(const char *html);
 DX_EXPORT int dx_popup_prefetch(const char *html, int width, int height);
-DX_EXPORT int dx_popup_move(int x, int y, int width, int height); DX_EXPORT int dx_popup_eval(const char *script);
-DX_EXPORT int dx_popup_grab(int enable); DX_EXPORT int dx_popup_show(void); DX_EXPORT int dx_popup_close(void);
+DX_EXPORT int dx_popup_move(int x, int y, int width, int height);
+DX_EXPORT int dx_popup_eval(const char *script);
+DX_EXPORT int dx_popup_grab(int enable);
+DX_EXPORT int dx_popup_show(void);
+DX_EXPORT int dx_popup_close(void);
 DX_EXPORT int dx_popup_poll(char *buffer, int capacity);
-DX_EXPORT int dx_popup_frame(char *buffer, int capacity, char *meta); DX_EXPORT int dx_popup_alive(void);
+DX_EXPORT int dx_popup_frame(char *buffer, int capacity, char *meta);
+DX_EXPORT int dx_popup_alive(void);
 DX_EXPORT int dx_popup_abi(void);
 #ifdef __cplusplus
 }

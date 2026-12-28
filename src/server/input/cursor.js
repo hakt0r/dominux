@@ -9,11 +9,13 @@ const owned_cursor = (state, window) => {
     if (current.attributes?.cursor !== undefined && current.attributes.cursor !== 0) return current.attributes.cursor
     if (current.parent === 0) break
   }
-  return 0}
+  return 0
+}
 const grab_cursor = (state, master = null) => active_pointer(state, master)?.cursor ?? 0
 const pair_of = (state, master) =>
   master == null ? core_master(state) : resolve_master(state, master) ?? core_master(state)
-export const sync_pointer_cursor = (state, window, master = null) => { bind_state_aliases(state)
+export const sync_pointer_cursor = (state, window, master = null) => {
+  bind_state_aliases(state)
   const pair = pair_of(state, master)
   if (pair === null) return
   const target = window == null ? pointer_window(state, pair) : window
@@ -23,13 +25,18 @@ export const sync_pointer_cursor = (state, window, master = null) => { bind_stat
   if (previous === id) return
   if (record != null) record.resourceId = id
   if (id === 0) set_cursor(state, 'default', pair)
-  else apply_cursor(state, state.resources.get(id) ?? null, false, pair)}
-export const change_cursor = (state, master, window, cursor, deviceid = null) => { bind_state_aliases(state)
+  else apply_cursor(state, state.resources.get(id) ?? null, false, pair)
+}
+export const change_cursor = (state, master, window, cursor, deviceid = null) => {
+  bind_state_aliases(state)
   const pair = pair_of(state, master)
   if (pair === null) return null
   pair.cursor.xi = { window, cursor, deviceid: deviceid ?? pair.pointerId }
   pair.cursor.resourceId = cursor
   if (cursor === 0) set_cursor(state, 'default', pair)
-  else { const record = state.resources.get(cursor) ?? null
-    if (record !== null) apply_cursor(state, record, true, pair)}
-  return pair.cursor}
+  else {
+    const record = state.resources.get(cursor) ?? null
+    if (record !== null) apply_cursor(state, record, true, pair)
+  }
+  return pair.cursor
+}

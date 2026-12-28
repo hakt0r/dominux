@@ -1,23 +1,30 @@
 // multihead-singlehead — shrinking the layout back to one head restores the
 // single-head presentation path and direct-scanout eligibility.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { DRM_EVENT_HOTPLUG } from '../src/backend/drm_common.js'
 import { route_drm_event } from '../src/backend/drm-drain.js'
 import { randr_configure, randr_rescan } from '../src/backend/modeset.js'
 import { active_heads, multihead_guard } from '../src/backend/head-model.js'
 import { deactivate_multihead } from '../src/backend/head-mode.js'
-import { present_prime, present_cpu } from '../src/backend/kms-present.js'
+import { present_cpu, present_prime } from '../src/backend/kms-present.js'
 import { direct_scanout_eligible } from '../src/backend/scanout.js'
 import { ROOT_WINDOW } from '../src/server/state.js'
 import { HOTPLUG_DEBOUNCE_MS } from '../src/backend/hotplug.js'
-import { connector, makeCard, mode, change_of, setup, target_of } from './fixtures/multihead-harness.js'
+import { change_of, connector, makeCard, mode, setup, target_of } from './fixtures/multihead-harness.js'
 
 const enable = async (state, ops, connectorId, options = {}) => {
   const target = target_of(state, connectorId)
-  const result = await randr_configure(state, change_of(target, {
-    x: options.x ?? 0, y: options.y ?? 0, primary: options.primary === true, mode: target.modes[0],
-  }), ops)
+  const result = await randr_configure(
+    state,
+    change_of(target, {
+      x: options.x ?? 0,
+      y: options.y ?? 0,
+      primary: options.primary === true,
+      mode: target.modes[0],
+    }),
+    ops,
+  )
   assert.equal(result.ok, true)
 }
 
@@ -26,13 +33,33 @@ const add_fullscreen = (state) => {
   const height = state.screen.height
   const root = state.resources.get(ROOT_WINDOW)
   const window = {
-    type: 'window', id: 0x400010, parent: ROOT_WINDOW, children: [], x: 0, y: 0,
-    width, height, borderWidth: 0, depth: 24, class: 1, mapped: true, visual: 0x21,
-    painted: true, attributes: { backgroundPixel: 0, borderPixel: 0 }, properties: new Map(),
+    type: 'window',
+    id: 0x400010,
+    parent: ROOT_WINDOW,
+    children: [],
+    x: 0,
+    y: 0,
+    width,
+    height,
+    borderWidth: 0,
+    depth: 24,
+    class: 1,
+    mapped: true,
+    visual: 0x21,
+    painted: true,
+    attributes: { backgroundPixel: 0, borderPixel: 0 },
+    properties: new Map(),
   }
   const pixmap = {
-    type: 'pixmap', id: 0x400011, owner: 0, width, height, depth: 24,
-    fd: 7, bpp: 32, stride: width * 4,
+    type: 'pixmap',
+    id: 0x400011,
+    owner: 0,
+    width,
+    height,
+    depth: 24,
+    fd: 7,
+    bpp: 32,
+    stride: width * 4,
   }
   state.resources.set(window.id, window)
   state.resources.set(pixmap.id, pixmap)
@@ -65,8 +92,11 @@ await test('unplugging the extra monitor restores the single-head path and direc
   assert.equal(active_heads(backend).length, 1)
   assert.equal(backend.multihead, false, 'the sticky multi-head flag reset')
   assert.equal(multihead_guard(backend), false)
-  assert.equal(backend.presentScanout, head.cpuScanout === true ? present_cpu : present_prime,
-    'the single-head presenter was restored')
+  assert.equal(
+    backend.presentScanout,
+    head.cpuScanout === true ? present_cpu : present_prime,
+    'the single-head presenter was restored',
+  )
   assert.equal(head.ownsScanoutImage, false)
   assert.equal(head.scanoutImage, backend.rootImage, 'the single root image is bound to the head')
   assert.equal(backend.rootImage.width, 1920, 'the root image shrinks to the remaining head')
@@ -75,15 +105,17 @@ await test('unplugging the extra monitor restores the single-head path and direc
   assert.ok(renderer.freed.includes(oldRoot), 'the old virtual root image was freed')
   backend.presentDirect = () => false
   const { window, pixmap } = add_fullscreen(state)
-  assert.equal(direct_scanout_eligible(state, window, pixmap), true,
-    'a fullscreen buffer can use direct scanout again')
+  assert.equal(direct_scanout_eligible(state, window, pixmap), true, 'a fullscreen buffer can use direct scanout again')
 })
 
 await test('disabling the extra head through RandR also restores direct eligibility', async () => {
   const { state, backend, ops } = await two_heads()
   const target = target_of(state, 11)
   const result = await randr_configure(state, {
-    ...change_of(target, { off: true }), mode: null, modeId: 0, outputIds: [],
+    ...change_of(target, { off: true }),
+    mode: null,
+    modeId: 0,
+    outputIds: [],
   }, ops)
   assert.equal(result.ok, true)
   assert.equal(active_heads(backend).length, 1)

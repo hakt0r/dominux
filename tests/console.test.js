@@ -1,10 +1,10 @@
 // console — the 80x25 screen parser, the scrolling diff and the change check.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import {
   CONSOLE_COLS,
-  CONSOLE_ROWS,
   console_lines,
+  CONSOLE_ROWS,
   create_console_source,
   new_lines,
   parse_screen,

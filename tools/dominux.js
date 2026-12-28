@@ -1,13 +1,29 @@
-// dominux — the launcher, installer and session control surface.
 import { args, exit } from 'rt:os'
 import { parse } from './cli/args.js'
 import { help_for } from './cli/help.js'
-import { VERSION, HOMEPAGE_URL, is_tty } from './cli/paths.js'
-const COMMANDS = Object.freeze({ ui: './tui/launcher.js', install: './cli/install.js', update: './cli/update.js',
-  service: './cli/service.js', subsystem: './cli/subsystem.js', session: './cli/session.js', mesh: './cli/mesh.js',
-  seat: './cli/seat.js', audio: './cli/audio.js', bar: './cli/bar.js', display: './cli/display.js',
-  launcher: './cli/launcher.js', dm: './cli/dm.js', greeter: './cli/greeter.js', bundle: './cli/bundle.js',
-  doctor: './cli/doctor.js', verify: './cli/update.js', version: null, help: null,})
+import { HOMEPAGE_URL, is_tty, VERSION } from './cli/paths.js'
+import { the_error } from '../src/async.js'
+const COMMANDS = Object.freeze({
+  ui: './tui/launcher.js',
+  install: './cli/install.js',
+  update: './cli/update.js',
+  service: './cli/service.js',
+  subsystem: './cli/subsystem.js',
+  session: './cli/session.js',
+  mesh: './cli/mesh.js',
+  seat: './cli/seat.js',
+  audio: './cli/audio.js',
+  bar: './cli/bar.js',
+  display: './cli/display.js',
+  launcher: './cli/launcher.js',
+  dm: './cli/dm.js',
+  greeter: './cli/greeter.js',
+  bundle: './cli/bundle.js',
+  doctor: './cli/doctor.js',
+  verify: './cli/update.js',
+  version: null,
+  help: null,
+})
 const HELP = `dominux ${VERSION}
 
 usage: dominux [command] [flags]
@@ -35,36 +51,27 @@ usage: dominux [command] [flags]
 flags: --plain  --json  --yes  --force  --dry-run  --now
 home:  ${HOMEPAGE_URL}
 `
-const the_error = (error) => error
-const load = async (path) => {
-  const module = await (path === COMMANDS.greeter ? import('./cli/greeter.js') : import(path)).catch(the_error)
-  return module instanceof Error ? module : module
-}
+const load = async (path) =>
+  await (path === COMMANDS.greeter ? import('./cli/greeter.js') : import(path)).catch(the_error)
 const report = (module) => {
   console.error(`dominux: command module missing (${module.message})`)
   console.error('dominux: the install is incomplete; run `dominux update` or reinstall')
   return 1
 }
-const dispatch = async (verb, argv, flags) => {
-  if (verb === 'help') {
-    const text = help_for(argv[0])
-    console.log(text ?? HELP)
-    return 0
-  }
-  if (verb === 'version' || flags.version === true) {
-    console.log(VERSION)
-    return 0
-  }
-  const path = COMMANDS[verb]
-  if (path === undefined) {
-    console.error(`dominux: unknown command ${verb}`)
-    console.error(HELP)
-    return 2
-  }
-  if (flags.help === true || flags.h === true || argv[0] === 'help') {
-    console.log(help_for(verb) ?? HELP)
-    return 0
-  }
+const print_help = (verb) => {
+  console.log(help_for(verb) ?? HELP)
+  return 0
+}
+const print_version = () => {
+  console.log(VERSION)
+  return 0
+}
+const unknown_command = (verb) => {
+  console.error(`dominux: unknown command ${verb}`)
+  console.error(HELP)
+  return 2
+}
+const run_module = async (verb, path, argv, flags) => {
   const module = await load(path)
   if (module instanceof Error) return report(module)
   if (verb === 'verify') return module.verify ? module.verify(argv, flags) : 2
@@ -73,6 +80,14 @@ const dispatch = async (verb, argv, flags) => {
     return 2
   }
   return (await module.run(argv, flags)) ?? 0
+}
+const dispatch = async (verb, argv, flags) => {
+  if (verb === 'help') return print_help(argv[0])
+  if (verb === 'version' || flags.version === true) return print_version()
+  const path = COMMANDS[verb]
+  if (path === undefined) return unknown_command(verb)
+  if (flags.help === true || flags.h === true || argv[0] === 'help') return print_help(verb)
+  return run_module(verb, path, argv, flags)
 }
 export const main = async () => {
   const argv = args().slice(1)

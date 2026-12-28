@@ -1,7 +1,7 @@
 // launcher exec — command → argv, and argv → a spawned child. The spawner is
 // injected so the tests never start a process.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { argv_for, launch, perform } from '../src/launcher/exec.js'
 import { valid_actions, valid_objects } from '../src/launcher/model.js'
 
@@ -13,7 +13,12 @@ const APP = object({
   type: 'application',
   label: 'Terminal',
   icon: 'utilities-terminal',
-  payload: { path: '/usr/share/applications/term.desktop', exec: 'gnome-terminal %i %c %k %f', argv: [], terminal: false },
+  payload: {
+    path: '/usr/share/applications/term.desktop',
+    exec: 'gnome-terminal %i %c %k %f',
+    argv: [],
+    terminal: false,
+  },
 })
 
 const SHELL_APP = object({
@@ -44,7 +49,12 @@ const RENAME = action({ id: 'rename', label: 'Rename', types: ['file'], fields: 
 const TRASH = action({ id: 'trash', label: 'Trash', types: ['file'] })
 const COMPRESS = action({ id: 'compress', label: 'Compress', types: ['file'] })
 const COLLECTION_RUN = action({ id: 'collection-run', label: 'Run Collection', types: ['collection'] })
-const WINDOW = action({ id: 'new-window', label: 'New Window', types: ['application'], exec: 'gnome-terminal --window' })
+const WINDOW = action({
+  id: 'new-window',
+  label: 'New Window',
+  types: ['application'],
+  exec: 'gnome-terminal --window',
+})
 
 const MEDIA = object({ id: 'media:clip', type: 'media', label: 'clip.mp4', payload: { path: '/v/clip.mp4' } })
 const FOLDER = object({ id: 'folder:dest', type: 'folder', label: 'dest', payload: { path: '/dest' } })
@@ -144,7 +154,9 @@ const fake_io = (tree = {}) => {
   const io = {
     async stat(path) {
       const entry = tree[path]
-      return entry === undefined ? null : { is_dir: entry.dir === true, is_file: entry.dir !== true, size: entry.size ?? 0 }
+      return entry === undefined
+        ? null
+        : { is_dir: entry.dir === true, is_file: entry.dir !== true, size: entry.size ?? 0 }
     },
     async readFile(path) {
       calls.push(['read', path])
@@ -193,7 +205,14 @@ test('copy and move refuse a missing destination with an Error value', async () 
 
 test('move renames within the filesystem and falls back to copy plus remove', async () => {
   const direct = fake_io({ '/src/a': { bytes: Uint8Array.from([9]) }, '/dest': { dir: true } })
-  assert.equal(await perform({ object: object({ id: 'f', label: 'a', payload: { path: '/src/a' } }), action: MOVE, indirect: FOLDER }, { io: direct.io }), true)
+  assert.equal(
+    await perform({
+      object: object({ id: 'f', label: 'a', payload: { path: '/src/a' } }),
+      action: MOVE,
+      indirect: FOLDER,
+    }, { io: direct.io }),
+    true,
+  )
   assert.deepEqual(direct.calls, [['rename', '/src/a', '/dest/a']])
 
   const fallback = fake_io({ '/src/b': { bytes: Uint8Array.from([8]) }, '/dest': { dir: true } })
@@ -269,7 +288,14 @@ test('launch spawns once and reports failure as a value', async () => {
   assert.equal(ok, true)
   assert.deepEqual(calls, [['/bin/true', 'a']])
 
-  assert.equal(await launch(['/bin/true'], { spawn: () => { throw new Error('no') } }), false)
+  assert.equal(
+    await launch(['/bin/true'], {
+      spawn: () => {
+        throw new Error('no')
+      },
+    }),
+    false,
+  )
   assert.equal(await launch([], { spawn: () => calls.push([]) }), false)
   assert.equal(await launch([''], {}), false)
 })

@@ -1,4 +1,4 @@
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { bind_tcp, listener_name, tcp_host_of, tcp_port_of } from '../src/server/listen.js'
 import { prepare_listeners } from '../src/server/loop.js'
 
@@ -85,7 +85,11 @@ await test('prepare_listeners reports the configured host on the TCP listener', 
   )
   assert.equal(prepared.listeners.length, 1)
   assert.deepEqual(prepared.listeners[0], {
-    fd: 7, host: '127.0.0.1', port: 6001, name: '127.0.0.1:6001', transport: 'tcp',
+    fd: 7,
+    host: '127.0.0.1',
+    port: 6001,
+    name: '127.0.0.1:6001',
+    transport: 'tcp',
   })
   assert.deepEqual(calls.bind_tcp_host, [{ fd: 7, host: '127.0.0.1', port: 6001 }])
 })

@@ -1,7 +1,7 @@
 // input-mapping — SetPointerMapping remaps or disables buttons before routing,
 // and the core state mask still only carries the first five buttons.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { CORE, EVENT_MASK } from 'rt:x11/server/protocol/opcodes.js'
 import { create_window, set_event_mask } from 'rt:x11/server/windows.js'
 import { button, state_mask } from '../src/server/input.js'
@@ -12,8 +12,15 @@ const BUTTON_MASK = EVENT_MASK.ButtonPress | EVENT_MASK.ButtonRelease
 const setup = () => {
   const { state, client } = open_client()
   const window = create_window(state, client, state.resources.get(state.screen.root), client.base | 0x200, {
-    x: 10, y: 20, width: 200, height: 150, borderWidth: 0,
-    depth: 24, windowClass: 1, visual: state.screen.rootVisual, attributes: {},
+    x: 10,
+    y: 20,
+    width: 200,
+    height: 150,
+    borderWidth: 0,
+    depth: 24,
+    windowClass: 1,
+    visual: state.screen.rootVisual,
+    attributes: {},
   })
   window.mapped = true
   set_event_mask(window, client, BUTTON_MASK)
@@ -23,8 +30,7 @@ const setup = () => {
   return { state, client }
 }
 
-const set_map = (state, client, map) =>
-  send(state, client, request(CORE.SetPointerMapping, map.length, [...map, 0]))
+const set_map = (state, client, map) => send(state, client, request(CORE.SetPointerMapping, map.length, [...map, 0]))
 
 const last_button = (client) => {
   const bytes = client.out.at(-1)

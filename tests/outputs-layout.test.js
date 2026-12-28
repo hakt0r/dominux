@@ -1,28 +1,37 @@
 // outputs-layout — pure multi-head layout, bounds, CRTC allocation and hotplug
 // diffing over output records.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { pick_mode } from '../src/backend/drm.js'
-import {
-  auto_layout,
-  auto_place,
-  layout_bounds,
-} from '../src/backend/layout.js'
-import {
-  diff_outputs,
-  merge_outputs,
-  namespaced_id,
-  pick_crtc,
-} from '../src/backend/outputs.js'
+import { auto_layout, auto_place, layout_bounds } from '../src/backend/layout.js'
+import { diff_outputs, merge_outputs, namespaced_id, pick_crtc } from '../src/backend/outputs.js'
 
 const mode = (name, width, height, vrefresh = 60, flags = 0) => ({
-  name, clock: Math.round((width * height * vrefresh) / 1000), hdisplay: width, vdisplay: height,
-  htotal: width + 160, vtotal: height + 40, hsyncStart: width + 8, hsyncEnd: width + 16,
-  vsyncStart: height + 1, vsyncEnd: height + 4, vrefresh, flags, type: 0,
+  name,
+  clock: Math.round((width * height * vrefresh) / 1000),
+  hdisplay: width,
+  vdisplay: height,
+  htotal: width + 160,
+  vtotal: height + 40,
+  hsyncStart: width + 8,
+  hsyncEnd: width + 16,
+  vsyncStart: height + 1,
+  vsyncEnd: height + 4,
+  vrefresh,
+  flags,
+  type: 0,
 })
 
 const connector = (id, name, { connected = true, modes = [], crtcId = 0, possible = 0 } = {}) => ({
-  id, type: 0, typeId: 1, name, connected, mmWidth: 300, mmHeight: 200, crtcId, modes,
+  id,
+  type: 0,
+  typeId: 1,
+  name,
+  connected,
+  mmWidth: 300,
+  mmHeight: 200,
+  crtcId,
+  modes,
   mode: pick_mode({ modes }),
   width: pick_mode({ modes })?.hdisplay ?? 0,
   height: pick_mode({ modes })?.vdisplay ?? 0,
@@ -84,7 +93,8 @@ await test('auto_layout order is deterministic regardless of input order', () =>
   const reversed = auto_layout([...outputs].reverse(), primary.id, pick_mode)
   assert.deepEqual(
     reversed.outputs.map((output) => [output.name, output.x, output.y, output.primary]),
-    forward.outputs.map((output) => [output.name, output.x, output.y, output.primary]))
+    forward.outputs.map((output) => [output.name, output.x, output.y, output.primary]),
+  )
 })
 
 await test('auto_place puts a new output right of every enabled output', () => {
@@ -172,12 +182,19 @@ await test('empty and all-disabled tables have an empty root', () => {
   assert.ok(layout.outputs.every((output) => output.active === false && output.primary === false))
   assert.equal(layout.width, 0)
   assert.equal(layout.height, 0)
-  assert.deepEqual(layout_bounds([{ x: 10, y: 20, width: 100, height: 100, active: false }]),
-    { x: 0, y: 0, width: 0, height: 0 })
-  assert.deepEqual(layout_bounds([
-    { x: 100, y: 50, width: 200, height: 100, active: true },
-    { x: 400, y: 150, width: 100, height: 50, active: true },
-  ]), { x: 100, y: 50, width: 400, height: 150 })
+  assert.deepEqual(layout_bounds([{ x: 10, y: 20, width: 100, height: 100, active: false }]), {
+    x: 0,
+    y: 0,
+    width: 0,
+    height: 0,
+  })
+  assert.deepEqual(
+    layout_bounds([
+      { x: 100, y: 50, width: 200, height: 100, active: true },
+      { x: 400, y: 150, width: 100, height: 50, active: true },
+    ]),
+    { x: 100, y: 50, width: 400, height: 150 },
+  )
 })
 
 await test('pick_crtc allocates unused crtcs and respects possibleCrtcs', () => {
@@ -185,8 +202,7 @@ await test('pick_crtc allocates unused crtcs and respects possibleCrtcs', () => 
   const used = new Set([10])
   assert.equal(pick_crtc(connector(21, 'DP-1', { possible: 0b011 }), resources, used), 11)
   assert.ok(used.has(11), 'the allocated crtc is marked used')
-  assert.equal(pick_crtc(connector(22, 'DP-2', { possible: 0b011 }), resources, used), 0,
-    'no allowed crtc is reused')
+  assert.equal(pick_crtc(connector(22, 'DP-2', { possible: 0b011 }), resources, used), 0, 'no allowed crtc is reused')
   assert.equal(pick_crtc(connector(23, 'DP-3', { possible: 0b100 }), resources, used), 12)
   assert.equal(pick_crtc(connector(24, 'DP-4'), resources, used), 0, 'no free crtc left')
   assert.equal(pick_crtc(connector(25, 'DP-5'), resources, new Set([12])), 10)
@@ -280,16 +296,56 @@ await test('the legacy single chosen output keeps single-head behavior', () => {
 
 await test('diff_outputs reports added, removed and changed identities', () => {
   const oldList = [
-    { id: 1, name: 'eDP-1', cardIndex: 0, connectorId: 1, connected: true, active: true,
-      primary: true, x: 0, y: 0, width: 1920, height: 1080, crtc: 10,
-      mode: mode('1920x1080', 1920, 1080), modes: [] },
-    { id: 2, name: 'DP-1', cardIndex: 0, connectorId: 2, connected: true, active: true,
-      primary: false, x: 1920, y: 0, width: 1280, height: 720, crtc: 11,
-      mode: mode('1280x720', 1280, 720), modes: [] },
+    {
+      id: 1,
+      name: 'eDP-1',
+      cardIndex: 0,
+      connectorId: 1,
+      connected: true,
+      active: true,
+      primary: true,
+      x: 0,
+      y: 0,
+      width: 1920,
+      height: 1080,
+      crtc: 10,
+      mode: mode('1920x1080', 1920, 1080),
+      modes: [],
+    },
+    {
+      id: 2,
+      name: 'DP-1',
+      cardIndex: 0,
+      connectorId: 2,
+      connected: true,
+      active: true,
+      primary: false,
+      x: 1920,
+      y: 0,
+      width: 1280,
+      height: 720,
+      crtc: 11,
+      mode: mode('1280x720', 1280, 720),
+      modes: [],
+    },
   ]
   const changed = { ...oldList[0], connected: false }
-  const added = { id: 3, name: 'HDMI-A-1', cardIndex: 1, connectorId: 3, connected: true,
-    active: false, primary: false, x: 0, y: 0, width: 0, height: 0, crtc: 30, mode: null, modes: [] }
+  const added = {
+    id: 3,
+    name: 'HDMI-A-1',
+    cardIndex: 1,
+    connectorId: 3,
+    connected: true,
+    active: false,
+    primary: false,
+    x: 0,
+    y: 0,
+    width: 0,
+    height: 0,
+    crtc: 30,
+    mode: null,
+    modes: [],
+  }
   const diff = diff_outputs(oldList, [changed, added])
   assert.deepEqual(diff.added.map((output) => output.id), [3])
   assert.deepEqual(diff.removed.map((output) => output.id), [2])

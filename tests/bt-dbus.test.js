@@ -1,16 +1,21 @@
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { create_server } from '../src/bt/dbus/server.js'
 import {
-  ADAPTER_IFACE, DBUS_IFACE, DBUS_PATH, ERROR, INTROSPECTABLE, OBJECT_MANAGER, PROPERTIES,
+  ADAPTER_IFACE,
   bluez_error,
+  DBUS_IFACE,
+  DBUS_PATH,
+  ERROR,
+  INTROSPECTABLE,
+  OBJECT_MANAGER,
+  PROPERTIES,
 } from '../src/bt/dbus/names.js'
-import {
-  adapter_path, address_from_device_path, device_path, normalize_address,
-} from '../src/bt/dbus/objects.js'
+import { adapter_path, address_from_device_path, device_path, normalize_address } from '../src/bt/dbus/objects.js'
 
-const settle = () => new Promise((resolve) => {
-  setTimeout(resolve, 0)
-})
+const settle = () =>
+  new Promise((resolve) => {
+    setTimeout(resolve, 0)
+  })
 
 const variant = (signature, value) => ({ signature, value })
 const props_map = (entries) => new Map(Object.entries(entries))
@@ -144,19 +149,29 @@ await test('ObjectManager GetManagedObjects, Properties and Introspectable serve
   assert.deepEqual(demo.get('Count'), variant('u', 2))
 
   const got = await bus.invoke({
-    path: '/demo', interface: PROPERTIES, member: 'Get', signature: 'ss', body: ['com.example.Demo', 'Name'],
+    path: '/demo',
+    interface: PROPERTIES,
+    member: 'Get',
+    signature: 'ss',
+    body: ['com.example.Demo', 'Name'],
   })
   assert.equal(got.reply.signature, 'v')
   assert.deepEqual(got.reply.body[0], variant('s', 'demo'))
 
   const all = await bus.invoke({
-    path: '/demo', interface: PROPERTIES, member: 'GetAll', signature: 's', body: ['com.example.Demo'],
+    path: '/demo',
+    interface: PROPERTIES,
+    member: 'GetAll',
+    signature: 's',
+    body: ['com.example.Demo'],
   })
   assert.equal(all.reply.signature, 'a{sv}')
   assert.deepEqual(all.reply.body[0], props_map({ Name: variant('s', 'demo'), Count: variant('u', 2) }))
 
   const introspect = await bus.invoke({
-    path: '/demo', interface: INTROSPECTABLE, member: 'Introspect',
+    path: '/demo',
+    interface: INTROSPECTABLE,
+    member: 'Introspect',
   })
   assert.equal(introspect.reply.signature, 's')
   const xml = introspect.reply.body[0]
@@ -168,7 +183,11 @@ await test('ObjectManager GetManagedObjects, Properties and Introspectable serve
   assert.ok(xml.includes('<interface name="org.freedesktop.DBus.Introspectable">'))
 
   const add = await bus.invoke({
-    path: '/demo', interface: 'com.example.Demo', member: 'Add', signature: 'u', body: [5],
+    path: '/demo',
+    interface: 'com.example.Demo',
+    member: 'Add',
+    signature: 'u',
+    body: [5],
   })
   assert.deepEqual(add.reply.body, [7])
 
@@ -188,14 +207,20 @@ await test('Properties.Set updates values, coalesces PropertiesChanged and maps 
   server.flush()
 
   const set = await bus.invoke({
-    path: '/demo', interface: PROPERTIES, member: 'Set', signature: 'ssv',
+    path: '/demo',
+    interface: PROPERTIES,
+    member: 'Set',
+    signature: 'ssv',
     body: ['com.example.Demo', 'Count', variant('u', 4)],
   })
   assert.equal(set.reply.type, 'method_return')
   assert.equal(set.reply.signature, '')
   assert.equal(state.count, 4)
   const set_again = await bus.invoke({
-    path: '/demo', interface: PROPERTIES, member: 'Set', signature: 'ssv',
+    path: '/demo',
+    interface: PROPERTIES,
+    member: 'Set',
+    signature: 'ssv',
     body: ['com.example.Demo', 'Count', variant('u', 7)],
   })
   assert.equal(set_again.reply.type, 'method_return')
@@ -208,20 +233,29 @@ await test('Properties.Set updates values, coalesces PropertiesChanged and maps 
   assert.equal(changed[0].interface, PROPERTIES)
 
   const read_only = await bus.invoke({
-    path: '/demo', interface: PROPERTIES, member: 'Set', signature: 'ssv',
+    path: '/demo',
+    interface: PROPERTIES,
+    member: 'Set',
+    signature: 'ssv',
     body: ['com.example.Demo', 'Name', variant('s', 'nope')],
   })
   assert.equal(read_only.reply.type, 'error')
   assert.equal(read_only.reply.errorName, ERROR.InvalidArgs)
 
   const bad_type = await bus.invoke({
-    path: '/demo', interface: PROPERTIES, member: 'Set', signature: 'ssv',
+    path: '/demo',
+    interface: PROPERTIES,
+    member: 'Set',
+    signature: 'ssv',
     body: ['com.example.Demo', 'Count', variant('s', '4')],
   })
   assert.equal(bad_type.reply.errorName, ERROR.InvalidArguments)
 
   const handler_error = await bus.invoke({
-    path: '/demo', interface: PROPERTIES, member: 'Set', signature: 'ssv',
+    path: '/demo',
+    interface: PROPERTIES,
+    member: 'Set',
+    signature: 'ssv',
     body: ['com.example.Demo', 'Count', variant('u', 11)],
   })
   assert.equal(handler_error.reply.type, 'error')
@@ -238,7 +272,11 @@ await test('Properties.Set updates values, coalesces PropertiesChanged and maps 
   const unknown_path = await bus.invoke({ path: '/ghost', interface: 'com.example.Demo', member: 'Add' })
   assert.equal(unknown_path.reply.errorName, ERROR.UnknownObject)
   const bad_args = await bus.invoke({
-    path: '/demo', interface: 'com.example.Demo', member: 'Add', signature: '', body: [],
+    path: '/demo',
+    interface: 'com.example.Demo',
+    member: 'Add',
+    signature: '',
+    body: [],
   })
   assert.equal(bad_args.reply.errorName, ERROR.InvalidArguments)
   server.stop()
@@ -308,20 +346,29 @@ await test('NameOwnerChanged delivers client disconnects to every registered han
   server.on_disconnect((name) => gone.push(`second:${name}`))
   server.start()
   await bus.signal({
-    path: DBUS_PATH, interface: DBUS_IFACE, member: 'NameOwnerChanged', signature: 'sss',
+    path: DBUS_PATH,
+    interface: DBUS_IFACE,
+    member: 'NameOwnerChanged',
+    signature: 'sss',
     body: [':1.9', ':', ''],
   })
   await settle()
   assert.deepEqual(gone, [':1.9', 'second::1.9'])
   await bus.signal({
-    path: DBUS_PATH, interface: DBUS_IFACE, member: 'NameOwnerChanged', signature: 'sss',
+    path: DBUS_PATH,
+    interface: DBUS_IFACE,
+    member: 'NameOwnerChanged',
+    signature: 'sss',
     body: [':1.10', '', ':1.10'],
   })
   await settle()
   assert.equal(gone.length, 2)
   off()
   await bus.signal({
-    path: DBUS_PATH, interface: DBUS_IFACE, member: 'NameOwnerChanged', signature: 'sss',
+    path: DBUS_PATH,
+    interface: DBUS_IFACE,
+    member: 'NameOwnerChanged',
+    signature: 'sss',
     body: [':1.11', ':', ''],
   })
   await settle()

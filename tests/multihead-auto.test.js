@@ -1,16 +1,14 @@
 // multihead-auto — auto-disable on disconnect, primary promotion, last-head
 // survival, pending flip cancellation and leak-free replug cycles.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { DRM_EVENT_FLIP_COMPLETE, DRM_EVENT_HOTPLUG } from '../src/backend/drm_common.js'
 import { route_drm_event } from '../src/backend/drm-drain.js'
 import { randr_configure, randr_rescan } from '../src/backend/modeset.js'
 import { active_heads, multihead_guard } from '../src/backend/head-model.js'
 import { ROOT_WINDOW } from '../src/server/state.js'
 import { HOTPLUG_DEBOUNCE_MS } from '../src/backend/hotplug.js'
-import {
-  connector, makeCard, mode, change_of, setup, target_of, watch_events,
-} from './fixtures/multihead-harness.js'
+import { change_of, connector, makeCard, mode, setup, target_of, watch_events } from './fixtures/multihead-harness.js'
 
 const hotplug = (state, cardIndex, now) =>
   route_drm_event(state, { type: DRM_EVENT_HOTPLUG, cardIndex }, { now: () => now })
@@ -18,9 +16,16 @@ const hotplug = (state, cardIndex, now) =>
 const enable = async (state, ops, connectorId, options = {}) => {
   const target = target_of(state, connectorId)
   const chosen = options.mode ?? target.modes[0]
-  const result = await randr_configure(state, change_of(target, {
-    x: options.x ?? 0, y: options.y ?? 0, primary: options.primary === true, mode: chosen,
-  }), ops)
+  const result = await randr_configure(
+    state,
+    change_of(target, {
+      x: options.x ?? 0,
+      y: options.y ?? 0,
+      primary: options.primary === true,
+      mode: chosen,
+    }),
+    ops,
+  )
   assert.equal(result.ok, true, `enable ${connectorId}`)
 }
 
@@ -101,8 +106,10 @@ await test('disconnecting a non-primary head releases its CRTC, buffers and pend
   assert.equal(backend.layoutOrigin.y, 0)
   assert.equal(backend.multihead, false, 'one head returns to the single-head path')
   assert.equal(multihead_guard(backend), false)
-  assert.ok(backend.residualDamage.some((box) => box.width === 1920 && box.height === 1080),
-    'the remaining head full box is damaged')
+  assert.ok(
+    backend.residualDamage.some((box) => box.width === 1920 && box.height === 1080),
+    'the remaining head full box is damaged',
+  )
   const events = watch.drain()
   const output = events.find((event) => event.kind === 'OutputChange' && event.output === 11)
   assert.ok(output !== undefined, 'OutputChange for the removed output')
@@ -320,7 +327,10 @@ await test('an output disabled through RandR stays off across a rescan and can b
   await enable(state, ops, 11, { x: 1920 })
   const target = target_of(state, 11)
   const off = await randr_configure(state, {
-    ...change_of(target, { off: true }), mode: null, modeId: 0, outputIds: [],
+    ...change_of(target, { off: true }),
+    mode: null,
+    modeId: 0,
+    outputIds: [],
   }, ops)
   assert.equal(off.ok, true)
   assert.equal(active_heads(backend).length, 1)

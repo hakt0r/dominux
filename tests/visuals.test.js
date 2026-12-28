@@ -1,6 +1,6 @@
 // visuals — the setup table must describe each depth with a real X visual class.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { create_state, depth_of_visual, ROOT_VISUAL } from '../src/server/state.js'
 
 const visual_at = (screen, depth) => screen.depths.find((entry) => entry.depth === depth)?.visuals[0]

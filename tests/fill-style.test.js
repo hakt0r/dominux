@@ -1,13 +1,27 @@
 // fill-style — GC fill styles reaching the renderer through paint_rects.
 
-import { test, assert } from 'test:runner'
-import { renderer_of, paint_rects } from '../src/server/render_ops.js'
+import { assert, test } from 'test:runner'
+import { paint_rects, renderer_of } from '../src/server/render_ops.js'
 import { drawable_image } from '../src/server/drawables.js'
 import { create_state } from '../src/server/state.js'
 
 const TILE_BYTES = new Uint8Array([
-  0x10, 0x20, 0x30, 0xff, 0x40, 0x50, 0x60, 0xff,
-  0x70, 0x80, 0x90, 0xff, 0xa0, 0xb0, 0xc0, 0xff,
+  0x10,
+  0x20,
+  0x30,
+  0xff,
+  0x40,
+  0x50,
+  0x60,
+  0xff,
+  0x70,
+  0x80,
+  0x90,
+  0xff,
+  0xa0,
+  0xb0,
+  0xc0,
+  0xff,
 ])
 
 const headless_state = () => {
@@ -27,13 +41,27 @@ const window_of = (state, id, width, height) =>
 const tile_of = (state, id, width, height, bytes) => {
   const pixmap = record_for(state, { type: 'pixmap', id, width, height, depth: 24, attributes: {}, children: [] })
   renderer_of(state).queue({
-    kind: 'upload', image: drawable_image(state, pixmap), x: 0, y: 0, width, height, stride: width * 4, bytes,
+    kind: 'upload',
+    image: drawable_image(state, pixmap),
+    x: 0,
+    y: 0,
+    width,
+    height,
+    stride: width * 4,
+    bytes,
   })
   return pixmap
 }
 
 const gc_of = (tile, overrides = {}) => ({
-  values: { fillStyle: 1, tile: tile?.id ?? 0, tileStippleXOrigin: 0, tileStippleYOrigin: 0, foreground: 0, ...overrides },
+  values: {
+    fillStyle: 1,
+    tile: tile?.id ?? 0,
+    tileStippleXOrigin: 0,
+    tileStippleYOrigin: 0,
+    foreground: 0,
+    ...overrides,
+  },
 })
 
 const read = async (state, record, width, height) =>
@@ -67,7 +95,12 @@ await test('FillSolid ignores the tile and fills the foreground colour', async (
   const state = headless_state()
   const target = window_of(state, 0x400102, 4, 4)
   const tile = tile_of(state, 0x500102, 2, 2, TILE_BYTES)
-  paint_rects(state, target, gc_of(tile, { fillStyle: 0, foreground: 0x00112233 }), [{ x: 0, y: 0, width: 4, height: 4 }], true)
+  paint_rects(state, target, gc_of(tile, { fillStyle: 0, foreground: 0x00112233 }), [{
+    x: 0,
+    y: 0,
+    width: 4,
+    height: 4,
+  }], true)
   const pixels = await read(state, target, 4, 4)
   assert.deepEqual(at(pixels, 4, 0, 0), [0x33, 0x22, 0x11, 0xff], 'the foreground pixel is used')
   assert.deepEqual(at(pixels, 4, 1, 0), [0x33, 0x22, 0x11, 0xff], 'the fill is uniform, not tiled')

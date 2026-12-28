@@ -2,7 +2,7 @@
 // Ctrl+Alt+Fn switching. Super(Mod4)+arrows must reach an i3-style passive
 // grab and never trigger a VT switch.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { grab_key } from 'rt:x11/server/grabs.js'
 import { EV_KEY, EV_SYN, SYN_REPORT } from '../src/backend/evdev_events.js'
 import { create_vt_control, vt_target } from '../src/backend/evdev_vt.js'
@@ -30,9 +30,10 @@ const key = (code, value) => ({ type: EV_KEY, code, value })
 const frame = (node, events) => node.push(...events, { type: EV_SYN, code: SYN_REPORT, value: 0 })
 
 const view = (bytes) => new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
-const key_events = (client) => client.out
-  .filter((bytes) => bytes[0] === 2 || bytes[0] === 3)
-  .map((bytes) => ({ type: bytes[0], keycode: bytes[1] }))
+const key_events = (client) =>
+  client.out
+    .filter((bytes) => bytes[0] === 2 || bytes[0] === 3)
+    .map((bytes) => ({ type: bytes[0], keycode: bytes[1] }))
 
 const setup = async () => {
   const shim = make_shim()
@@ -47,7 +48,9 @@ const setup = async () => {
     active: true,
     closed: false,
     switch_to: async (target) => switches.push(target),
-    close: async () => { vt.closed = true },
+    close: async () => {
+      vt.closed = true
+    },
   }
   const input = await open_input({ shim, list_paths: () => [path], rescan_ms: 10000, vt })
   const { state, client } = open_client()
@@ -78,7 +81,10 @@ await test('create_vt_control sets K_OFF, switches VTs and restores the saved mo
   }
   const shim = { close: async (fd) => (calls.push(['close', fd]), 0) }
   const control = await create_vt_control({
-    shim, opener: async () => ({ fd: 12, active: 1 }), ioctl: async () => io, read_mode: async () => K_UNICODE,
+    shim,
+    opener: async () => ({ fd: 12, active: 1 }),
+    ioctl: async () => io,
+    read_mode: async () => K_UNICODE,
   })
   assert.equal(control.active, true, 'the console was taken over')
   assert.deepEqual(calls, [[KDSKBMODE, K_OFF]], 'the keymap is disabled on the VT')
@@ -93,7 +99,10 @@ await test('create_vt_control still sets K_OFF when the saved mode cannot be rea
   const io = async (fd, request, value) => (calls.push([request, value]), 0)
   const shim = { close: async (fd) => (calls.push(['close', fd]), 0) }
   const control = await create_vt_control({
-    shim, opener: async () => ({ fd: 12, active: 1 }), ioctl: async () => io, read_mode: async () => -1,
+    shim,
+    opener: async () => ({ fd: 12, active: 1 }),
+    ioctl: async () => io,
+    read_mode: async () => -1,
   })
   assert.equal(control.active, true, 'a failed KDGKBMODE must not skip the K_OFF takeover')
   assert.deepEqual(calls, [[KDSKBMODE, K_OFF]])
@@ -115,7 +124,9 @@ await test('the real mode reader reads KDGKBMODE through a pointer buffer', asyn
     close: async () => 0,
   }
   const control = await create_vt_control({
-    shim, opener: async () => ({ fd: 12, active: 1 }), ioctl: async () => async () => 0,
+    shim,
+    opener: async () => ({ fd: 12, active: 1 }),
+    ioctl: async () => async () => 0,
   })
   assert.equal(control.active, true, 'a readable mode lets the takeover proceed')
   assert.equal(ioctl_requests[0], KDGKBMODE, 'the previous keyboard mode is read via a pointer argument')
@@ -161,8 +172,11 @@ await test('Ctrl+Alt+F2 asks the kernel for VT 2 and swallows the F2 key', async
   assert.deepEqual(switches, [2], 'exactly one VT_ACTIVATE for VT 2')
   frame(node, [key(F2, 0), key(LEFT_ALT, 0), key(LEFT_CTRL, 0)])
   await input.drain(state)
-  assert.equal(key_events(client).some((event) => event.keycode === X_F2), false,
-    'neither the F2 press nor its release reaches clients')
+  assert.equal(
+    key_events(client).some((event) => event.keycode === X_F2),
+    false,
+    'neither the F2 press nor its release reaches clients',
+  )
   await input.close()
   assert.equal(vt.closed, true, 'closing input restores the console keyboard')
 })

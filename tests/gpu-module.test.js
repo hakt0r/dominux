@@ -2,7 +2,7 @@
 // navigator.gpu rather than an import, so the standalone build must stage it and
 // the compiled bundle's allowlist must name it.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { readFile } from 'rt:io'
 
 const gpu_url = new URL('../src/bar/gpu.js', import.meta.url)

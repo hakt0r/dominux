@@ -1,12 +1,22 @@
 // icons — the slot geometry the shader blits an SNI pixmap into.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { bar_layout } from '../src/bar/paint.js'
 import { icon_box } from '../src/bar/icons.js'
 
 test('icon_box centres a scaled icon in its square slot', () => {
-  assert.deepEqual(icon_box({ width: 4, height: 2, rgba: new Uint8Array(32) }, 10, 5, 4), { x: 10, y: 6, width: 4, height: 2 })
-  assert.deepEqual(icon_box({ width: 44, height: 44, rgba: new Uint8Array(44 * 44 * 4) }, 0, 0, 22), { x: 0, y: 0, width: 22, height: 22 })
+  assert.deepEqual(icon_box({ width: 4, height: 2, rgba: new Uint8Array(32) }, 10, 5, 4), {
+    x: 10,
+    y: 6,
+    width: 4,
+    height: 2,
+  })
+  assert.deepEqual(icon_box({ width: 44, height: 44, rgba: new Uint8Array(44 * 44 * 4) }, 0, 0, 22), {
+    x: 0,
+    y: 0,
+    width: 22,
+    height: 22,
+  })
   assert.equal(icon_box(null, 0, 0, 16), null)
 })
 
@@ -44,7 +54,10 @@ test('the layout puts providers at the edge, gauges left of them, the SNI strip 
 
 test('no icons leaves no reserved strip', () => {
   const layout = bar_layout({
-    width: 800, height: 24, scale: 2, dock_width: 96,
+    width: 800,
+    height: 24,
+    scale: 2,
+    dock_width: 96,
     model: { left: [], workspaces: [], title: '', gauges: [], clock: '12:34', day: '', elements: [], icons: [] },
   })
   assert.equal(layout.sni.width, 0)

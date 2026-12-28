@@ -1,7 +1,7 @@
 // mesh-compress — runtime deflate-raw frame payloads, negotiated capability
 // gating, dirty tiles and direct-scanout readback verification.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { ENCODING_DEFLATE_RAW, ENCODING_RAW } from '../src/mesh/wire.js'
 import { CAP_DEFLATE_RAW, frame as frame_message } from '../src/mesh/protocol.js'
 import {
@@ -45,24 +45,27 @@ const wait_for = async (predicate, timeout_ms = 1000) => {
   return false
 }
 
-const wait_ready = (session, timeout_ms = 1000) => new Promise((resolve, reject) => {
-  if (session.phase === 'ready') return resolve(session)
-  if (session.phase === 'failed' || session.closed) return reject(new Error(session.last_error ?? 'session failed'))
-  let timer = null
-  const offs = []
-  const finish = (error) => {
-    clearTimeout(timer)
-    for (const off of offs) off()
-    if (error) reject(error)
-    else resolve(session)
-  }
-  timer = setTimeout(() => finish(new Error('timed out waiting for ready')), timeout_ms)
-  offs.push(session.on('ready', () => finish()))
-  offs.push(session.on('error', (info) => {
-    if (session.phase === 'failed') finish(new Error(session.last_error ?? info?.errors?.[0] ?? 'failed'))
-  }))
-  offs.push(session.on('close', (info) => finish(new Error(session.last_error ?? `closed: ${info?.reason ?? 'closed'}`))))
-})
+const wait_ready = (session, timeout_ms = 1000) =>
+  new Promise((resolve, reject) => {
+    if (session.phase === 'ready') return resolve(session)
+    if (session.phase === 'failed' || session.closed) return reject(new Error(session.last_error ?? 'session failed'))
+    let timer = null
+    const offs = []
+    const finish = (error) => {
+      clearTimeout(timer)
+      for (const off of offs) off()
+      if (error) reject(error)
+      else resolve(session)
+    }
+    timer = setTimeout(() => finish(new Error('timed out waiting for ready')), timeout_ms)
+    offs.push(session.on('ready', () => finish()))
+    offs.push(session.on('error', (info) => {
+      if (session.phase === 'failed') finish(new Error(session.last_error ?? info?.errors?.[0] ?? 'failed'))
+    }))
+    offs.push(
+      session.on('close', (info) => finish(new Error(session.last_error ?? `closed: ${info?.reason ?? 'closed'}`))),
+    )
+  })
 
 await test('deflate-raw compresses repeated bytes and round-trips through the runtime streams', async () => {
   assert.equal(typeof compression_available(), 'boolean')
@@ -102,7 +105,9 @@ await test('frame payloads compress only when deflate-raw was negotiated and inf
   assert.equal(decoded.ok, true)
   assert.equal(decoded.message.encoding, ENCODING_RAW)
   assert.deepEqual([...decoded.message.payload], [...payload])
-  const corrupted = await decode_frame_payload({ ...encoded.message, payload: Uint8Array.of(1, 2, 3) }, [CAP_DEFLATE_RAW])
+  const corrupted = await decode_frame_payload({ ...encoded.message, payload: Uint8Array.of(1, 2, 3) }, [
+    CAP_DEFLATE_RAW,
+  ])
   assert.equal(corrupted.ok, false)
   const wrong_size = await decode_frame_payload({
     ...encoded.message,
@@ -189,9 +194,15 @@ await test('a negotiated session sends compressed frames and the proxy receives 
 await test('dirty tiles split damaged rectangles and readback verification checks pixels', async () => {
   const tiles = tile_rects([{ x: 1, y: 2, w: 5, h: 5 }], 2, 8, 8)
   assert.deepEqual(tiles, [
-    { x: 1, y: 2, w: 2, h: 2 }, { x: 3, y: 2, w: 2, h: 2 }, { x: 5, y: 2, w: 1, h: 2 },
-    { x: 1, y: 4, w: 2, h: 2 }, { x: 3, y: 4, w: 2, h: 2 }, { x: 5, y: 4, w: 1, h: 2 },
-    { x: 1, y: 6, w: 2, h: 1 }, { x: 3, y: 6, w: 2, h: 1 }, { x: 5, y: 6, w: 1, h: 1 },
+    { x: 1, y: 2, w: 2, h: 2 },
+    { x: 3, y: 2, w: 2, h: 2 },
+    { x: 5, y: 2, w: 1, h: 2 },
+    { x: 1, y: 4, w: 2, h: 2 },
+    { x: 3, y: 4, w: 2, h: 2 },
+    { x: 5, y: 4, w: 1, h: 2 },
+    { x: 1, y: 6, w: 2, h: 1 },
+    { x: 3, y: 6, w: 2, h: 1 },
+    { x: 5, y: 6, w: 1, h: 1 },
   ])
   assert.deepEqual(tile_rects([{ x: 0, y: 0, w: 2, h: 2 }], 0, 4, 4), [{ x: 0, y: 0, w: 2, h: 2 }])
 
@@ -224,7 +235,11 @@ await test('dirty tiles split damaged rectangles and readback verification check
   const verified = await verify_readback(connection, 0x400001, { x: 0, y: 0, w: 1, h: 1 }, { compare: true })
   assert.equal(verified.ok, true)
   assert.equal(verified.bytes, 4)
-  const guard = await verify_direct_scanout_guard(connection, { _NET_WM_BYPASS_COMPOSITOR: 0x99, CARDINAL: 0x98 }, 0x400001)
+  const guard = await verify_direct_scanout_guard(
+    connection,
+    { _NET_WM_BYPASS_COMPOSITOR: 0x99, CARDINAL: 0x98 },
+    0x400001,
+  )
   assert.equal(guard.ok, true)
   assert.equal(guard.value, 1)
   const missing = await verify_direct_scanout_guard(connection, {}, 0x400001)

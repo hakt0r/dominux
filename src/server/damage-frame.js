@@ -1,42 +1,68 @@
-import { rect, extents, intersect_rect } from 'rt:x11/server/regions.js'
+import { extents, intersect_rect, rect } from 'rt:x11/server/regions.js'
 import { absolute_position } from 'rt:x11/server/windows.js'
 import { take_pending } from 'rt:x11/server/damage.js'
+import { master_pairs } from './input/state.js'
 const MAX_COALESCE_INPUT = 512, MAX_COALESCE_RECTS = 256
 const screen_box = (state) => rect(0, 0, state.screen.width, state.screen.height)
-const window_box = (state, window) => { const origin = absolute_position(state, window)
+const window_box = (state, window) => {
+  const origin = absolute_position(state, window)
   const border = window.borderWidth
-  return rect(origin.x - border, origin.y - border, window.width + border * 2, window.height + border * 2)}
-const wallpapered = (state) => { const root = state.resources.get(state.screen.root)
+  return rect(origin.x - border, origin.y - border, window.width + border * 2, window.height + border * 2)
+}
+const wallpapered = (state) => {
+  const root = state.resources.get(state.screen.root)
   if (root == null) return 0
-  return root.backgroundState === undefined ? root.attributes.backgroundPixmap : root.backgroundSource?.id ?? 0}
-const viewers = (state) => { const owners = new Map()
-  for (const record of state.resources.values()) { if (record.type !== 'window' || record.mapped !== true) continue
-    for (const id of [record.attributes?.backgroundPixmap, record.attributes?.borderPixmap, record.presentSource?.pixmap?.id]) {
+  return root.backgroundState === undefined ? root.attributes.backgroundPixmap : root.backgroundSource?.id ?? 0
+}
+const viewers = (state) => {
+  const owners = new Map()
+  for (const record of state.resources.values()) {
+    if (record.type !== 'window' || record.mapped !== true) continue
+    for (
+      const id of [
+        record.attributes?.backgroundPixmap,
+        record.attributes?.borderPixmap,
+        record.presentSource?.pixmap?.id,
+      ]
+    ) {
       if (!(id > 0)) continue
       const list = owners.get(id)
       if (list === undefined) owners.set(id, [record])
-      else if (!list.includes(record)) list.push(record)}}
-  return owners}
-const pending_boxes = (state) => { const boxes = []
+      else if (!list.includes(record)) list.push(record)
+    }
+  }
+  return owners
+}
+const pending_boxes = (state) => {
+  const boxes = []
   const wallpaper = wallpapered(state)
   let owners = null
-  const viewers_of = (id) => { if (owners === null) owners = viewers(state)
-    return owners.get(id) ?? []}
-  for (const entry of take_pending(state)) { const drawable = state.resources.get(entry.drawable)
-    if (drawable != null && drawable.type === 'window') { const origin = absolute_position(state, drawable)
+  const viewers_of = (id) => {
+    if (owners === null) owners = viewers(state)
+    return owners.get(id) ?? []
+  }
+  for (const entry of take_pending(state)) {
+    const drawable = state.resources.get(entry.drawable)
+    if (drawable != null && drawable.type === 'window') {
+      const origin = absolute_position(state, drawable)
       boxes.push(rect(entry.x + origin.x, entry.y + origin.y, entry.width, entry.height))
       continue
     }
-    if (entry.drawable === wallpaper) { state.backend.wallpaperDirty = true
+    if (entry.drawable === wallpaper) {
+      state.backend.wallpaperDirty = true
       boxes.push(screen_box(state))
       continue
     }
     if (drawable?.type !== 'pixmap') continue
-    for (const record of viewers_of(entry.drawable)) boxes.push(window_box(state, record))}
-  return boxes}
-const scene_boxes = (state, out) => { const root = state.resources.get(state.screen.root)
+    for (const record of viewers_of(entry.drawable)) boxes.push(window_box(state, record))
+  }
+  return boxes
+}
+const scene_boxes = (state, out) => {
+  const root = state.resources.get(state.screen.root)
   let count = 0
-  const visit = (window) => { if (window == null || window.mapped !== true) return
+  const visit = (window) => {
+    if (window == null || window.mapped !== true) return
     const origin = absolute_position(state, window), border = window.borderWidth
     const slot = out[count] ?? (out[count] = { id: 0, box: rect(0, 0, 0, 0) })
     slot.id = window.id
@@ -45,55 +71,93 @@ const scene_boxes = (state, out) => { const root = state.resources.get(state.scr
     slot.box.width = window.width + border * 2
     slot.box.height = window.height + border * 2
     count += 1
-    for (const child of window.children) visit(state.resources.get(child))}
-  if (root != null) for (const child of root.children) visit(state.resources.get(child))
+    for (const child of window.children) visit(state.resources.get(child))
+  }
+  if (root != null) { for (const child of root.children) visit(state.resources.get(child)) }
   out.length = count
-  return out}
+  return out
+}
 const same_box = (left, right) =>
   left.x === right.x && left.y === right.y && left.width === right.width && left.height === right.height
-const append_scene = (previous, current, boxes) => { for (const entry of previous) boxes.push(entry.box)
+const append_scene = (previous, current, boxes) => {
+  for (const entry of previous) boxes.push(entry.box)
   for (const entry of current) boxes.push(entry.box)
-  return null}
+  return null
+}
 const scene_delta = (previous, current, boxes) => {
   if (previous.length !== current.length) return append_scene(previous, current, boxes)
   for (let index = 0; index < current.length; index++) {
     if (previous[index].id !== current[index].id) return append_scene(previous, current, boxes)
     if (same_box(previous[index].box, current[index].box)) continue
-    boxes.push(previous[index].box, current[index].box)}
-  return null}
-const pointer_at = (state) => { const pointer = state.input?.pointer
-  return pointer == null ? null : { x: Math.round(pointer.x), y: Math.round(pointer.y) }}
-const cursor_pairs = (state) => { const masters = state.input?.masters
-  return masters instanceof Map && masters.size > 0 ? [...masters.values()] : [null]}
-const cursor_view_of = (state, pair) => { const core_id = state.input?.core?.pointer ?? 2
-  if (pair == null || pair.pointerId === core_id) { return { id: core_id, core: true,
-      image: state.cursorImage, meta: state.cursor ?? {}, pointer: state.input?.pointer,
+    boxes.push(previous[index].box, current[index].box)
+  }
+  return null
+}
+const pointer_at = (state) => {
+  const pointer = state.input?.pointer
+  return pointer == null ? null : { x: Math.round(pointer.x), y: Math.round(pointer.y) }
+}
+
+const cursor_view_of = (state, pair) => {
+  const core_id = state.input?.core?.pointer ?? 2
+  if (pair == null || pair.pointerId === core_id) {
+    return {
+      id: core_id,
+      core: true,
+      image: state.cursorImage,
+      meta: state.cursor ?? {},
+      pointer: state.input?.pointer,
       visible: state.cursorHidden !== true && state.cursorVisible !== false,
-      lastBox: state.input?.masters?.get(core_id)?.cursor?.lastBox ?? null, set_last: (box) => {
+      lastBox: state.input?.masters?.get(core_id)?.cursor?.lastBox ?? null,
+      set_last: (box) => {
         if (state.input?.masters instanceof Map) state.input.masters.get(core_id).cursor.lastBox = box
-        state.backend.cursorBox = box},}}
+        state.backend.cursorBox = box
+      },
+    }
+  }
   const cursor = pair.cursor ?? {}
-  return { id: pair.pointerId, core: false, image: cursor.imageHandle, meta: cursor.image ?? {}, pointer: pair.pointer,
-    visible: state.cursorHidden !== true && cursor.visible !== false, lastBox: cursor.lastBox ?? null,
-    set_last: (box) => { cursor.lastBox = box },}}
+  return {
+    id: pair.pointerId,
+    core: false,
+    image: cursor.imageHandle,
+    meta: cursor.image ?? {},
+    pointer: pair.pointer,
+    visible: state.cursorHidden !== true && cursor.visible !== false,
+    lastBox: cursor.lastBox ?? null,
+    set_last: (box) => {
+      cursor.lastBox = box
+    },
+  }
+}
 const cursor_box = (view) => {
   const point = { x: Math.round(view.pointer?.x ?? 0), y: Math.round(view.pointer?.y ?? 0) }
-  return rect(point.x - (view.meta.hotspotX ?? 0), point.y - (view.meta.hotspotY ?? 0),
-    view.image?.width ?? view.meta.width ?? 0, view.image?.height ?? view.meta.height ?? 0,)}
+  return rect(
+    point.x - (view.meta.hotspotX ?? 0),
+    point.y - (view.meta.hotspotY ?? 0),
+    view.image?.width ?? view.meta.width ?? 0,
+    view.image?.height ?? view.meta.height ?? 0,
+  )
+}
 const cursor_drawn = (state, backend, view) => {
   if (view.image == null || !(view.image.width > 0) || !(view.image.height > 0)) return false
   if (view.visible !== true || backend.cursorProxied === true) return false
-  if (backend.cursorInHardware === true) { const owner = backend.cursorOwner ?? state.input?.core?.pointer ?? 2
-    if (view.id === owner) return false}
-  return true}
-const cursor_boxes = (state) => { const backend = state.backend
+  if (backend.cursorInHardware === true) {
+    const owner = backend.cursorOwner ?? state.input?.core?.pointer ?? 2
+    if (view.id === owner) return false
+  }
+  return true
+}
+const cursor_boxes = (state) => {
+  const backend = state.backend
   const core_point = pointer_at(state)
   if (core_point !== null) backend.cursorAt = core_point
   const boxes = []
-  for (const pair of cursor_pairs(state)) { const view = cursor_view_of(state, pair)
+  for (const pair of master_pairs(state)) {
+    const view = cursor_view_of(state, pair)
     if (view.pointer == null) continue
     const drawn = view.lastBox ?? null
-    if (cursor_drawn(state, backend, view) !== true) { view.set_last(null)
+    if (cursor_drawn(state, backend, view) !== true) {
+      view.set_last(null)
       if (drawn !== null) boxes.push(drawn)
       continue
     }
@@ -101,83 +165,130 @@ const cursor_boxes = (state) => { const backend = state.backend
     if (drawn !== null && same_box(drawn, current)) continue
     view.set_last(current)
     if (drawn === null) boxes.push(current)
-    else boxes.push(drawn, current)}
-  return boxes}
-const clamped_box = (state, box) => { const x = Math.max(0, Math.floor(box.x))
+    else boxes.push(drawn, current)
+  }
+  return boxes
+}
+const clamped_box = (state, box) => {
+  const x = Math.max(0, Math.floor(box.x))
   const y = Math.max(0, Math.floor(box.y)), right = Math.min(state.screen.width, Math.ceil(box.x + box.width))
   const bottom = Math.min(state.screen.height, Math.ceil(box.y + box.height))
-  return right > x && bottom > y ? rect(x, y, right - x, bottom - y) : null}
+  return right > x && bottom > y ? rect(x, y, right - x, bottom - y) : null
+}
 const rect_key = (box) => `${box.x},${box.y},${box.width},${box.height}`
-const deduped = (rects) => { const seen = new Set()
+const deduped = (rects) => {
+  const seen = new Set()
   const boxes = []
-  for (const box of rects) { if (!(box.width > 0) || !(box.height > 0)) continue
+  for (const box of rects) {
+    if (!(box.width > 0) || !(box.height > 0)) continue
     const key = rect_key(box)
     if (seen.has(key)) continue
     seen.add(key)
-    boxes.push(box)}
-  return boxes}
-const columns = (rects) => { const values = new Set()
-  for (const box of rects) { values.add(box.x)
-    values.add(box.x + box.width)}
-  return [...values].sort((left, right) => left - right)}
-const bands = (rects, left, right) => { const spans = []
+    boxes.push(box)
+  }
+  return boxes
+}
+const columns = (rects) => {
+  const values = new Set()
+  for (const box of rects) {
+    values.add(box.x)
+    values.add(box.x + box.width)
+  }
+  return [...values].sort((left, right) => left - right)
+}
+const bands = (rects, left, right) => {
+  const spans = []
   for (const box of rects) if (box.x <= left && box.x + box.width >= right) spans.push([box.y, box.y + box.height])
   spans.sort((first, second) => first[0] - second[0])
   const merged = []
-  for (const span of spans) { const last = merged[merged.length - 1]
-    if (last !== undefined && span[0] <= last[1]) { if (span[1] > last[1]) last[1] = span[1]
+  for (const span of spans) {
+    const last = merged[merged.length - 1]
+    if (last !== undefined && span[0] <= last[1]) {
+      if (span[1] > last[1]) last[1] = span[1]
       continue
     }
-    merged.push([span[0], span[1]])}
-  return merged}
-const slabs = (rects) => { const xs = columns(rects)
+    merged.push([span[0], span[1]])
+  }
+  return merged
+}
+const slabs = (rects) => {
+  const xs = columns(rects)
   const out = []
   for (let index = 0; index + 1 < xs.length; index++) {
-    out.push({ left: xs[index], right: xs[index + 1], bands: bands(rects, xs[index], xs[index + 1]) })}
-  return out}
+    out.push({ left: xs[index], right: xs[index + 1], bands: bands(rects, xs[index], xs[index + 1]) })
+  }
+  return out
+}
 const same_bands = (left, right) =>
-  left.length === right.length && left.every((band, index) => band[0] === right[index][0] && band[1] === right[index][1])
-const runs = (slabs) => { const out = []
-  for (const slab of slabs) { const last = out[out.length - 1]
-    if (last !== undefined && last.right === slab.left && same_bands(last.bands, slab.bands)) { last.right = slab.right
+  left.length === right.length &&
+  left.every((band, index) => band[0] === right[index][0] && band[1] === right[index][1])
+const runs = (slabs) => {
+  const out = []
+  for (const slab of slabs) {
+    const last = out[out.length - 1]
+    if (last !== undefined && last.right === slab.left && same_bands(last.bands, slab.bands)) {
+      last.right = slab.right
       continue
     }
-    out.push({ left: slab.left, right: slab.right, bands: slab.bands })}
-  return out}
+    out.push({ left: slab.left, right: slab.right, bands: slab.bands })
+  }
+  return out
+}
 const from_runs = (runs) =>
   runs.flatMap((run) => run.bands.map(([top, bottom]) => rect(run.left, top, run.right - run.left, bottom - top)))
-const union_rect = (left, right) => { if (left.x === right.x && left.width === right.width &&
-      (left.y + left.height === right.y || right.y + right.height === left.y)) {
-    return rect(left.x, Math.min(left.y, right.y), left.width, left.height + right.height)}
-  if (left.y === right.y && left.height === right.height &&
-      (left.x + left.width === right.x || right.x + right.width === left.x)) {
-    return rect(Math.min(left.x, right.x), left.y, left.width + right.width, left.height)}
-  return null}
-const compacted = (rects) => { const out = [...rects]
-  for (let pass = 0; pass < 16; pass++) { let merged = false
+const union_rect = (left, right) => {
+  if (
+    left.x === right.x && left.width === right.width &&
+    (left.y + left.height === right.y || right.y + right.height === left.y)
+  ) {
+    return rect(left.x, Math.min(left.y, right.y), left.width, left.height + right.height)
+  }
+  if (
+    left.y === right.y && left.height === right.height &&
+    (left.x + left.width === right.x || right.x + right.width === left.x)
+  ) {
+    return rect(Math.min(left.x, right.x), left.y, left.width + right.width, left.height)
+  }
+  return null
+}
+const compacted = (rects) => {
+  const out = [...rects]
+  for (let pass = 0; pass < 16; pass++) {
+    let merged = false
     for (let first = 0; first < out.length && !merged; first++) {
       for (let second = first + 1; second < out.length && !merged; second++) {
         const union = union_rect(out[first], out[second])
         if (union === null) continue
         out[first] = union
         out.splice(second, 1)
-        merged = true}}
-    if (!merged) return out}
-  return out}
+        merged = true
+      }
+    }
+    if (!merged) return out
+  }
+  return out
+}
 const bounded = (rects, bounds) =>
   bounds === null ? rects : rects.map((box) => intersect_rect(box, bounds)).filter((box) => box !== null)
-export const coalesce_rects = (rects, bounds = null) => { if (rects.length === 0) return []
-  if (rects.length === 1) { const only = bounds === null ? rects[0] : intersect_rect(rects[0], bounds)
-    return only === null || !(only.width > 0) || !(only.height > 0) ? [] : [only]}
+export const coalesce_rects = (rects, bounds = null) => {
+  if (rects.length === 0) return []
+  if (rects.length === 1) {
+    const only = bounds === null ? rects[0] : intersect_rect(rects[0], bounds)
+    return only === null || !(only.width > 0) || !(only.height > 0) ? [] : [only]
+  }
   const kept = deduped(bounded(rects, bounds))
   if (kept.length <= 1) return kept
-  if (kept.length > MAX_COALESCE_INPUT) { const box = extents(kept)
-    return box === null ? [] : [box]}
+  if (kept.length > MAX_COALESCE_INPUT) {
+    const box = extents(kept)
+    return box === null ? [] : [box]
+  }
   const merged = compacted(from_runs(runs(slabs(kept))))
   if (merged.length <= MAX_COALESCE_RECTS) return merged
   const box = extents(kept)
-  return box === null ? [] : [box]}
-export const take_screen_damage = (state) => { const backend = state.backend
+  return box === null ? [] : [box]
+}
+export const take_screen_damage = (state) => {
+  const backend = state.backend
   const boxes = [...(backend.residualDamage ?? [])]
   backend.residualDamage = []
   boxes.push(...pending_boxes(state))
@@ -187,8 +298,12 @@ export const take_screen_damage = (state) => { const backend = state.backend
   backend.sceneBoxes = current
   boxes.push(...cursor_boxes(state))
   const clamped = []
-  for (const box of boxes) { const clipped = clamped_box(state, box)
-    if (clipped !== null) clamped.push(clipped)}
-  return coalesce_rects(clamped, screen_box(state))}
+  for (const box of boxes) {
+    const clipped = clamped_box(state, box)
+    if (clipped !== null) clamped.push(clipped)
+  }
+  return coalesce_rects(clamped, screen_box(state))
+}
 export const carry_damage = (state, rects) => {
-  state.backend.residualDamage = [...(state.backend.residualDamage ?? []), ...rects]}
+  state.backend.residualDamage = [...(state.backend.residualDamage ?? []), ...rects]
+}

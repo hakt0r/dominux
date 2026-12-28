@@ -1,42 +1,42 @@
 // audio pw codec — PipeWire framing, SPA pod and SPA format golden tests.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import {
-  SPA_TYPE_None,
-  SPA_TYPE_Int,
-  SPA_TYPE_String,
-  SPA_TYPE_Struct,
-  SPA_TYPE_Object,
-  SPA_TYPE_Array,
-  SPA_TYPE_Choice,
-  SPA_TYPE_OBJECT_Format,
-  SPA_TYPE_OBJECT_Props,
-  SPA_TYPE_OBJECT_ParamBuffers,
-  SPA_TYPE_COMMAND_Node,
-  SPA_CHOICE_Range,
-  SPA_CHOICE_Enum,
-  SPA_CHOICE_Flags,
-  SPA_PARAM_EnumFormat,
-  SPA_PARAM_Format,
-  SPA_PARAM_Buffers,
-  SPA_PARAM_Props,
-  SPA_MEDIA_TYPE_audio,
-  SPA_MEDIA_SUBTYPE_raw,
-  SPA_FORMAT_mediaType,
-  SPA_FORMAT_mediaSubtype,
-  SPA_FORMAT_AUDIO_format,
-  SPA_FORMAT_AUDIO_rate,
-  SPA_FORMAT_AUDIO_channels,
-  SPA_FORMAT_AUDIO_position,
-  SPA_AUDIO_FORMAT_F32_LE,
-  SPA_AUDIO_FORMAT_S16_LE,
   SPA_AUDIO_CHANNEL_FL,
   SPA_AUDIO_CHANNEL_FR,
+  SPA_AUDIO_FORMAT_F32_LE,
+  SPA_AUDIO_FORMAT_S16_LE,
+  SPA_CHOICE_Enum,
+  SPA_CHOICE_Flags,
+  SPA_CHOICE_Range,
   SPA_DATA_MemFd,
-  SPA_NODE_COMMAND_Start,
+  SPA_FORMAT_AUDIO_channels,
+  SPA_FORMAT_AUDIO_format,
+  SPA_FORMAT_AUDIO_position,
+  SPA_FORMAT_AUDIO_rate,
+  SPA_FORMAT_mediaSubtype,
+  SPA_FORMAT_mediaType,
+  SPA_ID_INVALID,
   SPA_IO_Buffers,
   SPA_IO_Position,
-  SPA_ID_INVALID,
+  SPA_MEDIA_SUBTYPE_raw,
+  SPA_MEDIA_TYPE_audio,
+  SPA_NODE_COMMAND_Start,
+  SPA_PARAM_Buffers,
+  SPA_PARAM_EnumFormat,
+  SPA_PARAM_Format,
+  SPA_PARAM_Props,
+  SPA_TYPE_Array,
+  SPA_TYPE_Choice,
+  SPA_TYPE_COMMAND_Node,
+  SPA_TYPE_Int,
+  SPA_TYPE_None,
+  SPA_TYPE_Object,
+  SPA_TYPE_OBJECT_Format,
+  SPA_TYPE_OBJECT_ParamBuffers,
+  SPA_TYPE_OBJECT_Props,
+  SPA_TYPE_String,
+  SPA_TYPE_Struct,
 } from '../src/audio/pw/constants.js'
 import {
   array_pod,
@@ -65,20 +65,20 @@ import {
   build_command_pod,
   build_enum_format_pod,
   build_format_pod,
-  build_props_pod,
   build_prop_info_pods,
+  build_props_pod,
+  default_spa_positions,
+  format_info_from_pulse,
+  is_none_pod,
   parse_audio_format,
   parse_buffers_pod,
   parse_command_pod,
   parse_props_pod,
+  pulse_from_spa_format,
   pulse_to_spa_format,
   pulse_to_spa_position,
   spa_to_pulse_format,
   spa_to_pulse_position,
-  default_spa_positions,
-  pulse_from_spa_format,
-  format_info_from_pulse,
-  is_none_pod,
 } from '../src/audio/pw/spa_format.js'
 import {
   create_reader,
@@ -90,16 +90,13 @@ import {
   HDR_SIZE_V0,
   PROTOCOL_VERSION,
 } from '../src/audio/pw/wire.js'
+import { create_metadata_store, parse_default_name } from '../src/audio/pw/metadata.js'
 import {
-  create_metadata_store,
-  parse_default_name,
-} from '../src/audio/pw/metadata.js'
-import {
+  default_engine_node_pods,
   engine_node_record,
   engine_port_record,
   enumerate_record_pods,
   parse_port_format,
-  default_engine_node_pods,
 } from '../src/audio/pw/objects.js'
 import { DEFAULT_SINK, DEFAULT_SOURCE } from '../src/audio/engine_model.js'
 import { SAMPLE_FLOAT32LE, SAMPLE_S16LE } from '../src/audio/pulse/constants.js'
@@ -176,8 +173,17 @@ test('SPA pod encodes and parses primitive and container types', () => {
   assert.equal(hex(hello), '100000000e00000004000000040000000400000000000000')
   assert.equal(SPA_TYPE_Struct, 14)
   assert.equal(SPA_TYPE_Object, 15)
-  for (const pod of [none_pod(), bool_pod(true), id_pod(0xdeadbeef), int_pod(-7), long_pod(123456),
-    string_pod('hello'), fd_pod(2)]) {
+  for (
+    const pod of [
+      none_pod(),
+      bool_pod(true),
+      id_pod(0xdeadbeef),
+      int_pod(-7),
+      long_pod(123456),
+      string_pod('hello'),
+      fd_pod(2),
+    ]
+  ) {
     const parsed = parse_pod(pod)
     assert.ok(!(parsed instanceof Error), parsed?.message)
   }
@@ -324,7 +330,9 @@ test('engine node and port records expose enumerable SPA params', () => {
 test('metadata store emits changes and parses default names', () => {
   const events = []
   const store = create_metadata_store({
-    on_change: (event) => { events.push(event) },
+    on_change: (event) => {
+      events.push(event)
+    },
   })
   assert.equal(store.set(0, 'default.audio.sink', 'Spa:String:JSON', '{"name":"sink-a"}'), true)
   assert.equal(store.set(0, 'default.audio.sink', 'Spa:String:JSON', '{"name":"sink-a"}'), false)

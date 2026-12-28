@@ -1,8 +1,8 @@
 // wayland-output — initial output sync at open and live output/scale updates.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { create_state } from '../src/server/state.js'
-import { open_wayland, apply_wayland_scale } from '../src/wayland/index.js'
+import { apply_wayland_scale, open_wayland } from '../src/wayland/index.js'
 import { output_scale, output_update, session_scale } from '../src/wayland/surface.js'
 
 const commands_of = (outputs, { rejects = false } = {}) => ({
@@ -104,7 +104,13 @@ await test('a host that fails to open degrades to null', async () => {
 await test('a host without commands is closed and degrades to null', async () => {
   const state = create_state({ width: 800, height: 600 })
   let stopped = false
-  const host = { fd: 1, call: async () => 0, stop: async () => { stopped = true } }
+  const host = {
+    fd: 1,
+    call: async () => 0,
+    stop: async () => {
+      stopped = true
+    },
+  }
   const handle = await open_wayland(
     state,
     { wayland: true, display: 1 },

@@ -1,7 +1,7 @@
 // render-software — the CPU renderer that backs headless screens.
 
-import { test, assert } from 'test:runner'
-import { renderer_of, fill, mask } from '../src/server/render_ops.js'
+import { assert, test } from 'test:runner'
+import { fill, mask, renderer_of } from '../src/server/render_ops.js'
 import { compose } from '../src/backend/compositor.js'
 import { create_state } from '../src/server/state.js'
 
@@ -22,7 +22,11 @@ await test('headless state installs a software renderer with a scanout', () => {
   const renderer = renderer_of(state)
   assert.ok(renderer !== null, 'the headless backend gains a renderer')
   assert.ok(state.backend.scanoutImage !== null, 'the scanout image is created')
-  assert.equal(state.resources.get(state.screen.root).image, state.backend.scanoutImage, 'the root drawable is the scanout')
+  assert.equal(
+    state.resources.get(state.screen.root).image,
+    state.backend.scanoutImage,
+    'the root drawable is the scanout',
+  )
 })
 
 await test('a solid fill lands in the target image as BGRA', async () => {
@@ -50,10 +54,27 @@ await test('an uploaded mask paints the source colour through coverage', async (
   const record = record_for(state, 0x400003, 2, 1)
   const renderer = renderer_of(state)
   const cover = renderer.image(2, 1, 9)
-  renderer.queue({ kind: 'upload', image: cover, x: 0, y: 0, width: 2, height: 1, stride: 2, bytes: new Uint8Array([0xff, 0x80]) })
+  renderer.queue({
+    kind: 'upload',
+    image: cover,
+    x: 0,
+    y: 0,
+    width: 2,
+    height: 1,
+    stride: 2,
+    bytes: new Uint8Array([0xff, 0x80]),
+  })
   const coverPixels = await renderer.readback(cover, { x: 0, y: 0, width: 2, height: 1 })
   assert.deepEqual([...coverPixels], [0xff, 0xff, 0xff, 0xff, 0x80, 0x80, 0x80, 0x80], 'upload expands A8 coverage')
-  mask(state, record, cover, { x: 0, y: 0, width: 2, height: 1 }, { x: 0, y: 0, width: 2, height: 1 }, 0x00ffffff, 'over')
+  mask(
+    state,
+    record,
+    cover,
+    { x: 0, y: 0, width: 2, height: 1 },
+    { x: 0, y: 0, width: 2, height: 1 },
+    0x00ffffff,
+    'over',
+  )
   const pixels = await renderer.readback(record.image, { x: 0, y: 0, width: 2, height: 1 })
   assert.deepEqual([...pixels.subarray(0, 4)], [0xff, 0xff, 0xff, 0xff], 'full coverage paints white')
   assert.deepEqual([...pixels.subarray(4, 8)], [0x80, 0x80, 0x80, 0x80], 'half coverage keeps half the colour')

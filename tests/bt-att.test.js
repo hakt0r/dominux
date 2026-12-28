@@ -1,16 +1,40 @@
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { DXBT } from '../src/backend/bt.js'
 import {
-  ATT_ERROR, ATT_MTU_MAX, ATT_MTU_MIN, ATT_OP, create_att_transport, decode_pdu,
-  encode_error_response, encode_execute_write_request, encode_execute_write_response,
-  encode_exchange_mtu_request, encode_exchange_mtu_response, encode_find_by_type_value_request,
-  encode_find_by_type_value_response, encode_find_information_request, encode_find_information_response,
-  encode_handle_value_confirmation, encode_handle_value_indication, encode_handle_value_notification,
-  encode_prepare_write_request, encode_prepare_write_response, encode_read_blob_request,
-  encode_read_blob_response, encode_read_by_group_type_request, encode_read_by_group_type_response,
-  encode_read_by_type_request, encode_read_by_type_response, encode_read_multiple_request,
-  encode_read_multiple_response, encode_read_request, encode_read_response,
-  encode_signed_write_command, encode_write_command, encode_write_request, encode_write_response,
+  ATT_ERROR,
+  ATT_MTU_MAX,
+  ATT_MTU_MIN,
+  ATT_OP,
+  create_att_transport,
+  decode_pdu,
+  encode_error_response,
+  encode_exchange_mtu_request,
+  encode_exchange_mtu_response,
+  encode_execute_write_request,
+  encode_execute_write_response,
+  encode_find_by_type_value_request,
+  encode_find_by_type_value_response,
+  encode_find_information_request,
+  encode_find_information_response,
+  encode_handle_value_confirmation,
+  encode_handle_value_indication,
+  encode_handle_value_notification,
+  encode_prepare_write_request,
+  encode_prepare_write_response,
+  encode_read_blob_request,
+  encode_read_blob_response,
+  encode_read_by_group_type_request,
+  encode_read_by_group_type_response,
+  encode_read_by_type_request,
+  encode_read_by_type_response,
+  encode_read_multiple_request,
+  encode_read_multiple_response,
+  encode_read_request,
+  encode_read_response,
+  encode_signed_write_command,
+  encode_write_command,
+  encode_write_request,
+  encode_write_response,
   uuid16_full,
 } from '../src/bt/profiles/att/index.js'
 
@@ -26,10 +50,16 @@ await test('ATT golden bytes cover requests, responses, commands and handle valu
     [encode_exchange_mtu_response(256), bytes(0x03, 0x00, 0x01)],
     [encode_find_information_request(1, 0xffff), bytes(0x04, 0x01, 0x00, 0xff, 0xff)],
     [encode_find_information_response([{ handle: 1, uuid: 0x2800 }]), bytes(0x05, 0x01, 0x01, 0x00, 0x00, 0x28)],
-    [encode_find_by_type_value_request(1, 5, 0x2803, bytes(0x12, 0x34)), bytes(0x06, 0x01, 0x00, 0x05, 0x00, 0x03, 0x28, 0x12, 0x34)],
+    [
+      encode_find_by_type_value_request(1, 5, 0x2803, bytes(0x12, 0x34)),
+      bytes(0x06, 0x01, 0x00, 0x05, 0x00, 0x03, 0x28, 0x12, 0x34),
+    ],
     [encode_find_by_type_value_response([1, 4]), bytes(0x07, 0x01, 0x00, 0x04, 0x00)],
     [encode_read_by_type_request(1, 0xffff, 0x2803), bytes(0x08, 0x01, 0x00, 0xff, 0xff, 0x03, 0x28)],
-    [encode_read_by_type_response(5, [{ handle: 2, value: bytes(0x20, 0x03, 0x00) }]), bytes(0x09, 0x05, 0x02, 0x00, 0x20, 0x03, 0x00)],
+    [
+      encode_read_by_type_response(5, [{ handle: 2, value: bytes(0x20, 0x03, 0x00) }]),
+      bytes(0x09, 0x05, 0x02, 0x00, 0x20, 0x03, 0x00),
+    ],
     [encode_read_request(0x10), bytes(0x0a, 0x10, 0x00)],
     [encode_read_response(bytes(0x41, 0x42)), bytes(0x0b, 0x41, 0x42)],
     [encode_read_blob_request(0x10, 0x20), bytes(0x0c, 0x10, 0x00, 0x20, 0x00)],
@@ -37,7 +67,10 @@ await test('ATT golden bytes cover requests, responses, commands and handle valu
     [encode_read_multiple_request([2, 4]), bytes(0x0e, 0x02, 0x00, 0x04, 0x00)],
     [encode_read_multiple_response(bytes(0x01, 0x02)), bytes(0x0f, 0x01, 0x02)],
     [encode_read_by_group_type_request(1, 0xffff, 0x2800), bytes(0x10, 0x01, 0x00, 0xff, 0xff, 0x00, 0x28)],
-    [encode_read_by_group_type_response(8, [{ handle: 1, value: bytes(1, 0, 5, 0, 0, 0x28) }]), bytes(0x11, 8, 1, 0, 1, 0, 5, 0, 0, 0x28)],
+    [
+      encode_read_by_group_type_response(8, [{ handle: 1, value: bytes(1, 0, 5, 0, 0, 0x28) }]),
+      bytes(0x11, 8, 1, 0, 1, 0, 5, 0, 0, 0x28),
+    ],
     [encode_write_request(0x10, bytes(1, 2)), bytes(0x12, 0x10, 0x00, 1, 2)],
     [encode_write_response(), bytes(0x13)],
     [encode_prepare_write_request(0x10, 4, bytes(0xaa)), bytes(0x16, 0x10, 0x00, 0x04, 0x00, 0xaa)],
@@ -59,7 +92,13 @@ await test('ATT golden bytes cover requests, responses, commands and handle valu
 await test('ATT decode parses every PDU shape and preserves values', () => {
   const error = decode_pdu(bytes(0x01, 0x0a, 0x03, 0x00, 0x01))
   assert.deepEqual(
-    { op: error.op, request_op: error.request_op, handle: error.handle, error: error.error, error_name: error.error_name },
+    {
+      op: error.op,
+      request_op: error.request_op,
+      handle: error.handle,
+      error: error.error,
+      error_name: error.error_name,
+    },
     { op: ATT_OP.ERROR_RESPONSE, request_op: 0x0a, handle: 3, error: 1, error_name: 'InvalidHandle' },
   )
   assert.equal(decode_pdu(bytes(0x02, 0xf7, 0x00)).mtu, 247)
@@ -71,7 +110,12 @@ await test('ATT decode parses every PDU shape and preserves values', () => {
   assert.equal(wide.format, 0x02)
   assert.equal(wide.entries[0].uuid, long_uuid)
   assert.deepEqual(decode_pdu(bytes(0x06, 1, 0, 5, 0, 3, 0x28, 0x12, 0x34)), {
-    op: ATT_OP.FIND_BY_TYPE_VALUE_REQUEST, start_handle: 1, end_handle: 5, uuid: uuid16_full(0x2803), value: bytes(0x12, 0x34), raw: bytes(0x06, 1, 0, 5, 0, 3, 0x28, 0x12, 0x34),
+    op: ATT_OP.FIND_BY_TYPE_VALUE_REQUEST,
+    start_handle: 1,
+    end_handle: 5,
+    uuid: uuid16_full(0x2803),
+    value: bytes(0x12, 0x34),
+    raw: bytes(0x06, 1, 0, 5, 0, 3, 0x28, 0x12, 0x34),
   })
   assert.deepEqual(decode_pdu(bytes(0x07, 1, 0, 4, 0)).handles, [1, 4])
   const rbt = decode_pdu(bytes(0x08, 1, 0, 0xff, 0xff, 3, 0x28))
@@ -83,17 +127,27 @@ await test('ATT decode parses every PDU shape and preserves values', () => {
   assert.equal(decode_pdu(bytes(0x0a, 0x10, 0)).handle, 0x10)
   assert.deepEqual(decode_pdu(bytes(0x0b, 0x41, 0x42)).value, bytes(0x41, 0x42))
   assert.deepEqual(decode_pdu(bytes(0x0c, 0x10, 0, 0x20, 0)), {
-    op: ATT_OP.READ_BLOB_REQUEST, handle: 0x10, offset: 0x20, raw: bytes(0x0c, 0x10, 0, 0x20, 0),
+    op: ATT_OP.READ_BLOB_REQUEST,
+    handle: 0x10,
+    offset: 0x20,
+    raw: bytes(0x0c, 0x10, 0, 0x20, 0),
   })
   assert.deepEqual(decode_pdu(bytes(0x0e, 2, 0, 4, 0)).handles, [2, 4])
   assert.equal(decode_pdu(bytes(0x10, 1, 0, 0xff, 0xff, 0, 0x28)).uuid, uuid16_full(0x2800))
   assert.equal(decode_pdu(bytes(0x11, 8, 1, 0, 1, 0, 5, 0, 0, 0x28)).entries[0].handle, 1)
   assert.deepEqual(decode_pdu(bytes(0x12, 0x10, 0, 1, 2)), {
-    op: ATT_OP.WRITE_REQUEST, handle: 0x10, value: bytes(1, 2), raw: bytes(0x12, 0x10, 0, 1, 2),
+    op: ATT_OP.WRITE_REQUEST,
+    handle: 0x10,
+    value: bytes(1, 2),
+    raw: bytes(0x12, 0x10, 0, 1, 2),
   })
   assert.equal(decode_pdu(bytes(0x13)).op, ATT_OP.WRITE_RESPONSE)
   assert.deepEqual(decode_pdu(bytes(0x16, 0x10, 0, 4, 0, 0xaa)), {
-    op: ATT_OP.PREPARE_WRITE_REQUEST, handle: 0x10, offset: 4, value: bytes(0xaa), raw: bytes(0x16, 0x10, 0, 4, 0, 0xaa),
+    op: ATT_OP.PREPARE_WRITE_REQUEST,
+    handle: 0x10,
+    offset: 4,
+    value: bytes(0xaa),
+    raw: bytes(0x16, 0x10, 0, 4, 0, 0xaa),
   })
   assert.equal(decode_pdu(bytes(0x17, 0x10, 0, 4, 0, 0xaa)).offset, 4)
   assert.equal(decode_pdu(bytes(0x18, 0)).flags, 0)
@@ -178,7 +232,11 @@ const create_fake_native = (options = {}) => {
 await test('ATT transport enforces MTU and reassembles fragmented L2CAP chunks', async () => {
   const native = create_fake_native({ send_chunk: 2 })
   const transport = create_att_transport({
-    native, fd: 7, mtu: ATT_MTU_MIN, timeout_ms: 50, wait: async () => {},
+    native,
+    fd: 7,
+    mtu: ATT_MTU_MIN,
+    timeout_ms: 50,
+    wait: async () => {},
   })
   const response = encode_exchange_mtu_response(247)
   native.queue.push(response.slice(0, 1), response.slice(1))

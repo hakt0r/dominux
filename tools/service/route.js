@@ -1,7 +1,8 @@
 import { env, stat } from 'rt:io'
 import { connect_manager } from '../../src/service/manager/client.js'
 import { decode_unit_properties } from '../../src/service/manager/interface.js'
-const the_error = (error) => error, the_null = () => null, socket_exists = async (path) => !((await stat(path).catch(the_null)) instanceof Error)
+import { attempt, the_null } from '../../src/async.js'
+const socket_exists = async (path) => !((await stat(path).catch(the_null)) instanceof Error)
 const dbus_address_of = (deps = {}) => {
   if (typeof deps.dbus_address === 'string' && deps.dbus_address !== '') return deps.dbus_address
   if (typeof deps.runtime === 'string' && deps.runtime !== '') return `unix:path=${deps.runtime}/bus`
@@ -10,29 +11,35 @@ const dbus_address_of = (deps = {}) => {
   return typeof from_env === 'string' && from_env !== '' ? from_env : null
 }
 const path_of_address = (address) =>
-  typeof address === 'string' && address.startsWith('unix:path=') ? address.slice('unix:path='.length).split(',')[0] : null
+  typeof address === 'string' && address.startsWith('unix:path=')
+    ? address.slice('unix:path='.length).split(',')[0]
+    : null
 export const open_dbus_client = async (deps = {}) => {
   if (deps.dbus === false || deps.use_dbus === false) return { client: null, owned: false }
-  if (deps.manager_client !== undefined && deps.manager_client !== null) return { client: deps.manager_client, owned: false }
-  if (typeof deps.dbus === 'function' || (deps.dbus !== null && typeof deps.dbus === 'object')) return { client: deps.dbus, owned: false }
+  if (deps.manager_client !== undefined && deps.manager_client !== null) {
+    return { client: deps.manager_client, owned: false }
+  }
+  if (typeof deps.dbus === 'function' || (deps.dbus !== null && typeof deps.dbus === 'object')) {
+    return { client: deps.dbus, owned: false }
+  }
   const address = dbus_address_of(deps)
   if (address === null) return { client: null, owned: false }
   const path = path_of_address(address)
   if (path !== null && !await socket_exists(path)) return { client: null, owned: false }
-  const client = await connect_manager({ address, timeout: deps.dbus_timeout_ms ?? 1000 }).catch(the_error)
+  const client = await attempt(() => connect_manager({ address, timeout: deps.dbus_timeout_ms ?? 1000 }))
   if (client instanceof Error) return { client: null, owned: false }
   return { client, owned: typeof client.close === 'function' }
 }
 const as_unit_record = (value, name = null) => {
   if (value === null || value === undefined || typeof value !== 'object') return value
   if (value instanceof Map) return decode_unit_properties(value, name)
-  if (value.name === undefined && (value.Name !== undefined || value.ActiveState !== undefined)) return decode_unit_properties(value, name)
+  if (value.name === undefined && (value.Name !== undefined || value.ActiveState !== undefined)) {
+    return decode_unit_properties(value, name)
+  }
   return value
 }
-const call_client = async (client, method, args) => {
-  const value = await Promise.resolve().then(() => method.call(client, ...args)).catch(the_error)
-  return value
-}
+const as_unit_record_or_error = (value, name) => (value instanceof Error ? value : as_unit_record(value, name))
+const call_client = (client, method, args) => attempt(() => method.call(client, ...args))
 export const dbus_list_units = async (client) => {
   if (client === null || client === undefined) return null
   const method = client.list_units ?? client.listUnits ?? null
@@ -47,22 +54,30 @@ export const dbus_get_unit = async (client, name) => {
   if (typeof method !== 'function') return null
   return as_unit_record_or_error(await call_client(client, method, [name]), name)
 }
-const as_unit_record_or_error = (value, name) => (value instanceof Error ? value : as_unit_record(value, name))
+const MUTATION_METHODS = Object.freeze({
+  start: ['start_unit', 'startUnit'],
+  stop: ['stop_unit', 'stopUnit'],
+  restart: ['restart_unit', 'restartUnit'],
+})
 const mutation_method = (client, verb) => {
-  const snake = { start: 'start_unit', stop: 'stop_unit', restart: 'restart_unit' }[verb]
-  const camel = { start: 'startUnit', stop: 'stopUnit', restart: 'restartUnit' }[verb], method = client[snake] ?? client[camel] ?? null
+  const [snake, camel] = MUTATION_METHODS[verb] ?? []
+  const method = client[snake] ?? client[camel] ?? null
   return typeof method === 'function' ? method.bind(client) : null
 }
-export const dbus_mutate = async (client, verb, name) => {
-  if (client === null || client === undefined) return null
-  if (typeof client === 'function') return as_unit_record_or_error(await Promise.resolve().then(() => client(verb, name)).catch(the_error), name)
-  const method = mutation_method(client, verb)
-  if (method === null) return null
-  const value = await fetch_mutation(client, method, name)
+const fetch_mutation = (client, method, name) => attempt(() => method(name))
+const mutate_function = async (client, verb, name) =>
+  as_unit_record_or_error(await attempt(() => client(verb, name)), name)
+const mutate_result = async (client, verb, name, value) => {
   if (value instanceof Error) return value
   if (value === null || value === undefined || value === true) return dbus_get_unit(client, name)
   if (value === false) return Object.assign(new Error(`${verb} ${name} failed`), { code: 'failed' })
   return as_unit_record(value, name)
 }
-const fetch_mutation = async (client, method, name) =>
-  Promise.resolve().then(() => method(name)).catch(the_error)
+export const dbus_mutate = async (client, verb, name) => {
+  if (client === null || client === undefined) return null
+  if (typeof client === 'function') return mutate_function(client, verb, name)
+  const method = mutation_method(client, verb)
+  if (method === null) return null
+  const value = await fetch_mutation(client, method, name)
+  return mutate_result(client, verb, name, value)
+}

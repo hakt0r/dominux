@@ -1,4 +1,4 @@
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { mkdir, readFile, remove, writeFile } from 'rt:io'
 import { run, seat_config, seat_list, seat_plan, seat_status } from '../tools/cli/seat.js'
 import { serialize_state } from '../src/seat/state.js'
@@ -177,9 +177,12 @@ await test('plan uses the probe context to avoid locked and running displays and
   assert.ok(human.out.some((line) => line.includes('server:')))
   assert.ok(human.out.some((line) => line.includes('auth:')))
 
-  await writeFile(`${fixture_root.config_path}`, JSON.stringify({
-    seats: { seat0: { display: 2, vt: 2, cards: [] } },
-  }))
+  await writeFile(
+    `${fixture_root.config_path}`,
+    JSON.stringify({
+      seats: { seat0: { display: 2, vt: 2, cards: [] } },
+    }),
+  )
   const conflict = await invoke(['plan'], {}, {
     config_path: fixture_root.config_path,
     runDir: fixture_root.runDir,

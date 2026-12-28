@@ -1,32 +1,43 @@
-import { set_crtc, write_dumb_full, page_flip, atomic_flip } from './drm.js'
-import { the_error } from './shim.js'
+import { atomic_flip, page_flip, set_crtc, write_dumb_full } from './drm.js'
+import { the_error } from '../async.js'
 import { compose, compose_and_present, free_export } from './compositor.js'
-import { take_screen_damage, carry_damage } from '../server/damage-frame.js'
+import { carry_damage, take_screen_damage } from '../server/damage-frame.js'
 import { current_msc } from './vblank.js'
 import { trace } from '../server/trace.js'
 import { direct_still_valid, leave_direct, sync_direct_content } from './direct.js'
 import { primary_head } from './head-model.js'
 import { frame_period, settle_prime_flip_head } from './kms-flip.js'
-import { wait_renderer, prime_ready } from './render-wait.js'
+import { prime_ready, wait_renderer } from './render-wait.js'
 import { present_kms_heads } from './head-present.js'
 const EINVAL = 22, FLIP_WAIT_FRAMES = 4
-const pointer_of = (state) => { const pointer = state.input?.pointer
-  return pointer === undefined ? null : { x: Math.round(pointer.x), y: Math.round(pointer.y) }}
-const commit_plane = (target, fbId) => { const kms = target.backend.kms
-  return set_crtc(target.backend.drmFd, { crtcId: kms.crtcId, fbId, connectors: [kms.connectorId], mode: kms.mode,})}
-const copy_rects = async (target, buffer, rects) => { const backend = target.backend
+const pointer_of = (state) => {
+  const pointer = state.input?.pointer
+  return pointer === undefined ? null : { x: Math.round(pointer.x), y: Math.round(pointer.y) }
+}
+const commit_plane = (target, fbId) => {
+  const kms = target.backend.kms
+  return set_crtc(target.backend.drmFd, { crtcId: kms.crtcId, fbId, connectors: [kms.connectorId], mode: kms.mode })
+}
+const copy_rects = async (target, buffer, rects) => {
+  const backend = target.backend
   const shadow = backend.scanoutShadow, pitch = buffer.dumb.pitch
   for (const rect of rects) {
     const pixels = await Promise.resolve(backend.renderer.readback(backend.scanoutImage, rect)).catch(the_error)
     if (pixels instanceof Error) return pixels
     const row = rect.width * 4
     for (let index = 0; index < rect.height; index++) {
-      shadow.set(pixels.subarray(index * row, (index + 1) * row), (rect.y + index) * pitch + rect.x * 4)}}
-  return write_dumb_full(buffer.dumb, shadow)}
-const first_frame = async (target) => { const backend = target.backend
+      shadow.set(pixels.subarray(index * row, (index + 1) * row), (rect.y + index) * pitch + rect.x * 4)
+    }
+  }
+  return write_dumb_full(buffer.dumb, shadow)
+}
+const first_frame = async (target) => {
+  const backend = target.backend
   const kms = backend.kms, rect = { x: 0, y: 0, width: kms.width, height: kms.height }
-  for (const buffer of backend.buffers) { const copied = await copy_rects(target, buffer, [rect])
-    if (copied instanceof Error) return copied}
+  for (const buffer of backend.buffers) {
+    const copied = await copy_rects(target, buffer, [rect])
+    if (copied instanceof Error) return copied
+  }
   const committed = await commit_plane(target, backend.buffers[0].fbId).catch(the_error)
   if (committed instanceof Error) return committed
   backend.frontIndex = 0
@@ -35,24 +46,36 @@ const first_frame = async (target) => { const backend = target.backend
   backend.modeSet = true
   backend.firstFrame = false
   backend.cursorAt = pointer_of(target)
-  return null}
-const flip_to = async (target, index) => { const backend = target.backend
+  return null
+}
+const flip_to = async (target, index) => {
+  const backend = target.backend
   const kms = backend.kms, front = backend.buffers[index].fbId
   const result = await page_flip(backend.drmFd, kms.crtcId, front)
-  if (result.ok === true) { backend.flipPending = true
+  if (result.ok === true) {
+    backend.flipPending = true
     backend.flipIndex = index
     backend.scanoutFb = front
     backend.nextFrameAt = Date.now() + frame_period(backend)
     backend.flipIssuedAt = Date.now()
-    return null}
-  if (result.errno === EINVAL) { const atomic = await atomic_flip(backend.drmFd, { crtcId: kms.crtcId,
-      planeId: kms.planeId, fbId: front, width: kms.width, height: kms.height,}).catch(the_error)
-    if (!(atomic instanceof Error) && atomic.ok === true) { backend.flipPending = true
+    return null
+  }
+  if (result.errno === EINVAL) {
+    const atomic = await atomic_flip(backend.drmFd, {
+      crtcId: kms.crtcId,
+      planeId: kms.planeId,
+      fbId: front,
+      width: kms.width,
+      height: kms.height,
+    }).catch(the_error)
+    if (!(atomic instanceof Error) && atomic.ok === true) {
+      backend.flipPending = true
       backend.flipIndex = index
       backend.scanoutFb = front
       backend.nextFrameAt = Date.now() + frame_period(backend)
       backend.flipIssuedAt = Date.now()
-      return null}
+      return null
+    }
     const committed = await commit_plane(target, front).catch(the_error)
     if (committed instanceof Error) return committed
     backend.frontIndex = index
@@ -60,57 +83,79 @@ const flip_to = async (target, index) => { const backend = target.backend
     backend.scanoutFb = front
     backend.firstFrame = false
     backend.flipFallbacks = (backend.flipFallbacks ?? 0) + 1
-    return null}
-  return new Error(`dominux: PAGE_FLIP crtc=${kms.crtcId}: ${result.message}`)}
-export const present_cpu = async (target, rects) => { const backend = target.backend
+    return null
+  }
+  return new Error(`dominux: PAGE_FLIP crtc=${kms.crtcId}: ${result.message}`)
+}
+export const present_cpu = async (target, rects) => {
+  const backend = target.backend
   if (backend.outputOff === true) return null
   if (backend.flipPending === true) return null
   if (backend.modeSet !== true) return first_frame(target)
   if (rects.length === 0) return null
   const index = 1 - backend.frontIndex, copied = await copy_rects(target, backend.buffers[index], rects)
   if (copied instanceof Error) return copied
-  return flip_to(target, index)}
-const flip_plane = async (target, fbId) => { const backend = target.backend
+  return flip_to(target, index)
+}
+const flip_plane = async (target, fbId) => {
+  const backend = target.backend
   const kms = backend.kms, result = await page_flip(backend.drmFd, kms.crtcId, fbId)
   if (result.ok === true) return true
   if (result.errno !== EINVAL) return new Error(`dominux: PAGE_FLIP crtc=${kms.crtcId}: ${result.message}`)
-  const atomic = await atomic_flip(backend.drmFd, { crtcId: kms.crtcId, planeId: kms.planeId, fbId, width: kms.width,
-    height: kms.height,}).catch(the_error)
+  const atomic = await atomic_flip(backend.drmFd, {
+    crtcId: kms.crtcId,
+    planeId: kms.planeId,
+    fbId,
+    width: kms.width,
+    height: kms.height,
+  }).catch(the_error)
   if (!(atomic instanceof Error) && atomic.ok === true) return true
   const committed = await commit_plane(target, fbId).catch(the_error)
   if (committed instanceof Error) return committed
-  return false}
-const settle_backend_flip = (backend) => { const head = primary_head(backend)
+  return false
+}
+const settle_backend_flip = (backend) => {
+  const head = primary_head(backend)
   if (head !== null) return settle_prime_flip_head(head)
   if (backend.primeFlipTo == null) return null
   backend.primeFront = backend.primeFlipTo
   backend.kms.fbId = backend.exportFbs[backend.primeFront]
   backend.primeFlipTo = null
-  return null}
-const flip_prime = async (target, index) => { const backend = target.backend
+  return null
+}
+const flip_prime = async (target, index) => {
+  const backend = target.backend
   const flipped = await flip_plane(target, backend.exportFbs[index]).catch(the_error)
   if (flipped instanceof Error) return flipped
   backend.scanoutFb = backend.exportFbs[index]
   backend.nextFrameAt = Date.now() + frame_period(backend)
   backend.flipIssuedAt = Date.now()
-  if (flipped === true) { backend.flipPending = true
+  if (flipped === true) {
+    backend.flipPending = true
     backend.primeFlipTo = index
     trace('flip', () => ({ index }))
-    return null}
+    return null
+  }
   backend.primeFront = index
   backend.kms.fbId = backend.exportFbs[index]
   backend.firstFrame = false
-  return null}
+  return null
+}
 const prime_stale = (backend) => Date.now() - (backend.primeAwaitAt ?? 0) > frame_period(backend) * FLIP_WAIT_FRAMES
-const defer_prime = (backend, index, first) => { backend.primeAwait = { index, first }
+const defer_prime = (backend, index, first) => {
+  backend.primeAwait = { index, first }
   backend.primeAwaitAt = Date.now()
   trace('prime/wait', () => ({ index, first }))
-  return null}
-const commit_prime = async (target, index) => { const backend = target.backend
+  return null
+}
+const commit_prime = async (target, index) => {
+  const backend = target.backend
   const ready = await prime_ready(backend.renderer).catch(the_error)
   if (ready instanceof Error) return ready
-  return ready === true ? flip_prime(target, index) : defer_prime(backend, index, false)}
-const commit_first = async (target, index) => { const backend = target.backend
+  return ready === true ? flip_prime(target, index) : defer_prime(backend, index, false)
+}
+const commit_first = async (target, index) => {
+  const backend = target.backend
   const committed = await commit_plane(target, backend.exportFbs[index]).catch(the_error)
   if (committed instanceof Error) return committed
   backend.kms.fbId = backend.exportFbs[index]
@@ -121,8 +166,10 @@ const commit_first = async (target, index) => { const backend = target.backend
   backend.cursorAt = pointer_of(target)
   const now = Date.now() * 1000
   target.flipDone?.(target, index, current_msc(target, now), now)
-  return null}
-export const flush_prime_await = async (target) => { const backend = target.backend
+  return null
+}
+export const flush_prime_await = async (target) => {
+  const backend = target.backend
   const awaiting = backend.primeAwait
   if (awaiting == null) return null
   let ready = await prime_ready(backend.renderer).catch(the_error)
@@ -130,69 +177,121 @@ export const flush_prime_await = async (target) => { const backend = target.back
   if (ready !== true && prime_stale(backend) === true) {
     const waited = await wait_renderer(backend.renderer).catch(the_error)
     if (waited instanceof Error) return waited
-    ready = true}
+    ready = true
+  }
   if (ready !== true) return null
   backend.primeAwait = null
   if (awaiting.first === true) return commit_first(target, awaiting.index)
-  return flip_prime(target, awaiting.index)}
-export const present_prime = async (target) => { const backend = target.backend
+  return flip_prime(target, awaiting.index)
+}
+export const present_prime = async (target) => {
+  const backend = target.backend
   if (backend.outputOff === true) return null
   const index = backend.primeBack
   if (backend.primeAwait != null) return null
-  if (backend.modeSet !== true) { const ready = await prime_ready(backend.renderer).catch(the_error)
+  if (backend.modeSet !== true) {
+    const ready = await prime_ready(backend.renderer).catch(the_error)
     if (ready instanceof Error) return ready
-    return ready === true ? commit_first(target, index) : defer_prime(backend, index, true)}
-  if (backend.flipPending === true) { backend.primeStaged = index
-    return null}
-  return commit_prime(target, index)}
+    return ready === true ? commit_first(target, index) : defer_prime(backend, index, true)
+  }
+  if (backend.flipPending === true) {
+    backend.primeStaged = index
+    return null
+  }
+  return commit_prime(target, index)
+}
 export const readback_pending = (target) => (target.pendingReadbacks?.length ?? 0) > 0
-export const compose_for_readback = async (target) => { const backend = target.backend
+export const compose_for_readback = async (target) => {
+  const backend = target.backend
   if (backend.direct != null) await sync_direct_content(target, backend.direct)
   compose(target)
-  return null}
-const stale_flip = (backend, now) => { if (backend.flipPending !== true && backend.directPending !== true) return false
-  return (backend.flipIssuedAt ?? 0) > 0 && now - backend.flipIssuedAt > frame_period(backend) * 4}
-const commit_staged = async (target) => { const backend = target.backend
+  return null
+}
+const stale_flip = (backend, now) => {
+  if (backend.flipPending !== true && backend.directPending !== true) return false
+  return (backend.flipIssuedAt ?? 0) > 0 && now - backend.flipIssuedAt > frame_period(backend) * 4
+}
+const commit_staged = async (target) => {
+  const backend = target.backend
   const index = backend.primeStaged
   backend.primeStaged = null
-  return commit_prime(target, index)}
-export const present_kms = async (target) => { const backend = target.backend
+  return commit_prime(target, index)
+}
+export const present_kms = async (target) => {
+  const backend = target.backend
   if (backend == null) return null
-  if (backend.multihead === true) { if (readback_pending(target) === true) { await compose_for_readback(target)
+  if (backend.multihead === true) {
+    if (readback_pending(target) === true) {
+      await compose_for_readback(target)
       backend.sceneDirty = false
-      return null}
+      return null
+    }
     const result = await present_kms_heads(target, compose_and_present)
-    if (result instanceof Error && backend.composeErrorLogged !== true) { backend.composeErrorLogged = true
-      console.error(`dominux: composition failed: ${result.message}`)}
-    return result}
-  if (backend.outputOff === true) { take_screen_damage(target)
+    if (result instanceof Error && backend.composeErrorLogged !== true) {
+      backend.composeErrorLogged = true
+      console.error(`dominux: composition failed: ${result.message}`)
+    }
+    return result
+  }
+  if (backend.outputOff === true) {
+    take_screen_damage(target)
     backend.sceneDirty = false
-    return null}
-  if (backend.renderer == null) { backend.sceneDirty = false
-    return null}
-  if (readback_pending(target) === true) { await compose_for_readback(target)
+    return null
+  }
+  if (backend.renderer == null) {
     backend.sceneDirty = false
-    return null}
-  if (stale_flip(backend, Date.now()) === true) { settle_backend_flip(backend)
+    return null
+  }
+  if (readback_pending(target) === true) {
+    await compose_for_readback(target)
+    backend.sceneDirty = false
+    return null
+  }
+  if (stale_flip(backend, Date.now()) === true) {
+    settle_backend_flip(backend)
     backend.flipPending = false
-    backend.directPending = false}
+    backend.directPending = false
+  }
   if (backend.directPending === true) return null
-  if (backend.primeStaged !== null) { return backend.flipPending === true ? null : commit_staged(target)}
+  if (backend.primeStaged !== null) return backend.flipPending === true ? null : commit_staged(target)
   if (backend.primeAwait != null) return null
   if (backend.exportImages != null && free_export(backend) === null) {
-    trace('kms/wait', () => ({ reason: 'no free export', front: backend.primeFront, flip: backend.primeFlipTo, staged: backend.primeStaged }))
-    return null}
+    trace(
+      'kms/wait',
+      () => ({
+        reason: 'no free export',
+        front: backend.primeFront,
+        flip: backend.primeFlipTo,
+        staged: backend.primeStaged,
+      }),
+    )
+    return null
+  }
   const damage = take_screen_damage(target)
   backend.sceneDirty = false
   const first = backend.modeSet !== true || backend.firstFrame === true
   const stale = backend.direct !== null && direct_still_valid(target, backend.direct) !== true
-  trace('kms/damage', () => ({ count: damage.length, first, stale, flipPending: backend.flipPending, directPending: backend.directPending }))
+  trace(
+    'kms/damage',
+    () => ({
+      count: damage.length,
+      first,
+      stale,
+      flipPending: backend.flipPending,
+      directPending: backend.directPending,
+    }),
+  )
   if (!first && !stale && damage.length === 0) return null
   const leaving = backend.direct !== null && (stale || damage.length > 0)
   const rects = first || leaving ? [{ x: 0, y: 0, width: target.screen.width, height: target.screen.height }] : damage
   if (leaving) await leave_direct(target)
   const now = Date.now(), result = await compose_and_present(target, rects)
-  if (result instanceof Error) { if (backend.composeErrorLogged !== true) { backend.composeErrorLogged = true
-      console.error(`dominux: composition failed: ${result.message}`)}
-    carry_damage(target, rects)} else backend.nextFrameAt = now + frame_period(backend)
-  return result}
+  if (result instanceof Error) {
+    if (backend.composeErrorLogged !== true) {
+      backend.composeErrorLogged = true
+      console.error(`dominux: composition failed: ${result.message}`)
+    }
+    carry_damage(target, rects)
+  } else backend.nextFrameAt = now + frame_period(backend)
+  return result
+}

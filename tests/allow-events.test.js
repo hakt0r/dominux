@@ -2,7 +2,7 @@
 // replays the press. i3 grabs ButtonPress on every managed client, then asks
 // for ReplayPointer so the click still reaches the client under the pointer.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { ROOT_WINDOW } from '../src/server/state.js'
 import { ALLOW, EVENT_MASK, GRAB_MODE } from 'rt:x11/server/protocol/opcodes.js'
 import { create_client } from '../src/server/connection.js'
@@ -15,8 +15,19 @@ const TARGET_ID = 0x300001
 
 const add_target = (state, owner) => {
   const record = {
-    type: 'window', id: TARGET_ID, owner: owner.id, parent: ROOT_WINDOW, children: [],
-    x: 100, y: 100, width: 200, height: 200, borderWidth: 0, depth: 24, class: 1, mapped: true,
+    type: 'window',
+    id: TARGET_ID,
+    owner: owner.id,
+    parent: ROOT_WINDOW,
+    children: [],
+    x: 100,
+    y: 100,
+    width: 200,
+    height: 200,
+    borderWidth: 0,
+    depth: 24,
+    class: 1,
+    mapped: true,
     attributes: {
       eventMasks: new Map([[owner.id, EVENT_MASK.ButtonPress | EVENT_MASK.ButtonRelease]]),
       cursor: 0,
@@ -28,18 +39,19 @@ const add_target = (state, owner) => {
   return record
 }
 
-const grab_press = (state, client) => grab_button(state, {
-  client,
-  window: TARGET_ID,
-  code: BUTTON,
-  modifiers: ANY_MODIFIER,
-  eventMask: EVENT_MASK.ButtonPress,
-  pointerMode: GRAB_MODE.Sync,
-  keyboardMode: GRAB_MODE.Async,
-  confineTo: 0,
-  cursor: 0,
-  ownerEvents: 0,
-})
+const grab_press = (state, client) =>
+  grab_button(state, {
+    client,
+    window: TARGET_ID,
+    code: BUTTON,
+    modifiers: ANY_MODIFIER,
+    eventMask: EVENT_MASK.ButtonPress,
+    pointerMode: GRAB_MODE.Sync,
+    keyboardMode: GRAB_MODE.Async,
+    confineTo: 0,
+    cursor: 0,
+    ownerEvents: 0,
+  })
 
 const events_of = (client) => client.out.filter((packet) => packet.length === 32).map((packet) => packet[0])
 

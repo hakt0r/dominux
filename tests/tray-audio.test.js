@@ -1,19 +1,13 @@
 // tray audio — pure model: the cubic volume scale, snapshot normalisation,
 // stream ordering, expansion state, the menu model and action parsing.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { render_menu } from '../src/tray/kit.js'
 import { parse_action } from '../src/tray/audio/actions.js'
 import { audio_menu } from '../src/tray/audio/menu.js'
 import { next_expansion } from '../src/tray/audio/nav.js'
 import { adjusted_percent, percent_of, volume_of } from '../src/tray/audio/scale.js'
-import {
-  audio_element,
-  default_sink,
-  default_source,
-  normalize_state,
-  sort_streams,
-} from '../src/tray/audio/state.js'
+import { audio_element, default_sink, default_source, normalize_state, sort_streams } from '../src/tray/audio/state.js'
 
 const PROFILES = [
   { index: 0, name: 'off', description: 'Off', available: 2 },
@@ -25,8 +19,13 @@ const PORTS = [
   { index: 0, direction: 1, device: 0, name: '[Out] HDMI1', description: 'HDMI 1', available: 2, active: false },
   { index: 3, direction: 1, device: 0, name: '[Out] Speaker', description: 'Speaker', available: 2, active: true },
   {
-    index: 5, direction: 0, device: 0, name: '[In] Mic1',
-    description: 'Digital Microphone', available: 2, active: true,
+    index: 5,
+    direction: 0,
+    device: 0,
+    name: '[In] Mic1',
+    description: 'Digital Microphone',
+    available: 2,
+    active: true,
   },
 ]
 
@@ -52,8 +51,14 @@ const SNAPSHOT = {
   sink: 'speaker',
   source: 'mic',
   devices: [{
-    id: 10, name: 'alsa_card', description: 'Midi Card', class: 'Audio/Device',
-    formFactor: 'speaker', profile: 2, profiles: PROFILES, ports: PORTS,
+    id: 10,
+    name: 'alsa_card',
+    description: 'Midi Card',
+    class: 'Audio/Device',
+    formFactor: 'speaker',
+    profile: 2,
+    profiles: PROFILES,
+    ports: PORTS,
   }],
   nodes: [
     node({ id: 63, name: 'speaker', description: 'Speaker', volume: 0.0688 }),
@@ -321,12 +326,16 @@ test('action strings parse into one record and malformed ones become null', () =
   assert.deepEqual(parse_action('audio:volume-set:100'), { kind: 'volume-set', target: 'sink', percent: 100 })
   assert.deepEqual(parse_action('audio:source-volume:5'), { kind: 'volume', target: 'source', delta: 5 })
   assert.deepEqual(parse_action('audio:source-volume-set:50'), {
-    kind: 'volume-set', target: 'source', percent: 50,
+    kind: 'volume-set',
+    target: 'source',
+    percent: 50,
   })
   assert.deepEqual(parse_action('audio:stream-mute:70'), { kind: 'stream-mute', id: 70 })
   assert.deepEqual(parse_action('audio:stream-volume:70:-5'), { kind: 'stream-volume', id: 70, delta: -5 })
   assert.deepEqual(parse_action('audio:stream-volume-set:70:40'), {
-    kind: 'stream-volume-set', id: 70, percent: 40,
+    kind: 'stream-volume-set',
+    id: 70,
+    percent: 40,
   })
   assert.deepEqual(parse_action('audio:profile:10:2'), { kind: 'profile', device: 10, profile: 2 })
   assert.deepEqual(parse_action('audio:port:10:0'), { kind: 'port', device: 10, index: 0 })

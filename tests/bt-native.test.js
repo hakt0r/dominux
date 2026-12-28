@@ -1,7 +1,12 @@
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { isPointer, pointer, pointerHandle, readMemory } from 'rt:ffi'
 import {
-  BT_ABI_VERSION, BT_LIBRARY, BT_SYMBOLS, DXBT, candidate_libraries, open_bt_backend,
+  BT_ABI_VERSION,
+  BT_LIBRARY,
+  BT_SYMBOLS,
+  candidate_libraries,
+  DXBT,
+  open_bt_backend,
 } from '../src/backend/bt.js'
 
 const MISSING = '/nonexistent/dominux/libdominux-bt.so.1'

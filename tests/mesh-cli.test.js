@@ -1,4 +1,4 @@
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { mkdir, readFile, remove, stat, writeFile } from 'rt:io'
 import { run } from '../tools/cli/mesh.js'
 import { COMMAND_HELP, help_for } from '../tools/cli/help.js'
@@ -33,7 +33,17 @@ const invoke = async (argv, flags = {}, options = {}) => {
 const fake_request = (requests) => async (request) => {
   requests.push(request)
   if (request.op === 'status') {
-    return { id: request.id, ok: true, node: 'desktop-a', listen: '127.0.0.1:7444', bound: true, sessions: 1, ready_peers: ['laptop'], shares: 1, views: 0 }
+    return {
+      id: request.id,
+      ok: true,
+      node: 'desktop-a',
+      listen: '127.0.0.1:7444',
+      bound: true,
+      sessions: 1,
+      ready_peers: ['laptop'],
+      shares: 1,
+      views: 0,
+    }
   }
   if (request.op === 'list') {
     return {
@@ -49,7 +59,9 @@ const fake_request = (requests) => async (request) => {
   if (request.op === 'share') return { id: request.id, ok: true, window: request.window, peers: request.peers ?? null }
   if (request.op === 'unshare') return { id: request.id, ok: true, window: request.window }
   if (request.op === 'open') return { id: request.id, ok: true, window: request.window, peer: request.peer }
-  if (request.op === 'move') return { id: request.id, ok: true, window: request.window, from: 'desktop-a', to: request.to }
+  if (request.op === 'move') {
+    return { id: request.id, ok: true, window: request.window, from: 'desktop-a', to: request.to }
+  }
   return { id: request.id, ok: false, error: 'unknown op' }
 }
 
@@ -130,11 +142,17 @@ await test('missing arguments, unknown verbs, help and control failures return c
   assert.ok(help_for('mesh').includes('--radius') === false)
   assert.ok(help_for('mesh').includes('service [status|init|show]'))
 
-  const offline = await invoke(['status'], {}, { request: async () => { throw new Error('ENOENT') } })
+  const offline = await invoke(['status'], {}, {
+    request: async () => {
+      throw new Error('ENOENT')
+    },
+  })
   assert.equal(offline.code, 1)
   assert.ok(offline.err[0].includes('mesh control unavailable'))
   assert.ok(offline.err[0].includes('ENOENT'))
-  const rejected = await invoke(['share', '0x400001'], {}, { request: async () => ({ id: 1, ok: false, error: 'window not found' }) })
+  const rejected = await invoke(['share', '0x400001'], {}, {
+    request: async () => ({ id: 1, ok: false, error: 'window not found' }),
+  })
   assert.equal(rejected.code, 1)
   assert.ok(rejected.err[0].includes('window not found'))
 })
@@ -142,7 +160,11 @@ await test('missing arguments, unknown verbs, help and control failures return c
 await test('service status reports config, control path and running state', async () => {
   const root = await temp_root()
   const config_path = `${root}/config/dominux/mesh.json`
-  const config = validate_config({ id: 'desktop-a', listen: '127.0.0.1:7444', peers: { laptop: { address: '127.0.0.1:7444', token: TOKEN } } })
+  const config = validate_config({
+    id: 'desktop-a',
+    listen: '127.0.0.1:7444',
+    peers: { laptop: { address: '127.0.0.1:7444', token: TOKEN } },
+  })
   assert.ok(config.ok)
   await mkdir(`${root}/config/dominux`)
   await writeFile(config_path, `${JSON.stringify(config.config)}\n`)
@@ -157,10 +179,20 @@ await test('service status reports config, control path and running state', asyn
   assert.ok(running.out.includes('running: yes'))
   assert.ok(running.out.some((line) => line.includes('id: desktop-a')))
 
-  const stopped = await invoke(['service', 'status'], {}, { ...option_paths, request: async () => { throw new Error('missing') } })
+  const stopped = await invoke(['service', 'status'], {}, {
+    ...option_paths,
+    request: async () => {
+      throw new Error('missing')
+    },
+  })
   assert.equal(stopped.code, 0)
   assert.ok(stopped.out.includes('running: no'))
-  const json = await invoke(['service', 'status', '--json'], {}, { ...option_paths, request: async () => { throw new Error('missing') } })
+  const json = await invoke(['service', 'status', '--json'], {}, {
+    ...option_paths,
+    request: async () => {
+      throw new Error('missing')
+    },
+  })
   const info = JSON.parse(json.out[0])
   assert.equal(info.running, false)
   assert.equal(info.config.id, 'desktop-a')
@@ -185,7 +217,11 @@ await test('service init writes a 0600 config, refuses overwrite without --force
   const again = await invoke(['service', 'init', '--id', 'other'], {}, base)
   assert.equal(again.code, 1)
   assert.ok(again.err[0].includes('already exists'))
-  const forced = await invoke(['service', 'init', '--id', 'desktop-a', '--listen', '127.0.0.1:7555', '--force'], {}, base)
+  const forced = await invoke(
+    ['service', 'init', '--id', 'desktop-a', '--listen', '127.0.0.1:7555', '--force'],
+    {},
+    base,
+  )
   assert.equal(forced.code, 0, forced.err.join('\n'))
   assert.equal(JSON.parse(await readFile(config_path, { encoding: 'utf8' })).listen, '127.0.0.1:7555')
 

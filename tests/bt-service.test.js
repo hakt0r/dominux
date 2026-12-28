@@ -1,19 +1,20 @@
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { remove } from 'rt:io'
 import { run_bluetooth } from '../src/subsystems/bluetooth/index.js'
 import { load_config } from '../src/bt/config.js'
 import { open_mgmt_transport } from '../src/bt/backend.js'
 import { create_store, default_settings } from '../src/bt/store.js'
 import { decode_frame, encode_frame } from '../src/bt/mgmt/codec.js'
-import { MGMT_EV, SETTINGS, parse_bdaddr } from '../src/bt/mgmt/events.js'
+import { MGMT_EV, parse_bdaddr, SETTINGS } from '../src/bt/mgmt/events.js'
 import { MGMT_OP } from '../src/bt/mgmt/ops.js'
 import { ADAPTER_IFACE, BLUEZ_NAME, OBJECT_MANAGER, PROPERTIES } from '../src/bt/dbus/names.js'
 
 const ADAPTER = 'BC:76:70:1A:2B:3C'
 const v = (signature, value) => ({ signature, value })
-const settle = () => new Promise((resolve) => {
-  setTimeout(resolve, 0)
-})
+const settle = () =>
+  new Promise((resolve) => {
+    setTimeout(resolve, 0)
+  })
 const enc = new TextEncoder()
 const concat = (parts) => {
   const out = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0))
@@ -158,7 +159,11 @@ const create_mgmt = (indexes = [0]) => {
 
 await test('config picks scope, state and bus addresses from env and overrides', () => {
   const system = load_config({
-    env: { DOMINUX_SCOPE: 'system', DOMINUX_RUNTIME_DIR: '/run/dominus', DOMINUX_SERVICE_STATE_DIR: '/var/lib/dominus/bt' },
+    env: {
+      DOMINUX_SCOPE: 'system',
+      DOMINUX_RUNTIME_DIR: '/run/dominus',
+      DOMINUX_SERVICE_STATE_DIR: '/var/lib/dominus/bt',
+    },
   })
   assert.equal(system.scope, 'system')
   assert.equal(system.bus_address, 'unix:path=/var/run/dbus/system_bus_socket')
@@ -188,11 +193,24 @@ await test('open_mgmt_transport wraps a native backend and degrades cleanly when
   let unloaded = 0
   let pump_once = true
   const backend = {
-    async start() { return null },
-    async stop() { stopped.push(true); return null },
-    async unload() { unloaded += 1; return undefined },
-    async mgmt_open() { return null },
-    async mgmt_send(frame) { sent.push(frame); return frame.length },
+    async start() {
+      return null
+    },
+    async stop() {
+      stopped.push(true)
+      return null
+    },
+    async unload() {
+      unloaded += 1
+      return undefined
+    },
+    async mgmt_open() {
+      return null
+    },
+    async mgmt_send(frame) {
+      sent.push(frame)
+      return frame.length
+    },
     async mgmt_recv() {
       if (!pump_once) return new Uint8Array(0)
       pump_once = false
@@ -215,7 +233,12 @@ await test('open_mgmt_transport wraps a native backend and degrades cleanly when
   assert.equal(unloaded, 1)
 
   const failed_open = await open_mgmt_transport({
-    open_backend: async () => ({ ...backend, async mgmt_open() { return new Error('denied') } }),
+    open_backend: async () => ({
+      ...backend,
+      async mgmt_open() {
+        return new Error('denied')
+      },
+    }),
   })
   assert.ok(failed_open instanceof Error)
   assert.match(failed_open.message, /denied/)
@@ -249,7 +272,9 @@ await test('run_bluetooth owns org.bluez, reports ready with zero adapters and c
   assert.ok(status.includes('adapters: 0'))
   assert.equal(bus.handler_count(), 0)
   assert.deepEqual(mgmt.frames.slice(0, 3).map((frame) => frame.opcode), [
-    MGMT_OP.READ_VERSION, MGMT_OP.READ_COMMANDS, MGMT_OP.READ_INDEX_LIST,
+    MGMT_OP.READ_VERSION,
+    MGMT_OP.READ_COMMANDS,
+    MGMT_OP.READ_INDEX_LIST,
   ])
   await cleanup(dir)
 })

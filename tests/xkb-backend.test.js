@@ -1,11 +1,17 @@
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { create_keyboard, install_keyboard, native_available } from '../src/backend/xkb.js'
 import { create_state } from '../src/server/state.js'
 import { key } from '../src/server/input.js'
 import { KEYSYM } from 'rt:x11/server/keymap.js'
 
 await test('an unsupported layout falls back to the builtin US model', async () => {
-  const kb = await create_keyboard({ rules: 'evdev', model: 'pc105', layout: 'zz-no-such-layout', variant: '', options: '' })
+  const kb = await create_keyboard({
+    rules: 'evdev',
+    model: 'pc105',
+    layout: 'zz-no-such-layout',
+    variant: '',
+    options: '',
+  })
   assert.equal(kb.native, false)
   assert.equal(typeof kb.reason, 'string')
   assert.equal(kb.model.groups, 1)

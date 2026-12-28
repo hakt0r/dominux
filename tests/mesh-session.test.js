@@ -1,4 +1,4 @@
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { create_session } from '../src/mesh/session.js'
 import { create_memory_pair } from '../src/mesh/transport.js'
 import { create_source } from '../src/mesh/source.js'
@@ -24,39 +24,41 @@ const TOKEN = Uint8Array.from({ length: 32 }, (_, index) => index + 1)
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
-const wait_ready = (session, timeout_ms = 1000) => new Promise((resolve, reject) => {
-  if (session.phase === 'ready') return resolve(session)
-  if (session.phase === 'failed' || session.closed) return reject(new Error(session.last_error ?? 'session failed'))
-  let timer = null
-  let offs = []
-  const finish = (error) => {
-    clearTimeout(timer)
-    for (const off of offs) off()
-    if (error) reject(error)
-    else resolve(session)
-  }
-  timer = setTimeout(() => finish(new Error('timed out waiting for ready')), timeout_ms)
-  offs = [
-    session.on('ready', () => finish()),
-    session.on('error', (info) => {
-      if (session.phase === 'failed') finish(new Error(session.last_error ?? info?.errors?.[0] ?? 'failed'))
-    }),
-    session.on('close', (info) => finish(new Error(session.last_error ?? `closed: ${info?.reason ?? 'closed'}`))),
-  ]
-})
+const wait_ready = (session, timeout_ms = 1000) =>
+  new Promise((resolve, reject) => {
+    if (session.phase === 'ready') return resolve(session)
+    if (session.phase === 'failed' || session.closed) return reject(new Error(session.last_error ?? 'session failed'))
+    let timer = null
+    let offs = []
+    const finish = (error) => {
+      clearTimeout(timer)
+      for (const off of offs) off()
+      if (error) reject(error)
+      else resolve(session)
+    }
+    timer = setTimeout(() => finish(new Error('timed out waiting for ready')), timeout_ms)
+    offs = [
+      session.on('ready', () => finish()),
+      session.on('error', (info) => {
+        if (session.phase === 'failed') finish(new Error(session.last_error ?? info?.errors?.[0] ?? 'failed'))
+      }),
+      session.on('close', (info) => finish(new Error(session.last_error ?? `closed: ${info?.reason ?? 'closed'}`))),
+    ]
+  })
 
-const wait_event = (session, event, timeout_ms = 1000) => new Promise((resolve, reject) => {
-  let timer = null
-  let off = null
-  const finish = (error, value) => {
-    clearTimeout(timer)
-    if (off !== null) off()
-    if (error) reject(error)
-    else resolve(value)
-  }
-  timer = setTimeout(() => finish(new Error(`timed out waiting for ${event}`)), timeout_ms)
-  off = session.on(event, (value) => finish(null, value))
-})
+const wait_event = (session, event, timeout_ms = 1000) =>
+  new Promise((resolve, reject) => {
+    let timer = null
+    let off = null
+    const finish = (error, value) => {
+      clearTimeout(timer)
+      if (off !== null) off()
+      if (error) reject(error)
+      else resolve(value)
+    }
+    timer = setTimeout(() => finish(new Error(`timed out waiting for ${event}`)), timeout_ms)
+    off = session.on(event, (value) => finish(null, value))
+  })
 
 const wait_for = async (predicate, timeout_ms = 1000) => {
   const deadline = Date.now() + timeout_ms
@@ -67,15 +69,16 @@ const wait_for = async (predicate, timeout_ms = 1000) => {
   return false
 }
 
-const full_frame = (serial) => frame({
-  window: WINDOW,
-  serial,
-  width: 10,
-  height: 10,
-  format: 'bgra8888',
-  full: true,
-  payload: new Uint8Array(10 * 10 * 4).fill(serial),
-})
+const full_frame = (serial) =>
+  frame({
+    window: WINDOW,
+    serial,
+    width: 10,
+    height: 10,
+    format: 'bgra8888',
+    full: true,
+    payload: new Uint8Array(10 * 10 * 4).fill(serial),
+  })
 
 const make_fixture = (options = {}) => {
   const pair = options.pair ?? create_memory_pair()

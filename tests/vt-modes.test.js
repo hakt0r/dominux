@@ -1,7 +1,7 @@
 // vt-modes — explicit VT/vtMode behavior: none and seat never consult the
 // global active VT, and explicit handover VTs skip OPENQRY/ACTIVATE.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { IOCTL, KD, open_vt } from '../src/backend/vt.js'
 
 const memory_shim = () => {
@@ -43,7 +43,9 @@ const memory_shim = () => {
 await test('vtMode none and seat do not consult the global active VT', async () => {
   const drops = []
   const drop_master = async () => drops.push('drop')
-  const reader = async () => { throw new Error('active VT must not be read') }
+  const reader = async () => {
+    throw new Error('active VT must not be read')
+  }
   const none = await open_vt({ vtMode: 'none', drm_fd: 7, drop_master, read_active_vt: reader })
   assert.equal(none.active(), true)
   assert.equal(await none.tick(), true)

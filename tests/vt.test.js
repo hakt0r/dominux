@@ -1,23 +1,23 @@
 // vt — pure VT ownership: ioctl numbers, the vt_mode wire layout, the
 // release/acquire state machine and the no-console degradation.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import {
+  create_control,
+  decode_vt_mode,
+  decode_vt_stat,
+  encode_vt_mode,
   IOCTL,
   KD,
   NATIVE_LITTLE_ENDIAN,
+  open_vt,
   RELEASE_SIGNAL,
   RELEASE_SWITCH,
   VT,
   VT_MODE_SIZE,
   VT_STAT_SIZE,
-  create_control,
-  decode_vt_mode,
-  decode_vt_stat,
-  encode_vt_mode,
-  open_vt,
 } from '../src/backend/vt.js'
-import { DRM_IOCTL_DROP_MASTER, DRM_IOCTL_SET_MASTER, drm_io } from '../src/backend/drm.js'
+import { drm_io, DRM_IOCTL_DROP_MASTER, DRM_IOCTL_SET_MASTER } from '../src/backend/drm.js'
 
 const harness = (overrides = {}, options = {}) => {
   const calls = []
@@ -86,7 +86,11 @@ await test('vt_mode round-trips so the previous mode can be restored', () => {
   const mode = { mode: VT.AUTO, waitv: 1, relsig: 12, acqsig: 10, frsig: 0 }
   assert.deepEqual(decode_vt_mode(encode_vt_mode(mode)), mode, 'every field survives')
   assert.deepEqual(decode_vt_mode(encode_vt_mode({})), {
-    mode: VT.AUTO, waitv: 0, relsig: 0, acqsig: 0, frsig: 0,
+    mode: VT.AUTO,
+    waitv: 0,
+    relsig: 0,
+    acqsig: 0,
+    frsig: 0,
   }, 'the default is VT_AUTO with no signals')
 })
 
@@ -134,7 +138,11 @@ await test('an acquire request takes master, returns to graphics and presents', 
   assert.equal(control.release_requested(), false, 'an acquire is not a release')
   assert.equal(await control.tick(), true, 'the acquired frame is presented')
   assert.deepEqual(calls, [['set_master'], ['kd', KD.GRAPHICS], ['reldisp', VT.ACKACQ]], 'the handshake order')
-  assert.deepEqual(events, ['log:dominux: VT acquired', 'acquired'], 'the display is told to re-set the CRTC and redraw')
+  assert.deepEqual(
+    events,
+    ['log:dominux: VT acquired', 'acquired'],
+    'the display is told to re-set the CRTC and redraw',
+  )
   assert.equal(control.active(), true, 'the VT is ours again')
 })
 
@@ -262,7 +270,9 @@ await test('a failing console open degrades to the active-VT watcher', async () 
   const logs = []
   const control = await open_vt({
     drm_fd: 7,
-    open_console: async () => { throw new Error('ENOENT: /dev/tty0') },
+    open_console: async () => {
+      throw new Error('ENOENT: /dev/tty0')
+    },
     read_active_vt: async () => 3,
     log: (message) => logs.push(message),
   })

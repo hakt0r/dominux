@@ -1,8 +1,8 @@
 // argb-alpha — a depth-32 visual keeps its alpha from PutImage through to the
 // composited scanout, while depth-24 pixels stay opaque.
 
-import { test, assert } from 'test:runner'
-import { create_state, ROOT_WINDOW, ROOT_VISUAL, PIXMAP_FORMATS, screen_setup } from '../src/server/state.js'
+import { assert, test } from 'test:runner'
+import { create_state, PIXMAP_FORMATS, ROOT_VISUAL, ROOT_WINDOW, screen_setup } from '../src/server/state.js'
 import { install_extensions } from '../src/server/extensions.js'
 import { create_client, receive, take_output } from '../src/server/connection.js'
 import { drawable_image } from '../src/server/drawables.js'
@@ -10,7 +10,7 @@ import { renderer_of } from '../src/server/render_ops.js'
 import { get_owner } from 'rt:x11/server/selections.js'
 import { compose } from '../src/backend/compositor.js'
 import { CORE, CW } from 'rt:x11/server/protocol/opcodes.js'
-import { request, setup_request, u16, u32, i16 } from './wire.js'
+import { i16, request, setup_request, u16, u32 } from './wire.js'
 
 const WIDTH = 8
 const HEIGHT = 4
@@ -36,10 +36,22 @@ const draw = (state, client, packet) => {
 }
 
 const create_window = (state, client, visual) => {
-  draw(state, client, request(CORE.CreateWindow, 0, [
-    ...u32(WINDOW), ...u32(ROOT_WINDOW), ...u16(1), ...u16(1), ...u16(WIDTH), ...u16(HEIGHT),
-    ...u16(0), ...u16(1), ...u32(visual), ...u32(0),
-  ]))
+  draw(
+    state,
+    client,
+    request(CORE.CreateWindow, 0, [
+      ...u32(WINDOW),
+      ...u32(ROOT_WINDOW),
+      ...u16(1),
+      ...u16(1),
+      ...u16(WIDTH),
+      ...u16(HEIGHT),
+      ...u16(0),
+      ...u16(1),
+      ...u32(visual),
+      ...u32(0),
+    ]),
+  )
   draw(state, client, request(CORE.CreateGC, 0, [...u32(GC), ...u32(WINDOW), ...u32(0)]))
 }
 
@@ -48,10 +60,23 @@ const put = (state, client, pixel) => {
   for (let index = 0; index < WIDTH * HEIGHT; index++) {
     bytes.push(pixel & 0xff, (pixel >>> 8) & 0xff, (pixel >>> 16) & 0xff, (pixel >>> 24) & 0xff)
   }
-  draw(state, client, request(CORE.PutImage, 2, [
-    ...u32(WINDOW), ...u32(GC), ...u16(WIDTH), ...u16(HEIGHT),
-    ...i16(0), ...i16(0), 0, 0, 0, 0, ...bytes,
-  ]))
+  draw(
+    state,
+    client,
+    request(CORE.PutImage, 2, [
+      ...u32(WINDOW),
+      ...u32(GC),
+      ...u16(WIDTH),
+      ...u16(HEIGHT),
+      ...i16(0),
+      ...i16(0),
+      0,
+      0,
+      0,
+      0,
+      ...bytes,
+    ]),
+  )
 }
 
 const uploaded = (state) => renderer_of(state).ops.find((op) => op.kind === 'upload')
@@ -76,12 +101,24 @@ await test('the server owns _NET_WM_CM_S0 so GDK treats the screen as composited
 await test('a depth-32 window and its matching colormap are accepted', () => {
   const { state, client } = open()
   create_window(state, client, ARGB_VISUAL)
-  draw(state, client, request(CORE.CreateColormap, 0, [
-    ...u32(COLORMAP), ...u32(ROOT_WINDOW), ...u32(ARGB_VISUAL),
-  ]))
-  draw(state, client, request(CORE.ChangeWindowAttributes, 0, [
-    ...u32(WINDOW), ...u32(CW.Colormap), ...u32(COLORMAP),
-  ]))
+  draw(
+    state,
+    client,
+    request(CORE.CreateColormap, 0, [
+      ...u32(COLORMAP),
+      ...u32(ROOT_WINDOW),
+      ...u32(ARGB_VISUAL),
+    ]),
+  )
+  draw(
+    state,
+    client,
+    request(CORE.ChangeWindowAttributes, 0, [
+      ...u32(WINDOW),
+      ...u32(CW.Colormap),
+      ...u32(COLORMAP),
+    ]),
+  )
   const window = state.resources.get(WINDOW)
   assert.equal(window.depth, 32, 'the depth is derived from the visual')
   assert.equal(window.visual, ARGB_VISUAL, 'the visual is recorded')
@@ -104,21 +141,46 @@ await test('a depth-32 pixmap keeps alpha and a depth-24 pixmap does not', () =>
   const { state, client } = open()
   const argb = 0x210004
   const xrgb = 0x210005
-  draw(state, client, request(CORE.CreatePixmap, 32, [
-    ...u32(argb), ...u32(ROOT_WINDOW), ...u16(2), ...u16(1),
-  ]))
-  draw(state, client, request(CORE.CreatePixmap, 24, [
-    ...u32(xrgb), ...u32(ROOT_WINDOW), ...u16(2), ...u16(1),
-  ]))
+  draw(
+    state,
+    client,
+    request(CORE.CreatePixmap, 32, [
+      ...u32(argb),
+      ...u32(ROOT_WINDOW),
+      ...u16(2),
+      ...u16(1),
+    ]),
+  )
+  draw(
+    state,
+    client,
+    request(CORE.CreatePixmap, 24, [
+      ...u32(xrgb),
+      ...u32(ROOT_WINDOW),
+      ...u16(2),
+      ...u16(1),
+    ]),
+  )
   assert.equal(drawable_image(state, state.resources.get(argb)).opaque, false, 'depth 32 is not opaque')
   assert.equal(drawable_image(state, state.resources.get(xrgb)).opaque, true, 'depth 24 is opaque')
 })
 
 const attach = (state, id, depth) => {
   const record = {
-    type: 'window', id, width: 4, height: 2, depth, visual: depth === 32 ? ARGB_VISUAL : ROOT_VISUAL,
-    parent: state.screen.root, mapped: true, class: 1, x: 0, y: 0,
-    borderWidth: 0, children: [], painted: true,
+    type: 'window',
+    id,
+    width: 4,
+    height: 2,
+    depth,
+    visual: depth === 32 ? ARGB_VISUAL : ROOT_VISUAL,
+    parent: state.screen.root,
+    mapped: true,
+    class: 1,
+    x: 0,
+    y: 0,
+    borderWidth: 0,
+    children: [],
+    painted: true,
     attributes: { backgroundPixel: 0, borderPixel: 0 },
   }
   state.resources.set(id, record)

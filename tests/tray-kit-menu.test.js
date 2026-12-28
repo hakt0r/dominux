@@ -1,4 +1,4 @@
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { menu_document } from '../src/tray/kit.js'
 import { item, menu, section } from '../src/tray/provider.js'
 
@@ -8,7 +8,13 @@ const nested_model = () =>
     width: 280,
     sections: [
       section('', [
-        item({ action: 'menu:1', label: 'One', image: 'data:image/png;base64,AAA', trailing: 'Ctrl+1', accessible: 'A11y' }),
+        item({
+          action: 'menu:1',
+          label: 'One',
+          image: 'data:image/png;base64,AAA',
+          trailing: 'Ctrl+1',
+          accessible: 'A11y',
+        }),
         item({
           action: 'menu-open:2',
           label: 'More',
@@ -65,7 +71,11 @@ test('the menu document renders nested submenus, images, shortcuts and accessibl
   assert.ok(document.includes('--w:280px'))
   const built = menu({
     title: 'Built',
-    sections: [section('', [item({ action: 'menu:4', label: 'Sub', submenu: [section('', [item({ action: 'menu:5', label: 'Leaf' })])] })])],
+    sections: [
+      section('', [
+        item({ action: 'menu:4', label: 'Sub', submenu: [section('', [item({ action: 'menu:5', label: 'Leaf' })])] }),
+      ]),
+    ],
   })
   const built_document = menu_document(built)
   assert.ok(built_document.includes('data-action="menu-open:4"'))

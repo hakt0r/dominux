@@ -1,6 +1,6 @@
 // pixmap — pins keep a dma-buf alive until the last asynchronous user is done.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { pin, unpin, with_pin } from '../src/backend/pixmap.js'
 
 await test('a deferred release only runs when the last pin drops', () => {

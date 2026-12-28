@@ -1,10 +1,24 @@
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { DXBT } from '../src/backend/bt.js'
 import {
-  DEFAULT_SBC_CAPABILITIES, DEFAULT_SBC_CONFIG, create_sbc_codec, decode_sbc, decode_sbc_frame, encode_sbc,
-  encode_sbc_capabilities, encode_sbc_codec_capability, encode_sbc_frame, frame_length, is_sbc_available,
-  load_sbc_library, negotiate_sbc, parse_sbc_capabilities, parse_sbc_codec_capability, parse_sbc_header,
-  SBC_LIBRARY, LIBSBC_NOTICE,
+  create_sbc_codec,
+  decode_sbc,
+  decode_sbc_frame,
+  DEFAULT_SBC_CAPABILITIES,
+  DEFAULT_SBC_CONFIG,
+  encode_sbc,
+  encode_sbc_capabilities,
+  encode_sbc_codec_capability,
+  encode_sbc_frame,
+  frame_length,
+  is_sbc_available,
+  LIBSBC_NOTICE,
+  load_sbc_library,
+  negotiate_sbc,
+  parse_sbc_capabilities,
+  parse_sbc_codec_capability,
+  parse_sbc_header,
+  SBC_LIBRARY,
 } from '../src/bt/profiles/a2dp/index.js'
 import { is_hid_device } from '../src/bt/profiles/hid/index.js'
 import { SDP_UUID } from '../src/bt/profiles/sdp/constants.js'
@@ -52,7 +66,14 @@ await test('SBC header, frame length and PCM roundtrip follow the A2DP frame lay
   const stereo = max_abs_difference(pcm, decoded.pcm)
   assert.ok(stereo < 16000, `stereo reconstruction error ${stereo}`)
 
-  const mono = { sampling_frequency: 48000, channel_mode: 'mono', blocks: 8, subbands: 4, allocation: 'snr', bitpool: 37 }
+  const mono = {
+    sampling_frequency: 48000,
+    channel_mode: 'mono',
+    blocks: 8,
+    subbands: 4,
+    allocation: 'snr',
+    bitpool: 37,
+  }
   const mono_pcm = sine_pcm(mono, 1000)
   const encoded = encode_sbc(mono_pcm, mono)
   assert.ok(encoded instanceof Uint8Array, encoded?.message)
@@ -70,7 +91,10 @@ await test('SBC capability fixtures encode, parse and negotiate bitpool, rate an
   assert.deepEqual([...capabilities], [0x3f, 0xff, 0x02, 0x35])
   const parsed = parse_sbc_capabilities(capabilities)
   assert.ok(!(parsed instanceof Error), parsed?.message)
-  assert.deepEqual(parsed, { ...DEFAULT_SBC_CAPABILITIES, sampling_frequencies: [...DEFAULT_SBC_CAPABILITIES.sampling_frequencies] })
+  assert.deepEqual(parsed, {
+    ...DEFAULT_SBC_CAPABILITIES,
+    sampling_frequencies: [...DEFAULT_SBC_CAPABILITIES.sampling_frequencies],
+  })
   const codec = encode_sbc_codec_capability(DEFAULT_SBC_CAPABILITIES)
   assert.deepEqual([...codec], [0x00, 0x00, 0x3f, 0xff, 0x02, 0x35])
   assert.deepEqual(parse_sbc_codec_capability(codec), parsed)
@@ -159,7 +183,11 @@ await test('libsbc dlopen loader resolves checked symbols and degrades to NO_LIB
   assert.equal(auto.available, true)
   assert.ok(typeof auto.fallback === 'string' && auto.fallback.length > 0)
   assert.equal(auto.notice.license, 'LGPL-2.1-or-later')
-  const unavailable = await create_sbc_codec({ backend: 'auto', load: async () => new Error('missing'), allow_own: false })
+  const unavailable = await create_sbc_codec({
+    backend: 'auto',
+    load: async () => new Error('missing'),
+    allow_own: false,
+  })
   assert.equal(unavailable.available, false)
   assert.equal(unavailable.code, DXBT.NO_LIB)
   const lib_backend = await create_sbc_codec({ backend: 'libsbc', load: async () => new Error('missing') })
@@ -167,7 +195,8 @@ await test('libsbc dlopen loader resolves checked symbols and degrades to NO_LIB
   assert.equal(is_hid_device({ uuids: [SDP_UUID.HID] }), true)
 })
 
-const SBC_FRAME_FIXTURE = '9cbf3500ddccbbbbaaaaaaaa0013da32fc5793ea57baaec4eabf5b9555ada755daf46ead713aafd669a34da5795e9d9f80ff040103f013b897e9f8189d3989355f979dabba6ba2eabc4f55d34d1755e569f2d1eaaf2f7a45fc47f49c0f45d211e49c2017ac226d4bcaf57a595ae2755faec6cad6d3aaed'
+const SBC_FRAME_FIXTURE =
+  '9cbf3500ddccbbbbaaaaaaaa0013da32fc5793ea57baaec4eabf5b9555ada755daf46ead713aafd669a34da5795e9d9f80ff040103f013b897e9f8189d3989355f979dabba6ba2eabc4f55d34d1755e569f2d1eaaf2f7a45fc47f49c0f45d211e49c2017ac226d4bcaf57a595ae2755faec6cad6d3aaed'
 const SBC_PCM_FIXTURE = 'c1fdaa01630228ff0503fdfa370b8df6ce0b41f3e50de9f1810fc4f13415e2e8'
 
 await test('known SBC frame fixture decodes and re-encodes identically', () => {

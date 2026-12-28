@@ -1,11 +1,19 @@
-// dm — the dominux display-manager command: install the systemd unit, make it
-// the default, restore the manager it replaced, or run the greeter (graphical
-// when a DRM display is available, the console picker otherwise).
-import { install, enable, disable, uninstall, print_status } from '../dm/manager.js'
+import { disable, enable, install, print_status, uninstall } from '../dm/manager.js'
 import { run as greeter } from '../dm/graphical.js'
-const VERBS = Object.freeze({ install, enable, 'enable-now': (flags) => enable({ ...flags, now: true }),
-  'make-default': enable, default: enable, disable, 'disable-now': (flags) => disable({ ...flags, now: true }),
-  restore: disable, 'restore-now': (flags) => disable({ ...flags, now: true }), uninstall, status: print_status, greeter,})
+const VERBS = Object.freeze({
+  install,
+  enable,
+  'enable-now': (flags) => enable({ ...flags, now: true }),
+  'make-default': enable,
+  default: enable,
+  disable,
+  'disable-now': (flags) => disable({ ...flags, now: true }),
+  restore: disable,
+  'restore-now': (flags) => disable({ ...flags, now: true }),
+  uninstall,
+  status: print_status,
+  greeter,
+})
 const USAGE = `usage: dominux dm [verb] [flags]
 
 verbs: install, enable, enable-now, make-default, disable, disable-now,

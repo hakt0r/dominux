@@ -1,7 +1,7 @@
 // xinput-grab — XI2 grab field mapping, masks, AllowEvents modes and
 // device-targeted passive grabs.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { ALLOW, CORE, ERROR } from 'rt:x11/server/protocol/opcodes.js'
 import { XINPUT, XINPUT_EVENT } from 'rt:x11/server/protocol/xinput.js'
 import { create_device } from '../src/backend/evdev_events.js'
@@ -28,29 +28,51 @@ const major_of = (state, client) =>
   send(state, client, request(CORE.QueryExtension, 0, named_body('XInputExtension'))).bytes[9]
 
 const grab_body = (window, deviceid, { grabMode = 1, pairedMode = 1, ownerEvents = 0, mask = [] } = {}) => [
-  ...u32(window), ...u32(0), ...u32(0), ...u16(deviceid),
-  grabMode, pairedMode, ownerEvents, 0,
-  ...u16(mask.length), ...mask.flatMap(u32),
+  ...u32(window),
+  ...u32(0),
+  ...u32(0),
+  ...u16(deviceid),
+  grabMode,
+  pairedMode,
+  ownerEvents,
+  0,
+  ...u16(mask.length),
+  ...mask.flatMap(u32),
 ]
 
 const allow_body = (deviceid, mode) => [...u32(0), ...u16(deviceid), mode, 0]
 
 const passive_grab_body = (window, deviceid, { detail = 1, modifiers = [], mask = [BUTTON_PRESS] } = {}) => [
-  ...u32(0), ...u32(window), ...u32(0), ...u32(detail),
-  ...u16(deviceid), ...u16(modifiers.length), ...u16(mask.length),
-  0, 1, 1, 1, 0, 0,
-  ...mask.flatMap(u32), ...modifiers.flatMap(u32),
+  ...u32(0),
+  ...u32(window),
+  ...u32(0),
+  ...u32(detail),
+  ...u16(deviceid),
+  ...u16(modifiers.length),
+  ...u16(mask.length),
+  0,
+  1,
+  1,
+  1,
+  0,
+  0,
+  ...mask.flatMap(u32),
+  ...modifiers.flatMap(u32),
 ]
 
 const xi_events = (client, type) =>
   client.out.filter((bytes) => bytes[0] === 35 && view(bytes).getUint16(8, true) === type)
 
-const attach_pointer = (state, name, key_cap = 0x110) => attach_evdev(state, create_device({
-  name,
-  keyCodes: [],
-  caps: { pointer: true, left: true, relative: true, buttonCount: 5 },
-  keys: new Set([key_cap]),
-}))
+const attach_pointer = (state, name, key_cap = 0x110) =>
+  attach_evdev(
+    state,
+    create_device({
+      name,
+      keyCodes: [],
+      caps: { pointer: true, left: true, relative: true, buttonCount: 5 },
+      keys: new Set([key_cap]),
+    }),
+  )
 
 const scene = () => {
   const { state, client } = open_client()
@@ -59,8 +81,15 @@ const scene = () => {
 
 await test('XIGrabDevice preserves the keyboard grab and paired mode fields', () => {
   const { state, client, major } = scene()
-  const reply = send(state, client, request(major, XINPUT.XIGrabDevice,
-    grab_body(state.screen.root, MASTER_KEYBOARD, { grabMode: 0, pairedMode: 1, mask: [KEY_PRESS] }))).bytes
+  const reply = send(
+    state,
+    client,
+    request(
+      major,
+      XINPUT.XIGrabDevice,
+      grab_body(state.screen.root, MASTER_KEYBOARD, { grabMode: 0, pairedMode: 1, mask: [KEY_PRESS] }),
+    ),
+  ).bytes
   assert.equal(reply[0], 1, 'a reply')
   assert.equal(reply[8], 0, 'grab succeeded')
   const grab = state.input.grabs.keyboard
@@ -72,16 +101,22 @@ await test('XIGrabDevice preserves the keyboard grab and paired mode fields', ()
 
 await test('XIGrabDevice rejects an unknown window with BadWindow', () => {
   const { state, client, major } = scene()
-  const reply = send(state, client, request(major, XINPUT.XIGrabDevice,
-    grab_body(0xdead, MASTER_KEYBOARD))).bytes
+  const reply = send(state, client, request(major, XINPUT.XIGrabDevice, grab_body(0xdead, MASTER_KEYBOARD))).bytes
   assert.equal(reply[0], 0, 'an Error packet')
   assert.equal(reply[1], ERROR.Window, 'BadWindow')
 })
 
 await test('SyncDevice thaws a frozen keyboard and delivers the queued key in XI2 format', () => {
   const { state, client, major } = scene()
-  send(state, client, request(major, XINPUT.XIGrabDevice,
-    grab_body(state.screen.root, MASTER_KEYBOARD, { grabMode: 0, pairedMode: 1, mask: [KEY_PRESS, KEY_RELEASE] })))
+  send(
+    state,
+    client,
+    request(
+      major,
+      XINPUT.XIGrabDevice,
+      grab_body(state.screen.root, MASTER_KEYBOARD, { grabMode: 0, pairedMode: 1, mask: [KEY_PRESS, KEY_RELEASE] }),
+    ),
+  )
   client.out.length = 0
   key(state, 40, true)
   assert.equal(client.out.length, 0, 'the Sync grab queues the key')
@@ -95,10 +130,24 @@ await test('SyncDevice thaws a frozen keyboard and delivers the queued key in XI
 
 await test('AsyncPair thaws both devices without replaying a grabbed press', () => {
   const { state, client, major } = scene()
-  send(state, client, request(major, XINPUT.XIGrabDevice,
-    grab_body(state.screen.root, MASTER_POINTER, { grabMode: 0, pairedMode: 1, mask: [MOTION, BUTTON_PRESS] })))
-  send(state, client, request(major, XINPUT.XIGrabDevice,
-    grab_body(state.screen.root, MASTER_KEYBOARD, { grabMode: 0, pairedMode: 1, mask: [KEY_PRESS] })))
+  send(
+    state,
+    client,
+    request(
+      major,
+      XINPUT.XIGrabDevice,
+      grab_body(state.screen.root, MASTER_POINTER, { grabMode: 0, pairedMode: 1, mask: [MOTION, BUTTON_PRESS] }),
+    ),
+  )
+  send(
+    state,
+    client,
+    request(
+      major,
+      XINPUT.XIGrabDevice,
+      grab_body(state.screen.root, MASTER_KEYBOARD, { grabMode: 0, pairedMode: 1, mask: [KEY_PRESS] }),
+    ),
+  )
   client.out.length = 0
   motion(state, 150, 160)
   key(state, 40, true)
@@ -114,10 +163,24 @@ await test('AsyncPair thaws both devices without replaying a grabbed press', () 
 
 await test('SyncPair also thaws both frozen devices', () => {
   const { state, client, major } = scene()
-  send(state, client, request(major, XINPUT.XIGrabDevice,
-    grab_body(state.screen.root, MASTER_POINTER, { grabMode: 0, pairedMode: 1, mask: [MOTION] })))
-  send(state, client, request(major, XINPUT.XIGrabDevice,
-    grab_body(state.screen.root, MASTER_KEYBOARD, { grabMode: 0, pairedMode: 1, mask: [KEY_PRESS] })))
+  send(
+    state,
+    client,
+    request(
+      major,
+      XINPUT.XIGrabDevice,
+      grab_body(state.screen.root, MASTER_POINTER, { grabMode: 0, pairedMode: 1, mask: [MOTION] }),
+    ),
+  )
+  send(
+    state,
+    client,
+    request(
+      major,
+      XINPUT.XIGrabDevice,
+      grab_body(state.screen.root, MASTER_KEYBOARD, { grabMode: 0, pairedMode: 1, mask: [KEY_PRESS] }),
+    ),
+  )
   client.out.length = 0
   motion(state, 140, 150)
   key(state, 40, true)
@@ -128,8 +191,15 @@ await test('SyncPair also thaws both frozen devices', () => {
 
 await test('XIGrabDevice event mask controls XI2 delivery to the grab owner', () => {
   const { state, client, major } = scene()
-  send(state, client, request(major, XINPUT.XIGrabDevice,
-    grab_body(state.screen.root, MASTER_POINTER, { grabMode: 1, pairedMode: 1, mask: [BUTTON_PRESS] })))
+  send(
+    state,
+    client,
+    request(
+      major,
+      XINPUT.XIGrabDevice,
+      grab_body(state.screen.root, MASTER_POINTER, { grabMode: 1, pairedMode: 1, mask: [BUTTON_PRESS] }),
+    ),
+  )
   client.out.length = 0
   button(state, 1, true)
   const events = xi_events(client, XINPUT_EVENT.ButtonPress)
@@ -144,8 +214,15 @@ await test('a passive grab matches only its device and delivers XI2 format', () 
   const { state, client, major } = scene()
   const first = attach_pointer(state, 'mouse-a')
   const second = attach_pointer(state, 'mouse-b')
-  const reply = send(state, client, request(major, XINPUT.XIPassiveGrabDevice,
-    passive_grab_body(state.screen.root, first.id, { modifiers: [XIAnyModifier] }))).bytes
+  const reply = send(
+    state,
+    client,
+    request(
+      major,
+      XINPUT.XIPassiveGrabDevice,
+      passive_grab_body(state.screen.root, first.id, { modifiers: [XIAnyModifier] }),
+    ),
+  ).bytes
   assert.equal(reply[0], 1, 'the grab reply is a reply')
   client.out.length = 0
 
@@ -166,7 +243,12 @@ await test('a passive grab matches only its device and delivers XI2 format', () 
 await test('core AllowEvents SyncKeyboard thaws a queued key event', () => {
   const { state, client } = scene()
   grab_keyboard(state, {
-    client, window: state.screen.root, ownerEvents: false, pointerMode: 1, keyboardMode: 0, time: 0,
+    client,
+    window: state.screen.root,
+    ownerEvents: false,
+    pointerMode: 1,
+    keyboardMode: 0,
+    time: 0,
   })
   assert.equal(state.input.grabs.keyboardFrozen, true)
   client.out.length = 0

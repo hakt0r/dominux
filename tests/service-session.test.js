@@ -1,4 +1,4 @@
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { mkdir, readFile, remove, stat } from 'rt:io'
 import { execPath } from 'rt:process'
 import 'rt:systemd'
@@ -42,7 +42,13 @@ const echo_roundtrip = async (path) => {
 
 await test('the session supervisor hands activation fds to builtin workers and serves the control socket', async () => {
   const root = temp_dir('session')
-  const roots = { scope: 'session', session_id: 'dominux-1', runtime: `${root}/run`, state: `${root}/state`, log: `${root}/log` }
+  const roots = {
+    scope: 'session',
+    session_id: 'dominux-1',
+    runtime: `${root}/run`,
+    state: `${root}/state`,
+    log: `${root}/log`,
+  }
   try {
     await mkdir(root)
     const normalized = normalize({
@@ -83,7 +89,11 @@ await test('the session supervisor hands activation fds to builtin workers and s
     supervisor.subscribe((event) => events.push(event))
     try {
       const started = await supervisor.start()
-      assert.equal(started.ok, true, JSON.stringify(started) + ' ' + await readFile(`${roots.log}/echo.log`, { encoding: 'utf8' }).catch(() => ''))
+      assert.equal(
+        started.ok,
+        true,
+        JSON.stringify(started) + ' ' + await readFile(`${roots.log}/echo.log`, { encoding: 'utf8' }).catch(() => ''),
+      )
       const record = supervisor.records().echo
       assert.equal(record.active, 'active')
       assert.equal(record.healthy, true)
@@ -108,8 +118,8 @@ await test('the session supervisor hands activation fds to builtin workers and s
       await supervisor.stop().catch(() => null)
     }
     assert.equal(supervisor.records().echo.active, 'inactive')
-    assert.equal((await stat(`${roots.runtime}/echo.sock`).catch(() => null)), null)
-    assert.equal((await stat(`${roots.runtime}/service.sock`).catch(() => null)), null)
+    assert.equal(await stat(`${roots.runtime}/echo.sock`).catch(() => null), null)
+    assert.equal(await stat(`${roots.runtime}/service.sock`).catch(() => null), null)
   } finally {
     await remove(root, { recursive: true })
   }

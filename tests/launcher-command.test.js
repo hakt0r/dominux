@@ -1,37 +1,9 @@
 // launcher command — the three-pane sentence driven by hand-built events.
-
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { create_command } from '../src/launcher/command.js'
 import { create_object, valid_actions, valid_objects } from '../src/launcher/model.js'
 import { create_usage } from '../src/launcher/usage.js'
-
-const OBJECTS = valid_objects([
-  { id: 'term', type: 'application', label: 'Terminal', keywords: ['shell'] },
-  { id: 'files', type: 'application', label: 'Files' },
-  { id: 'code', type: 'application', label: 'Code' },
-  { id: 'host1', type: 'host', label: 'host1' },
-  { id: 'ls', type: 'command', label: 'ls' },
-  { id: 'notes', type: 'file', label: 'notes.txt', payload: { path: '/home/u/notes.txt' } },
-])
-
-const ACTIONS = valid_actions([
-  { id: 'open', label: 'Open', types: ['application', 'file', 'folder'] },
-  { id: 'open-with', label: 'Open With', types: ['application', 'file'], indirect: 'application' },
-  { id: 'ssh', label: 'SSH', types: ['host'], indirect: 'command' },
-  { id: 'run', label: 'Run', types: ['command'] },
-])
-
-const harness = (options = {}) => create_command({ objects: OBJECTS, actions: ACTIONS, ...options })
-
-const DOCS = create_object({
-  id: 'folder:/tmp/docs',
-  type: 'folder',
-  label: 'Docs',
-  payload: { path: '/tmp/docs' },
-})
-
-const labels = (pane) => pane.rows.map((row) => row.label)
-
+import { ACTIONS, DOCS, harness, labels, OBJECTS } from './launcher-command-helpers.js'
 test('the sentence always renders three panes, the future ones pending', () => {
   const view = harness().view()
   assert.equal(view.stage, 0)
@@ -54,7 +26,6 @@ test('the sentence always renders three panes, the future ones pending', () => {
   assert.equal(view.panes[0].rows.length, OBJECTS.length)
   assert.equal(view.subtitle, '6 objects · 4 actions')
 })
-
 test('typing narrows the object pane and enter runs the default verb', () => {
   const command = harness()
   const typed = command.key({ type: 'query', text: 'term' })
@@ -69,7 +40,6 @@ test('typing narrows the object pane and enter runs the default verb', () => {
   assert.equal(result.effect.indirect, null)
   assert.equal(result.effect.fields, null)
 })
-
 test('running bumps the object, the verb and the whole command', () => {
   const usage = create_usage({ clock: () => 7 })
   const command = harness({ usage })
@@ -79,7 +49,6 @@ test('running bumps the object, the verb and the whole command', () => {
   assert.deepEqual(usage.get('action:open'), { count: 1, at: 7 })
   assert.deepEqual(usage.get('command:term|open|'), { count: 1, at: 7 })
 })
-
 test('tab locks the object and opens the verbs with the default first', () => {
   const command = harness()
   command.key({ type: 'query', text: 'term' })
@@ -93,7 +62,6 @@ test('tab locks the object and opens the verbs with the default first', () => {
   assert.equal(view.panes[1].rows[0].hint, '')
   assert.deepEqual(labels(view.panes[1]).sort(), ['Open', 'Open With'])
 })
-
 test('shift+tab retreats from the verb pane without losing the object', () => {
   const command = harness()
   command.key({ type: 'query', text: 'term' })
@@ -104,7 +72,6 @@ test('shift+tab retreats from the verb pane without losing the object', () => {
   assert.equal(view.stage, 0)
   assert.equal(view.panes[0].query, 'term')
 })
-
 test('an incomplete verb moves to the argument pane instead of running', () => {
   const command = harness()
   command.key({ type: 'query', text: 'term' })
@@ -127,7 +94,6 @@ test('an incomplete verb moves to the argument pane instead of running', () => {
   assert.equal(result.effect.indirect.id, 'term')
   assert.equal(result.effect.object.id, 'term')
 })
-
 test('the argument pane takes every type an indirect declaration names', () => {
   const actions = valid_actions([
     { id: 'open', label: 'Open', types: ['file', 'media'] },
@@ -146,7 +112,6 @@ test('the argument pane takes every type an indirect declaration names', () => {
   command.key({ type: 'run' })
   assert.deepEqual(labels(command.view().panes[2]).sort(), ['Docs', 'Terminal'])
 })
-
 test('an any-typed indirect offers every object', () => {
   const actions = valid_actions([{ id: 'mix', label: 'Mix', types: ['file'], indirect: '*' }])
   const objects = valid_objects([
@@ -159,7 +124,6 @@ test('an any-typed indirect offers every object', () => {
   command.key({ type: 'run' })
   assert.deepEqual(labels(command.view().panes[2]).sort(), ['a.txt', 'host1'])
 })
-
 test('a folder argument offers file-system folders, the recent one first', () => {
   const objects = valid_objects([
     { id: 'folder:/home/u/Documents', type: 'folder', label: 'Documents', payload: { path: '/home/u/Documents' } },
@@ -182,7 +146,6 @@ test('a folder argument offers file-system folders, the recent one first', () =>
   assert.ok(pane.rows.every((row) => row.kind === 'folder'))
   assert.ok(pane.rows.every((row) => row.hint === 'folder'))
 })
-
 test('an action with fields opens an inline form in the verb pane', () => {
   const actions = valid_actions([
     { id: 'open', label: 'Open', types: ['file'] },
@@ -210,7 +173,6 @@ test('an action with fields opens an inline form in the verb pane', () => {
   assert.equal(result.effect.action.id, 'rename')
   assert.deepEqual(result.effect.fields, { name: 'draft' })
 })
-
 test('a multi-field form tab walks the fields and enter submits the last', () => {
   const actions = valid_actions([
     {
@@ -238,7 +200,6 @@ test('a multi-field form tab walks the fields and enter submits the last', () =>
   const result = command.key({ type: 'run' })
   assert.deepEqual(result.effect.fields, { name: 'copy', pin: '123' })
 })
-
 test('escape cancels the form and returns to the verb list', () => {
   const actions = valid_actions([
     { id: 'open', label: 'Open', types: ['file'] },
@@ -257,7 +218,6 @@ test('escape cancels the form and returns to the verb list', () => {
   assert.equal(view.panes[1].form, null)
   assert.deepEqual(labels(view.panes[1]), ['Rename'])
 })
-
 test('a form before an argument carries its fields into the run effect', () => {
   const actions = valid_actions([
     {
@@ -285,7 +245,6 @@ test('a form before an argument carries its fields into the run effect', () => {
   assert.equal(result.effect.indirect.id, 'd1')
   assert.deepEqual(result.effect.fields, { suffix: 'bak' })
 })
-
 test('run collection emits a browse effect instead of an exec callback', () => {
   const objects = valid_objects([
     { id: 'collection:fav', type: 'collection', label: 'Favourites', payload: { paths: ['/a', '/b'] } },
@@ -298,7 +257,6 @@ test('run collection emits a browse effect instead of an exec callback', () => {
   assert.equal(result.effect.type, 'browse')
   assert.equal(result.effect.object.id, 'collection:fav')
 })
-
 test('enter on a folder emits a browse effect instead of opening it', () => {
   const objects = valid_objects([
     { id: 'folder:/tmp/docs', type: 'folder', label: 'Docs', payload: { path: '/tmp/docs' } },
@@ -310,7 +268,6 @@ test('enter on a folder emits a browse effect instead of opening it', () => {
   assert.equal(result.effect.object.id, 'folder:/tmp/docs')
   assert.equal(command.view().stage, 0)
 })
-
 test('a scoped command lists children after a parent row and pops on backspace', () => {
   const children = [
     create_object({ id: 'folder:/tmp/docs/sub', type: 'folder', label: 'sub', payload: { path: '/tmp/docs/sub' } }),
@@ -335,7 +292,6 @@ test('a scoped command lists children after a parent row and pops on backspace',
   assert.equal(command.view().panes[0].query, 'term')
   assert.deepEqual(labels(command.view().panes[0]), ['Terminal'])
 })
-
 test('enter on the parent row returns to the enclosing scope', () => {
   const command = harness()
   command.enter_scope({ parent: DOCS, objects: [] })
@@ -345,7 +301,6 @@ test('enter on the parent row returns to the enclosing scope', () => {
   assert.equal(outcome.effect, null)
   assert.equal(command.view().scope, 0)
 })
-
 test('a nested scope keeps a small stack so backspace walks all the way out', () => {
   const outer = create_object({ id: 'folder:/tmp', type: 'folder', label: '/tmp', payload: { path: '/tmp' } })
   const inner = create_object({ id: 'folder:/tmp/docs', type: 'folder', label: 'docs', payload: { path: '/tmp/docs' } })
@@ -359,7 +314,6 @@ test('a nested scope keeps a small stack so backspace walks all the way out', ()
   assert.equal(command.view().scope, 0)
   assert.equal(command.key({ type: 'backspace' }).changed, false)
 })
-
 test('append grows only the current pane query', () => {
   const command = harness()
   command.key({ type: 'append', text: 'te' })
@@ -371,7 +325,6 @@ test('append grows only the current pane query', () => {
   assert.equal(command.view().panes[1].query, 'wi')
   assert.equal(command.view().panes[0].query, 'term')
 })
-
 test('backspace at an empty pane walks the sentence back', () => {
   const command = harness()
   command.key({ type: 'query', text: 'term' })
@@ -389,7 +342,6 @@ test('backspace at an empty pane walks the sentence back', () => {
   command.key({ type: 'backspace' })
   assert.equal(command.view().stage, 0)
 })
-
 test('leaving the argument pane via tab returns to a fresh object stage', () => {
   const command = harness()
   command.key({ type: 'query', text: 'term' })
@@ -406,7 +358,6 @@ test('leaving the argument pane via tab returns to a fresh object stage', () => 
   assert.equal(view.panes[1].chosen, '')
   assert.equal(view.panes[0].query, 'term')
 })
-
 test('the cursor is clamped to the rows that exist', () => {
   const command = harness()
   command.key({ type: 'step', delta: 99 })
@@ -418,110 +369,10 @@ test('the cursor is clamped to the rows that exist', () => {
   command.key({ type: 'select', index: 99 })
   assert.equal(command.view().panes[0].cursor, OBJECTS.length - 1)
 })
-
 test('object rows carry the default action as their trailing hint', () => {
   const command = harness()
   command.key({ type: 'query', text: 'term' })
   assert.equal(command.view().panes[0].rows[0].hint, 'Open')
   command.key({ type: 'query', text: 'host1' })
   assert.equal(command.view().panes[0].rows[0].hint, 'SSH')
-})
-
-test('selecting a row and running picks that row', () => {
-  const command = harness()
-  command.key({ type: 'query', text: 'e' })
-  command.key({ type: 'select', index: 1 })
-  const view = command.view()
-  const chosen = view.panes[0].rows[view.panes[0].cursor].label
-  const result = command.key({ type: 'run' })
-  assert.equal(result.effect.object.label, chosen)
-})
-
-test('escape closes and unknown events change nothing', () => {
-  const command = harness()
-  assert.equal(command.key({ type: 'dismiss' }).effect.type, 'close')
-  assert.deepEqual(command.key({ type: 'nope' }), { changed: false, effect: null })
-  assert.deepEqual(command.key(), { changed: false, effect: null })
-})
-
-test('a learned object leads the empty-query pane', () => {
-  const usage = create_usage({ entries: { 'object:host1': { count: 6, at: 0 } }, clock: () => 0 })
-  const command = harness({ usage, clock: () => 0 })
-  assert.equal(command.view().panes[0].rows[0].label, 'host1')
-  command.key({ type: 'query', text: 'host1' })
-  const jumped = command.key({ type: 'run' })
-  assert.equal(jumped.effect, null)
-  assert.equal(command.view().stage, 2)
-  assert.deepEqual(labels(command.view().panes[2]), ['ls'])
-  const result = command.key({ type: 'run' })
-  assert.equal(result.effect.object.id, 'host1')
-  assert.equal(result.effect.action.id, 'ssh')
-  assert.equal(result.effect.indirect.id, 'ls')
-})
-
-test('a run with no rows is a no-op, not an error', () => {
-  const command = harness()
-  command.key({ type: 'query', text: 'zzzz' })
-  assert.deepEqual(command.key({ type: 'run' }), { changed: false, effect: null })
-  assert.deepEqual(command.view().panes[0].rows, [])
-})
-
-test('an action bound to one object is hidden from every other object', () => {
-  const bound = valid_actions([
-    ...ACTIONS,
-    { id: 'new-window', label: 'New Window', types: ['application'], object: 'files' },
-  ])
-  const command = create_command({ objects: OBJECTS, actions: bound })
-  command.key({ type: 'query', text: 'term' })
-  command.key({ type: 'next' })
-  assert.ok(!labels(command.view().panes[1]).includes('New Window'))
-
-  command.key({ type: 'prev' })
-  command.key({ type: 'query', text: 'files' })
-  command.key({ type: 'next' })
-  assert.ok(labels(command.view().panes[1]).includes('New Window'))
-})
-
-test('a host runs its default ssh verb with a command argument', () => {
-  const command = harness()
-  command.key({ type: 'query', text: 'host1' })
-  command.key({ type: 'next' })
-  assert.deepEqual(labels(command.view().panes[1]), ['SSH'])
-  const result = command.key({ type: 'run' })
-  assert.equal(result.effect, null)
-  assert.equal(command.view().stage, 2)
-  assert.deepEqual(labels(command.view().panes[2]), ['ls'])
-})
-
-test('reset returns the whole sentence and the scope to a fresh pane', () => {
-  const folder = create_object({ id: 'folder:/tmp', type: 'folder', label: '/tmp', payload: { path: '/tmp' } })
-  const command = harness()
-  command.enter_scope({ parent: folder, objects: [] })
-  command.key({ type: 'query', text: 'host1' })
-  command.key({ type: 'next' })
-  assert.equal(command.view().stage, 1)
-  assert.equal(command.reset(), true)
-  const view = command.view()
-  assert.equal(view.stage, 0)
-  assert.equal(view.scope, 0)
-  assert.deepEqual(
-    view.panes.map((pane) => pane.query),
-    ['', '', ''],
-  )
-  assert.equal(view.panes[0].rows.length, OBJECTS.length)
-})
-
-test('view row_limit trims the rows the painter builds without changing cursor clamp', () => {
-  const command = harness()
-  command.key({ type: 'select', index: OBJECTS.length - 1 })
-  const view = command.view({ row_limit: 2 })
-  assert.equal(view.panes[0].rows.length, 2)
-  assert.equal(view.panes[0].cursor, OBJECTS.length - 1)
-  assert.equal(command.view().panes[0].rows.length, OBJECTS.length)
-})
-
-test('a row_limit below zero falls back to every row and zero returns none', () => {
-  const command = harness()
-  assert.equal(command.view({ row_limit: -1 }).panes[0].rows.length, OBJECTS.length)
-  assert.equal(command.view({ row_limit: 0 }).panes[0].rows.length, 0)
 })

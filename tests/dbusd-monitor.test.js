@@ -1,14 +1,9 @@
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { build_message, parse_message } from '../src/dbus/message.js'
 import { create_framer } from '../src/dbusd/framing.js'
 import { create_loopback_transport } from '../src/dbusd/loopback.js'
 import { create_server } from '../src/dbusd/server.js'
-import {
-  DRIVER_INTERFACE,
-  DRIVER_NAME,
-  DRIVER_PATH,
-  MONITORING_INTERFACE,
-} from '../src/dbusd/errors.js'
+import { DRIVER_INTERFACE, DRIVER_NAME, DRIVER_PATH, MONITORING_INTERFACE } from '../src/dbusd/errors.js'
 
 const ENCODER = new TextEncoder()
 const DECODER = new TextDecoder()
@@ -108,7 +103,8 @@ const become_monitor = async (server, client, rules = [], flags = 0) => {
   const messages = take_messages(client)
   return {
     messages,
-    reply: messages.find((message) => message.type === 'method_return' && message.fields.replySerial === serial) ?? null,
+    reply: messages.find((message) => message.type === 'method_return' && message.fields.replySerial === serial) ??
+      null,
     error: messages.find((message) => message.type === 'error' && message.fields.replySerial === serial) ?? null,
   }
 }
@@ -175,14 +171,18 @@ await test('BecomeMonitor clears names and matches, receives copies, and cannot 
   assert.equal(observed_call.fields.sender, a.unique)
   assert.equal(observed_call.fields.destination, b.unique)
   assert.deepEqual(observed_call.body, ['hello'])
-  const observed_reply = seen.find((message) => message.type === 'method_return' && message.fields.replySerial === call_serial)
+  const observed_reply = seen.find((message) =>
+    message.type === 'method_return' && message.fields.replySerial === call_serial
+  )
   assert.ok(observed_reply !== undefined)
   assert.equal(observed_reply.fields.sender, b.unique)
   assert.deepEqual(observed_reply.body, ['echo:hello'])
   const observed_signal = seen.find((message) => message.type === 'signal' && message.fields.member === 'Changed')
   assert.ok(observed_signal !== undefined)
   assert.equal(observed_signal.fields.sender, a.unique)
-  const owner_changed = seen.find((message) => message.fields.member === 'NameOwnerChanged' && message.body[0] === c.unique)
+  const owner_changed = seen.find((message) =>
+    message.fields.member === 'NameOwnerChanged' && message.body[0] === c.unique
+  )
   assert.ok(owner_changed !== undefined)
 
   monitor.client.raw.send(build_message({
@@ -232,7 +232,9 @@ await test('eavesdrop match rules receive unicast traffic and normal rules do no
   const listener = await connect_hello(server, transport)
   const snoop = await connect_hello(server, transport)
   await driver_call(server, listener.client, 'AddMatch', 's', ["type='method_call',interface='org.example.Echo'"])
-  await driver_call(server, snoop.client, 'AddMatch', 's', ["type='method_call',interface='org.example.Echo',eavesdrop='true'"])
+  await driver_call(server, snoop.client, 'AddMatch', 's', [
+    "type='method_call',interface='org.example.Echo',eavesdrop='true'",
+  ])
   take_messages(listener.client)
   take_messages(snoop.client)
   await send_call(server, a.client, {

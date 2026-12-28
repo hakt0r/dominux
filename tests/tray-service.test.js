@@ -2,7 +2,7 @@
 // binary icon hashes, reconnect/generation reset, multi-bar state and parity
 // with the embedded backend.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { mkdir, remove } from 'rt:io'
 import { create_ipc_server, send_to_client } from '../src/tray/ipc/socket.js'
 import { create_service_backend } from '../src/tray/service-client.js'
@@ -85,7 +85,12 @@ const start_fake_sni = async ({ path, items = [source_item()], calls = [], menu_
     on_client: (client) => {
       send_to_client(server.state, client, { v: 1, type: 'welcome', service: 'sni', generation: 1 })
       for (const [hash, icon] of icons) {
-        send_to_client(server.state, client, { v: 1, type: 'icon', hash, width: icon.width, height: icon.height }, icon.rgba)
+        send_to_client(
+          server.state,
+          client,
+          { v: 1, type: 'icon', hash, width: icon.width, height: icon.height },
+          icon.rgba,
+        )
       }
       send_to_client(server.state, client, { v: 1, type: 'state', seq: 1, generation: 1, items: records })
     },
@@ -103,7 +108,9 @@ const start_fake_sni = async ({ path, items = [source_item()], calls = [], menu_
         send_to_client(server.state, client, { v: 1, type: 'menu', key: message.key, menuSeq: 2, revision: 2, model })
         return { v: 1, type: 'reply', seq: message.seq, ok: true, result: true, model }
       }
-      if (message.type === 'menu_about_to_show') return { v: 1, type: 'reply', seq: message.seq, ok: true, result: true }
+      if (message.type === 'menu_about_to_show') {
+        return { v: 1, type: 'reply', seq: message.seq, ok: true, result: true }
+      }
       if (message.type === 'summary') return { v: 1, type: 'reply', seq: message.seq, ok: true, items: records }
       return { v: 1, type: 'reply', seq: message.seq, ok: true, result: true }
     },
@@ -164,7 +171,10 @@ test('the service backend contracts both services, icon hashes and commands', as
   assert.equal(await backend.command({ type: 'icon_context', key: item.key, rootX: 12, rootY: 22 }), true)
   assert.equal(await backend.command({ type: 'icon_scroll', key: item.key, delta: -1, orientation: 'vertical' }), true)
   assert.deepEqual(calls.sni.filter((entry) => entry.type.startsWith('icon_')).map((entry) => entry.type), [
-    'icon_activate', 'icon_secondary', 'icon_context', 'icon_scroll',
+    'icon_activate',
+    'icon_secondary',
+    'icon_context',
+    'icon_scroll',
   ])
   assert.equal(calls.sni.find((entry) => entry.type === 'icon_activate').rootX, 10)
   assert.equal(calls.sni.find((entry) => entry.type === 'icon_scroll').orientation, 'vertical')
@@ -205,11 +215,14 @@ test('every connected bar receives broadcasts while menus stay per connection', 
   assert.equal(notify.server.clients(), 2)
   const updated = [source_item({ title: 'Renamed' })]
   sni.server.broadcast({ v: 1, type: 'state', seq: 2, generation: 1, items: [item_record(updated[0])] })
-  assert.equal(await wait_for(async () => {
-    await left.poll()
-    await right.poll()
-    return left.state().items[0]?.title === 'Renamed' && right.state().items[0]?.title === 'Renamed'
-  }), true)
+  assert.equal(
+    await wait_for(async () => {
+      await left.poll()
+      await right.poll()
+      return left.state().items[0]?.title === 'Renamed' && right.state().items[0]?.title === 'Renamed'
+    }),
+    true,
+  )
   const model_left = await left.command({ type: 'menu_open', key: updated[0].key })
   assert.equal(model_left.title, 'M1')
   assert.equal(left.menus().title, 'M1')
@@ -236,24 +249,33 @@ test('a reconnect bumps generation, clears stale state and fetches new icons', a
 
   await sni.server.close()
   await notify.server.close()
-  assert.equal(await wait_for(async () => {
-    await backend.poll()
-    return backend.status === 'disconnected'
-  }), true)
+  assert.equal(
+    await wait_for(async () => {
+      await backend.poll()
+      return backend.status === 'disconnected'
+    }),
+    true,
+  )
   assert.equal(backend.state().items.length, 0)
   assert.equal(backend.state().notify.count, 0)
   assert.equal(backend.icon(first_hash), null)
 
-  const changed = source_item({ title: 'After restart', icon: { width: 1, height: 1, rgba: Uint8Array.from([1, 2, 3, 255]) } })
+  const changed = source_item({
+    title: 'After restart',
+    icon: { width: 1, height: 1, rgba: Uint8Array.from([1, 2, 3, 255]) },
+  })
   const new_hash = icon_hash(changed.icon)
   sni = await start_fake_sni({ path: sni_path, items: [changed] })
   notify = await start_fake_notify({ path: notify_path, summary: notify_summary({ count: 5, unread: 4, seq: 9 }) })
   now = 100
-  assert.equal(await wait_for(async () => {
-    await backend.poll()
-    const state = backend.state()
-    return state.items.length === 1 && state.items[0].title === 'After restart' && state.notify.count === 5
-  }), true)
+  assert.equal(
+    await wait_for(async () => {
+      await backend.poll()
+      const state = backend.state()
+      return state.items.length === 1 && state.items[0].title === 'After restart' && state.notify.count === 5
+    }),
+    true,
+  )
   const second = backend.state()
   assert.ok(second.generation > first_generation)
   assert.equal(second.items[0].icon.hash, new_hash)
@@ -300,7 +322,12 @@ test('embedded and service snapshots carry the same item and notify shapes', asy
   const root = await temp_root()
   const record = source_item()
   const note = { summary: () => ({ count: 3, unread: 2, seq: 4, latest: null }), centre_open: true }
-  const watcher = { items: () => [record], async pump() { return 1 } }
+  const watcher = {
+    items: () => [record],
+    async pump() {
+      return 1
+    },
+  }
   const embedded = create_embedded_backend({ watcher, notifications: note })
   const expected = embedded.state()
   const { sni, notify, sni_path, notify_path } = await pair_of(root, {

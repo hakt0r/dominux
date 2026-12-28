@@ -1,6 +1,6 @@
 // upload-crop — Vulkan image uploads clamp and crop to the destination image.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { crop_upload } from '../src/backend/vk/frame.js'
 
 const image = { width: 4, height: 2, format: 44 }

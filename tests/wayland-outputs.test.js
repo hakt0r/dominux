@@ -1,8 +1,8 @@
 // wayland-outputs — head table to wl_output/xdg_output mapping, surface
 // enter/leave, per-output scale resolution and logical geometry.
 
-import { test, assert } from 'test:runner'
-import { parse_display, milli_for_output, scale_of, write_display } from '../src/display.js'
+import { assert, test } from 'test:runner'
+import { milli_for_output, parse_display, scale_of, write_display } from '../src/display.js'
 import { head_outputs, logical_geometry, surface_scale_for, sync_outputs } from '../src/wayland/outputs.js'
 import { create_seat } from '../src/wayland/seat.js'
 import { clamp_scale, logical_to_pixels, pixels_to_logical, session_scale } from '../src/wayland/scale.js'
@@ -56,8 +56,14 @@ await test('active RandR heads map to per-head outputs with mode, mm and metadat
   const heads = [
     head({ primary: true }),
     head({
-      name: 'DP-1', outputId: 2, x: 1920, width: 2560, height: 1440,
-      mmWidth: 600, mmHeight: 340, mode: { hdisplay: 2560, vdisplay: 1440, vrefresh: 144 },
+      name: 'DP-1',
+      outputId: 2,
+      x: 1920,
+      width: 2560,
+      height: 1440,
+      mmWidth: 600,
+      mmHeight: 340,
+      mode: { hdisplay: 2560, vdisplay: 1440, vrefresh: 144 },
     }),
     head({ name: 'HDMI-A-1', outputId: 3, active: false }),
   ]
@@ -128,8 +134,14 @@ await test('output sync adds, updates and removes heads and their logical geomet
   assert.deepEqual(calls, [], 'an unchanged head table is a no-op')
 
   const second = head({
-    name: 'DP-1', outputId: 2, x: 1920, width: 2560, height: 1440,
-    mmWidth: 600, mmHeight: 340, mode: { hdisplay: 2560, vdisplay: 1440, vrefresh: 144 },
+    name: 'DP-1',
+    outputId: 2,
+    x: 1920,
+    width: 2560,
+    height: 1440,
+    mmWidth: 600,
+    mmHeight: 340,
+    mode: { hdisplay: 2560, vdisplay: 1440, vrefresh: 144 },
   })
   state.backend.heads = [primary, second]
   await sync_outputs(state, commands)
@@ -137,7 +149,12 @@ await test('output sync adds, updates and removes heads and their logical geomet
   assert.deepEqual(named(calls, 'output_meta')[0].slice(0, 2), [2, 'DP-1'])
   calls.length = 0
 
-  state.backend.heads = [primary, { ...second, width: 1920, height: 1080, mode: { hdisplay: 1920, vdisplay: 1080, vrefresh: 120 } }]
+  state.backend.heads = [primary, {
+    ...second,
+    width: 1920,
+    height: 1080,
+    mode: { hdisplay: 1920, vdisplay: 1080, vrefresh: 120 },
+  }]
   await sync_outputs(state, commands)
   assert.deepEqual(named(calls, 'output_add'), [[2, 1920, 1080, 1920, 0, 120000, 1, 0]])
   assert.deepEqual(named(calls, 'output_logical'), [[2, 1920, 0, 1920, 1080]])
@@ -157,7 +174,8 @@ await test('surface enter/leave tracks head intersections and per-surface max sc
     [3, { id: 3, x: 1700, y: 100, width: 400, height: 300, mapped: true }],
   ])
   const state = state_of({
-    heads: [primary, secondary], surfaces,
+    heads: [primary, secondary],
+    surfaces,
     scale: { milli: 1000, outputs: { 'DP-1': 1800 }, fallback: 1000 },
   })
   const { calls, commands } = recorder()
@@ -227,8 +245,7 @@ await test('logical/physical conversions share the 120ths scale and allow downsc
 
 await test('surface damage converts through buffer scale before painting', () => {
   const entry = { bufferScale: 2, bufferTransform: 0, damage: [{ x: 10, y: 5, width: 20, height: 10 }] }
-  assert.deepEqual(surface_damage_to_buffer(entry, entry.damage, 100, 100),
-    [{ x: 20, y: 10, width: 40, height: 20 }])
+  assert.deepEqual(surface_damage_to_buffer(entry, entry.damage, 100, 100), [{ x: 20, y: 10, width: 40, height: 20 }])
 })
 
 await test('pointer coordinates are reported in the surface logical scale', () => {

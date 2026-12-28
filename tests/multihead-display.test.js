@@ -1,20 +1,30 @@
 // multihead-display — DRM event routing by (card, CRTC), canonical clock,
 // hotplug plumbing, poll fds, layout resizing and input/pointer bounds.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { create_state } from '../src/server/state.js'
 import { DRM_EVENT_FLIP_COMPLETE, DRM_EVENT_HOTPLUG } from '../src/backend/drm_common.js'
 import { drain_drm } from '../src/backend/drm-drain.js'
 import { display_poll_fds } from '../src/backend/display.js'
-import { install_aliases, active_heads, multihead_guard } from '../src/backend/head-model.js'
+import { active_heads, install_aliases, multihead_guard } from '../src/backend/head-model.js'
 import { relayout_screen } from '../src/backend/head-layout.js'
 import { present_direct } from '../src/backend/direct.js'
 import { create_device, motion_event } from '../src/backend/evdev_events.js'
 
 const modeOf = (width, height) => ({
-  name: `${width}x${height}`, clock: 0, hdisplay: width, vdisplay: height, vrefresh: 60,
-  htotal: width + 160, vtotal: height + 40, hsyncStart: width + 8, hsyncEnd: width + 16,
-  vsyncStart: height + 1, vsyncEnd: height + 4, flags: 0, type: 0,
+  name: `${width}x${height}`,
+  clock: 0,
+  hdisplay: width,
+  vdisplay: height,
+  vrefresh: 60,
+  htotal: width + 160,
+  vtotal: height + 40,
+  hsyncStart: width + 8,
+  hsyncEnd: width + 16,
+  vsyncStart: height + 1,
+  vsyncEnd: height + 4,
+  flags: 0,
+  type: 0,
 })
 
 const makeHead = (index, options = {}) => {
@@ -25,18 +35,47 @@ const makeHead = (index, options = {}) => {
   const exportFbs = [100 + index * 10, 101 + index * 10, 102 + index * 10]
   const mode = modeOf(width, height)
   return {
-    id: 10 + index, outputId: 10 + index, name: `HEAD-${index}`, cardIndex,
-    cardFd: options.cardFd ?? 5, connectorId: 20 + index, drmCrtcId: crtcId, crtc: crtcId,
-    planeId: 200 + index, mode, modeId: crtcId,
-    x: options.x ?? 0, y: options.y ?? 0, width, height, mmWidth: 300, mmHeight: 200,
-    active: options.active !== false, primary: options.primary === true,
+    id: 10 + index,
+    outputId: 10 + index,
+    name: `HEAD-${index}`,
+    cardIndex,
+    cardFd: options.cardFd ?? 5,
+    connectorId: 20 + index,
+    drmCrtcId: crtcId,
+    crtc: crtcId,
+    planeId: 200 + index,
+    mode,
+    modeId: crtcId,
+    x: options.x ?? 0,
+    y: options.y ?? 0,
+    width,
+    height,
+    mmWidth: 300,
+    mmHeight: 200,
+    active: options.active !== false,
+    primary: options.primary === true,
     kms: {
-      cardIndex, crtcId, planeId: 200 + index, connectorId: 20 + index, mode,
-      width, height, fbId: exportFbs[0], modeId: crtcId,
+      cardIndex,
+      crtcId,
+      planeId: 200 + index,
+      connectorId: 20 + index,
+      mode,
+      width,
+      height,
+      fbId: exportFbs[0],
+      modeId: crtcId,
     },
-    exportImages: [{}, {}, {}], exportFbs, primeFront: 0, primeFlipTo: 1,
-    flipPending: true, flipIndex: null, flipCount: 0, firstFrame: true,
-    modeSet: true, lastFlip: null, primeMissed: [[], [], []],
+    exportImages: [{}, {}, {}],
+    exportFbs,
+    primeFront: 0,
+    primeFlipTo: 1,
+    flipPending: true,
+    flipIndex: null,
+    flipCount: 0,
+    firstFrame: true,
+    modeSet: true,
+    lastFlip: null,
+    primeMissed: [[], [], []],
     active_: true,
   }
 }
@@ -70,7 +109,13 @@ const setup = () => {
 }
 
 const flipEvent = (crtcId, cardIndex, frame, tvUsec) => ({
-  type: DRM_EVENT_FLIP_COMPLETE, cardIndex, crtcId, tvSec: 10, tvUsec, ust: 10000000 + tvUsec, frame,
+  type: DRM_EVENT_FLIP_COMPLETE,
+  cardIndex,
+  crtcId,
+  tvSec: 10,
+  tvUsec,
+  ust: 10000000 + tvUsec,
+  frame,
 })
 
 await test('flip events complete only the matching head by card and crtc', async () => {
@@ -123,9 +168,7 @@ await test('a frame token shared by two heads completes once after both flips', 
 await test('hotplug events are collected and wake the existing rescan', async () => {
   const { state, backend } = setup()
   state.randrRescanAt = 123456
-  backend.readDrmEvents = async (fd, cardIndex) => cardIndex === 0
-    ? [{ type: DRM_EVENT_HOTPLUG, cardIndex: 0 }]
-    : []
+  backend.readDrmEvents = async (fd, cardIndex) => cardIndex === 0 ? [{ type: DRM_EVENT_HOTPLUG, cardIndex: 0 }] : []
   await drain_drm(state)
   assert.equal(backend.hotplugEvents.length, 1, 'the hotplug event is retained for M2')
   assert.equal(backend.hotplugPending, true)

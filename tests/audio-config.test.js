@@ -1,19 +1,18 @@
 // audio config — audio.json defaults, merge, validation and injectable loading.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import {
-  DEFAULT_CONFIG,
-  LATENCY_PRESETS,
   config_path,
+  DEFAULT_CONFIG,
   default_config,
+  LATENCY_PRESETS,
   load_config,
   normalize_config,
   parse_config,
   validate_config,
 } from '../src/audio/config.js'
 
-const has_error = (result, needle) =>
-  result.ok === false && result.errors.some((error) => error.includes(needle))
+const has_error = (result, needle) => result.ok === false && result.errors.some((error) => error.includes(needle))
 
 test('defaults enable both protocols, flat volumes off and normal latency', () => {
   const defaults = default_config()

@@ -2,7 +2,7 @@
 // generated readers in toolkits validate every reply against its length field,
 // so the exact byte layout matters as much as the values.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { ROOT_WINDOW } from '../src/server/state.js'
 import { CORE, ERROR, EVENT_MASK, FOCUS, NOTIFY_DETAIL, NOTIFY_MODE } from 'rt:x11/server/protocol/opcodes.js'
 import { create_client } from '../src/server/connection.js'
@@ -45,12 +45,16 @@ await test('XI1 ListInputDevices is length-consistent and names every device', (
   for (let i = 0; i < devices; i++) assert.ok(reply[32 + i * 8 + 5] >= 1, 'every device carries class info')
 
   const { names, end } = read_names(reply, devices)
-  assert.equal(names.join('|'), [
-    'Virtual core pointer',
-    'Virtual core keyboard',
-    'dominux evdev pointer',
-    'dominux evdev keyboard',
-  ].join('|'), 'names are packed without per-name padding')
+  assert.equal(
+    names.join('|'),
+    [
+      'Virtual core pointer',
+      'Virtual core keyboard',
+      'dominux evdev pointer',
+      'dominux evdev keyboard',
+    ].join('|'),
+    'names are packed without per-name padding',
+  )
   assert.equal((end + 4) & ~3, reply.length, 'one pad byte separates names from the final align')
 })
 
@@ -93,10 +97,22 @@ const focus_events = (client) => {
 }
 
 const focus_tree = (state, client, id, parent) =>
-  send(state, client, request(CORE.CreateWindow, 0, [
-    ...u32(id), ...u32(parent), ...u16(0), ...u16(0), ...u16(10), ...u16(10),
-    ...u16(0), ...u16(1), ...u32(0), ...u32(0),
-  ]))
+  send(
+    state,
+    client,
+    request(CORE.CreateWindow, 0, [
+      ...u32(id),
+      ...u32(parent),
+      ...u16(0),
+      ...u16(0),
+      ...u16(10),
+      ...u16(10),
+      ...u16(0),
+      ...u16(1),
+      ...u32(0),
+      ...u32(0),
+    ]),
+  )
 
 await test('SetInputFocus notifies the selecting ancestor and descendant', () => {
   const { state, client } = open_client()
@@ -109,8 +125,11 @@ await test('SetInputFocus notifies the selecting ancestor and descendant', () =>
   send(state, client, request(CORE.MapWindow, 0, [...u32(top)]))
   send(state, client, request(CORE.MapWindow, 0, [...u32(child)]))
   for (const window of [top, child]) {
-    send(state, seen, request(CORE.ChangeWindowAttributes, 0,
-      [...u32(window), ...u32(2048), ...u32(EVENT_MASK.FocusChange)]))
+    send(
+      state,
+      seen,
+      request(CORE.ChangeWindowAttributes, 0, [...u32(window), ...u32(2048), ...u32(EVENT_MASK.FocusChange)]),
+    )
   }
 
   send(state, client, request(CORE.SetInputFocus, 0, [...u32(top), ...u32(0)]))
@@ -148,10 +167,22 @@ await test('SendEvent reaches the client that created the destination window', (
   receiver.setupDone = true
 
   const id = receiver.base | 1
-  send(state, receiver, request(CORE.CreateWindow, 0, [
-    ...u32(id), ...u32(ROOT_WINDOW), ...u16(0), ...u16(0), ...u16(10), ...u16(10),
-    ...u16(0), ...u16(1), ...u32(0), ...u32(0),
-  ]))
+  send(
+    state,
+    receiver,
+    request(CORE.CreateWindow, 0, [
+      ...u32(id),
+      ...u32(ROOT_WINDOW),
+      ...u16(0),
+      ...u16(0),
+      ...u16(10),
+      ...u16(10),
+      ...u16(0),
+      ...u16(1),
+      ...u32(0),
+      ...u32(0),
+    ]),
+  )
 
   const payload = new Array(32).fill(0)
   payload[0] = 33

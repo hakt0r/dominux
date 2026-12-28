@@ -1,7 +1,17 @@
 import { readFile } from 'rt:io'
-const the_null = () => null
+import { the_null } from '../async.js'
+import { parse_json } from './json.js'
 const VALUES = Object.freeze({ '--config': 'config', '--display': 'display', '-d': 'display', '--socket': 'socket' })
-const BOOLS = Object.freeze({ '--help': 'help', '-h': 'help', '--dump-config': 'dumpConfig', '--json': 'json', '--html': 'html', '--webkit': 'webkit', '--daemon': 'daemon', '--reindex': 'reindex', })
+const BOOLS = Object.freeze({
+  '--help': 'help',
+  '-h': 'help',
+  '--dump-config': 'dumpConfig',
+  '--json': 'json',
+  '--html': 'html',
+  '--webkit': 'webkit',
+  '--daemon': 'daemon',
+  '--reindex': 'reindex',
+})
 const NO = Object.freeze({ '--no-desktop': 'desktop', '--no-path': 'path', '--no-hosts': 'hosts' })
 export const USAGE = `dominux launcher — search applications, commands, files and ssh hosts
 
@@ -24,11 +34,38 @@ usage: dominux launcher [flags]
 
 type a fragment, Enter runs, Tab walks into the verbs and then their argument,
 Escape closes. A plain invocation toggles an already-resident launcher.`
-export const parse = (argv = []) => { const flags = { help: false, dumpConfig: false, json: false, html: false, webkit: false, daemon: false, reindex: false, config: null, display: null, socket: null, print: null, }, sources = {}
-  for (let index = 0; index < argv.length; index += 1) { const arg = String(argv[index]), value = argv[index + 1]
-    if (BOOLS[arg] !== undefined) flags[BOOLS[arg]] = true; else if (NO[arg] !== undefined) sources[NO[arg]] = false
-    else if (VALUES[arg] !== undefined) { flags[VALUES[arg]] = value ?? null; index += 1 } else if (arg === '--print') { const takes = value !== undefined && !String(value).startsWith('-')
-      flags.print = takes ? String(value) : ''; if (takes) index += 1 } }; return { flags, sources } }
-const parse_json = (text) => { try { return JSON.parse(text) } catch { return null } }
-export const read_config = async (path) => { const text = await readFile(path, { encoding: 'utf8' }).catch(the_null)
-  return text === null ? {} : parse_json(text) ?? {} }
+export const parse = (argv = []) => {
+  const flags = {
+      help: false,
+      dumpConfig: false,
+      json: false,
+      html: false,
+      webkit: false,
+      daemon: false,
+      reindex: false,
+      config: null,
+      display: null,
+      socket: null,
+      print: null,
+    },
+    sources = {}
+  for (let index = 0; index < argv.length; index += 1) {
+    const arg = String(argv[index]), value = argv[index + 1]
+    if (BOOLS[arg] !== undefined) flags[BOOLS[arg]] = true
+    else if (NO[arg] !== undefined) sources[NO[arg]] = false
+    else if (VALUES[arg] !== undefined) {
+      flags[VALUES[arg]] = value ?? null
+      index += 1
+    } else if (arg === '--print') {
+      const takes = value !== undefined && !String(value).startsWith('-')
+      flags.print = takes ? String(value) : ''
+      if (takes) index += 1
+    }
+  }
+  return { flags, sources }
+}
+
+export const read_config = async (path) => {
+  const text = await readFile(path, { encoding: 'utf8' }).catch(the_null)
+  return text === null ? {} : parse_json(text) ?? {}
+}

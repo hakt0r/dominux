@@ -1,15 +1,15 @@
 // xauth — the MIT-MAGIC-COOKIE-1 entry layout and the Xauthority file writer.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { mkdir, readFile, remove, stat } from 'rt:io'
 import {
+  authority_entry,
   COOKIE_BYTES,
   COOKIE_NAME,
-  FAMILY_LOCAL,
-  authority_entry,
   decode_entries,
   display_number,
   encode_entry,
+  FAMILY_LOCAL,
   new_cookie,
   upsert_entry,
   write_authority,

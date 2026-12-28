@@ -1,8 +1,15 @@
 // wayland — the pure half of waylandX: the dxwl_event wire record, socket
 // naming, and the guarantee that a missing library degrades to null.
 
-import { test, assert } from 'test:runner'
-import { DXWL_TEXT, EVENT_BYTES, EVENT_OFFSETS, EVENT_TYPES, is_known_event, parse_event } from '../src/wayland/events.js'
+import { assert, test } from 'test:runner'
+import {
+  DXWL_TEXT,
+  EVENT_BYTES,
+  EVENT_OFFSETS,
+  EVENT_TYPES,
+  is_known_event,
+  parse_event,
+} from '../src/wayland/events.js'
 import { create_host } from '../src/wayland/host.js'
 import { open_wayland, wayland_socket_name } from '../src/wayland/index.js'
 import { build_env, wayland_display } from '../tools/session/env.js'
@@ -153,7 +160,9 @@ await test('host dispatch checks the event drop counter and reports overflow onc
     close: async () => {},
   }
   const reports = []
-  const host = await create_host(wl, 'dominux-1-wayland', () => null, { report: (error) => reports.push(error.message) })
+  const host = await create_host(wl, 'dominux-1-wayland', () => null, {
+    report: (error) => reports.push(error.message),
+  })
   await host.dispatch()
   assert.equal(reports.length, 0, 'nothing is reported when no events were dropped')
   dropped = 3
@@ -179,11 +188,20 @@ await test('host dispatch checks the return code and reports a failure streak on
     has: () => false,
     subscribe: async () => 0,
     socket_path: async () => '/run/x/dominux-1-wayland',
-    attach_sink: async () => ({ sink: 1, flush: async () => { flushes += 1 } }),
-    close: async () => { closes += 1 },
+    attach_sink: async () => ({
+      sink: 1,
+      flush: async () => {
+        flushes += 1
+      },
+    }),
+    close: async () => {
+      closes += 1
+    },
   }
   const reports = []
-  const host = await create_host(wl, 'dominux-1-wayland', () => null, { report: (error) => reports.push(error.message) })
+  const host = await create_host(wl, 'dominux-1-wayland', () => null, {
+    report: (error) => reports.push(error.message),
+  })
   assert.ok(host !== null)
   assert.equal(host.fd, 7)
   assert.equal(host.socket, '/run/x/dominux-1-wayland')

@@ -1,7 +1,7 @@
 // drm-plane-cache — plane lookups are memoised per fd and CRTC, and a closed
 // card drops its entries so a recycled fd cannot see stale planes.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { cached_plane, invalidate_plane_cache } from '../src/backend/drm_atomic.js'
 
 const counting = (result = { id: 1 }) => {

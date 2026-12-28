@@ -1,7 +1,8 @@
-import { stat, mkdir, chmod } from 'rt:io'
+import { chmod, mkdir, stat } from 'rt:io'
 import { parse_notify } from './notify.js'
+import { the_error } from '../async.js'
 export { parse_notify }
-const the_error = (error) => error, stat_exists = async (path) => !((await stat(path).catch(the_error)) instanceof Error)
+const stat_exists = async (path) => !((await stat(path).catch(the_error)) instanceof Error)
 export const manager_of = (unit) => {
   if (unit.manager !== undefined && unit.manager !== null) return unit.manager
   if (unit.definition.kind === 'inproc') return 'in-server'
@@ -9,7 +10,9 @@ export const manager_of = (unit) => {
 }
 export const fatal_of = (definition) => definition.fatal === true || definition.kind === 'session'
 export const backoff_delay = (definition, attempt) => {
-  const backoff = definition.backoff ?? {}, initial = Number(backoff.initialMs ?? 500), factor = Number(backoff.factor ?? 2)
+  const backoff = definition.backoff ?? {},
+    initial = Number(backoff.initialMs ?? 500),
+    factor = Number(backoff.factor ?? 2)
   const maximum = Number(backoff.maxMs ?? 8000)
   return Math.min(initial * Math.pow(factor, Math.max(0, attempt - 1)), maximum)
 }

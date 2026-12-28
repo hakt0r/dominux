@@ -1,6 +1,6 @@
 // expose — a mapped window only reports expose over its visible region.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { CORE } from 'rt:x11/server/protocol/opcodes.js'
 import { ROOT_WINDOW } from '../src/server/state.js'
 import { open_client, request, send, u16, u32 } from './wire.js'
@@ -11,10 +11,23 @@ const WINDOW_CLASS_INPUT_OUTPUT = 1
 
 const create_window = (state, client, id, parent, width, height, eventMask) => {
   const values = eventMask === 0 ? [] : [...u32(eventMask)]
-  return send(state, client, request(CORE.CreateWindow, 0, [
-    ...u32(id), ...u32(parent), ...u16(0), ...u16(0), ...u16(width), ...u16(height),
-    ...u16(0), ...u16(WINDOW_CLASS_INPUT_OUTPUT), ...u32(0), ...u32(eventMask === 0 ? 0 : EVENT_MASK), ...values,
-  ]))
+  return send(
+    state,
+    client,
+    request(CORE.CreateWindow, 0, [
+      ...u32(id),
+      ...u32(parent),
+      ...u16(0),
+      ...u16(0),
+      ...u16(width),
+      ...u16(height),
+      ...u16(0),
+      ...u16(WINDOW_CLASS_INPUT_OUTPUT),
+      ...u32(0),
+      ...u32(eventMask === 0 ? 0 : EVENT_MASK),
+      ...values,
+    ]),
+  )
 }
 
 const exposures_of = (output, window) => {
@@ -47,14 +60,25 @@ await test('mapping a window exposes only the area its mapped children leave vis
   create_window(state, client, half, partial, 50, 50, 0)
 
   send(state, client, request(CORE.MapWindow, 0, u32(hidden)))
-  assert.deepEqual(exposures_of(send(state, client, request(CORE.MapWindow, 0, u32(covered))), covered), [],
-    'a window fully covered by a mapped child reports no expose')
+  assert.deepEqual(
+    exposures_of(send(state, client, request(CORE.MapWindow, 0, u32(covered))), covered),
+    [],
+    'a window fully covered by a mapped child reports no expose',
+  )
 
   send(state, client, request(CORE.MapWindow, 0, u32(half)))
-  assert.deepEqual(exposures_of(send(state, client, request(CORE.MapWindow, 0, u32(partial))), partial),
-    [{ x: 50, y: 0, width: 50, height: 50 }], 'the covered half is clipped out of the expose region')
+  assert.deepEqual(exposures_of(send(state, client, request(CORE.MapWindow, 0, u32(partial))), partial), [{
+    x: 50,
+    y: 0,
+    width: 50,
+    height: 50,
+  }], 'the covered half is clipped out of the expose region')
 
   create_window(state, client, shown, ROOT_WINDOW, 10, 10, EXPOSURE)
-  assert.deepEqual(exposures_of(send(state, client, request(CORE.MapWindow, 0, u32(shown))), shown),
-    [{ x: 0, y: 0, width: 10, height: 10 }], 'an uncovered window still receives its full expose')
+  assert.deepEqual(exposures_of(send(state, client, request(CORE.MapWindow, 0, u32(shown))), shown), [{
+    x: 0,
+    y: 0,
+    width: 10,
+    height: 10,
+  }], 'an uncovered window still receives its full expose')
 })

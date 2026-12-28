@@ -2,7 +2,7 @@
 // cells must answer, and the RANDR monitor/screen-info replies must match the
 // lengths libXrandr computes from their fixed fields.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { ROOT_WINDOW } from '../src/server/state.js'
 import { CORE } from 'rt:x11/server/protocol/opcodes.js'
 import { RANDR } from 'rt:x11/server/protocol/randr.js'
@@ -58,8 +58,13 @@ await test('grab opcodes use the X11 wire numbers', () => {
 await test('GrabPointer answers with a status reply', () => {
   const { state, client } = open_client()
   const body = [
-    ...u32(ROOT_WINDOW), ...u16(0x0008), 1, 1,
-    ...u32(ROOT_WINDOW), ...u32(0), ...u32(0),
+    ...u32(ROOT_WINDOW),
+    ...u16(0x0008),
+    1,
+    1,
+    ...u32(ROOT_WINDOW),
+    ...u32(0),
+    ...u32(0),
   ]
   const output = send(state, client, request(26, 1, body))
   assert.ok(output !== null, 'GrabPointer has a reply')
@@ -75,12 +80,24 @@ await test('GrabServer is silent', () => {
 await test('AllocColorCells returns one mask per plane', () => {
   const { state, client } = open_client()
   const id = client.base | 0x20
-  send(state, client, request(CORE.CreateColormap, 0, [
-    ...u32(id), ...u32(ROOT_WINDOW), ...u32(0x21),
-  ]))
-  const reply = send(state, client, request(CORE.AllocColorCells, 0, [
-    ...u32(id), ...u16(2), ...u16(2),
-  ])).bytes
+  send(
+    state,
+    client,
+    request(CORE.CreateColormap, 0, [
+      ...u32(id),
+      ...u32(ROOT_WINDOW),
+      ...u32(0x21),
+    ]),
+  )
+  const reply = send(
+    state,
+    client,
+    request(CORE.AllocColorCells, 0, [
+      ...u32(id),
+      ...u16(2),
+      ...u16(2),
+    ]),
+  ).bytes
   assert.equal(view_of(reply).getUint32(4, true), 4, 'two pixels and two masks follow the fixed fields')
   assert.equal(view_of(reply).getUint32(32, true), 0, 'first pixel')
   assert.equal(view_of(reply).getUint32(40, true), 1, 'first plane mask')
@@ -93,10 +110,23 @@ await test('mapping a window emits VisibilityNotify and focusing it emits FocusI
   receiver.setupDone = true
   const id = receiver.base | 1
   const eventMask = (1 << 16) | (1 << 21)
-  send(state, receiver, request(CORE.CreateWindow, 0, [
-    ...u32(id), ...u32(ROOT_WINDOW), ...u16(0), ...u16(0), ...u16(10), ...u16(10),
-    ...u16(0), ...u16(1), ...u32(0), ...u32(0x800), ...u32(eventMask),
-  ]))
+  send(
+    state,
+    receiver,
+    request(CORE.CreateWindow, 0, [
+      ...u32(id),
+      ...u32(ROOT_WINDOW),
+      ...u16(0),
+      ...u16(0),
+      ...u16(10),
+      ...u16(10),
+      ...u16(0),
+      ...u16(1),
+      ...u32(0),
+      ...u32(0x800),
+      ...u32(eventMask),
+    ]),
+  )
   const mapped = send(state, receiver, request(CORE.MapWindow, 0, u32(id)))
   assert.ok(mapped.bytes.includes(15), 'VisibilityNotify reached the selector')
   send(state, client, request(CORE.SetInputFocus, 0, [...u32(id), ...u32(0)]))

@@ -1,7 +1,7 @@
 // bar-frames — the present cadence: panel-rate default, dirty tracking, ring
 // depth and the Present options the bar actually sends.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { create_bar } from '../src/bar/index.js'
 import { frame_interval_ms, normalize_config } from '../src/bar/config.js'
 import { BAR_PRESENT_OPTIONS, BAR_RING } from '../src/bar/present.js'

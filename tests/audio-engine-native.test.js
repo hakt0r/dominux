@@ -1,6 +1,5 @@
 // audio native engine — facade mapping, snapshot parsing, streams and error values.
-
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { DXA } from '../src/backend/audio.js'
 import { connect_native, create_engine, engine_mode } from '../src/audio/engine.js'
 import { create_native_engine } from '../src/audio/engine_native.js'
@@ -10,308 +9,7 @@ import {
   SAMPLE_FLOAT32LE,
   SAMPLE_S16LE,
 } from '../src/audio/pulse/constants.js'
-
-const initial_snapshot = () => ({
-  abi: 1,
-  version: 10,
-  alsa: false,
-  status: 'degraded: ALSA disabled',
-  error: 'ALSA disabled by DXA_NO_ALSA',
-  config: {
-    sample_rate: 48000,
-    period_frames: 1024,
-    periods: 3,
-    suspend_timeout_ms: 5000,
-    flat_volumes: false,
-    latency_preset: 'normal',
-  },
-  default_sink: 'alsa_output.hw_0_0',
-  default_source: 'alsa_input.hw_0_0',
-  devices: [
-    {
-      id: 1,
-      direction: 1,
-      name: 'alsa_output.hw_0_0',
-      description: 'Analog Output',
-      hw: 'hw:0,0',
-      profile: 1,
-      port: 0,
-      mute: false,
-      suspended: false,
-      active: true,
-      channels: 2,
-      volume: [0.5, 0.25],
-    },
-    {
-      id: 2,
-      direction: 2,
-      name: 'alsa_input.hw_0_0',
-      description: 'Analog Input',
-      hw: 'hw:0,0',
-      profile: 1,
-      port: 0,
-      mute: true,
-      suspended: true,
-      active: true,
-      channels: 1,
-      volume: [0.75],
-    },
-  ],
-  streams: [],
-  levels: [0.25, 0.5, 0.75, 1],
-  events: 0,
-})
-
-const fake_backend = (options = {}) => {
-  const state = {
-    snapshot: options.snapshot ?? initial_snapshot(),
-    dirty: options.snapshot !== undefined,
-    text: null,
-    calls: [],
-    next_stream: 100,
-    init_result: options.init_result ?? null,
-    snapshot_error: options.snapshot_error ?? null,
-    push_error: options.push_error ?? null,
-    push_moved: options.push_moved ?? null,
-    pull_result: options.pull_result ?? new Uint8Array(0),
-    latency: options.latency ?? 21333,
-    position: options.position ?? 0,
-    levels_result: options.levels_result ?? [0.25, 0.5, 0.75, 1],
-    events_list: options.events_list ?? [{ kind: 2, id: 5, a: 1024, b: 0, flags: 0, reserved: 0 }],
-    fail_target: options.fail_target === true,
-    fail_set_mute: options.fail_set_mute ?? null,
-  }
-  const record = (name, ...args) => {
-    state.calls.push([name, ...args])
-  }
-  const sync = () => {
-    state.text = JSON.stringify(state.snapshot)
-    state.dirty = true
-  }
-  const touch = (mutator) => {
-    mutator(state.snapshot)
-    state.snapshot.version += 1
-    sync()
-  }
-  const find_stream = (id) => state.snapshot.streams.find((entry) => entry.id === id)
-  const backend = {
-    state,
-    init: async (config_json) => {
-      record('init', config_json)
-      sync()
-      return state.init_result
-    },
-    close: async () => {
-      record('close')
-      return null
-    },
-    snapshot: async () => {
-      record('snapshot')
-      if (state.snapshot_error instanceof Error) return state.snapshot_error
-      if (!state.dirty) return null
-      state.dirty = false
-      return state.text
-    },
-    event_fd: async () => {
-      record('event_fd')
-      return 9
-    },
-    events: async (max) => {
-      record('events', max)
-      return state.events_list
-    },
-    levels: async () => {
-      record('levels')
-      return state.levels_result
-    },
-    set_default: async (name, source) => {
-      record('set_default', name, source)
-      touch((snapshot) => {
-        if (source) snapshot.default_source = name
-        else snapshot.default_sink = name
-      })
-      return null
-    },
-    set_volume: async (id, values, channels) => {
-      record('set_volume', id, values, channels)
-      touch((snapshot) => {
-        const device = snapshot.devices.find((entry) => entry.id === id)
-        if (device !== undefined) device.volume = [...values]
-      })
-      return null
-    },
-    set_mute: async (id, mute) => {
-      record('set_mute', id, mute)
-      if (state.fail_set_mute instanceof Error) return state.fail_set_mute
-      touch((snapshot) => {
-        const device = snapshot.devices.find((entry) => entry.id === id)
-        if (device !== undefined) device.mute = mute === true
-      })
-      return null
-    },
-    set_profile: async (id, profile) => {
-      record('set_profile', id, profile)
-      touch((snapshot) => {
-        const device = snapshot.devices.find((entry) => entry.id === id)
-        if (device !== undefined) device.profile = profile
-      })
-      return null
-    },
-    set_port: async (id, direction, port) => {
-      record('set_port', id, direction, port)
-      touch((snapshot) => {
-        const device = snapshot.devices.find((entry) => entry.id === id)
-        if (device !== undefined) device.port = port
-      })
-      return null
-    },
-    suspend: async (id, suspend) => {
-      record('suspend', id, suspend)
-      touch((snapshot) => {
-        const device = snapshot.devices.find((entry) => entry.id === id)
-        if (device !== undefined) device.suspended = suspend === true
-      })
-      return null
-    },
-    rescan: async () => {
-      record('rescan')
-      return null
-    },
-    reconcile: async () => {
-      record('reconcile')
-      return null
-    },
-    stream_new: async (direction, format, rate, channels, ring_frames) => {
-      record('stream_new', direction, format, rate, channels, ring_frames)
-      const id = state.next_stream
-      state.next_stream += 1
-      touch((snapshot) => {
-        snapshot.streams.push({
-          id,
-          direction,
-          format,
-          rate,
-          channels,
-          target: '',
-          volume: Array.from({ length: channels }, () => 1),
-          mute: false,
-          started: false,
-          corked: false,
-          draining: false,
-          drained: false,
-          position: 0,
-          latency_us: 21333,
-          queued: 0,
-        })
-      })
-      return id
-    },
-    stream_attach_memfd: async (id, fd, size) => {
-      record('stream_attach_memfd', id, fd, size)
-      return null
-    },
-    stream_push: async (id, bytes, frames) => {
-      record('stream_push', id, [...bytes], frames)
-      if (state.push_error instanceof Error) return state.push_error
-      const moved = state.push_moved === null ? frames : state.push_moved
-      touch((snapshot) => {
-        const stream = snapshot.streams.find((entry) => entry.id === id)
-        if (stream !== undefined) stream.queued += moved
-      })
-      return moved
-    },
-    stream_pull: async (id, frames, frame_size) => {
-      record('stream_pull', id, frames, frame_size)
-      return state.pull_result instanceof Error ? state.pull_result : state.pull_result
-    },
-    stream_set_target: async (id, target) => {
-      record('stream_set_target', id, target)
-      if (state.fail_target) return new Error('audio: target failed')
-      touch((snapshot) => {
-        const stream = snapshot.streams.find((entry) => entry.id === id)
-        if (stream !== undefined) stream.target = target
-      })
-      return null
-    },
-    stream_set_volume: async (id, values, channels) => {
-      record('stream_set_volume', id, values, channels)
-      touch((snapshot) => {
-        const stream = snapshot.streams.find((entry) => entry.id === id)
-        if (stream !== undefined) stream.volume = [...values]
-      })
-      return null
-    },
-    stream_set_mute: async (id, mute) => {
-      record('stream_set_mute', id, mute)
-      touch((snapshot) => {
-        const stream = snapshot.streams.find((entry) => entry.id === id)
-        if (stream !== undefined) stream.mute = mute === true
-      })
-      return null
-    },
-    stream_start: async (id) => {
-      record('stream_start', id)
-      touch((snapshot) => {
-        const stream = snapshot.streams.find((entry) => entry.id === id)
-        if (stream !== undefined) {
-          stream.started = true
-          stream.corked = false
-        }
-      })
-      return null
-    },
-    stream_cork: async (id, cork) => {
-      record('stream_cork', id, cork)
-      touch((snapshot) => {
-        const stream = snapshot.streams.find((entry) => entry.id === id)
-        if (stream !== undefined) stream.corked = cork === true
-      })
-      return null
-    },
-    stream_flush: async (id) => {
-      record('stream_flush', id)
-      touch((snapshot) => {
-        const stream = snapshot.streams.find((entry) => entry.id === id)
-        if (stream !== undefined) stream.queued = 0
-      })
-      return null
-    },
-    stream_drain: async (id) => {
-      record('stream_drain', id)
-      touch((snapshot) => {
-        const stream = snapshot.streams.find((entry) => entry.id === id)
-        if (stream !== undefined) stream.draining = true
-      })
-      return null
-    },
-    stream_destroy: async (id) => {
-      record('stream_destroy', id)
-      touch((snapshot) => {
-        snapshot.streams = snapshot.streams.filter((entry) => entry.id !== id)
-      })
-      return null
-    },
-    stream_latency: async (id) => {
-      record('stream_latency', id)
-      return state.latency
-    },
-    stream_position: async (id) => {
-      record('stream_position', id)
-      const stream = find_stream(id)
-      return stream === undefined ? state.position : stream.position
-    },
-  }
-  return backend
-}
-
-const started = async (options = {}) => {
-  const backend = options.backend ?? fake_backend(options.backend_options ?? {})
-  const engine = await create_native_engine({ backend })
-  assert.ok(!(engine instanceof Error), engine?.message)
-  const started_result = await engine.start(options.config ?? {})
-  return { engine, backend, started_result }
-}
-
+import { fake_backend, initial_snapshot, shim_backed, started } from './audio-engine-native-helpers.js'
 test('start passes native config, degrades on DXA_NO_LIB and stop closes the library', async () => {
   const no_lib = new Error('ALSA disabled')
   no_lib.code = DXA.NO_LIB
@@ -337,7 +35,7 @@ test('start passes native config, degrades on DXA_NO_LIB and stop closes the lib
     mlock: false,
     pro_audio: false,
   })
-  assert.equal((await engine.start({})), null)
+  assert.equal(await engine.start({}), null)
   const snapshot = await engine.snapshot()
   assert.equal(snapshot.sink, 'alsa_output.hw_0_0')
   assert.equal(snapshot.alsa, false)
@@ -347,7 +45,6 @@ test('start passes native config, degrades on DXA_NO_LIB and stop closes the lib
   assert.ok((await engine.sinks()) instanceof Error)
   assert.equal(backend.state.calls.filter((entry) => entry[0] === 'close').length, 1)
 })
-
 test('fatal init failure leaves the engine stopped and validates backend availability', async () => {
   const fatal = new Error('init failed')
   fatal.code = DXA.ERR
@@ -360,11 +57,15 @@ test('fatal init failure leaves the engine stopped and validates backend availab
     load: async () => {
       throw new Error('missing')
     },
-    memory: { alloc: async () => 1, free: async () => null, read: async () => new Uint8Array(0), write: async () => null },
+    memory: {
+      alloc: async () => 1,
+      free: async () => null,
+      read: async () => new Uint8Array(0),
+      write: async () => null,
+    },
   })
   assert.ok(missing instanceof Error)
 })
-
 test('snapshot normalization maps devices, levels, streams and parse errors', async () => {
   const { engine } = await started()
   const sinks = await engine.sinks()
@@ -405,7 +106,6 @@ test('snapshot normalization maps devices, levels, streams and parse errors', as
   assert.ok(invalid instanceof Error)
   assert.match(invalid.message, /invalid native snapshot JSON/)
 })
-
 test('device control maps to native commands and validates arguments', async () => {
   const { engine, backend } = await started()
   assert.equal(await engine.set_default('alsa_output.hw_0_0', false), null)
@@ -441,7 +141,6 @@ test('device control maps to native commands and validates arguments', async () 
   assert.ok(names.includes('suspend'))
   assert.ok(names.includes('rescan'))
 })
-
 test('virtual endpoints accept defaults without calling the native backend', async () => {
   const { engine, backend } = await started()
   const added = await engine.add_endpoint('sink', { name: 'hw_null', description: 'Null Sink' })
@@ -455,7 +154,6 @@ test('virtual endpoints accept defaults without calling the native backend', asy
   const removed = await engine.remove_endpoint(added.id)
   assert.equal(removed, null)
 })
-
 test('streams validate, create, push, pull, attach memfd and destroy', async () => {
   const { engine, backend } = await started({
     backend_options: { pull_result: Uint8Array.from([1, 2, 3, 4]) },
@@ -465,21 +163,23 @@ test('streams validate, create, push, pull, attach memfd and destroy', async () 
   assert.ok((await engine.stream_create({ channels: 9 })) instanceof Error)
   assert.ok((await engine.stream_create({ rate: 1 })) instanceof Error)
   assert.ok((await engine.stream_create({ ring_frames: 999999 })) instanceof Error)
-  assert.ok((await engine.stream_create({
-    direction: 'playback',
-    format: SAMPLE_S16LE,
-    channels: 2,
-    rate: 48000,
-    ring_frames: 4,
-    target: 'alsa_output.hw_0_0',
-    volume: [0.25, 0.5],
-    mute: true,
-    corked: true,
-    name: 'Player',
-    media: 'Song',
-    app: 'Music',
-    client: 3,
-  })).id === 100)
+  assert.ok(
+    (await engine.stream_create({
+      direction: 'playback',
+      format: SAMPLE_S16LE,
+      channels: 2,
+      rate: 48000,
+      ring_frames: 4,
+      target: 'alsa_output.hw_0_0',
+      volume: [0.25, 0.5],
+      mute: true,
+      corked: true,
+      name: 'Player',
+      media: 'Song',
+      app: 'Music',
+      client: 3,
+    })).id === 100,
+  )
   const call = backend.state.calls.find((entry) => entry[0] === 'stream_new')
   assert.deepEqual(call, ['stream_new', 1, 1, 48000, 2, 4])
   assert.ok(backend.state.calls.some((entry) => entry[0] === 'stream_set_target'))
@@ -541,7 +241,6 @@ test('streams validate, create, push, pull, attach memfd and destroy', async () 
   const snapshot = await engine.snapshot()
   assert.ok(snapshot.nodes.some((node) => node.class === 'Stream/Input/Audio'))
 })
-
 test('stream create cleans up when applying options fails and errors stay values', async () => {
   const { engine, backend } = await started({ backend_options: { fail_target: true } })
   const failed = await engine.stream_create({ direction: 'playback', target: 'alsa_output.hw_0_0' })
@@ -556,7 +255,6 @@ test('stream create cleans up when applying options fails and errors stay values
   assert.ok((await leaked.stream_push(made.id, new Uint8Array(8))) instanceof Error)
   assert.equal(leak_backend.state.calls.filter((entry) => entry[0] === 'stream_push').length, 1)
 })
-
 test('events, dispatch, fd and engine selection fallback', async () => {
   const { engine } = await started()
   assert.equal(await engine.fd(), 9)
@@ -574,9 +272,11 @@ test('events, dispatch, fd and engine selection fallback', async () => {
     get_env: (key) => (key === 'DOMINUX_AUDIO_ENGINE' ? 'fake' : null),
   })
   assert.equal(forced_fake.kind, 'fake')
-  assert.ok((await connect_native({
-    get_env: (key) => (key === 'DOMINUX_AUDIO_ENGINE' ? 'fake' : null),
-  })) instanceof Error)
+  assert.ok(
+    (await connect_native({
+      get_env: (key) => (key === 'DOMINUX_AUDIO_ENGINE' ? 'fake' : null),
+    })) instanceof Error,
+  )
 
   const backend = fake_backend()
   const native = await create_engine({
@@ -595,7 +295,12 @@ test('events, dispatch, fd and engine selection fallback', async () => {
     load: async () => {
       throw new Error('missing')
     },
-    memory: { alloc: async () => 1, free: async () => null, read: async () => new Uint8Array(0), write: async () => null },
+    memory: {
+      alloc: async () => 1,
+      free: async () => null,
+      read: async () => new Uint8Array(0),
+      write: async () => null,
+    },
   })
   assert.equal(missing.kind, 'fake')
   const strict = await create_engine({
@@ -606,30 +311,15 @@ test('events, dispatch, fd and engine selection fallback', async () => {
     load: async () => {
       throw new Error('missing')
     },
-    memory: { alloc: async () => 1, free: async () => null, read: async () => new Uint8Array(0), write: async () => null },
+    memory: {
+      alloc: async () => 1,
+      free: async () => null,
+      read: async () => new Uint8Array(0),
+      write: async () => null,
+    },
   })
   assert.ok(strict instanceof Error)
 })
-
-const shim_backed = () => {
-  const buffer = new Uint8Array(128)
-  const closed = []
-  const shim = {
-    buffer,
-    closed,
-    memfd_create: async () => 5,
-    mmap: async () => 1000,
-    ptr_offset: async (ptr, offset) => ptr + offset,
-    read_bytes: async (ptr, length) => buffer.slice(ptr - 1000, ptr - 1000 + length),
-    munmap: async () => null,
-    close: async (fd) => {
-      closed.push(fd)
-      return null
-    },
-  }
-  return shim
-}
-
 test('native engine parses card metadata, maps canonical port directions and adds null endpoints', async () => {
   const snapshot = initial_snapshot()
   snapshot.xruns = 4
@@ -676,29 +366,4 @@ test('native engine parses card metadata, maps canonical port directions and add
   assert.equal((await engine.stream_status(made.id)).capacity_bytes, 4096)
   assert.ok((await engine.stream_buffer_attr(made.id, { maxlength: 0 })) instanceof Error)
   await engine.stop()
-})
-
-test('native shm pools read mapped memfd bytes into stream pushes and release cleanly', async () => {
-  const shim = shim_backed()
-  const backend = fake_backend()
-  const engine = await create_native_engine({ backend, shim })
-  assert.equal(engine.memfd, true)
-  assert.equal(await engine.start({}), null)
-  const pool = await engine.create_shm(64)
-  assert.deepEqual({ fd: pool.fd, size: pool.size }, { fd: 5, size: 64 })
-  shim.buffer.set(Uint8Array.from([9, 8, 7, 6]), 4)
-  const made = await engine.stream_create({ direction: 'playback', format: SAMPLE_S16LE, channels: 1, rate: 48000 })
-  const pushed = await engine.stream_push_shm(made.id, { block_id: 1, shm_id: pool.shm_id, index: 4, length: 4 })
-  assert.equal(pushed.accepted, 4)
-  const push_call = backend.state.calls.filter((entry) => entry[0] === 'stream_push').at(-1)
-  assert.deepEqual(push_call[2], [9, 8, 7, 6])
-  assert.ok((await engine.stream_push_shm(made.id, { block_id: 1, shm_id: 9, index: 0, length: 4 })) instanceof Error)
-  assert.equal(await engine.release_shm(pool.shm_id), null)
-  assert.ok((await engine.release_shm(pool.shm_id)) instanceof Error)
-  await engine.stop()
-  assert.deepEqual(shim.closed, [5])
-
-  const without = await create_native_engine({ backend: fake_backend() })
-  assert.equal(without.memfd, false)
-  assert.equal(without.create_shm, undefined)
 })

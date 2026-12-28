@@ -1,5 +1,5 @@
-import { test, assert } from 'test:runner'
-import { readFile, stat, remove } from 'rt:io'
+import { assert, test } from 'test:runner'
+import { readFile, remove, stat } from 'rt:io'
 import { execPath } from 'rt:process'
 import { normalize } from '../src/service/definition.js'
 import { build_plan } from '../src/service/plan.js'
@@ -35,7 +35,13 @@ const plan_for = (units) => {
 
 await test('real fixture daemons restart, log per service, write services.json and teardown cleanly', async () => {
   const root = `/tmp/dominux-integration-${Date.now()}-${Math.floor(Math.random() * 1000)}`
-  const roots = { scope: 'session', session_id: 'integ', runtime: `${root}/run`, state: `${root}/state`, log: `${root}/log` }
+  const roots = {
+    scope: 'session',
+    session_id: 'integ',
+    runtime: `${root}/run`,
+    state: `${root}/state`,
+    log: `${root}/log`,
+  }
   const echo = def('echo', { exec: { binary: '/bin/true', args: [] }, restart: 'on-failure' })
   const flaky = def('flaky', {
     exec: { binary: '/bin/true', args: [] },
@@ -68,7 +74,8 @@ await test('real fixture daemons restart, log per service, write services.json a
     const logged = await until_async(async () => {
       const flaky_log = await readFile(`${roots.log}/flaky.log`, { encoding: 'utf8' }).catch(() => '')
       const echo_log = await readFile(`${roots.log}/echo.log`, { encoding: 'utf8' }).catch(() => '')
-      return flaky_log.includes('fixture-first-run') && flaky_log.includes('fixture-stable') && echo_log.includes('fixture-ready')
+      return flaky_log.includes('fixture-first-run') && flaky_log.includes('fixture-stable') &&
+        echo_log.includes('fixture-ready')
     }, 3000)
     assert.equal(logged, true)
 

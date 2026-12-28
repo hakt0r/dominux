@@ -1,7 +1,7 @@
 // launcher desktop — the Desktop Entry spec as the launcher reads it:
 // groups, locale, Exec quoting and field codes, precedence, visibility.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import {
   desktop_entry,
   expand_fields,

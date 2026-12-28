@@ -1,7 +1,7 @@
 // pointer-hierarchy — crossings and cursor follow window map/unmap/configure/
 // restack/reparent/destroy under a stationary pointer.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { CORE, EVENT, EVENT_MASK, NOTIFY_DETAIL } from 'rt:x11/server/protocol/opcodes.js'
 import { create_window, set_event_mask } from 'rt:x11/server/windows.js'
 import { pointer_window } from '../src/server/input.js'
@@ -20,8 +20,15 @@ const observer = (state) => {
 
 const add_window = (state, client, parent, id, box, { mapped = true, borderWidth = 0, attributes = {} } = {}) => {
   const record = create_window(state, client, parent, id, {
-    x: box.x, y: box.y, width: box.width, height: box.height, borderWidth,
-    depth: 24, windowClass: 1, visual: state.screen.rootVisual, attributes,
+    x: box.x,
+    y: box.y,
+    width: box.width,
+    height: box.height,
+    borderWidth,
+    depth: 24,
+    windowClass: 1,
+    visual: state.screen.rootVisual,
+    attributes,
   })
   record.mapped = mapped
   return record
@@ -65,7 +72,9 @@ const scene = () => {
 
 await test('mapping and unmapping a window under the pointer emits crossings', () => {
   const { state, client, root, seen } = scene()
-  const window = add_window(state, client, root, client.base | 0x100, { x: 100, y: 100, width: 100, height: 100 }, { mapped: false })
+  const window = add_window(state, client, root, client.base | 0x100, { x: 100, y: 100, width: 100, height: 100 }, {
+    mapped: false,
+  })
   place(state, 150, 150)
   select(seen, root)
   select(seen, window)
@@ -87,7 +96,9 @@ await test('mapping and unmapping a window under the pointer emits crossings', (
 await test('mapping and unmapping subwindows crosses to the child under the pointer', () => {
   const { state, client, root, seen } = scene()
   const parent = add_window(state, client, root, client.base | 0x105, { x: 100, y: 100, width: 200, height: 200 })
-  const child = add_window(state, client, parent, client.base | 0x106, { x: 10, y: 10, width: 100, height: 100 }, { mapped: false })
+  const child = add_window(state, client, parent, client.base | 0x106, { x: 10, y: 10, width: 100, height: 100 }, {
+    mapped: false,
+  })
   place(state, 120, 120)
   select(seen, parent)
   select(seen, child)
@@ -113,14 +124,20 @@ await test('moving a window off and back under the pointer crosses on both confi
   select(seen, window)
   seen.out.length = 0
 
-  send(state, client, request(CORE.ConfigureWindow, 0,
-    [...u32(window.id), ...u16(3), ...u16(0), ...u32(300), ...u32(300)]))
+  send(
+    state,
+    client,
+    request(CORE.ConfigureWindow, 0, [...u32(window.id), ...u16(3), ...u16(0), ...u32(300), ...u32(300)]),
+  )
   assert.deepEqual(summary(crossings(seen)), [
     [EVENT.LeaveNotify, window.id, NOTIFY_DETAIL.Ancestor, 0],
   ], 'moving the window away emits Leave on the window')
 
-  send(state, client, request(CORE.ConfigureWindow, 0,
-    [...u32(window.id), ...u16(3), ...u16(0), ...u32(100), ...u32(100)]))
+  send(
+    state,
+    client,
+    request(CORE.ConfigureWindow, 0, [...u32(window.id), ...u16(3), ...u16(0), ...u32(100), ...u32(100)]),
+  )
   assert.deepEqual(summary(crossings(seen)), [
     [EVENT.EnterNotify, window.id, NOTIFY_DETAIL.Ancestor, 0],
   ], 'moving it back under the pointer emits Enter')
@@ -151,8 +168,7 @@ await test('reparenting a window away from the pointer crosses to the new window
   select(seen, frame)
   seen.out.length = 0
 
-  send(state, client, request(CORE.ReparentWindow, 0,
-    [...u32(window.id), ...u32(frame.id), ...i16(400), ...i16(400)]))
+  send(state, client, request(CORE.ReparentWindow, 0, [...u32(window.id), ...u32(frame.id), ...i16(400), ...i16(400)]))
   assert.deepEqual(summary(crossings(seen)), [
     [EVENT.LeaveNotify, window.id, NOTIFY_DETAIL.Nonlinear, 0],
     [EVENT.EnterNotify, frame.id, NOTIFY_DETAIL.Nonlinear, 0],
@@ -204,7 +220,8 @@ await test('the cursor follows crossings from map and unmap and window cursors',
     attributes: { cursor: CROSS_ID },
   })
   const second = add_window(state, client, root, client.base | 0x153, { x: 100, y: 100, width: 100, height: 100 }, {
-    mapped: false, attributes: { cursor: TEXT_ID },
+    mapped: false,
+    attributes: { cursor: TEXT_ID },
   })
   place(state, 150, 150)
   assert.equal(state.pointerCursor, CROSS_ID, 'entering the first window installs its cursor')

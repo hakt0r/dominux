@@ -1,12 +1,12 @@
 // popup-native — the separate popup binding table and its missing-library fallback.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import {
+  call_popup,
+  load_popup,
   POPUP_LIBRARY,
   POPUP_NO_LIB,
   POPUP_SYMBOLS,
-  call_popup,
-  load_popup,
   reset_popup,
 } from '../src/backend/popup.js'
 import { load_shim } from '../src/backend/shim.js'

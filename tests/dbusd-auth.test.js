@@ -1,4 +1,4 @@
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { create_auth } from '../src/dbusd/auth.js'
 
 const ENCODER = new TextEncoder()
@@ -244,4 +244,3 @@ await test('create_auth requires a guid and feed requires bytes', () => {
   assert.equal(result.state, 'failed')
   assert.ok(result.error instanceof Error)
 })
-

@@ -1,13 +1,20 @@
 // input-wheel — raw evdev wheel events through the real decoder, device layer
 // and server input into core X button 4/5/6/7 and XI2 scroll valuators.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { CORE, EVENT_MASK, FOCUS } from 'rt:x11/server/protocol/opcodes.js'
 import { XINPUT, XINPUT_EVENT } from 'rt:x11/server/protocol/xinput.js'
 import { create_window, set_event_mask } from 'rt:x11/server/windows.js'
 import { open_input } from '../src/backend/evdev.js'
 import {
-  EV_REL, EV_SYN, REL_HWHEEL, REL_HWHEEL_HI_RES, REL_WHEEL, REL_WHEEL_HI_RES, REL_X, REL_Y,
+  EV_REL,
+  EV_SYN,
+  REL_HWHEEL,
+  REL_HWHEEL_HI_RES,
+  REL_WHEEL,
+  REL_WHEEL_HI_RES,
+  REL_X,
+  REL_Y,
 } from '../src/backend/evdev_events.js'
 import { open_client, request, send, u16, u32 } from './wire.js'
 import { make_node, make_shim } from './fixtures/evdev-shim.js'
@@ -41,8 +48,15 @@ const setup = async (rel_cap = razer_caps) => {
   const input = await open_input({ shim, list_paths: () => [path], rescan_ms: 10000 })
   const { state, client } = open_client()
   const window = create_window(state, client, state.resources.get(state.screen.root), client.base | 0x200, {
-    x: 100, y: 100, width: 400, height: 300, borderWidth: 0,
-    depth: 24, windowClass: 1, visual: state.screen.rootVisual, attributes: {},
+    x: 100,
+    y: 100,
+    width: 400,
+    height: 300,
+    borderWidth: 0,
+    depth: 24,
+    windowClass: 1,
+    visual: state.screen.rootVisual,
+    attributes: {},
   })
   window.mapped = true
   set_event_mask(window, client, BUTTON_MASK)
@@ -60,20 +74,22 @@ const frame = (node, events) => {
 
 const rel = (code, value) => ({ type: EV_REL, code, value })
 
-const core_buttons = (client) => client.out
-  .filter((bytes) => bytes[0] === 4 || bytes[0] === 5)
-  .map((bytes) => ({
-    type: bytes[0],
-    button: bytes[1],
-    state: view(bytes).getUint16(28, true),
-    rootX: view(bytes).getInt16(20, true),
-    rootY: view(bytes).getInt16(22, true),
-    eventX: view(bytes).getInt16(24, true),
-    eventY: view(bytes).getInt16(26, true),
-  }))
+const core_buttons = (client) =>
+  client.out
+    .filter((bytes) => bytes[0] === 4 || bytes[0] === 5)
+    .map((bytes) => ({
+      type: bytes[0],
+      button: bytes[1],
+      state: view(bytes).getUint16(28, true),
+      rootX: view(bytes).getInt16(20, true),
+      rootY: view(bytes).getInt16(22, true),
+      eventX: view(bytes).getInt16(24, true),
+      eventY: view(bytes).getInt16(26, true),
+    }))
 
-const xi_events = (client, evtype) => client.out
-  .filter((bytes) => bytes[0] === 35 && view(bytes).getUint16(8, true) === evtype)
+const xi_events = (client, evtype) =>
+  client.out
+    .filter((bytes) => bytes[0] === 35 && view(bytes).getUint16(8, true) === evtype)
 
 const xi_motion = (client) => xi_events(client, XINPUT_EVENT.Motion).at(-1)
 
@@ -133,13 +149,19 @@ await test('a hi-res-only kernel mouse maps negative vertical motion to button 5
 await test('raw legacy REL_WHEEL and horizontal REL_HWHEEL map to buttons 4/5 and 6/7', async () => {
   const { node, input, state, client } = await setup([REL_X, REL_Y, REL_WHEEL, REL_HWHEEL])
   const cases = [
-    [REL_WHEEL, 1, 4], [REL_WHEEL, -1, 5], [REL_HWHEEL, 1, 7], [REL_HWHEEL, -1, 6],
+    [REL_WHEEL, 1, 4],
+    [REL_WHEEL, -1, 5],
+    [REL_HWHEEL, 1, 7],
+    [REL_HWHEEL, -1, 6],
   ]
   for (const [code, value, button] of cases) {
     frame(node, [rel(code, value)])
     await input.drain(state)
-    assert.deepEqual(core_buttons(client).map((event) => [event.type, event.button]),
-      [[4, button], [5, button]], `code ${code} value ${value} is button ${button}`)
+    assert.deepEqual(
+      core_buttons(client).map((event) => [event.type, event.button]),
+      [[4, button], [5, button]],
+      `code ${code} value ${value} is button ${button}`,
+    )
     assert.equal(state.input.pointer.buttons, 0, 'no stuck wheel button')
     client.out.length = 0
   }
@@ -151,8 +173,11 @@ await test('raw wheel reaches the window under the pointer with the pointer posi
   await input.drain(state)
   const press = core_buttons(client).find((event) => event.type === 4)
   assert.ok(press !== undefined, 'the focused client sees the press')
-  assert.deepEqual([press.rootX, press.rootY, press.eventX, press.eventY], [150, 180, 50, 80],
-    'root and window-relative coordinates name the pointer')
+  assert.deepEqual(
+    [press.rootX, press.rootY, press.eventX, press.eventY],
+    [150, 180, 50, 80],
+    'root and window-relative coordinates name the pointer',
+  )
 })
 
 await test('wheel events reach a client selecting only core button masks under PointerRoot focus', async () => {
@@ -165,8 +190,18 @@ await test('wheel events reach a client selecting only core button masks under P
 
 const select_master_events = (state, client, major, window) => {
   const mask = (1 << XINPUT_EVENT.Motion) | (1 << XINPUT_EVENT.ButtonPress) | (1 << XINPUT_EVENT.ButtonRelease)
-  send(state, client, request(major, XINPUT.XISelectEvents,
-    [...u32(window.id), ...u16(1), ...u16(0), ...u16(1), ...u16(1), ...u32(mask)]))
+  send(
+    state,
+    client,
+    request(major, XINPUT.XISelectEvents, [
+      ...u32(window.id),
+      ...u16(1),
+      ...u16(0),
+      ...u16(1),
+      ...u16(1),
+      ...u32(mask),
+    ]),
+  )
   client.out.length = 0
 }
 
@@ -207,14 +242,22 @@ await test('horizontal hi-res wheel updates valuator 3 and emits button 7', asyn
   assert.ok(motion !== undefined, 'a horizontal Motion is delivered')
   assert.equal(view(motion).getUint32(84, true), 1 << 3, 'the mask names horizontal valuator 3')
   assert.equal(valuator_values(motion).get(3), 120, 'REL_HWHEEL + is scroll right, positive as in Xorg')
-  assert.deepEqual(xi_events(client, XINPUT_EVENT.ButtonPress)
-    .map((bytes) => view(bytes).getUint32(16, true)), [7], 'positive horizontal is button 7')
+  assert.deepEqual(
+    xi_events(client, XINPUT_EVENT.ButtonPress)
+      .map((bytes) => view(bytes).getUint32(16, true)),
+    [7],
+    'positive horizontal is button 7',
+  )
   client.out.length = 0
   frame(node, [rel(REL_HWHEEL_HI_RES, -120)])
   await input.drain(state)
   assert.equal(valuator_values(xi_motion(client)).get(3), 0, 'scrolling left returns to the origin')
-  assert.deepEqual(xi_events(client, XINPUT_EVENT.ButtonPress)
-    .map((bytes) => view(bytes).getUint32(16, true)), [6], 'negative horizontal is button 6')
+  assert.deepEqual(
+    xi_events(client, XINPUT_EVENT.ButtonPress)
+      .map((bytes) => view(bytes).getUint32(16, true)),
+    [6],
+    'negative horizontal is button 6',
+  )
 })
 
 await test('wheel down gives button 5 and a positive vertical valuator', async () => {
@@ -224,7 +267,11 @@ await test('wheel down gives button 5 and a positive vertical valuator', async (
   frame(node, [rel(REL_WHEEL_HI_RES, -120)])
   await input.drain(state)
   assert.equal(valuator_values(xi_motion(client)).get(2), 120, 'positive vertical scroll is down as in Xorg')
-  assert.deepEqual(xi_events(client, XINPUT_EVENT.ButtonPress)
-    .map((bytes) => view(bytes).getUint32(16, true)), [5], 'wheel down is button 5')
+  assert.deepEqual(
+    xi_events(client, XINPUT_EVENT.ButtonPress)
+      .map((bytes) => view(bytes).getUint32(16, true)),
+    [5],
+    'wheel down is button 5',
+  )
   assert.equal(xi_events(client, XINPUT_EVENT.ButtonRelease).length, 1)
 })

@@ -1,13 +1,24 @@
 // wayland-text-input — text-input-v3/input-method-v2 state machine routing.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { create_state } from '../src/server/state.js'
 import { EVENT_TYPES } from '../src/wayland/events.js'
 import { create_surface_mapper } from '../src/wayland/surface.js'
 import { create_text_input_bridge } from '../src/wayland/text_input.js'
 
 const event = (type, fields = {}) => ({
-  type, a: 0, b: 0, c: 0, d: 0, width: 0, height: 0, stride: 0, format: 0, fd: -1, text: '', ...fields,
+  type,
+  a: 0,
+  b: 0,
+  c: 0,
+  d: 0,
+  width: 0,
+  height: 0,
+  stride: 0,
+  format: 0,
+  fd: -1,
+  text: '',
+  ...fields,
 })
 
 const recorder = () => {
@@ -138,7 +149,12 @@ await test('popup surfaces and cursor rectangles are tracked and surfaced to cal
 await test('an input popup surface maps override-redirect and follows the cursor rectangle', async () => {
   const state = create_state({ width: 800, height: 600 })
   state.scale = { milli: 1000 }
-  const commands = { configure: async () => 0, frame_done: async () => 0, release_buffer: async () => 0, close_surface: async () => 0 }
+  const commands = {
+    configure: async () => 0,
+    frame_done: async () => 0,
+    release_buffer: async () => 0,
+    close_surface: async () => 0,
+  }
   const mapper = create_surface_mapper(state, commands)
   const host = recorder()
   const bridge = create_text_input_bridge(state, host)

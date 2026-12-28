@@ -1,4 +1,4 @@
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { create_memory_source, create_source, is_window_id, make_window_id } from '../src/mesh/source.js'
 import { create_proxy } from '../src/mesh/proxy.js'
 import { create_input } from '../src/mesh/input.js'
@@ -67,7 +67,9 @@ await test('source provider overrides plug list/meta/subscribe and report errors
   assert.equal(source.is_subscribed(WINDOW, 'laptop'), true)
   const failing = create_source({
     windows: [meta()],
-    subscribe: async () => { throw new Error('capture failed') },
+    subscribe: async () => {
+      throw new Error('capture failed')
+    },
   })
   const failed = await failing.subscribe({ window: WINDOW, peer: 'laptop' })
   assert.equal(failed.ok, false)
@@ -77,16 +79,34 @@ await test('source provider overrides plug list/meta/subscribe and report errors
 await test('proxy opens, updates, presents frames and closes without id collisions', async () => {
   const calls = []
   const backend = {
-    open: async (request) => { calls.push(['open', request.window]); return { ok: true } },
-    update: async (request) => { calls.push(['update', request.meta.window]); return { ok: true } },
-    present: async (request) => { calls.push(['present', request.metadata.serial]); return { ok: true, ack: true } },
-    close: async (request) => { calls.push(['close', request.window]); return { ok: true } },
+    open: async (request) => {
+      calls.push(['open', request.window])
+      return { ok: true }
+    },
+    update: async (request) => {
+      calls.push(['update', request.meta.window])
+      return { ok: true }
+    },
+    present: async (request) => {
+      calls.push(['present', request.metadata.serial])
+      return { ok: true, ack: true }
+    },
+    close: async (request) => {
+      calls.push(['close', request.window])
+      return { ok: true }
+    },
   }
   const proxy = create_proxy({ backend })
   assert.equal((await proxy.open({})).ok, false)
   assert.equal((await proxy.open({ window: WINDOW, meta: { window: 'bad' } })).ok, false)
   assert.ok((await proxy.open({ window: WINDOW, meta: meta(), peer: 'laptop' })).ok)
-  assert.ok((await proxy.open({ window: OTHER, meta: meta(OTHER, { override_redirect: true, transient_for: WINDOW, parent: WINDOW }), peer: 'laptop' })).ok)
+  assert.ok(
+    (await proxy.open({
+      window: OTHER,
+      meta: meta(OTHER, { override_redirect: true, transient_for: WINDOW, parent: WINDOW }),
+      peer: 'laptop',
+    })).ok,
+  )
   assert.equal(proxy.list().length, 2)
   assert.equal(proxy.get(OTHER).meta.override_redirect, true)
   assert.equal(proxy.get(OTHER).meta.transient_for, WINDOW)
@@ -103,7 +123,12 @@ await test('proxy opens, updates, presents frames and closes without id collisio
   assert.equal(proxy.get(WINDOW).serial, 4)
   assert.equal(proxy.get(WINDOW).last_frame.bytes, 16)
   assert.equal(proxy.get(OTHER).frames, 0)
-  assert.equal((await proxy.present(frame({ window: 'desktop-a/1/0x999', serial: 1, width: 1, height: 1, full: true, payload: new Uint8Array(4) }))).ok, false)
+  assert.equal(
+    (await proxy.present(
+      frame({ window: 'desktop-a/1/0x999', serial: 1, width: 1, height: 1, full: true, payload: new Uint8Array(4) }),
+    )).ok,
+    false,
+  )
   assert.ok((await proxy.close({ window: WINDOW })).ok)
   assert.equal(proxy.get(WINDOW), null)
   assert.equal(proxy.list().length, 1)
@@ -125,14 +150,27 @@ await test('input validates protocol shapes, records injected events and propaga
   assert.equal((await input.inject({ kind: 'scroll', window: WINDOW, dx: 0, dy: 1 })).ok, true)
   assert.equal(input.injected().length, 2)
   const seen = []
-  const custom = create_input({ adapter: { inject: (metadata) => { seen.push(metadata); return { ok: true } } } })
+  const custom = create_input({
+    adapter: {
+      inject: (metadata) => {
+        seen.push(metadata)
+        return { ok: true }
+      },
+    },
+  })
   assert.equal((await custom.inject({ kind: 'focus', window: WINDOW, focused: true })).stubbed, false)
   assert.equal(seen[0].focused, true)
   const rejecting = create_input({ adapter: { inject: async () => ({ ok: false, errors: ['no virtual master'] }) } })
   const rejected = await rejecting.inject({ kind: 'key', window: WINDOW, keysym: 0x61, pressed: true })
   assert.equal(rejected.ok, false)
   assert.equal(rejecting.injected().length, 0)
-  const throwing = create_input({ adapter: { inject: () => { throw new Error('xtest failed') } } })
+  const throwing = create_input({
+    adapter: {
+      inject: () => {
+        throw new Error('xtest failed')
+      },
+    },
+  })
   const thrown = await throwing.inject({ kind: 'button', window: WINDOW, button: 1, pressed: false })
   assert.equal(thrown.ok, false)
   assert.ok(thrown.errors[0].includes('xtest failed'))
@@ -174,7 +212,15 @@ await test('clipboard service keeps opt-in, mimes, size caps and events', () => 
 
 await test('peer apply_subscribe/apply_unsubscribe update state without emitting', () => {
   const sent = []
-  const peer = create_peer({ id: 'laptop', transport: { send: (message) => { sent.push(message); return null } } })
+  const peer = create_peer({
+    id: 'laptop',
+    transport: {
+      send: (message) => {
+        sent.push(message)
+        return null
+      },
+    },
+  })
   const subscribed = apply_subscribe(peer, { window: WINDOW, mode: 'mirror', clipboard: true })
   assert.ok(subscribed.ok)
   assert.equal(sent.length, 0)

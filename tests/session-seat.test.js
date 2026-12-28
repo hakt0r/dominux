@@ -1,4 +1,4 @@
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { mkdir, remove } from 'rt:io'
 import {
   clear_session_lock,
@@ -40,8 +40,12 @@ await test('a per-display session lock lets one user run sessions on multiple se
   const one = session_lock_path(root, 1)
   const two = session_lock_path(root, 2)
   assert.notEqual(one, two)
-  assert.ok((await write_session_lock(one, { pid: 101, display: 1, session: 'dominux', seat: 'seat0', version: '1' })).ok)
-  assert.ok((await write_session_lock(two, { pid: 202, display: 2, session: 'dominux', seat: 'seat1', version: '1' })).ok)
+  assert.ok(
+    (await write_session_lock(one, { pid: 101, display: 1, session: 'dominux', seat: 'seat0', version: '1' })).ok,
+  )
+  assert.ok(
+    (await write_session_lock(two, { pid: 202, display: 2, session: 'dominux', seat: 'seat1', version: '1' })).ok,
+  )
   const locks = await list_session_locks(root)
   assert.equal(locks.length, 2)
   assert.deepEqual(locks.map((entry) => entry.display), [1, 2])

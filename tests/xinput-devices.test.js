@@ -1,6 +1,6 @@
 // xinput-devices — real XI2 device classes, unknown ids and device properties.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { CORE } from 'rt:x11/server/protocol/opcodes.js'
 import { XINPUT, XINPUT_ERROR, XINPUT_EVENT } from 'rt:x11/server/protocol/xinput.js'
 import { create_device } from '../src/backend/evdev_events.js'
@@ -89,13 +89,26 @@ await test('XIQueryDevice exposes a mouse with real buttons, relative valuators 
     path: '/dev/input/event9',
     phys: 'usb-1',
     caps: {
-      pointer: true, buttons: 2, left: true, relative: true,
-      wheel: true, hwheel: true, wheelHiRes: true, hwheelHiRes: true, buttonCount: 7,
+      pointer: true,
+      buttons: 2,
+      left: true,
+      relative: true,
+      wheel: true,
+      hwheel: true,
+      wheelHiRes: true,
+      hwheelHiRes: true,
+      buttonCount: 7,
     },
   })
   const parsed = query_device(state, client, major, mouse.id)
-  assert.deepEqual([parsed.count, parsed.id, parsed.use, parsed.attachment, parsed.name, parsed.enabled],
-    [1, 6, 3, 2, 'USB Mouse', true])
+  assert.deepEqual([parsed.count, parsed.id, parsed.use, parsed.attachment, parsed.name, parsed.enabled], [
+    1,
+    6,
+    3,
+    2,
+    'USB Mouse',
+    true,
+  ])
   const button = parsed.classes.find((entry) => entry.type === 1)
   assert.equal(button.buttons, 7, 'the real button count is advertised')
   const valuators = parsed.classes.filter((entry) => entry.type === 2)
@@ -141,15 +154,23 @@ await test('a touchpad advertises absolute valuators, touch, gesture and raw-uni
     name: 'Touchpad',
     path: '/dev/input/event7',
     abs: {
-      x: info(0, 1481, 694), y: info(0, 911, 467),
-      xCode: 0x35, yCode: 0x36, mt: true, tracking: true,
+      x: info(0, 1481, 694),
+      y: info(0, 911, 467),
+      xCode: 0x35,
+      yCode: 0x36,
+      mt: true,
+      tracking: true,
     },
     caps: { pointer: true, touch: true, left: true, buttonCount: 3 },
   })
   const parsed = query_device(state, client, major, pad.id)
   const valuators = parsed.classes.filter((entry) => entry.type === 2)
-  assert.deepEqual(valuators.slice(0, 2).map((entry) => [entry.number, entry.min, entry.max, entry.mode]),
-    [[0, 0, 1481, 1], [1, 0, 911, 1]], 'absolute ranges come from the ABS axes')
+  assert.deepEqual(valuators.slice(0, 2).map((entry) => [entry.number, entry.min, entry.max, entry.mode]), [[
+    0,
+    0,
+    1481,
+    1,
+  ], [1, 0, 911, 1]], 'absolute ranges come from the ABS axes')
   const scrolls = parsed.classes.filter((entry) => entry.type === 3)
   assert.ok(scrolls.every((entry) => Math.abs(entry.increment - 80) < 1e-6), 'touchpad scroll is in raw units')
   const touch = parsed.classes.find((entry) => entry.type === 8)
@@ -175,16 +196,34 @@ await test('Device Enabled is seeded, changeable and emits a property event', ()
   })
   const property = state.atoms.intern('Device Enabled')
   const type = state.atoms.intern('INTEGER')
-  const selected = request(major, XINPUT.XISelectEvents,
-    [...u32(state.screen.root), ...u16(1), ...u16(0), ...u16(0), ...u16(1), ...u32(1 << 12)])
+  const selected = request(major, XINPUT.XISelectEvents, [
+    ...u32(state.screen.root),
+    ...u16(1),
+    ...u16(0),
+    ...u16(0),
+    ...u16(1),
+    ...u32(1 << 12),
+  ])
   send(state, client, selected)
   client.out.length = 0
 
-  const change = request(major, XINPUT.XIChangeProperty,
-    [...u16(mouse.id), 0, 8, ...u32(property), ...u32(type), ...u32(1), 0, 0, 0, 0])
+  const change = request(major, XINPUT.XIChangeProperty, [
+    ...u16(mouse.id),
+    0,
+    8,
+    ...u32(property),
+    ...u32(type),
+    ...u32(1),
+    0,
+    0,
+    0,
+    0,
+  ])
   receive(state, client, change)
   assert.equal(mouse.enabled, false, 'writing zero disables the device')
-  const event = client.out.find((bytes) => bytes[0] === 35 && view(bytes).getUint16(8, true) === XINPUT_EVENT.PropertyEvent)
+  const event = client.out.find((bytes) =>
+    bytes[0] === 35 && view(bytes).getUint16(8, true) === XINPUT_EVENT.PropertyEvent
+  )
   assert.ok(event !== undefined, 'a PropertyEvent was delivered')
   assert.equal(view(event).getUint16(10, true), mouse.id, 'the property event names the device')
   assert.equal(view(event).getUint32(16, true), property, 'the property atom')

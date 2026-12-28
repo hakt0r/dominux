@@ -1,4 +1,4 @@
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { bar_model } from '../src/bar/model.js'
 import { bar_draws, bar_layout } from '../src/bar/paint.js'
 import { gauge_hit } from '../src/bar/geometry.js'
@@ -74,21 +74,33 @@ await test('the sensor graph owns a slot and the clock rides inside it', () => {
   assert.ok(layout.history_width > 0, 'the graph has width between the bell and the gauges')
   assert.ok(layout.clock !== '', 'the clock is shown over the graph')
   assert.ok(layout.clock_x >= layout.history_x + 20, 'the clock is inset from the graph origin')
-  assert.ok(layout.clock_x + layout.clock_width <= layout.history_x + layout.history_limit, 'the clock stays on the graph')
+  assert.ok(
+    layout.clock_x + layout.clock_width <= layout.history_x + layout.history_limit,
+    'the clock stays on the graph',
+  )
 })
 
 await test('the history shader spreads the live rows over the strip height', () => {
   const source_text = shader_source({ workgroup: 64, gauge_slots: 8, history_columns: 256, level_columns: 64 })
   assert.ok(source_text.includes('params.metrics.y'), 'the live row count reaches the shader')
   assert.ok(source_text.includes('u32(y * f32(rows) / height)'), 'each live row takes height/rows pixels')
-  assert.ok(source_text.includes('params.view.x') && source_text.includes('params.view.y'), 'the graph slot is uniform-driven')
+  assert.ok(
+    source_text.includes('params.view.x') && source_text.includes('params.view.y'),
+    'the graph slot is uniform-driven',
+  )
 })
 
 await test('the shader draws rings before glyphs and overlay glyphs last', () => {
   const source_text = shader_source({ workgroup: 64, gauge_slots: 8, history_columns: 256, level_columns: 64 })
   assert.ok(source_text.includes('fn sample_glyph'))
-  assert.ok(source_text.indexOf('r < ring_total') < source_text.indexOf('i < icon_count'), 'rings paint under every glyph')
-  assert.ok(source_text.indexOf('r < ring_total') < source_text.indexOf('i = glyph_split'), 'rings paint before normal glyphs')
+  assert.ok(
+    source_text.indexOf('r < ring_total') < source_text.indexOf('i < icon_count'),
+    'rings paint under every glyph',
+  )
+  assert.ok(
+    source_text.indexOf('r < ring_total') < source_text.indexOf('i = glyph_split'),
+    'rings paint before normal glyphs',
+  )
   assert.ok(source_text.indexOf('i = rect_split') > source_text.indexOf('i = 0u; i < icon_count'))
   assert.ok(source_text.indexOf('i = glyph_split') > source_text.indexOf('i = rect_split'))
   assert.ok(source_text.includes('params.view.x'), 'the history graph is offset to its layout slot')
@@ -99,7 +111,17 @@ await test('a hovered gauge draws its title over a background rect', () => {
   const layout = layout_of(model)
   const palette = palette_of(DEFAULT_THEME)
   const atlas = create_atlas(source())
-  const draws = bar_draws({ width: 960, height: 24, model, palette, scale: 2, tray: true, atlas, text: source(), layout })
+  const draws = bar_draws({
+    width: 960,
+    height: 24,
+    model,
+    palette,
+    scale: 2,
+    tray: true,
+    atlas,
+    text: source(),
+    layout,
+  })
   assert.equal(draws.overlay_rects.length, 1)
   assert.ok(draws.overlay_glyphs.length > 0, 'the tooltip text is drawn after its background')
   assert.deepEqual(draws.rects.length, 0)

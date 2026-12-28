@@ -1,15 +1,18 @@
 // launcher keymap — core X keycodes to the keysyms the reducer understands.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { create_key_translator, key_message, keysym_for, keysym_text } from '../src/launcher/keymap.js'
 
 const mapping = {
   first: 8,
   per: 2,
   keysyms: [
-    0x61, 0x41, // keycode 8: a A
-    0xff09, 0xfe20, // keycode 9: Tab, Shift+Tab
-    0xff0d, 0xff0d, // keycode 10: Return
+    0x61,
+    0x41, // keycode 8: a A
+    0xff09,
+    0xfe20, // keycode 9: Tab, Shift+Tab
+    0xff0d,
+    0xff0d, // keycode 10: Return
   ],
 }
 
@@ -46,10 +49,22 @@ const fourLevel = {
   first: 8,
   per: 4,
   keysyms: [
-    0x61, 0x41, 0xe6, 0xc6, // a A æ Æ
-    0xf6, 0xd6, 0xfe57, 0xfe58, // ö Ö dead_diaeresis dead_abovering
-    0x65, 0x45, 0x20ac, 0, // e E €
-    0xfe51, 0, 0, 0, // dead_acute
+    0x61,
+    0x41,
+    0xe6,
+    0xc6, // a A æ Æ
+    0xf6,
+    0xd6,
+    0xfe57,
+    0xfe58, // ö Ö dead_diaeresis dead_abovering
+    0x65,
+    0x45,
+    0x20ac,
+    0, // e E €
+    0xfe51,
+    0,
+    0,
+    0, // dead_acute
   ],
 }
 
@@ -65,7 +80,10 @@ test('four-level mappings select the level from Shift and Mod5', () => {
 test('the translator composes dead keys for internal text fields', () => {
   const translator = create_key_translator()
   assert.deepEqual(translator.key(fourLevel, { keycode: 8, state: 0x80 }), {
-    type: 'key', keyval: 0xe6, state: 0x80, text: 'æ',
+    type: 'key',
+    keyval: 0xe6,
+    state: 0x80,
+    text: 'æ',
   })
   assert.equal(translator.key(fourLevel, { keycode: 10, state: 0x80 }).text, '€')
   const dead = translator.key(fourLevel, { keycode: 11, state: 0 })

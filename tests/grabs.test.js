@@ -1,19 +1,19 @@
 // grabs — passive key grabs must reach the grabbing client before focus
 // delivery, which is how a window manager sees its Mod4 bindings.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { create_state, ROOT_WINDOW } from '../src/server/state.js'
 import { CORE, EVENT_MASK, GRAB_STATUS, NOTIFY_DETAIL, NOTIFY_MODE } from 'rt:x11/server/protocol/opcodes.js'
 import {
   active_keyboard,
   active_pointer,
+  ANY_MODIFIER,
   grab_key,
   grab_keyboard,
   grab_pointer,
   ungrab_key,
   ungrab_keyboard,
   ungrab_pointer,
-  ANY_MODIFIER,
 } from 'rt:x11/server/grabs.js'
 import { button, key } from '../src/server/input.js'
 import { create_client } from '../src/server/connection.js'
@@ -27,9 +27,20 @@ const client = () => ({ id: 2, closed: false, sequence: 7, little: true, out: []
 
 const window_record = (state, id, parent, owner = 2) => {
   const record = {
-    type: 'window', id, owner, parent, children: [],
-    x: 0, y: 0, width: 16, height: 8, borderWidth: 0, depth: 24,
-    class: 1, mapped: true, attributes: { eventMasks: new Map() },
+    type: 'window',
+    id,
+    owner,
+    parent,
+    children: [],
+    x: 0,
+    y: 0,
+    width: 16,
+    height: 8,
+    borderWidth: 0,
+    depth: 24,
+    class: 1,
+    mapped: true,
+    attributes: { eventMasks: new Map() },
   }
   state.resources.set(id, record)
   const record_parent = state.resources.get(parent)
@@ -102,7 +113,14 @@ const focused_clients = () => {
 }
 
 const hold_keyboard = (state, holder) =>
-  grab_keyboard(state, { client: holder, window: state.screen.root, ownerEvents: false, pointerMode: 1, keyboardMode: 1, time: 0 })
+  grab_keyboard(state, {
+    client: holder,
+    window: state.screen.root,
+    ownerEvents: false,
+    pointerMode: 1,
+    keyboardMode: 1,
+    time: 0,
+  })
 
 const focus_notifications = (client) => {
   const events = client.out.map((bytes) => ({ type: bytes[0], detail: bytes[1], mode: bytes[8] }))
@@ -145,7 +163,7 @@ await test('UngrabKeyboard restores ordinary focus routing', () => {
   assert.deepEqual(event_of(focus_owner.out[0]), { type: 2, keycode: KEY_D }, 'the focus got the key')
 })
 
-await test('a disconnected client\'s active grab is dropped instead of freezing input', () => {
+await test("a disconnected client's active grab is dropped instead of freezing input", () => {
   const { state, focus_owner, holder } = focused_clients()
   hold_keyboard(state, holder)
   holder.closed = true
@@ -159,17 +177,38 @@ await test('GrabKeyboard refuses an unmapped window and a future time', () => {
   const { state, holder } = focused_clients()
   const unmapped = window_record(state, 0x200002, state.screen.root, holder.id)
   unmapped.mapped = false
-  const hidden = grab_keyboard(state, { client: holder, window: unmapped.id, ownerEvents: false, pointerMode: 1, keyboardMode: 1, time: 0 })
+  const hidden = grab_keyboard(state, {
+    client: holder,
+    window: unmapped.id,
+    ownerEvents: false,
+    pointerMode: 1,
+    keyboardMode: 1,
+    time: 0,
+  })
   assert.equal(hidden, GRAB_STATUS.NotViewable, 'an unviewable grab window is refused')
-  const future = grab_keyboard(state, { client: holder, window: state.screen.root, ownerEvents: false, pointerMode: 1, keyboardMode: 1, time: (state.time + 60000) >>> 0 })
+  const future = grab_keyboard(state, {
+    client: holder,
+    window: state.screen.root,
+    ownerEvents: false,
+    pointerMode: 1,
+    keyboardMode: 1,
+    time: (state.time + 60000) >>> 0,
+  })
   assert.equal(future, GRAB_STATUS.InvalidTime, 'a time past the server clock is refused')
 })
 
 await test('an active pointer grab receives a button that focus routing would deliver elsewhere', () => {
   const { state, focus_owner, holder } = focused_clients()
   const status = grab_pointer(state, {
-    client: holder, window: state.screen.root, ownerEvents: false, eventMask: BUTTONS,
-    pointerMode: 1, keyboardMode: 1, confineTo: 0, cursor: 0, time: 0,
+    client: holder,
+    window: state.screen.root,
+    ownerEvents: false,
+    eventMask: BUTTONS,
+    pointerMode: 1,
+    keyboardMode: 1,
+    confineTo: 0,
+    cursor: 0,
+    time: 0,
   })
   assert.equal(status, GRAB_STATUS.Success, 'the grab is installed')
   button(state, 1, true)
@@ -192,11 +231,17 @@ const keyboard_body = (window, time) => [...u32(window), ...u32(time), 1, 1, 0, 
 const keyboard_status = (state, client, window = ROOT_WINDOW, time = 0) =>
   send(state, client, request(CORE.GrabKeyboard, 0, keyboard_body(window, time))).bytes[1]
 
-const ungrab_keyboard_request = (state, client) =>
-  send(state, client, request(CORE.UngrabKeyboard, 0, [...u32(0)]))
+const ungrab_keyboard_request = (state, client) => send(state, client, request(CORE.UngrabKeyboard, 0, [...u32(0)]))
 
 const grab_key_body = (key, modifiers = 0) => [
-  ...u32(ROOT_WINDOW), ...u16(modifiers), key, 1, 1, 0, 0, 0,
+  ...u32(ROOT_WINDOW),
+  ...u16(modifiers),
+  key,
+  1,
+  1,
+  0,
+  0,
+  0,
 ]
 
 const grab_key_request = (state, client, key, modifiers = 0, ownerEvents = 0) =>
@@ -226,13 +271,27 @@ await test('GrabKeyboard replies Success, then AlreadyGrabbed to another client'
 await test('GrabKeyboard rejects an unviewable window over the wire', () => {
   const { state, client } = open_client()
   const window = create_window(state, client, state.resources.get(ROOT_WINDOW), client.base | 1, {
-    x: 0, y: 0, width: 4, height: 4, borderWidth: 0, depth: 24, windowClass: 1, visual: 0x21, attributes: {},
+    x: 0,
+    y: 0,
+    width: 4,
+    height: 4,
+    borderWidth: 0,
+    depth: 24,
+    windowClass: 1,
+    visual: 0x21,
+    attributes: {},
   })
   assert.equal(keyboard_status(state, client, window.id), GRAB_STATUS.NotViewable, 'unmapped windows cannot be grabbed')
 })
 
 const pointer_body = (window, time) => [
-  ...u32(window), ...u16(EVENT_MASK.ButtonPress), 1, 1, ...u32(0), ...u32(0), ...u32(time),
+  ...u32(window),
+  ...u16(EVENT_MASK.ButtonPress),
+  1,
+  1,
+  ...u32(0),
+  ...u32(0),
+  ...u32(time),
 ]
 
 const pointer_status = (state, client, time = 0) =>

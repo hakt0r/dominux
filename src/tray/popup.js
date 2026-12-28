@@ -1,67 +1,186 @@
-import { load_shim } from '../backend/shim.js'; import { create_frame_pipe } from './frames.js'
-import { mark, now } from './timing.js'; const POLL_CAPACITY = 8192; const UNMATCHED_LIMIT = 3
-const the_error = (error) => error; const decoder = new TextDecoder()
-const parse_json = (text) => { try { return JSON.parse(text) } catch { return null } }
-export const parse_message = (text) => { const value = parse_json(String(text ?? ''))
-  return value !== null && typeof value === 'object' && !Array.isArray(value) ? value : null}
-const settle = async (thunk) => { const value = await Promise.resolve().then(thunk).catch(the_error)
-  return value instanceof Error ? null : value}; let loading = null; const open_shim = async () => {
-  const shim = await load_shim(); return { shim, buffer: await shim.alloc(POLL_CAPACITY) }}; const shim_once = () => {
-  if (loading === null) loading = open_shim().catch((error) => { loading = null; throw error }); return loading}
+import { the_error } from '../async.js'
+import { load_shim } from '../backend/shim.js'
+import { create_frame_pipe } from './frames.js'
+import { mark, now } from './timing.js'
+const POLL_CAPACITY = 8192
+const UNMATCHED_LIMIT = 3
+const decoder = new TextDecoder()
+const parse_json = (text) => {
+  try {
+    return JSON.parse(text)
+  } catch {
+    return null
+  }
+}
+export const parse_message = (text) => {
+  const value = parse_json(String(text ?? ''))
+  return value !== null && typeof value === 'object' && !Array.isArray(value) ? value : null
+}
+const settle = async (thunk) => {
+  const value = await Promise.resolve().then(thunk).catch(the_error)
+  return value instanceof Error ? null : value
+}
+let loading = null
+const open_shim = async () => {
+  const shim = await load_shim()
+  return { shim, buffer: await shim.alloc(POLL_CAPACITY) }
+}
+const open_failed = (error) => {
+  loading = null
+  throw error
+}
+const shim_once = () => {
+  if (loading === null) loading = open_shim().catch(open_failed)
+  return loading
+}
 const shim_of = () => shim_once().then(({ shim }) => shim)
-const on_shim = (run) => async (...args) => { const { shim } = await shim_once(); return run(shim, ...args) }
+const on_shim = (run) => async (...args) => {
+  const { shim } = await shim_once()
+  return run(shim, ...args)
+}
 const shim_native = {
   open: on_shim((shim, document, x, y, width, height) => shim.popup_open(document, x, y, width, height)),
   update: on_shim((shim, document) => shim.popup_update(document)),
   prefetch: on_shim((shim, document, width, height) => shim.popup_prefetch(document, width, height)),
   move: on_shim((shim, x, y, width, height) => shim.popup_move(x, y, width, height)),
-  eval: on_shim((shim, script) => shim.popup_eval(script)), grab: on_shim((shim, enable) => shim.popup_grab(enable)),
-  show: on_shim((shim) => shim.popup_show()), close: on_shim((shim) => shim.popup_close()), async poll() {
-    const { shim, buffer } = await shim_once(); const count = Number(await shim.popup_poll(buffer, POLL_CAPACITY))
-    return count <= 0 ? null : decoder.decode(await shim.read_bytes(buffer, count))},
+  eval: on_shim((shim, script) => shim.popup_eval(script)),
+  grab: on_shim((shim, enable) => shim.popup_grab(enable)),
+  show: on_shim((shim) => shim.popup_show()),
+  close: on_shim((shim) => shim.popup_close()),
+  async poll() {
+    const { shim, buffer } = await shim_once()
+    const count = Number(await shim.popup_poll(buffer, POLL_CAPACITY))
+    return count <= 0 ? null : decoder.decode(await shim.read_bytes(buffer, count))
+  },
   frame: on_shim((shim, buffer, capacity, meta) => shim.popup_frame(buffer, capacity, meta)),
-  alive: on_shim((shim) => shim.popup_alive()),}
+  alive: on_shim((shim) => shim.popup_alive()),
+}
 export const create_popup = ({ native = shim_native, device = null, frames = null } = {}) => {
-  const pipe = frames ?? create_frame_pipe({ native, shim_of, device }); let current = null; let geometry_of = null
-  let expected = null; let unmatched = 0; let opened_at = 0; let open_seq = 0; let chain = Promise.resolve()
-  const serialize = (task) => { const run = chain.then(task, task); chain = run.catch(the_error); return run}
-  const settled = (message) => expected !== null && message.width === expected.width && message.height === expected.height
+  const pipe = frames ?? create_frame_pipe({ native, shim_of, device })
+  let current = null
+  let geometry_of = null
+  let expected = null
+  let unmatched = 0
+  let opened_at = 0
+  let open_seq = 0
+  let chain = Promise.resolve()
+  const serialize = (task) => {
+    const run = chain.then(task, task)
+    chain = run.catch(the_error)
+    return run
+  }
+  const settled = (message) =>
+    expected !== null && message.width === expected.width && message.height === expected.height
   // Only a frame at the size the host asked for may reach the screen; a frame
   // that never agrees is still shown after a few tries so a menu cannot fail to open.
-  const present = async (message) => { if (!settled(message) && ++unmatched < UNMATCHED_LIMIT) return null
+  const present = async (message) => {
+    if (!settled(message) && ++unmatched < UNMATCHED_LIMIT) return null
     unmatched = 0
     mark('frame', `${message.width}x${message.height} seq=${message.seq} +${(now() - opened_at).toFixed(2)}ms`)
     mark('frame-deliver', `${message.width}x${message.height}`)
-    const outcome = await pipe.deliver(message, geometry_of).catch(the_error); mark('frame-delivered')
+    const outcome = await pipe.deliver(message, geometry_of).catch(the_error)
+    mark('frame-delivered')
     if (outcome instanceof Error) console.error(`dominux popup: frame present failed: ${outcome.message}`)
-    else if (outcome !== null) { mark('present', `+${(now() - opened_at).toFixed(2)}ms`)
-      await settle(() => native.show()); mark('mapped', `+${(now() - opened_at).toFixed(2)}ms`)}; return outcome}
-  const make_handle = (seq) => { let closed = false; const ok = (code) => code !== null && Number(code) >= 0
-    const handle = { get closed() { return closed },
-      async update(document) { return closed ? false : ok(await settle(() => native.update(document))) },
-      async move({ x, y, width, height }) { if (closed) return false; expected = { width, height }
-        const value = await Promise.resolve().then(() => native.move(x, y, width, height)).catch((error) => error)
-        if (value instanceof Error) { console.error('dominux popup: move failed', value.message); return false }
-        if (value === null || Number(value) < 0) { console.error('dominux popup: move rejected', value); return false }
-        return true}, async eval(script) { return closed ? false : ok(await settle(() => native.eval(script))) },
-      async grab(enable = true) { return closed ? false : ok(await settle(() => native.grab(enable))) },
-      async poll() { if (closed) return null; const text = await settle(() => native.poll())
-        if (typeof text !== 'string') return null; mark('poll-reply', text.slice(0, 60))
-        const message = parse_message(text); if (message !== null && message.type === 'frame') await present(message)
-        return message}, async alive() { if (closed) return false; const value = await settle(() => native.alive())
-        return value !== null && Number(value) !== 0}, _close_now: async () => { if (closed) return true
-        closed = true; if (current === handle) current = null; const code = await settle(() => native.close())
-        if (seq === open_seq && typeof pipe.close === 'function') await Promise.resolve().then(() => pipe.close()).catch(the_error)
-        return ok(code)}, close() { return closed ? Promise.resolve(true) : serialize(() => handle._close_now()) },}
-    return handle}; const open = ({ document, x, y, width, height }) => { open_seq += 1; const seq = open_seq
-    return serialize(async () => { if (seq !== open_seq) return null
-      expected = { width, height }; unmatched = 0; opened_at = now(); if (current !== null) await current._close_now()
+    else if (outcome !== null) {
+      mark('present', `+${(now() - opened_at).toFixed(2)}ms`)
+      await settle(() => native.show())
+      mark('mapped', `+${(now() - opened_at).toFixed(2)}ms`)
+    }
+    return outcome
+  }
+  const make_handle = (seq) => {
+    let closed = false
+    const ok = (code) => code !== null && Number(code) >= 0
+    const handle = {
+      get closed() {
+        return closed
+      },
+      async update(document) {
+        return closed ? false : ok(await settle(() => native.update(document)))
+      },
+      async move({ x, y, width, height }) {
+        if (closed) return false
+        expected = { width, height }
+        const value = await Promise.resolve().then(() => native.move(x, y, width, height)).catch(the_error)
+        if (value instanceof Error) {
+          console.error('dominux popup: move failed', value.message)
+          return false
+        }
+        if (value === null || Number(value) < 0) {
+          console.error('dominux popup: move rejected', value)
+          return false
+        }
+        return true
+      },
+      async eval(script) {
+        return closed ? false : ok(await settle(() => native.eval(script)))
+      },
+      async grab(enable = true) {
+        return closed ? false : ok(await settle(() => native.grab(enable)))
+      },
+      async poll() {
+        if (closed) return null
+        const text = await settle(() => native.poll())
+        if (typeof text !== 'string') return null
+        mark('poll-reply', text.slice(0, 60))
+        const message = parse_message(text)
+        if (message !== null && message.type === 'frame') await present(message)
+        return message
+      },
+      async alive() {
+        if (closed) return false
+        const value = await settle(() => native.alive())
+        return value !== null && Number(value) !== 0
+      },
+      _close_now: async () => {
+        if (closed) return true
+        closed = true
+        if (current === handle) current = null
+        const code = await settle(() => native.close())
+        if (seq === open_seq && typeof pipe.close === 'function') {
+          await Promise.resolve().then(() => pipe.close())
+            .catch(the_error)
+        }
+        return ok(code)
+      },
+      close() {
+        return closed ? Promise.resolve(true) : serialize(() => handle._close_now())
+      },
+    }
+    return handle
+  }
+  const open = ({ document, x, y, width, height }) => {
+    open_seq += 1
+    const seq = open_seq
+    return serialize(async () => {
+      if (seq !== open_seq) return null
+      expected = { width, height }
+      unmatched = 0
+      opened_at = now()
+      if (current !== null) await current._close_now()
       if (typeof native.frame === 'function') {
         // A resident popup re-announces its frame; a fresh open must present it again at the same sequence.
-        pipe.reset(); Promise.resolve().then(() => pipe.warm()).catch(the_error)}; if (seq !== open_seq) return null
+        pipe.reset()
+        Promise.resolve().then(() => pipe.warm()).catch(the_error)
+      }
+      if (seq !== open_seq) return null
       const code = await settle(() => native.open(document, x, y, width, height))
       if (code === null || Number(code) < 0 || seq !== open_seq) return null
-      mark('open', `+${(now() - opened_at).toFixed(2)}ms`); const handle = make_handle(seq); current = handle
-      return handle})}; const prefetch = async (document, width, height) => {
+      mark('open', `+${(now() - opened_at).toFixed(2)}ms`)
+      const handle = make_handle(seq)
+      current = handle
+      return handle
+    })
+  }
+  const prefetch = async (document, width, height) => {
     const code = await settle(() => native.prefetch(document, width, height))
-    return code !== null && Number(code) >= 0}; return { open, prefetch, set_geometry: (fn) => { geometry_of = fn } }}
+    return code !== null && Number(code) >= 0
+  }
+  return {
+    open,
+    prefetch,
+    set_geometry: (fn) => {
+      geometry_of = fn
+    },
+  }
+}

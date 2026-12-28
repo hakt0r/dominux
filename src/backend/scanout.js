@@ -6,65 +6,91 @@ const INPUT_ONLY = 2, SCANOUT_DEPTH = 24, OPAQUE_DEPTH = 32, SCANOUT_BPP = 32, B
 const OPAQUE_REGION = '_NET_WM_OPAQUE_REGION', REJECT_LOG_LIMIT = 64
 const visible = (window) => window != null && window.mapped === true && window.class !== INPUT_ONLY
 const visible_children = (state, window) => window.children.map((id) => state.resources.get(id)).filter(visible)
-const covers_screen = (state, window) => { const origin = absolute_position(state, window)
+const covers_screen = (state, window) => {
+  const origin = absolute_position(state, window)
   return origin.x === 0 && origin.y === 0 &&
-    window.width === state.screen.width && window.height === state.screen.height && (window.borderWidth ?? 0) === 0}
-const layered_fullscreen = (state, window) => { let current = window
-  while (current != null && current.parent !== 0) { if (current !== window && current.mapped !== true) return false
+    window.width === state.screen.width && window.height === state.screen.height && (window.borderWidth ?? 0) === 0
+}
+const layered_fullscreen = (state, window) => {
+  let current = window
+  while (current != null && current.parent !== 0) {
+    if (current !== window && current.mapped !== true) return false
     if (!covers_screen(state, current)) return false
     const parent = state.resources.get(current.parent)
     if (parent == null) return false
     const children = visible_children(state, parent)
     if (children[children.length - 1] !== current) return false
-    current = parent}
-  return current != null && current.id === state.screen.root}
+    current = parent
+  }
+  return current != null && current.id === state.screen.root
+}
 const blank_cursors = new WeakSet()
-const has_ink = (pixels) => { if (blank_cursors.has(pixels)) return false
-  for (let index = 3; index < pixels.length; index += 4) { if (pixels[index] !== 0) return true}
+const has_ink = (pixels) => {
+  if (blank_cursors.has(pixels)) return false
+  for (let index = 3; index < pixels.length; index += 4) if (pixels[index] !== 0) return true
   blank_cursors.add(pixels)
-  return false}
-export const software_cursor_visible = (state) => { if (state.cursorVisible === false) return false
+  return false
+}
+export const software_cursor_visible = (state) => {
+  if (state.cursorVisible === false) return false
   const backend = state.backend
   if (backend?.cursorInHardware === true || backend?.cursorProxied === true) return false
   if (state.cursor == null) return false
   const pixels = state.cursorPixels
   if (pixels != null && has_ink(pixels) === false) return false
-  return true}
-const opaque_region_covers = (state, owner, width, height) => { const atom = state.atoms?.intern?.(OPAQUE_REGION) ?? 0
+  return true
+}
+const opaque_region_covers = (state, owner, width, height) => {
+  const atom = state.atoms?.intern?.(OPAQUE_REGION) ?? 0
   if (!(atom > 0)) return false
   const value = get_property(owner, atom)
   if (value === null || value.format !== 32 || value.type === 0) return false
   const view = new DataView(value.data.buffer, value.data.byteOffset, value.data.byteLength)
   for (let at = 0; at + 16 <= value.data.byteLength; at += 16) {
     if (view.getUint32(at, true) !== 0 || view.getUint32(at + 4, true) !== 0) continue
-    if (view.getUint32(at + 8, true) >= width && view.getUint32(at + 12, true) >= height) return true}
-  return false}
-const opaque_declared = (state, window) => { let current = window
-  while (current != null) { if (opaque_region_covers(state, current, window.width, window.height)) return true
-    current = state.resources.get(current.parent)}
-  return false}
-export const window_opaque = (state, window) => { if (window == null) return false
+    if (view.getUint32(at + 8, true) >= width && view.getUint32(at + 12, true) >= height) return true
+  }
+  return false
+}
+const opaque_declared = (state, window) => {
+  let current = window
+  while (current != null) {
+    if (opaque_region_covers(state, current, window.width, window.height)) return true
+    current = state.resources.get(current.parent)
+  }
+  return false
+}
+export const window_opaque = (state, window) => {
+  if (window == null) return false
   if (window.depth === SCANOUT_DEPTH) return true
-  return window.depth === OPAQUE_DEPTH && opaque_region_covers(state, window, window.width, window.height)}
-const depth_scannable = (state, window, pixmap) => pixmap != null && (pixmap.depth === SCANOUT_DEPTH ||
+  return window.depth === OPAQUE_DEPTH && opaque_region_covers(state, window, window.width, window.height)
+}
+const depth_scannable = (state, window, pixmap) =>
+  pixmap != null && (pixmap.depth === SCANOUT_DEPTH ||
     (pixmap.depth === OPAQUE_DEPTH && window.depth === OPAQUE_DEPTH && opaque_declared(state, window)))
 const pixmap_scannable = (state, window, pixmap) =>
   depth_scannable(state, window, pixmap) && pixmap.type === 'pixmap' && pixmap.fd >= 0 && pixmap.bpp === SCANOUT_BPP &&
   pixmap.width === window.width && pixmap.height === window.height && pixmap.stride >= window.width * BYTES_PER_PIXEL
 const depth_eligible = (window) => window.depth === SCANOUT_DEPTH || window.depth === OPAQUE_DEPTH
-const pixmap_guard = (state, window, pixmap) => { if (pixmap == null) return 'no-pixmap'
+const pixmap_guard = (state, window, pixmap) => {
+  if (pixmap == null) return 'no-pixmap'
   if (pixmap.type !== 'pixmap') return 'type'
   if (!(pixmap.fd >= 0)) return 'fd'
   if (pixmap.bpp !== SCANOUT_BPP) return 'bpp'
   if (pixmap.width !== window.width || pixmap.height !== window.height) return 'size'
   if (pixmap.stride < window.width * BYTES_PER_PIXEL) return 'stride'
-  return depth_scannable(state, window, pixmap) ? 'pixmap' : 'alpha'}
-const shaped_chain = (state, window) => { for (let current = window; current != null; ) {
+  return depth_scannable(state, window, pixmap) ? 'pixmap' : 'alpha'
+}
+const shaped_chain = (state, window) => {
+  for (let current = window; current != null;) {
     if (render_shaped(current)) return true
     if (current.parent === 0) break
-    current = state.resources.get(current.parent)}
-  return false}
-const reject_guard = (state, window, pixmap) => { const backend = state.backend
+    current = state.resources.get(current.parent)
+  }
+  return false
+}
+const reject_guard = (state, window, pixmap) => {
+  const backend = state.backend
   if (backend?.directEnabled !== true) return 'disabled'
   if (multihead_guard(backend) === true) return 'multihead'
   if (backend.headless === true || backend.nested === true) return 'headless'
@@ -76,20 +102,35 @@ const reject_guard = (state, window, pixmap) => { const backend = state.backend
   if (visible_children(state, window).length > 0) return 'children'
   if (layered_fullscreen(state, window) !== true) return 'fullscreen'
   if (software_cursor_visible(state)) return 'cursor'
-  return pixmap_scannable(state, window, pixmap) === true ? null : pixmap_guard(state, window, pixmap)}
-const reject_fields = (guard, window, pixmap) => ({ guard, window: window?.id, depth: window?.depth,
-  width: window?.width, height: window?.height, pixmap: pixmap?.id, pixmapDepth: pixmap?.depth, bpp: pixmap?.bpp,
-  stride: pixmap?.stride, offset: pixmap?.offsets?.[0], modifier: String(pixmap?.modifier ?? 0n),})
-const report_reject = (state, guard, window, pixmap) => { const backend = state.backend
+  return pixmap_scannable(state, window, pixmap) === true ? null : pixmap_guard(state, window, pixmap)
+}
+const reject_fields = (guard, window, pixmap) => ({
+  guard,
+  window: window?.id,
+  depth: window?.depth,
+  width: window?.width,
+  height: window?.height,
+  pixmap: pixmap?.id,
+  pixmapDepth: pixmap?.depth,
+  bpp: pixmap?.bpp,
+  stride: pixmap?.stride,
+  offset: pixmap?.offsets?.[0],
+  modifier: String(pixmap?.modifier ?? 0n),
+})
+const report_reject = (state, guard, window, pixmap) => {
+  const backend = state.backend
   if (backend == null) return null
   const seen = backend.scanoutRejects ?? (backend.scanoutRejects = new Set()), key = `${window?.id}:${guard}`
   if (seen.has(key)) return null
   if (seen.size >= REJECT_LOG_LIMIT) seen.clear()
   seen.add(key)
   console.log(`dominux: scanout:reject ${guard} ${JSON.stringify(reject_fields(guard, window, pixmap))}`)
-  return null}
+  return null
+}
 // Depth-32 is opaque only when the client declared every pixel opaque; the primary plane has no alpha.
-export const direct_scanout_eligible = (state, window, pixmap) => { const guard = reject_guard(state, window, pixmap)
+export const direct_scanout_eligible = (state, window, pixmap) => {
+  const guard = reject_guard(state, window, pixmap)
   if (guard === null) return true
   report_reject(state, guard, window, pixmap)
-  return false}
+  return false
+}

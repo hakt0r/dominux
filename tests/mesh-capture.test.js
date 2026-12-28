@@ -1,10 +1,9 @@
 // mesh-capture — GetImage payload conversion, damage rect coalescing and the
 // direct-scanout guard, kept pure over a fake X connection.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { concat, u32 } from 'rt:x11/wire.js'
 import {
-  DIRECT_SCANOUT_PROPERTY,
   bounding_rect,
   capture_full,
   capture_rects,
@@ -13,6 +12,7 @@ import {
   create_damage,
   damage_rect,
   destroy_damage,
+  DIRECT_SCANOUT_PROPERTY,
   guard_direct_scanout,
   normalize_rect,
   read_image,
@@ -63,14 +63,20 @@ await test('rect helpers clamp, merge and collapse dense damage', () => {
   assert.deepEqual(normalize_rect({ x: -2, y: 3, w: 10, h: 20 }, 5, 10), { x: 0, y: 3, w: 5, h: 7 })
   assert.equal(normalize_rect({ x: 9, y: 9, w: 2, h: 2 }, 5, 5), null)
   assert.equal(normalize_rect({ x: 0, y: 0, width: 1, height: 2 }, 5, 5).h, 2)
-  assert.deepEqual(bounding_rect([{ x: 1, y: 1, w: 2, h: 2 }, { x: 5, y: 4, w: 2, h: 2 }]),
-    { x: 1, y: 1, w: 6, h: 5 })
+  assert.deepEqual(bounding_rect([{ x: 1, y: 1, w: 2, h: 2 }, { x: 5, y: 4, w: 2, h: 2 }]), { x: 1, y: 1, w: 6, h: 5 })
   assert.equal(bounding_rect([]), null)
-  assert.deepEqual(coalesce_rects([
-    { x: 0, y: 0, w: 4, h: 4 },
-    { x: 4, y: 0, w: 4, h: 4 },
-    { x: 0, y: 4, w: 4, h: 4 },
-  ], 10, 10), [{ x: 0, y: 0, w: 8, h: 8 }])
+  assert.deepEqual(
+    coalesce_rects(
+      [
+        { x: 0, y: 0, w: 4, h: 4 },
+        { x: 4, y: 0, w: 4, h: 4 },
+        { x: 0, y: 4, w: 4, h: 4 },
+      ],
+      10,
+      10,
+    ),
+    [{ x: 0, y: 0, w: 8, h: 8 }],
+  )
   const many = Array.from({ length: 12 }, (_, index) => ({ x: index * 2, y: index * 2, w: 1, h: 1 }))
   assert.equal(coalesce_rects(many, 100, 100).length, 1, 'a dense set collapses to one bounding rect')
   assert.deepEqual(coalesce_rects([{ x: 0, y: 0, w: 0, h: 4 }], 10, 10), [])
@@ -78,13 +84,20 @@ await test('rect helpers clamp, merge and collapse dense damage', () => {
 
 await test('image bytes convert to BGRA for both server byte orders', () => {
   const little = Uint8Array.from([1, 2, 3, 0, 4, 5, 6, 0])
-  assert.deepEqual([...convert_image_bytes(little, 2, 1, { byte_order: 0, depth: 24 })],
-    [1, 2, 3, 0xff, 4, 5, 6, 0xff])
+  assert.deepEqual([...convert_image_bytes(little, 2, 1, { byte_order: 0, depth: 24 })], [1, 2, 3, 0xff, 4, 5, 6, 0xff])
   const alpha = Uint8Array.from([1, 2, 3, 4])
   assert.deepEqual([...convert_image_bytes(alpha, 1, 1, { byte_order: 0, depth: 32 })], [1, 2, 3, 4])
   const big = Uint8Array.from([0, 10, 20, 30, 0, 40, 50, 60])
-  assert.deepEqual([...convert_image_bytes(big, 2, 1, { byte_order: 1, depth: 24 })],
-    [30, 20, 10, 0xff, 60, 50, 40, 0xff])
+  assert.deepEqual([...convert_image_bytes(big, 2, 1, { byte_order: 1, depth: 24 })], [
+    30,
+    20,
+    10,
+    0xff,
+    60,
+    50,
+    40,
+    0xff,
+  ])
   const big_alpha = Uint8Array.from([9, 10, 20, 30])
   assert.deepEqual([...convert_image_bytes(big_alpha, 1, 1, { byte_order: 1, depth: 32 })], [30, 20, 10, 9])
   const short = convert_image_bytes(new Uint8Array(4), 2, 1)
@@ -114,7 +127,12 @@ await test('read_image reports empty rects, bad replies and transport failures a
   assert.ok(empty instanceof Error)
   const bad = await read_image(fake_connection({ reply: new Uint8Array(32) }), 1, { x: 0, y: 0, w: 1, h: 1 })
   assert.ok(bad instanceof Error)
-  const failed = await read_image(fake_connection({ fail_roundtrip: fake_error('closed') }), 1, { x: 0, y: 0, w: 1, h: 1 })
+  const failed = await read_image(fake_connection({ fail_roundtrip: fake_error('closed') }), 1, {
+    x: 0,
+    y: 0,
+    w: 1,
+    h: 1,
+  })
   assert.ok(failed instanceof Error)
   assert.ok(failed.message.includes('closed'))
 })

@@ -1,7 +1,7 @@
 // input-motion-raw — XI2 Motion valuators are root-relative and RawMotion
 // carries the unclamped relative device deltas.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { XINPUT, XINPUT_EVENT } from 'rt:x11/server/protocol/xinput.js'
 import { CORE } from 'rt:x11/server/protocol/opcodes.js'
 import { create_window } from 'rt:x11/server/windows.js'
@@ -29,13 +29,23 @@ const major_of = (state, client) =>
 const mask_entry = (deviceid, mask) => [...u16(deviceid), ...u16(1), ...u32(mask)]
 
 const select = (state, client, major, window, mask) =>
-  send(state, client, request(major, XINPUT.XISelectEvents,
-    [...u32(window), ...u16(1), ...u16(0), ...mask_entry(ALL_MASTER, mask)]))
+  send(
+    state,
+    client,
+    request(major, XINPUT.XISelectEvents, [...u32(window), ...u16(1), ...u16(0), ...mask_entry(ALL_MASTER, mask)]),
+  )
 
 const add_window = (state, client, id, box) => {
   const record = create_window(state, client, state.resources.get(state.screen.root), id, {
-    x: box.x, y: box.y, width: box.width, height: box.height, borderWidth: 0,
-    depth: 24, windowClass: 1, visual: state.screen.rootVisual, attributes: {},
+    x: box.x,
+    y: box.y,
+    width: box.width,
+    height: box.height,
+    borderWidth: 0,
+    depth: 24,
+    windowClass: 1,
+    visual: state.screen.rootVisual,
+    attributes: {},
   })
   record.mapped = true
   return record
@@ -43,13 +53,14 @@ const add_window = (state, client, id, box) => {
 
 const pick = (client, type) => client.out.find((bytes) => evtype(bytes) === type)
 
-const relative_mouse = () => create_device({
-  width: 1920, height: 1080,
-  caps: { pointer: true, buttons: 1, left: true, relative: true },
-})
+const relative_mouse = () =>
+  create_device({
+    width: 1920,
+    height: 1080,
+    caps: { pointer: true, buttons: 1, left: true, relative: true },
+  })
 
-const rel = (device, code, value) =>
-  translate(device, { type: 2, code, value, sec: 0, usec: 0 })
+const rel = (device, code, value) => translate(device, { type: 2, code, value, sec: 0, usec: 0 })
 
 const setup = () => {
   const { state, client } = open_client()

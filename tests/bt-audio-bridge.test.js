@@ -1,16 +1,10 @@
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { create_fake_engine } from '../src/audio/engine.js'
-import { create_service, connect_bluez_bus } from '../src/audio/service.js'
+import { connect_bluez_bus, create_service } from '../src/audio/service.js'
 import { create_memory_transport } from '../src/audio/transport.js'
-import {
-  A2DP_SOURCE_UUID,
-  endpoint_path,
-  endpoint_properties,
-} from '../src/audio/bt_policy.js'
+import { A2DP_SOURCE_UUID, endpoint_path, endpoint_properties } from '../src/audio/bt_policy.js'
 import { create_server } from '../src/bt/dbus/server.js'
-import {
-  MEDIA_ENDPOINT_IFACE, MEDIA_IFACE, MEDIA_TRANSPORT_IFACE, PROPERTIES,
-} from '../src/bt/dbus/names.js'
+import { MEDIA_ENDPOINT_IFACE, MEDIA_IFACE, MEDIA_TRANSPORT_IFACE, PROPERTIES } from '../src/bt/dbus/names.js'
 import { create_media_manager } from '../src/bt/media.js'
 import { create_a2dp_acceptor, create_a2dp_host } from '../src/bt/profiles/a2dp/index.js'
 import { create_memory_channel_pair } from '../src/bt/profiles/l2cap.js'
@@ -111,26 +105,38 @@ test('media manager serves MediaEndpoint1 and forwards endpoint calls to audio h
   server.start()
   const path = endpoint_path('source')
   const registered = await bus.invoke({
-    path: ADAPTER, interface: MEDIA_IFACE, member: 'RegisterEndpoint', signature: 'oa{sv}',
+    path: ADAPTER,
+    interface: MEDIA_IFACE,
+    member: 'RegisterEndpoint',
+    signature: 'oa{sv}',
     body: [path, endpoint_properties('source')],
   })
   assert.equal(registered.type, 'method_return')
   assert.ok(server.definition(path, MEDIA_ENDPOINT_IFACE) !== null)
   const selected = await bus.invoke({
-    path, interface: MEDIA_ENDPOINT_IFACE, member: 'SelectConfiguration', signature: 'ay',
+    path,
+    interface: MEDIA_ENDPOINT_IFACE,
+    member: 'SelectConfiguration',
+    signature: 'ay',
     body: [Uint8Array.of(0x10, 0x20, 10, 30)],
   })
   assert.equal(selected.signature, 'ay')
   assert.deepEqual([...selected.body[0]], [0x10, 0x20, 10, 30])
   const properties = await bus.invoke({
-    path, interface: MEDIA_ENDPOINT_IFACE, member: 'SelectProperties', signature: 'a{sv}',
+    path,
+    interface: MEDIA_ENDPOINT_IFACE,
+    member: 'SelectProperties',
+    signature: 'a{sv}',
     body: [new Map([['Capabilities', v('ay', Uint8Array.of(0x10, 0x20, 10, 30))]])],
   })
   assert.equal(properties.signature, 'a{sv}')
   assert.equal(properties.body[0].get('UUID').value, A2DP_SOURCE_UUID)
   assert.deepEqual([...properties.body[0].get('Capabilities').value], [0x10, 0x20, 10, 30])
   const configured = await bus.invoke({
-    path, interface: MEDIA_ENDPOINT_IFACE, member: 'SetConfiguration', signature: 'oa{sv}',
+    path,
+    interface: MEDIA_ENDPOINT_IFACE,
+    member: 'SetConfiguration',
+    signature: 'oa{sv}',
     body: [TRANSPORT, new Map()],
   })
   assert.equal(configured.type, 'method_return')
@@ -139,16 +145,32 @@ test('media manager serves MediaEndpoint1 and forwards endpoint calls to audio h
   assert.equal(service.state.server.default_sink, node.name)
   assert.equal(service.bt_audio.transports().get(TRANSPORT).state, 'pending')
   const cleared = await bus.invoke({
-    path, interface: MEDIA_ENDPOINT_IFACE, member: 'ClearConfiguration', signature: 'o', body: [TRANSPORT],
+    path,
+    interface: MEDIA_ENDPOINT_IFACE,
+    member: 'ClearConfiguration',
+    signature: 'o',
+    body: [TRANSPORT],
   })
   assert.equal(cleared.type, 'method_return')
   assert.equal([...service.state.sinks.values()].some((entry) => entry.name.startsWith('bluez_sink.')), false)
-  assert.equal((await bus.invoke({
-    path, interface: MEDIA_ENDPOINT_IFACE, member: 'Release',
-  })).type, 'method_return')
-  assert.equal((await bus.invoke({
-    path: ADAPTER, interface: MEDIA_IFACE, member: 'UnregisterEndpoint', signature: 'o', body: [path],
-  })).type, 'method_return')
+  assert.equal(
+    (await bus.invoke({
+      path,
+      interface: MEDIA_ENDPOINT_IFACE,
+      member: 'Release',
+    })).type,
+    'method_return',
+  )
+  assert.equal(
+    (await bus.invoke({
+      path: ADAPTER,
+      interface: MEDIA_IFACE,
+      member: 'UnregisterEndpoint',
+      signature: 'o',
+      body: [path],
+    })).type,
+    'method_return',
+  )
   assert.equal(server.definition(path, MEDIA_ENDPOINT_IFACE), null)
   assert.equal(manager.endpoints().size, 0)
   server.stop()
@@ -277,27 +299,42 @@ test('media transport interface Acquire/TryAcquire/Release exposes fds and state
   })
   assert.equal(transport.path, TRANSPORT)
   const acquired = await bus.invoke({
-    path: transport.path, interface: MEDIA_TRANSPORT_IFACE, member: 'Acquire',
+    path: transport.path,
+    interface: MEDIA_TRANSPORT_IFACE,
+    member: 'Acquire',
   })
   assert.equal(acquired.signature, 'hq')
   assert.deepEqual(acquired.fds, [17])
   assert.deepEqual(acquired.body, [0, 64])
   const tried = await bus.invoke({
-    path: transport.path, interface: MEDIA_TRANSPORT_IFACE, member: 'TryAcquire',
+    path: transport.path,
+    interface: MEDIA_TRANSPORT_IFACE,
+    member: 'TryAcquire',
   })
   assert.equal(tried.signature, 'h')
   assert.deepEqual(tried.fds, [17])
   assert.equal(acquires, 2)
   const state = await bus.invoke({
-    path: transport.path, interface: PROPERTIES, member: 'Get', signature: 'ss',
+    path: transport.path,
+    interface: PROPERTIES,
+    member: 'Get',
+    signature: 'ss',
     body: [MEDIA_TRANSPORT_IFACE, 'State'],
   })
   assert.equal(state.body[0].value, 'active')
-  assert.equal((await bus.invoke({
-    path: transport.path, interface: MEDIA_TRANSPORT_IFACE, member: 'Release',
-  })).type, 'method_return')
+  assert.equal(
+    (await bus.invoke({
+      path: transport.path,
+      interface: MEDIA_TRANSPORT_IFACE,
+      member: 'Release',
+    })).type,
+    'method_return',
+  )
   const idle = await bus.invoke({
-    path: transport.path, interface: PROPERTIES, member: 'Get', signature: 'ss',
+    path: transport.path,
+    interface: PROPERTIES,
+    member: 'Get',
+    signature: 'ss',
     body: [MEDIA_TRANSPORT_IFACE, 'State'],
   })
   assert.equal(idle.body[0].value, 'idle')

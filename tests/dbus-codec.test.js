@@ -1,11 +1,5 @@
-import { test, assert } from 'test:runner'
-import {
-  decode_body,
-  decode_value,
-  encode_body,
-  encode_value,
-  valid_signature,
-} from '../src/dbus/codec.js'
+import { assert, test } from 'test:runner'
+import { decode_body, decode_value, encode_body, encode_value, valid_signature } from '../src/dbus/codec.js'
 
 const TO_HEX = (bytes) => [...bytes].map((byte) => byte.toString(16).padStart(2, '0')).join(' ')
 
@@ -17,7 +11,33 @@ const round_trip = (signature, body, littleEndian = true) => {
 }
 
 await test('valid_signature accepts every mapped type and nesting', () => {
-  for (const signature of ['', 'y', 'n', 'q', 'i', 'u', 'x', 't', 'd', 'b', 's', 'o', 'g', 'h', 'v', 'ay', 'as', 'a{sv}', '(ii)', 'a(i)', '(a{sv}i)', 'aay', 'a{sa{sv}}']) {
+  for (
+    const signature of [
+      '',
+      'y',
+      'n',
+      'q',
+      'i',
+      'u',
+      'x',
+      't',
+      'd',
+      'b',
+      's',
+      'o',
+      'g',
+      'h',
+      'v',
+      'ay',
+      'as',
+      'a{sv}',
+      '(ii)',
+      'a(i)',
+      '(a{sv}i)',
+      'aay',
+      'a{sa{sv}}',
+    ]
+  ) {
     assert.ok(valid_signature(signature), signature)
   }
 })

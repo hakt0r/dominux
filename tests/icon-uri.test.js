@@ -1,4 +1,4 @@
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import {
   base64_encode,
   bmp_data_uri,
@@ -13,10 +13,22 @@ const icon = () => ({
   width: 2,
   height: 2,
   rgba: Uint8Array.from([
-    255, 0, 0, 255,
-    0, 255, 0, 128,
-    0, 0, 255, 0,
-    10, 20, 30, 255,
+    255,
+    0,
+    0,
+    255,
+    0,
+    255,
+    0,
+    128,
+    0,
+    0,
+    255,
+    0,
+    10,
+    20,
+    30,
+    255,
   ]),
 })
 

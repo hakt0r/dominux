@@ -1,4 +1,4 @@
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import {
   check_fresh_cookies,
   cookie_paths_of,
@@ -43,14 +43,23 @@ const memory_io = () => {
   const dirs = new Set()
   const calls = []
   const io = {
-    mkdir: async (path) => { calls.push(['mkdir', path]); dirs.add(path) },
-    write: async (path, text) => { calls.push(['write', path]); files.set(path, text) },
+    mkdir: async (path) => {
+      calls.push(['mkdir', path])
+      dirs.add(path)
+    },
+    write: async (path, text) => {
+      calls.push(['write', path])
+      files.set(path, text)
+    },
     rename: async (from, to) => {
       calls.push(['rename', from, to])
       files.set(to, files.get(from))
       files.delete(from)
     },
-    remove: async (path) => { calls.push(['remove', path]); files.delete(path) },
+    remove: async (path) => {
+      calls.push(['remove', path])
+      files.delete(path)
+    },
     read: async (path) => {
       if (!files.has(path)) throw new Error('ENOENT')
       return files.get(path)
@@ -96,12 +105,33 @@ await test('parked session records round-trip and reject malformed fields', () =
     lease: 'x',
   })
   assert.equal(bad.ok, false)
-  for (const needle of ['seat', 'sessionId', 'display', 'vt', 'vtMode', 'profile', 'serverPid', 'uid', 'cookieRoot', 'cookieUser', 'logindSessionId', 'parkedAt', 'lease']) {
+  for (
+    const needle of [
+      'seat',
+      'sessionId',
+      'display',
+      'vt',
+      'vtMode',
+      'profile',
+      'serverPid',
+      'uid',
+      'cookieRoot',
+      'cookieUser',
+      'logindSessionId',
+      'parkedAt',
+      'lease',
+    ]
+  ) {
     assert.ok(bad.errors.some((error) => error.includes(needle)), `${needle} error present`)
   }
   assert.equal(resume_target(null), null)
   assert.deepEqual(resume_target(record()), {
-    seat: 'seat1', sessionId: 'dominux-seat1-2', display: 2, vt: 2, vtMode: 'handover', logindSessionId: 'c2',
+    seat: 'seat1',
+    sessionId: 'dominux-seat1-2',
+    display: 2,
+    vt: 2,
+    vtMode: 'handover',
+    logindSessionId: 'c2',
   })
   assert.equal(parked_for_vt([record({ vt: 1 }), record({ vt: 2 })], 2).vt, 2)
 })
@@ -145,7 +175,12 @@ await test('a parked session keeps its cookie and a new login must not reuse it'
 
 await test('parking policy parks handover servers on their VT and never gates headless sessions', () => {
   assert.deepEqual(park_policy({ vtMode: 'handover', fastSwitch: true }), {
-    park: true, keepServer: true, keepCookies: true, keepDisplay: true, releaseMaster: true, activateOnResume: true,
+    park: true,
+    keepServer: true,
+    keepCookies: true,
+    keepDisplay: true,
+    releaseMaster: true,
+    activateOnResume: true,
   })
   const seat = park_policy({ vtMode: 'seat', fastSwitch: true })
   assert.equal(seat.park, true)
@@ -157,7 +192,11 @@ await test('parking policy parks handover servers on their VT and never gates he
 
 await test('the park registry keeps parked servers, resumes via logind or VT and drops stale cookies', async () => {
   const memory = memory_io()
-  const registry = create_park_registry({ runDir: '/run', io: memory.io, now: () => Date.parse('2025-02-03T04:05:06Z') })
+  const registry = create_park_registry({
+    runDir: '/run',
+    io: memory.io,
+    now: () => Date.parse('2025-02-03T04:05:06Z'),
+  })
   const parked = build_parked({
     seat: 'seat1',
     display: 2,
@@ -185,8 +224,15 @@ await test('the park registry keeps parked servers, resumes via logind or VT and
 
   const activated = []
   const via_logind = await registry.resume('seat1', 2, {
-    logind: { activate_session: async (id) => { activated.push(id); return { ok: true } } },
-    switch_vt: async () => { throw new Error('VT switch must not run when logind succeeds') },
+    logind: {
+      activate_session: async (id) => {
+        activated.push(id)
+        return { ok: true }
+      },
+    },
+    switch_vt: async () => {
+      throw new Error('VT switch must not run when logind succeeds')
+    },
   })
   assert.equal(via_logind.ok, true)
   assert.equal(via_logind.via, 'logind')
@@ -198,9 +244,16 @@ await test('the park registry keeps parked servers, resumes via logind or VT and
   assert.equal(failed_logind.ok, false)
   assert.ok(failed_logind.errors.includes('denied'))
 
-  await registry.park(record({ seat: 'seat2', display: 3, vt: 3, logindSessionId: null, cookieRoot: '/a/root', cookieUser: '/a/user' }))
+  await registry.park(
+    record({ seat: 'seat2', display: 3, vt: 3, logindSessionId: null, cookieRoot: '/a/root', cookieUser: '/a/user' }),
+  )
   const switches = []
-  const via_vt = await registry.resume('seat2', 3, { switch_vt: async (vt) => { switches.push(vt); return true } })
+  const via_vt = await registry.resume('seat2', 3, {
+    switch_vt: async (vt) => {
+      switches.push(vt)
+      return true
+    },
+  })
   assert.equal(via_vt.ok, true)
   assert.equal(via_vt.via, 'vt')
   assert.deepEqual(switches, [3])

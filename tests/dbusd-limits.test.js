@@ -1,4 +1,4 @@
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { build_message, parse_message } from '../src/dbus/message.js'
 import { create_framer } from '../src/dbusd/framing.js'
 import { create_loopback_transport } from '../src/dbusd/loopback.js'
@@ -120,19 +120,21 @@ await test('default limits are exposed and spec error names are present', () => 
   assert.equal(server.max_queue_fds, DEFAULT_MAX_QUEUE_FDS)
   assert.equal(server.max_queue_bytes, DEFAULT_MAX_QUEUE_BYTES)
   assert.equal(server.max_message_length <= (1 << 27), true)
-  for (const name of [
-    ERROR_NAMES.ServiceUnknown,
-    ERROR_NAMES.NameHasNoOwner,
-    ERROR_NAMES.NoReply,
-    ERROR_NAMES.AccessDenied,
-    ERROR_NAMES.InvalidArgs,
-    ERROR_NAMES.UnknownMethod,
-    ERROR_NAMES.UnknownObject,
-    ERROR_NAMES.MatchRuleInvalid,
-    ERROR_NAMES.LimitsExceeded,
-    ERROR_NAMES.SpawnExecFailed,
-    ERROR_NAMES.SpawnChildExited,
-  ]) {
+  for (
+    const name of [
+      ERROR_NAMES.ServiceUnknown,
+      ERROR_NAMES.NameHasNoOwner,
+      ERROR_NAMES.NoReply,
+      ERROR_NAMES.AccessDenied,
+      ERROR_NAMES.InvalidArgs,
+      ERROR_NAMES.UnknownMethod,
+      ERROR_NAMES.UnknownObject,
+      ERROR_NAMES.MatchRuleInvalid,
+      ERROR_NAMES.LimitsExceeded,
+      ERROR_NAMES.SpawnExecFailed,
+      ERROR_NAMES.SpawnChildExited,
+    ]
+  ) {
     assert.ok(name.startsWith('org.freedesktop.DBus.Error.'), name)
   }
 })

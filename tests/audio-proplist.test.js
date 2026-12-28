@@ -1,6 +1,6 @@
 // audio proplist — tagged key/value pairs, bounds, map helpers and malformed cases.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { MAX_PROPERTY_BYTES } from '../src/audio/pulse/constants.js'
 import {
   create_proplist,
@@ -23,7 +23,7 @@ test('encode_proplist emits the golden PulseAudio layout', () => {
   assert.equal(
     TO_HEX(string_value),
     '50 74 61 70 70 6c 69 63 61 74 69 6f 6e 2e 6e 61 6d 65 00 ' +
-    '4c 00 00 00 07 78 00 00 00 07 70 61 70 6c 61 79 00 4e',
+      '4c 00 00 00 07 78 00 00 00 07 70 61 70 6c 61 79 00 4e',
   )
 })
 
@@ -87,18 +87,46 @@ test('truncated proplist prefixes report partial reads', () => {
 
 test('malformed proplists return errors', () => {
   assert.ok(decode_proplist(BYTES([0x50, 0x74, 0x01, 0x00, 0x4e])).error instanceof Error)
-  assert.ok(decode_proplist(BYTES([
-    0x50, 0x74, 0x61, 0x00,
-    0x4c, 0, 0, 0, 2,
-    0x78, 0, 0, 0, 1, 0x62, 0x4e,
-  ])).error instanceof Error)
-  assert.ok(decode_proplist(BYTES([
-    0x50, 0x74, 0x61, 0x00,
-    0x4c, 0x00, 0x01, 0x00, 0x01,
-    0x78, 0x00, 0x01, 0x00, 0x01,
-    ...new Array(MAX_PROPERTY_BYTES + 1).fill(0x62),
-    0x4e,
-  ])).error instanceof Error)
+  assert.ok(
+    decode_proplist(BYTES([
+      0x50,
+      0x74,
+      0x61,
+      0x00,
+      0x4c,
+      0,
+      0,
+      0,
+      2,
+      0x78,
+      0,
+      0,
+      0,
+      1,
+      0x62,
+      0x4e,
+    ])).error instanceof Error,
+  )
+  assert.ok(
+    decode_proplist(BYTES([
+      0x50,
+      0x74,
+      0x61,
+      0x00,
+      0x4c,
+      0x00,
+      0x01,
+      0x00,
+      0x01,
+      0x78,
+      0x00,
+      0x01,
+      0x00,
+      0x01,
+      ...new Array(MAX_PROPERTY_BYTES + 1).fill(0x62),
+      0x4e,
+    ])).error instanceof Error,
+  )
   assert.ok(decode_proplist(BYTES([0x50])).partial === true)
   assert.ok(decode_proplist('nope').error instanceof Error)
   assert.ok(encode_proplist('nope') instanceof Error)

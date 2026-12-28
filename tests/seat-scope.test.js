@@ -1,29 +1,43 @@
 // seat-scope — server resource allowlists, explicit VT/vtMode config,
 // hotplug/card scoping and VT mode separation.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { merge_config, seat_env_hints } from '../src/config.js'
-import {
-  choose_driven,
-  list_card_paths,
-  merge_outputs,
-  scope_card,
-  scope_of,
-} from '../src/backend/outputs.js'
+import { choose_driven, list_card_paths, merge_outputs, scope_card, scope_of } from '../src/backend/outputs.js'
 import { pick_mode } from '../src/backend/drm.js'
 import { route_drm_event } from '../src/backend/drm-drain.js'
 import { DRM_EVENT_HOTPLUG } from '../src/backend/drm_common.js'
 import { build_plan } from '../src/seat/plan.js'
 
 const mode = (name, width, height) => ({
-  name, clock: 0, hdisplay: width, vdisplay: height, vrefresh: 60,
-  htotal: width + 160, vtotal: height + 40, hsyncStart: width + 8, hsyncEnd: width + 16,
-  vsyncStart: height + 1, vsyncEnd: height + 4, flags: 0, type: 0,
+  name,
+  clock: 0,
+  hdisplay: width,
+  vdisplay: height,
+  vrefresh: 60,
+  htotal: width + 160,
+  vtotal: height + 40,
+  hsyncStart: width + 8,
+  hsyncEnd: width + 16,
+  vsyncStart: height + 1,
+  vsyncEnd: height + 4,
+  flags: 0,
+  type: 0,
 })
 
 const connector = (id, name, modes = [mode('1920x1080', 1920, 1080)]) => ({
-  id, type: 0, typeId: 1, name, connected: true, mmWidth: 300, mmHeight: 200,
-  crtcId: 0, modes, mode: pick_mode({ modes }), width: 1920, height: 1080,
+  id,
+  type: 0,
+  typeId: 1,
+  name,
+  connected: true,
+  mmWidth: 300,
+  mmHeight: 200,
+  crtcId: 0,
+  modes,
+  mode: pick_mode({ modes }),
+  width: 1920,
+  height: 1080,
   encoder: { encoderId: id + 100, crtcId: 0, possibleCrtcs: 0 },
 })
 
@@ -36,7 +50,6 @@ const card = (index, connectors) => ({
     connectors,
   },
 })
-
 
 await test('seat environment hints fill the server scope when no flag or file overrides them', () => {
   const hints = seat_env_hints({
@@ -92,7 +105,21 @@ await test('seat environment hints fill the server scope when no flag or file ov
 await test('explicit flags and config allowlists override environment hints', () => {
   const merged = merge_config(
     { cards: ['/dev/dri/card0'], outputs: ['DP-1'], vt: 3, vtMode: 'handover', autoActivate: true },
-    ['-cards', '/dev/dri/card2', '-outputs', 'HDMI-A-1,DP-2', '-vt', '4', '-vt-mode', 'none', '-no-auto-activate', '-lease-fd', '7', '-display-file', '/run/x/display.json'],
+    [
+      '-cards',
+      '/dev/dri/card2',
+      '-outputs',
+      'HDMI-A-1,DP-2',
+      '-vt',
+      '4',
+      '-vt-mode',
+      'none',
+      '-no-auto-activate',
+      '-lease-fd',
+      '7',
+      '-display-file',
+      '/run/x/display.json',
+    ],
     { DOMINUX_SEAT_CARDS: '/dev/dri/card9', DOMINUX_VT: '9', DOMINUX_VT_MODE: 'seat' },
   )
   assert.deepEqual(merged.cards, ['/dev/dri/card2'])
@@ -169,4 +196,3 @@ await test('hotplug events for cards outside the seat are ignored', () => {
   assert.equal(route_drm_event(state, { type: DRM_EVENT_HOTPLUG, cardIndex: 0 }, { now: () => 10 }), true)
   assert.equal(backend.hotplugSchedule.size, 1)
 })
-

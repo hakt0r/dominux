@@ -1,4 +1,4 @@
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { Command, execPath } from 'rt:process'
 import { run_worker, worker_exit_code } from '../src/service/worker.js'
 
@@ -38,7 +38,10 @@ await test('worker bootstrap rejects missing names, unknown workers and missing 
   assert.equal(missing_name, 2)
   const unknown = await run_worker('ghost', { env: worker_env(), install_signals: () => () => {} })
   assert.equal(unknown, 2)
-  const no_runtime = await run_worker('dbus', { env: { DOMINUX_SERVICE_STATE_DIR: '/tmp/x' }, install_signals: () => () => {} })
+  const no_runtime = await run_worker('dbus', {
+    env: { DOMINUX_SERVICE_STATE_DIR: '/tmp/x' },
+    install_signals: () => () => {},
+  })
   assert.equal(no_runtime, 2)
 })
 

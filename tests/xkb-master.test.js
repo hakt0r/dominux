@@ -1,7 +1,7 @@
 // xkb-master — XKB deviceSpec routing and per-master modifier, group, LED and
 // repeat state over one shared keymap model.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { CORE } from 'rt:x11/server/protocol/opcodes.js'
 import { XINPUT, XINPUT_HIERARCHY } from 'rt:x11/server/protocol/xinput.js'
 import { XKB, XKB_EVENT, XKB_EVENT_MASK } from 'rt:x11/server/protocol/xkb.js'
@@ -24,8 +24,15 @@ const add_master_body = (name) => {
   const bytes = [...new TextEncoder().encode(name)]
   const words = Math.ceil((8 + bytes.length) / 4)
   const padding = words * 4 - 8 - bytes.length
-  return [...u16(XINPUT_HIERARCHY.AddMaster), ...u16(words), ...u16(bytes.length), 0, 1,
-    ...bytes, ...new Array(padding).fill(0)]
+  return [
+    ...u16(XINPUT_HIERARCHY.AddMaster),
+    ...u16(words),
+    ...u16(bytes.length),
+    0,
+    1,
+    ...bytes,
+    ...new Array(padding).fill(0),
+  ]
 }
 
 const scene = () => {
@@ -43,9 +50,12 @@ const get_state = (state, client, xkb, device) =>
 const latch = (state, client, xkb, device, fields) => {
   const body = [
     ...u16(device),
-    fields.affectModLocks ?? 0, fields.modLocks ?? 0,
-    fields.lockGroup ? 1 : 0, fields.groupLock ?? 0,
-    fields.affectModLatches ?? 0, fields.modLatches ?? 0,
+    fields.affectModLocks ?? 0,
+    fields.modLocks ?? 0,
+    fields.lockGroup ? 1 : 0,
+    fields.groupLock ?? 0,
+    fields.affectModLatches ?? 0,
+    fields.modLatches ?? 0,
     0,
     fields.latchGroup ? 1 : 0,
     ...u16(fields.groupLatch ?? 0),
@@ -98,8 +108,14 @@ await test('modifier and lock state is per master while the core aliases stay in
 await test('LatchLockState targets the selected master keyboard', () => {
   const { state, client, xkb, second } = scene()
   const response = latch(state, client, xkb, 7, {
-    affectModLocks: 0x05, modLocks: 0x05, lockGroup: true, groupLock: 1,
-    affectModLatches: 0x02, modLatches: 0x02, latchGroup: true, groupLatch: 0,
+    affectModLocks: 0x05,
+    modLocks: 0x05,
+    lockGroup: true,
+    groupLock: 1,
+    affectModLatches: 0x02,
+    modLatches: 0x02,
+    latchGroup: true,
+    groupLatch: 0,
   })
   assert.equal(response, null, 'the request succeeds')
   assert.equal(second.keyboard.lockedMods & 0x05, 0x05, 'the second keyboard locked mods changed')
@@ -145,8 +161,23 @@ await test('indicator state and named indicators are isolated per master', () =>
 
   const atom = view(send(state, client, request(CORE.InternAtom, 0, named_body('Caps Lock'))).bytes).getUint32(8, true)
   const body = [
-    ...u16(7), ...u16(0), ...u16(0), ...u16(0), ...u32(atom),
-    1, 0, 0, 0, 0, 0, 0, 0, 0, 0, ...u16(0), ...u32(0),
+    ...u16(7),
+    ...u16(0),
+    ...u16(0),
+    ...u16(0),
+    ...u32(atom),
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    ...u16(0),
+    ...u32(0),
   ]
   assert.equal(send(state, client, request(xkb, XKB.SetNamedIndicator, body)), null)
   const after = get_indicator_state(state, client, xkb, 7)
@@ -158,7 +189,12 @@ await test('indicator state and named indicators are isolated per master', () =>
 await test('StateNotify events name the keyboard master that changed', () => {
   const { state, client, xkb, second } = scene()
   const select = [
-    ...u16(7), ...u16(0x0fff), ...u16(0), ...u16(1 << 2), ...u16(0), ...u16(0),
+    ...u16(7),
+    ...u16(0x0fff),
+    ...u16(0),
+    ...u16(1 << 2),
+    ...u16(0),
+    ...u16(0),
   ]
   send(state, client, request(xkb, XKB.SelectEvents, select))
   client.out.length = 0

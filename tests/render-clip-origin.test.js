@@ -1,11 +1,22 @@
 // render-clip-origin — a picture keeps one clip origin, and ChangePicture moves
 // it after the rectangles are set. Xvfb is the reference for every assertion.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { merge_rects } from '../src/server/render_ops.js'
 import {
-  SIZE, BLACK, WHITE, RED, setup, fill, clip_rectangles, clip_everything_away,
-  change_origin, change_repeat, pixels_of, at, opaque,
+  at,
+  BLACK,
+  change_origin,
+  change_repeat,
+  clip_everything_away,
+  clip_rectangles,
+  fill,
+  opaque,
+  pixels_of,
+  RED,
+  setup,
+  SIZE,
+  WHITE,
 } from './fixtures/render-clip.js'
 
 const ROW = { x: 0, y: 2, width: SIZE, height: 2 }

@@ -1,5 +1,15 @@
 export const EVENT_OFFSETS = Object.freeze({
-  type: 0, a: 4, b: 8, c: 12, d: 16, width: 20, height: 24, stride: 28, format: 32, fd: 36, text: 40,
+  type: 0,
+  a: 4,
+  b: 8,
+  c: 12,
+  d: 16,
+  width: 20,
+  height: 24,
+  stride: 28,
+  format: 32,
+  fd: 36,
+  text: 40,
 })
 export const DXWL_TEXT = 256
 export const EVENT_BYTES = EVENT_OFFSETS.text + DXWL_TEXT
@@ -19,7 +29,16 @@ const EVENT_NAMES = `CLIENT_ADD CLIENT_DEL SEAT SURFACE_NEW SURFACE_DEL TOPLEVEL
   LAYER_UNMAP SCREENCOPY_FRAME SCREENCOPY_COPY`.trim().split(/\s+/)
 export const EVENT_TYPES = Object.freeze(Object.fromEntries(EVENT_NAMES.map((name, index) => [name, index + 1])))
 
-export const WINDOW_ACTIONS = Object.freeze({ MAXIMIZE: 1, UNSET_MAXIMIZE: 2, FULLSCREEN: 3, UNSET_FULLSCREEN: 4, MINIMIZE: 5, MOVE: 6, RESIZE: 7, SHOW_MENU: 8 })
+export const WINDOW_ACTIONS = Object.freeze({
+  MAXIMIZE: 1,
+  UNSET_MAXIMIZE: 2,
+  FULLSCREEN: 3,
+  UNSET_FULLSCREEN: 4,
+  MINIMIZE: 5,
+  MOVE: 6,
+  RESIZE: 7,
+  SHOW_MENU: 8,
+})
 export const CONSTRAINT_KINDS = Object.freeze({ LOCK: 1, CONFINE: 2 })
 export const CONSTRAINT_LIFETIMES = Object.freeze({ ONESHOT: 1, PERSISTENT: 2 })
 export const SEAT_CAPABILITIES = Object.freeze({ POINTER: 1, KEYBOARD: 2, TOUCH: 4 })
@@ -42,9 +61,16 @@ export const parse_event = (bytes) => {
   const s = (offset) => view.getInt32(offset, true)
   const u = (offset) => view.getUint32(offset, true)
   return {
-    type: s(EVENT_OFFSETS.type), a: s(EVENT_OFFSETS.a), b: s(EVENT_OFFSETS.b), c: s(EVENT_OFFSETS.c), d: s(EVENT_OFFSETS.d),
-    width: u(EVENT_OFFSETS.width), height: u(EVENT_OFFSETS.height), stride: u(EVENT_OFFSETS.stride),
-    format: u(EVENT_OFFSETS.format), fd: s(EVENT_OFFSETS.fd),
+    type: s(EVENT_OFFSETS.type),
+    a: s(EVENT_OFFSETS.a),
+    b: s(EVENT_OFFSETS.b),
+    c: s(EVENT_OFFSETS.c),
+    d: s(EVENT_OFFSETS.d),
+    width: u(EVENT_OFFSETS.width),
+    height: u(EVENT_OFFSETS.height),
+    stride: u(EVENT_OFFSETS.stride),
+    format: u(EVENT_OFFSETS.format),
+    fd: s(EVENT_OFFSETS.fd),
     text: text_of(bytes.subarray(EVENT_OFFSETS.text, EVENT_OFFSETS.text + DXWL_TEXT)),
   }
 }

@@ -1,6 +1,6 @@
 // launcher hosts — ~/.ssh/config Host blocks as searchable host objects.
 
-import { test, assert } from 'test:runner'
+import { assert, test } from 'test:runner'
 import { host_object, parse_ssh_config, scan_hosts, ssh_config_path } from '../src/launcher/catalogs/hosts.js'
 
 const CONFIG = `# my hosts
@@ -47,7 +47,10 @@ test('directives before any Host block are ignored', () => {
 })
 
 test('the detail line reads user@host:port and falls back to the alias', () => {
-  assert.equal(host_object({ alias: 'host1', hostname: 'host1.local', user: 'anx', port: '2222' }).detail, 'anx@host1.local:2222')
+  assert.equal(
+    host_object({ alias: 'host1', hostname: 'host1.local', user: 'anx', port: '2222' }).detail,
+    'anx@host1.local:2222',
+  )
   assert.equal(host_object({ alias: 'host1', hostname: '', user: '', port: '' }).detail, 'host1')
   assert.equal(host_object({ alias: 'a', hostname: 'h', user: '', port: '22' }).detail, 'h:22')
 })
@@ -62,7 +65,15 @@ test('host objects are typed, sourced and frozen', () => {
 })
 
 test('a missing or unreadable ssh config is an empty catalog', async () => {
-  assert.deepEqual(await scan_hosts({ path: '/nope', read: async () => { throw new Error('gone') } }), [])
+  assert.deepEqual(
+    await scan_hosts({
+      path: '/nope',
+      read: async () => {
+        throw new Error('gone')
+      },
+    }),
+    [],
+  )
 })
 
 test('a scan reads the file and maps every host', async () => {
