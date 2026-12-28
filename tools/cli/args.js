@@ -1,17 +1,10 @@
 // args — the smallest argument parser that covers the CLI surface.
-
-const BOOLEANS = new Set([
-  'help', 'version', 'json', 'quiet', 'verbose', 'force', 'yes', 'dry-run', 'now', 'tui',
+const BOOLEANS = new Set(['help', 'version', 'json', 'quiet', 'verbose', 'force', 'yes', 'dry-run', 'now', 'tui',
   'plain', 'sign', 'check', 'system', 'service', 'nested', 'headless', 'no-service',
-  'no-strip', 'no-deploy', 'allow-dirty', 'h', 'inherit', 'bundle', 'plan', 'stop', 'session-list',
-  'html', 'webkit', 'daemon', 'reindex',
-])
-
+  'no-strip', 'no-deploy', 'allow-dirty', 'h', 'inherit', 'bundle', 'plan', 'stop', 'session-list', 'html', 'webkit', 'daemon', 'reindex',])
 const camel = (name) => name.replace(/-([a-z])/g, (_, letter) => letter.toUpperCase())
-
 export const parse = (argv = []) => {
-  const flags = {}
-  const positional = []
+  const flags = {}, positional = []
   for (let index = 0; index < argv.length; index++) {
     const arg = String(argv[index])
     if (arg === '--') {
@@ -22,8 +15,7 @@ export const parse = (argv = []) => {
       positional.push(arg)
       continue
     }
-    const trimmed = arg.replace(/^--?/, '')
-    const equals = trimmed.indexOf('=')
+    const trimmed = arg.replace(/^--?/, ''), equals = trimmed.indexOf('=')
     if (equals >= 0) {
       flags[camel(trimmed.slice(0, equals))] = trimmed.slice(equals + 1)
       continue

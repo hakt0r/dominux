@@ -32,49 +32,21 @@ export const OBEX_SESSION_IFACE = 'org.bluez.obex.Session1'
 export const OBEX_TRANSFER_IFACE = 'org.bluez.obex.Transfer1'
 export const OBEX_AGENT_MANAGER_IFACE = 'org.bluez.obex.AgentManager1'
 export const OBEX_AGENT_IFACE = 'org.bluez.obex.Agent1'
-
-export const ERROR = Object.freeze({
-  AlreadyExists: 'org.bluez.Error.AlreadyExists',
-  DoesNotExist: 'org.bluez.Error.DoesNotExist',
-  Failed: 'org.bluez.Error.Failed',
-  InProgress: 'org.bluez.Error.InProgress',
-  InvalidArguments: 'org.bluez.Error.InvalidArguments',
-  NotAuthorized: 'org.bluez.Error.NotAuthorized',
-  NotAvailable: 'org.bluez.Error.NotAvailable',
-  NotConnected: 'org.bluez.Error.NotConnected',
-  NotReady: 'org.bluez.Error.NotReady',
-  NotSupported: 'org.bluez.Error.NotSupported',
-  Rejected: 'org.bluez.Error.Rejected',
-  Canceled: 'org.bluez.Error.Canceled',
-  UnknownMethod: 'org.freedesktop.DBus.Error.UnknownMethod',
-  UnknownObject: 'org.freedesktop.DBus.Error.UnknownObject',
-  UnknownInterface: 'org.freedesktop.DBus.Error.UnknownInterface',
-  InvalidArgs: 'org.freedesktop.DBus.Error.InvalidArgs',
-  NoReply: 'org.freedesktop.DBus.Error.NoReply',
-  ServiceUnknown: 'org.freedesktop.DBus.Error.ServiceUnknown',
-  NameExists: 'org.freedesktop.DBus.Error.NameExists',
-})
-
+export const ERROR = Object.freeze({ AlreadyExists: 'org.bluez.Error.AlreadyExists', DoesNotExist: 'org.bluez.Error.DoesNotExist', Failed: 'org.bluez.Error.Failed', InProgress: 'org.bluez.Error.InProgress',
+  InvalidArguments: 'org.bluez.Error.InvalidArguments', NotAuthorized: 'org.bluez.Error.NotAuthorized',
+  NotAvailable: 'org.bluez.Error.NotAvailable', NotConnected: 'org.bluez.Error.NotConnected',
+  NotReady: 'org.bluez.Error.NotReady', NotSupported: 'org.bluez.Error.NotSupported',
+  Rejected: 'org.bluez.Error.Rejected', Canceled: 'org.bluez.Error.Canceled',
+  UnknownMethod: 'org.freedesktop.DBus.Error.UnknownMethod', UnknownObject: 'org.freedesktop.DBus.Error.UnknownObject',
+  UnknownInterface: 'org.freedesktop.DBus.Error.UnknownInterface', InvalidArgs: 'org.freedesktop.DBus.Error.InvalidArgs',
+  NoReply: 'org.freedesktop.DBus.Error.NoReply', ServiceUnknown: 'org.freedesktop.DBus.Error.ServiceUnknown',
+  NameExists: 'org.freedesktop.DBus.Error.NameExists', })
 const DOTTED_NAME = /^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)+$/
-
-export const named_error = (name, detail = '') => {
-  const error = new Error(detail || name)
+export const named_error = (name, detail = '') => { const error = new Error(detail || name)
   error.name = name
-  return error
-}
-
-export const bluez_error = (name, detail = '') => {
-  const resolved = Object.hasOwn(ERROR, name) ? ERROR[name] : name
-  return named_error(resolved, detail)
-}
-
-export const error_name = (error) => {
-  const name = error?.name
-  if (typeof name === 'string' && DOTTED_NAME.test(name)) return name
-  return ERROR.Failed
-}
-
-export const error_reason = (error) => {
-  if (typeof error?.message === 'string' && error.message !== '') return error.message
-  return error_name(error)
-}
+  return error }
+export const bluez_error = (name, detail = '') => named_error(Object.hasOwn(ERROR, name) ? ERROR[name] : name, detail)
+export const error_name = (error) => { const name = error?.name
+  return typeof name === 'string' && DOTTED_NAME.test(name) ? name : ERROR.Failed }
+export const error_reason = (error) => { if (typeof error?.message === 'string' && error.message !== '') return error.message
+  return error_name(error) }

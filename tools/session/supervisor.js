@@ -9,15 +9,9 @@ import { create_supervisor, result_code } from '../../src/service/supervisor.js'
 import { scope_roots, service_environment } from '../../src/service/settings.js'
 import { LOG } from '../session/report.js'
 import { session_label } from './runtime.js'
-
 const the_error = (error) => error
-
 export const PROMPT_STOP_SEC = 0.3
-const PROMPT_UNITS = new Set(['bar', 'launcher'])
-
-const shell_safe = /^[\w@%+=:,./-]+$/
-
-const shell_join = (parts) =>
+const PROMPT_UNITS = new Set(['bar', 'launcher']), shell_safe = /^[\w@%+=:,./-]+$/, shell_join = (parts) =>
   parts.map((part) => (shell_safe.test(part) ? part : `'${String(part).replace(/'/g, `'\\''`)}'`)).join(' ')
 
 const shim_env_of = (shim_path, base) => {
@@ -140,3 +134,7 @@ export const finish_supervisor = async (supervisor, result, flags) => {
   }
   return result_code(result, flag_set(flags, 'service'))
 }
+
+
+
+

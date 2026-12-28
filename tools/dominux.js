@@ -1,32 +1,13 @@
 // dominux — the launcher, installer and session control surface.
-
 import { args, exit } from 'rt:os'
 import { parse } from './cli/args.js'
 import { help_for } from './cli/help.js'
 import { VERSION, HOMEPAGE_URL, is_tty } from './cli/paths.js'
-
-const COMMANDS = Object.freeze({
-  ui: './tui/launcher.js',
-  install: './cli/install.js',
-  update: './cli/update.js',
-  service: './cli/service.js',
-  subsystem: './cli/subsystem.js',
-  session: './cli/session.js',
-  mesh: './cli/mesh.js',
-  seat: './cli/seat.js',
-  audio: './cli/audio.js',
-  bar: './cli/bar.js',
-  display: './cli/display.js',
-  launcher: './cli/launcher.js',
-  dm: './cli/dm.js',
-  greeter: './cli/greeter.js',
-  bundle: './cli/bundle.js',
-  doctor: './cli/doctor.js',
-  verify: './cli/update.js',
-  version: null,
-  help: null,
-})
-
+const COMMANDS = Object.freeze({ ui: './tui/launcher.js', install: './cli/install.js', update: './cli/update.js',
+  service: './cli/service.js', subsystem: './cli/subsystem.js', session: './cli/session.js', mesh: './cli/mesh.js',
+  seat: './cli/seat.js', audio: './cli/audio.js', bar: './cli/bar.js', display: './cli/display.js',
+  launcher: './cli/launcher.js', dm: './cli/dm.js', greeter: './cli/greeter.js', bundle: './cli/bundle.js',
+  doctor: './cli/doctor.js', verify: './cli/update.js', version: null, help: null,})
 const HELP = `dominux ${VERSION}
 
 usage: dominux [command] [flags]
@@ -54,20 +35,16 @@ usage: dominux [command] [flags]
 flags: --plain  --json  --yes  --force  --dry-run  --now
 home:  ${HOMEPAGE_URL}
 `
-
 const the_error = (error) => error
-
 const load = async (path) => {
   const module = await (path === COMMANDS.greeter ? import('./cli/greeter.js') : import(path)).catch(the_error)
   return module instanceof Error ? module : module
 }
-
 const report = (module) => {
   console.error(`dominux: command module missing (${module.message})`)
   console.error('dominux: the install is incomplete; run `dominux update` or reinstall')
   return 1
 }
-
 const dispatch = async (verb, argv, flags) => {
   if (verb === 'help') {
     const text = help_for(argv[0])
@@ -97,7 +74,6 @@ const dispatch = async (verb, argv, flags) => {
   }
   return (await module.run(argv, flags)) ?? 0
 }
-
 export const main = async () => {
   const argv = args().slice(1)
   const { flags, positional } = parse(argv)
@@ -108,6 +84,5 @@ export const main = async () => {
   if (await is_tty()) return dispatch('ui', [], flags)
   return dispatch('ui', [], { ...flags, plain: true })
 }
-
 const code = await main()
 if (code !== 0) exit(code)

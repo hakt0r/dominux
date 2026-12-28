@@ -8,21 +8,9 @@ import { read_services_config, merge_choices, services_config_path } from '../se
 import { flag_service_choices } from './config.js'
 import { normalize } from '../../src/service/definition.js'
 import { build_plan } from '../../src/service/plan.js'
-
-const COMPONENT_SERVICES = Object.freeze({
-  dbus: 'dbus',
-  sound: 'audio',
-  portal: 'portal',
-  secrets: 'secrets',
-  wm: 'wm',
-  launcher: 'launcher',
-  notify: 'notify',
-  sni: 'sni',
-})
-
-const PROFILE_DRIVEN = new Set(['wm', 'launcher', 'bar', 'server'])
-const SKIP_BY_DEFAULT = new Set(['portal'])
-const SYSTEM_UNTIL_BUILTIN_LANDS = new Set(['audio'])
+const COMPONENT_SERVICES = Object.freeze({ dbus: 'dbus', sound: 'audio', portal: 'portal', secrets: 'secrets', wm: 'wm',
+  launcher: 'launcher', notify: 'notify', sni: 'sni',})
+const PROFILE_DRIVEN = new Set(['wm', 'launcher', 'bar', 'server']), SKIP_BY_DEFAULT = new Set(['portal']), SYSTEM_UNTIL_BUILTIN_LANDS = new Set(['audio'])
 const the_null = () => null
 const mapped_services = (value) => {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return {}
@@ -35,16 +23,12 @@ const file_choices = async (path) => {
   if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return {}
   return mapped_services(parsed.services !== undefined && typeof parsed.services === 'object' ? parsed.services : parsed)
 }
-
 export const load_session_overrides = async (config_dir, profile, flags = null) => {
-  const path = services_config_path(config_dir)
-  const read = await read_services_config(path)
-  const flag_choices = flag_service_choices(flags ?? {})
+  const path = services_config_path(config_dir), read = await read_services_config(path), flag_choices = flag_service_choices(flags ?? {})
   if (flag_choices instanceof Error) return flag_choices
   const fromFile = await file_choices(path)
   return merge_choices(read.services, fromFile, mapped_services(profile?.services), flag_choices)
 }
-
 const candidate_names = ({ profile, wm_command, resident, bar_command, server, wayland, services }) => {
   const names = new Set()
   if (server !== null) names.add('server')
@@ -67,41 +51,22 @@ const candidate_names = ({ profile, wm_command, resident, bar_command, server, w
   }
   return names
 }
-
 const normalize_raw = (raw) => normalize(raw).definition ?? null
-
 const app_units = (profile, known) => {
   const base = BY_NAME.apps
   if (base === undefined || !Array.isArray(profile.apps)) return []
   const units = []
   for (const [index, command] of profile.apps.entries()) {
-    const raw = {
-      ...base,
-      name: `app-${index + 1}`,
-      description: String(command),
-      exec: { binary: '/bin/sh', args: ['-c', String(command)] },
-      after: ['wm'],
-      enabledBy: [],
-    }
+    const raw = {...base, name: `app-${index + 1}`, description: String(command),
+      exec: { binary: '/bin/sh', args: ['-c', String(command)] }, after: ['wm'], enabledBy: [],}
     const definition = normalize_raw(raw)
     if (definition === null) continue
-    units.push({
-      name: definition.name,
-      definition,
-      mode: 'system',
-      enabled: true,
-      binary: '/bin/sh',
-      exec: definition.exec,
-      host: null,
-      manager: 'session',
-      reason: null,
-      shell: String(command),
-    })
+    units.push({ name: definition.name, definition, mode: 'system', enabled: true, binary: '/bin/sh',
+      exec: definition.exec, host: null, manager: 'session', reason: null, shell: String(command),})
     known.push(definition)
   }
   return units
 }
-
 const profile_unit = (resolved, overrides) => {
   const unit = { ...resolved, definition: resolved.definition, ...overrides }
   if (resolved.reason === 'missing' && PROFILE_DRIVEN.has(resolved.name)) {
@@ -109,18 +74,13 @@ const profile_unit = (resolved, overrides) => {
   }
   return unit
 }
-
 const live_dbussystem_socket = (raw, context) => raw?.name === 'dbus-system' &&
   (raw.sockets ?? []).some((socket) => typeof socket.path === 'string' && socket.path.startsWith('/') &&
-    (typeof context.live_sockets?.has === 'function'
-      ? context.live_sockets.has(socket.path)
-      : (context.live_sockets ?? []).includes(socket.path)))
-
+    (typeof context.live_sockets?.has === 'function' ? context.live_sockets.has(socket.path): (context.live_sockets ?? []).includes(socket.path)))
 const safe_context = (raw, context) => {
   if (!live_dbussystem_socket(raw, context) || context.services?.['dbus-system'] === 'off') return context
   return { ...context, services: { ...(context.services ?? {}), 'dbus-system': 'inherit' } }
 }
-
 const resolved_unit = async (name, context, known) => {
   const raw = BY_NAME[name]
   if (raw === undefined) return []
@@ -135,33 +95,20 @@ const resolved_unit = async (name, context, known) => {
   if (unit.mode === 'inherit' || unit.mode === 'builtin' || unit.mode === 'system' || unit.mode === 'bundle') {
     unit.argv = unit.mode === 'inherit' ? null : await argv_for_exec(resolved.exec)
   }
-  const helpers = helper_definitions(resolved.definition, resolved, context)
-  const extra = []
+  const helpers = helper_definitions(resolved.definition, resolved, context), extra = []
   for (const helper_raw of helpers) {
     const definition = normalize_raw(helper_raw)
     if (definition === null) continue
     known.push(definition)
-    extra.push({
-      name: definition.name,
-      definition,
-      mode: 'system',
-      enabled: true,
-      binary: definition.exec.binary,
-      exec: definition.exec,
-      host: null,
-      manager: 'session',
-      reason: null,
-      argv: await argv_for_exec(definition.exec),
-    })
+    extra.push({ name: definition.name, definition, mode: 'system', enabled: true, binary: definition.exec.binary,
+      exec: definition.exec, host: null, manager: 'session', reason: null, argv: await argv_for_exec(definition.exec),})
   }
   return [unit, ...extra]
 }
-
 const apply_profile_exec = async ({ units, profile, wm_command, resident, bar_command, server_argv, external_server }) => {
   const by_name = new Map(units.map((unit) => [unit.name, unit]))
   const ensure = (name, make) => {
-    const existing = by_name.get(name)
-    const unit = make(existing)
+    const existing = by_name.get(name), unit = make(existing)
     if (unit === null) by_name.delete(name)
     else by_name.set(name, unit)
   }
@@ -180,35 +127,24 @@ const apply_profile_exec = async ({ units, profile, wm_command, resident, bar_co
   })
   return units.map((unit) => by_name.get(unit.name)).filter(Boolean)
 }
-
 const catalog_index = new Map(CATALOG.map((entry, index) => [entry.name, index]))
-
 const rank_of = (unit) => {
   if (catalog_index.has(unit.name)) return catalog_index.get(unit.name)
   const anchor = (unit.definition?.after ?? []).find((dep) => catalog_index.has(dep))
   return anchor === undefined ? CATALOG.length + 1 : catalog_index.get(anchor) + 0.1
 }
-
 const sorted_units = (units) => [...units].sort((left, right) => rank_of(left) - rank_of(right))
-
 export const build_session_services = async (prepared) => {
-  const {
-    profile, context, runtime, wayland, wm_command, resident, bar_command, apps,
-    server_argv, external_server, overrides,
-  } = prepared
+  const { profile, context, runtime, wayland, wm_command, resident, bar_command, apps, server_argv, external_server, overrides,} = prepared
   const names = candidate_names({ profile, wm_command, resident, bar_command, server: server_argv ?? (external_server === true ? [] : null), wayland, services: overrides })
   const managed_by = managed_by_of({ managed_by: context.managed_by ?? env('DOMINUX_MANAGED_BY') ?? 'auto' })
   const probe_entries = [...names].map((name) => BY_NAME[name]).filter((entry) => entry !== undefined)
   const systemd_context = managed_by === 'session' || context.systemd_probe === false
     ? {}
     : await probe_systemd(probe_entries, { run: prepared.systemd_run, uid: context.uid, root: prepared.root }).catch(() => ({}))
-  const resolve_context = {
-    ...context, ...systemd_context, runtime, profile: profile.name, services: overrides, enabled: names,
-    wayland: wayland?.active === true, managed_by,
-  }
-  const known = [...CATALOG]
-  const units = []
-  const errors = []
+  const resolve_context = {...context, ...systemd_context, runtime, profile: profile.name, services: overrides, enabled: names,
+    wayland: wayland?.active === true, managed_by,}
+  const known = [...CATALOG], units = [], errors = []
   for (const name of names) {
     const produced = await resolved_unit(name, resolve_context, known)
     for (const item of produced) {

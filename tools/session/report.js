@@ -4,14 +4,9 @@ import { WAYLAND_LIB } from '../cli/layout.js'
 import { MODES, package_manager, packages_for } from '../session/components.js'
 import { shell_join, summarize } from '../session/plan.js'
 import { spawn_shell, describe_status } from '../session/children.js'
-
 export const LOG = `${STATE_DIR}/dominux.log`
-const the_null = () => null
-
-const command_line = (argv) => shell_join(argv)
-const service_command = (unit) =>
+const the_null = () => null, command_line = (argv) => shell_join(argv), service_command = (unit) =>
   unit.shell ?? (Array.isArray(unit.argv) ? command_line(unit.argv) : unit.exec?.builtin ? `builtin:${unit.exec.builtin}` : unit.binary ?? '')
-
 export const print_plan = ({ display, session, profile, resolved, argv, wm, bar, apps, theme, log, binaries, wayland, mode, services }) => {
   console.log(`session:  ${session} (${profile.label})`)
   console.log(`display:  :${display}${mode === 'attach' ? ' (attached)' : ''}`)
@@ -38,7 +33,6 @@ export const print_plan = ({ display, session, profile, resolved, argv, wm, bar,
   for (const app of apps) console.log(`app:      ${app}`)
   console.log(`log:      ${log}`)
 }
-
 // A theme command that fails is otherwise invisible: the desktop simply comes up
 // without the wallpaper or the terminal palette and no one knows why.
 const report_theme = (command) => (status) => {
@@ -46,22 +40,18 @@ const report_theme = (command) => (status) => {
   console.error(`dominux: theme ${command.id} exited (${describe_status(status)})`)
   return null
 }
-
 export const start_theme = async (commands, env) => {
   for (const command of commands) {
-    const child = spawn_shell(command_line(command.argv), env)
-    const observed = child.status.then(report_theme(command), report_theme(command))
+    const child = spawn_shell(command_line(command.argv), env), observed = child.status.then(report_theme(command), report_theme(command))
     if (command.id === 'xresources') await observed
   }
 }
-
 // A crash or a stalled session ends in a service restart, and the previous log
 // is the only record of why: keep it as dominux.log.1 instead of truncating.
 export const rotate_log = async () => {
   await rename(LOG, `${LOG}.1`).catch(the_null)
   await writeFile(LOG, '')
 }
-
 export const tail = async (lines = 20) => {
   const text = await readFile(LOG, { encoding: 'utf8' }).catch(the_null)
   if (text === null) return '(no log)'

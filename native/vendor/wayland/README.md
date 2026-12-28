@@ -1,9 +1,9 @@
 # wayland (vendored)
 
-libwayland-server 1.26.0 is vendored as rung (c) per `docs/specs/VENDORING.md`
-§2.1: pinned upstream C source is built into a deterministic static archive and
-statically linked into `libdominux-wl.so.1`. The upstream `COPYING` license is
-kept verbatim as `LICENSE`.
+libwayland-server 1.26.0 is vendored as rung (c): pinned upstream C source is
+built into a deterministic static archive and statically linked into
+`libdominux-wl.so.1`. The upstream `COPYING` license is kept verbatim as
+`LICENSE`.
 
 Included from upstream `src/`: `wayland-util.c`, `wayland-server.c`,
 `wayland-shm.c`, `event-loop.c`, `connection.c`, `wayland-os.c` and their

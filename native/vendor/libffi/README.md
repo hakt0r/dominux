@@ -1,8 +1,8 @@
 # libffi (vendored)
 
-libffi 3.4.6 is vendored as rung (c) per `docs/specs/VENDORING.md` §2.1 and
-statically linked with libwayland-server into `libdominux-wl.so.1`. The
-upstream `LICENSE` (MIT) is kept verbatim.
+libffi 3.4.6 is vendored as rung (c) and statically linked with
+libwayland-server into `libdominux-wl.so.1`. The upstream `LICENSE` (MIT) is
+kept verbatim.
 
 Included: generic core sources (`prep_cif.c`, `types.c`, `raw_api.c`,
 `java_raw_api.c`, `closures.c`, `tramp.c`, `dlmalloc.c`) and the

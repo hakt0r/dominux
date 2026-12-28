@@ -1,54 +1,22 @@
-// netlink-libc — the rt:ffi transport behind the NETLINK_KOBJECT_UEVENT
-// listener. Kept separate so the listener logic stays pure and testable.
-
 import { dlopen, isPointer, pointerHandle, readMemory, writeMemory } from 'rt:ffi'
-import {
-  AF_NETLINK,
-  MSG_DONTWAIT,
-  NETLINK_KOBJECT_UEVENT,
-  RECV_BUFFER_BYTES,
-  SOCK_DGRAM,
-  UEVENT_GROUP,
-  encode_sockaddr_nl,
-} from './netlink.js'
-
-const LIBC = 'libc.so.6'
-const EAGAIN = 11
-const EWOULDBLOCK = 11
-
-const the_error = (error) => error
-const noop = () => {}
-const decoder = new TextDecoder()
+import { AF_NETLINK, MSG_DONTWAIT, NETLINK_KOBJECT_UEVENT, RECV_BUFFER_BYTES, SOCK_DGRAM, UEVENT_GROUP, encode_sockaddr_nl,} from './netlink.js'
+const LIBC = 'libc.so.6', EAGAIN = 11, EWOULDBLOCK = 11, the_error = (error) => error, noop = () => {}, decoder = new TextDecoder()
 const is_null = (value) => !isPointer(value) || pointerHandle(value) === 0
-
-const SYMBOLS = Object.freeze({
-  socket: 'i32(i32,i32,i32)',
-  bind: 'i32(i32,ptr,i32)',
-  recv: 'i64(i32,ptr,i64,i32)',
-  close: 'i32(i32)',
-  malloc: 'ptr(i64)',
-  free: 'void(ptr)',
-  errno_location: 'ptr()',
-  strerror: 'ptr(i32)',
-})
-
+const SYMBOLS = Object.freeze({ socket: 'i32(i32,i32,i32)', bind: 'i32(i32,ptr,i32)', recv: 'i64(i32,ptr,i64,i32)', close: 'i32(i32)',
+  malloc: 'ptr(i64)', free: 'void(ptr)', errno_location: 'ptr()', strerror: 'ptr(i32)',})
 const resolve_calls = async (lib) => {
-  const entries = await Promise.all(Object.entries(SYMBOLS).map(async ([name, signature]) => {
-    const symbol = await lib.symbol(name === 'errno_location' ? '__errno_location' : name, signature).catch(the_error)
-    return [name, symbol]
-  }))
+  const entries = await Promise.all(Object.entries(SYMBOLS).map(async ([name, signature]) => [
+    name, await lib.symbol(name === 'errno_location' ? '__errno_location' : name, signature).catch(the_error),]))
   const failed = entries.find(([, symbol]) => symbol instanceof Error)
   if (failed !== undefined) throw failed[1]
   return Object.fromEntries(entries)
 }
-
 const errno_of = async (calls) => {
   const ptr = await calls.errno_location.call().catch(() => null)
   if (ptr === null || is_null(ptr)) return -1
   const bytes = await readMemory(ptr, 4).catch(() => null)
   return bytes === null ? -1 : new DataView(bytes.buffer, bytes.byteOffset, 4).getInt32(0, true)
 }
-
 const strerror_text = async (calls, code) => {
   const ptr = await calls.strerror.call(code).catch(() => null)
   if (ptr === null || is_null(ptr)) return `errno ${code}`
@@ -57,12 +25,10 @@ const strerror_text = async (calls, code) => {
   const end = bytes.indexOf(0)
   return decoder.decode(end < 0 ? bytes : bytes.subarray(0, end))
 }
-
 const current_error = async (calls, label) => {
   const code = await errno_of(calls)
   return new Error(`${label}: ${await strerror_text(calls, code)} (errno ${code})`)
 }
-
 const free_state = async (state) => {
   const calls = state.calls
   if (calls !== null) {
@@ -75,14 +41,7 @@ const free_state = async (state) => {
   state.lib = null
   state.calls = null
 }
-
-export const create_libc_transport = ({
-  load = dlopen,
-  library = LIBC,
-  groups = UEVENT_GROUP,
-  pid = 0,
-  capacity = RECV_BUFFER_BYTES,
-} = {}) => {
+export const create_libc_transport = ({ load = dlopen, library = LIBC, groups = UEVENT_GROUP, pid = 0, capacity = RECV_BUFFER_BYTES,} = {}) => {
   const state = { lib: null, calls: null, fd: -1, buffer: null, address: null }
   const open = async () => {
     const lib = await load(library).catch(the_error)
@@ -106,14 +65,12 @@ export const create_libc_transport = ({
   const bind = async (fd) => {
     const calls = state.calls
     if (calls === null) return new Error('uevent: transport is not open')
-    const bytes = encode_sockaddr_nl({ pid, groups })
-    const ptr = await calls.malloc.call(BigInt(bytes.length)).catch(the_error)
+    const bytes = encode_sockaddr_nl({ pid, groups }), ptr = await calls.malloc.call(BigInt(bytes.length)).catch(the_error)
     if (ptr instanceof Error || is_null(ptr)) return new Error('uevent: malloc failed')
     await writeMemory(ptr, bytes)
     const rc = Number(await calls.bind.call(fd, ptr, bytes.length))
     state.address = ptr
-    if (rc < 0) return current_error(calls, 'uevent: bind(AF_NETLINK)')
-    return null
+    return rc < 0 ? current_error(calls, 'uevent: bind(AF_NETLINK)') : null
   }
   const recv = async (fd) => {
     const calls = state.calls
@@ -127,8 +84,7 @@ export const create_libc_transport = ({
     if (got === 0) return null
     if (got < 0) {
       const code = await errno_of(calls)
-      if (code === EAGAIN || code === EWOULDBLOCK) return null
-      return current_error(calls, 'uevent: recv')
+      return code === EAGAIN || code === EWOULDBLOCK ? null : current_error(calls, 'uevent: recv')
     }
     return readMemory(state.buffer, got)
   }

@@ -1,107 +1,35 @@
-// update — fetch latest.json, verify the tarball, swap `current` atomically.
-
 import { mkdir, chmod, readFile, writeFile, remove, rename, env, stat, readDir } from 'rt:io'
 import { VERSION, CACHE_DIR, STATE_DIR, is_tty, terminal_size } from './paths.js'
 import { create_progress } from '../tui/progress.js'
 import { MANUAL_UPDATE_HINT, read_latest, sha256_file } from './manifest.js'
 import { run as spawn, run_trimmed, has } from './exec.js'
-import {
-  current_link,
-  copy_path,
-  data_dir,
-  find_native_in,
-  flag_set,
-  instantiate,
-  NATIVE_LIBS,
-  pid_alive,
-  read_lock,
-  read_manifest_at,
-  root_of_share,
-  self_pid,
-  SOURCE_SHARE,
-  version_root,
-  versions_dir,
-} from './layout.js'
-
-const the_error = (error) => error
-const the_null = () => null
-
+import { current_link, copy_path, data_dir, first_mismatch, flag_set, instantiate, native_lib_mismatch,
+  pid_alive, read_lock, read_manifest_at, root_of_share, self_pid, SOURCE_SHARE, version_root, versions_dir,} from './layout.js'
+const the_error = (error) => error, the_null = () => null, the_noop = () => {}, STALL_MS = 20000, FETCH_TIMEOUT_MS = 900000
 export { MANUAL_UPDATE_HINT, sha256_file }
-
 const with_update_hint = (message) => {
   const text = String(message ?? '')
   return /op_web_digest/i.test(text) && !text.includes(MANUAL_UPDATE_HINT) ? `${text}; ${MANUAL_UPDATE_HINT}` : text
 }
-
-const mismatch_or_error = async (path, expected, actual_of) => {
-  const actual = await actual_of()
-  if (actual instanceof Error) {
-    if (actual.manual_update === true) throw actual
-    return { path, expected, actual: null, missing: true }
-  }
-  return actual === String(expected).toLowerCase() ? null : { path, expected, actual, missing: false }
-}
-
-const first_mismatch = async (root, manifest) => {
-  for (const file of manifest?.files ?? []) {
-    const mismatch = await mismatch_or_error(file.path, file.sha256, () => sha256_file(`${root}/${file.path}`))
-    if (mismatch !== null) return mismatch
-  }
-  return null
-}
-
-const native_lib_mismatch = async (root) => {
-  for (const library of NATIVE_LIBS) {
-    const path = await find_native_in(`${root}/lib`, library.name)
-    if (path === null) {
-      if (library.required !== false) return { path: `lib/${library.name}`, expected: library.sha256 ?? null, actual: null, missing: true }
-      continue
-    }
-    if (library.sha256 === null || library.sha256 === undefined) continue
-    const relative = path.startsWith(`${root}/`) ? path.slice(root.length + 1) : `lib/${library.name}`
-    const mismatch = await mismatch_or_error(relative, library.sha256, () => sha256_file(path))
-    if (mismatch !== null) return mismatch
-  }
-  return null
-}
-
 const parts = (version) => String(version ?? '').split(/[^0-9]+/).filter(Boolean).map(Number)
-
-export const newer = (candidate, current) => {
-  const a = parts(candidate)
-  const b = parts(current)
+const newer = (candidate, current) => {
+  const a = parts(candidate), b = parts(current)
   for (let index = 0; index < Math.max(a.length, b.length); index++) {
-    const left = a[index] ?? 0
-    const right = b[index] ?? 0
+    const left = a[index] ?? 0, right = b[index] ?? 0
     if (left !== right) return left > right
   }
   return false
 }
-
 export const check = async () => {
   const latest = await read_latest()
-  const current = VERSION
-  return {
-    current,
-    latest: latest.version ?? null,
-    available: current !== 'dev' && newer(latest.version, current),
-    sha256: latest.sha256 ?? null,
-    url: latest.url ?? null,
-    notes: latest.notes ?? null,
-  }
+  return { current: VERSION, latest: latest.version ?? null, available: VERSION !== 'dev' && newer(latest.version, VERSION),
+    sha256: latest.sha256 ?? null, url: latest.url ?? null, notes: latest.notes ?? null,}
 }
-
 const requested_version = (argv, flags) => {
   if (typeof flags.version === 'string') return flags.version
-  if (flags.version !== true) return null
-  return argv.find((arg) => /^\d+\.\d+/.test(String(arg))) ?? null
-}
-
+  return flags.version === true ? argv.find((arg) => /^\d+\.\d+/.test(String(arg))) ?? null : null}
 const report_check = (result, json) => {
-  if (json) {
-    console.log(JSON.stringify(result, null, 2))
-    return 0
-  }
+  if (json) { console.log(JSON.stringify(result, null, 2)); return 0 }
   console.log(`current:   ${result.current}`)
   console.log(`latest:    ${result.latest ?? 'unavailable'}`)
   console.log(`available: ${result.available ? 'yes' : 'no'}`)
@@ -109,49 +37,26 @@ const report_check = (result, json) => {
   if (result.url) console.log(`url:       ${result.url}`)
   return 0
 }
-
-const STALL_MS = 20000
-const FETCH_TIMEOUT_MS = 900000
-const the_noop = () => {}
-
 const concat = (chunks, total) => {
   const out = new Uint8Array(total)
   let offset = 0
-  for (const chunk of chunks) {
-    out.set(chunk, offset)
-    offset += chunk.length
-  }
+  for (const chunk of chunks) { out.set(chunk, offset); offset += chunk.length }
   return out
 }
-
 const read_with_stall = (reader) => {
   let timer
-  const stalled = new Promise((resolve) => {
-    timer = setTimeout(() => resolve(null), STALL_MS)
-  })
-  return Promise.race([reader.read(), stalled]).then(
-    (result) => {
-      clearTimeout(timer)
-      return result
-    },
-    (error) => {
-      clearTimeout(timer)
-      throw error
-    },
-  )
+  const stalled = new Promise((resolve) => { timer = setTimeout(() => resolve(null), STALL_MS) })
+  return Promise.race([reader.read(), stalled]).then((result) => { clearTimeout(timer); return result }, (error) => { clearTimeout(timer); throw error },)
 }
-
 const stream_body = async (response, expected, progress) => {
-  const declared = Number(response.headers.get('content-length')) || 0
-  const total = expected > 0 ? expected : declared
+  const total = expected > 0 ? expected : Number(response.headers.get('content-length')) || 0
   if (total > 0) progress?.set_total(total)
   if (response.body === null || response.body === undefined) {
     const bytes = new Uint8Array(await response.arrayBuffer())
     progress?.update(bytes.length)
     return bytes
   }
-  const reader = response.body.getReader()
-  const chunks = []
+  const reader = response.body.getReader(), chunks = []
   let received = 0
   for (;;) {
     const result = await read_with_stall(reader)
@@ -167,7 +72,6 @@ const stream_body = async (response, expected, progress) => {
   }
   return concat(chunks, received)
 }
-
 const download = async (url, { expected = 0, progress } = {}) => {
   const attempt = async () => {
     const response = await fetch(url, { timeoutMs: FETCH_TIMEOUT_MS })
@@ -179,15 +83,11 @@ const download = async (url, { expected = 0, progress } = {}) => {
   progress?.retry(first.message)
   return attempt()
 }
-
 const signature_key = (latest) => {
   const signature = latest.minisign ?? latest.sig
   if (signature == null) return { signature: null, key: null }
-  const key = env('DOMINUX_MINISIGN_PUBKEY')
-    ?? (typeof signature === 'object' ? signature.publicKey ?? signature.key ?? null : null)
-  return { signature, key }
+  return { signature, key: env('DOMINUX_MINISIGN_PUBKEY') ?? (typeof signature === 'object' ? signature.publicKey ?? signature.key ?? null : null) }
 }
-
 const verify_signature = async (latest, tarball) => {
   const required = env('DOMINUX_REQUIRE_SIGNATURE') === '1'
   const { signature, key } = signature_key(latest)
@@ -202,12 +102,9 @@ const verify_signature = async (latest, tarball) => {
     return true
   }
   const result = await spawn(['minisign', '-Vm', tarball, '-P', key])
-  if (result === null || result instanceof Error || !result.success) {
-    throw new Error('minisign rejected the release signature')
-  }
+  if (result === null || result instanceof Error || !result.success) throw new Error('minisign rejected the release signature')
   return true
 }
-
 const verify_sums = async (stage) => {
   const text = await readFile(`${stage}/SHA256SUMS`, { encoding: 'utf8' }).catch(the_null)
   if (text === null) return null
@@ -223,31 +120,19 @@ const verify_sums = async (stage) => {
   }
   return false
 }
-
-const is_dir = async (path) => {
+const stat_kind = async (path, kind) => {
   const info = await Promise.resolve().then(() => stat(path)).catch(the_error)
-  return !(info instanceof Error) && info.is_dir === true
+  return !(info instanceof Error) && info[kind] === true
 }
-
-const is_file = async (path) => {
-  const info = await Promise.resolve().then(() => stat(path)).catch(the_error)
-  return !(info instanceof Error) && info.is_file === true
-}
-
 const stage_root = async (stage, version) => {
-  if (await is_file(`${stage}/bin/dominux`)) return stage
-  const direct = `${stage}/versions/${version}`
-  if (await is_dir(direct)) return direct
-  if (await is_file(`${stage}/share/dominux/manifest.json`)) return stage
+  if (await stat_kind(`${stage}/bin/dominux`, 'is_file')) return stage
+  if (await stat_kind(`${stage}/versions/${version}`, 'is_dir')) return `${stage}/versions/${version}`
+  if (await stat_kind(`${stage}/share/dominux/manifest.json`, 'is_file')) return stage
   const entries = await Promise.resolve().then(() => readDir(stage)).catch(the_error)
   if (entries instanceof Error) return null
-  for (const entry of entries) {
-    if (entry.kind !== 'dir') continue
-    if (await is_file(`${entry.path}/share/dominux/manifest.json`)) return entry.path
-  }
+  for (const entry of entries) if (entry.kind === 'dir' && await stat_kind(`${entry.path}/share/dominux/manifest.json`, 'is_file')) return entry.path
   return null
 }
-
 const verify_stage = async (stage, version) => {
   const root = await stage_root(stage, version)
   if (root === null) return { path: `versions/${version}`, missing: true }
@@ -255,55 +140,37 @@ const verify_stage = async (stage, version) => {
   if (sums !== null && sums !== false) return sums
   if (sums === false) return null
   const manifest = await read_manifest_at(root)
-  if (manifest === null) return { path: 'share/dominux/manifest.json', missing: true }
-  return (await first_mismatch(root, manifest)) ?? await native_lib_mismatch(root)
+  return manifest === null ? { path: 'share/dominux/manifest.json', missing: true } : (await first_mismatch(root, manifest)) ?? await native_lib_mismatch(root)
 }
-
 const move = async (from, to) => {
-  const moved = await rename(from, to).then(() => true, the_error)
-  if (moved !== false) return true
+  if (await rename(from, to).then(() => true, the_error) !== false) return true
   const result = await spawn(['mv', from, to])
   return result !== null && !(result instanceof Error) && result.success === true
 }
-
-const is_archive = (name) => /\.(tar\.gz|tgz|tar)$/.test(String(name ?? ''))
-
-const is_packed = (name) => /\.gz$/.test(String(name ?? ''))
-
+const is_archive = (name) => /\.(tar\.gz|tgz|tar)$/.test(String(name ?? '')), is_packed = (name) => /\.gz$/.test(String(name ?? ''))
 const artifact_name = (url) => String(url ?? '').split('/').pop().split('?')[0]
-
-const stage_archive = async (stage, archive) => {
-  const extracted = await spawn(['tar', '-xzf', archive, '-C', stage])
-  if (extracted === null || extracted instanceof Error || !extracted.success) {
-    throw new Error(`could not extract ${archive}`)
-  }
+const run_ok = async (argv, message) => {
+  const result = await spawn(argv)
+  if (result === null || result instanceof Error || !result.success) throw new Error(message)
 }
-
+const stage_archive = (stage, archive) => run_ok(['tar', '-xzf', archive, '-C', stage], `could not extract ${archive}`)
 const stage_binary = async (stage, archive) => {
   await mkdir(`${stage}/bin`)
   await copy_path(archive, `${stage}/bin/dominux`)
   await chmod(`${stage}/bin/dominux`, 0o755).catch(the_error)
 }
-
 const quoted = (path) => `'${String(path).replace(/'/g, `'\\''`)}'`
-
 const stage_packed = async (stage, archive) => {
   await mkdir(`${stage}/bin`)
   const target = `${stage}/bin/dominux`
-  const unpacked = await spawn(['sh', '-c', `gzip -dc ${quoted(archive)} > ${quoted(target)}`])
-  if (unpacked === null || unpacked instanceof Error || !unpacked.success) {
-    throw new Error(`could not decompress ${archive}`)
-  }
+  await run_ok(['sh', '-c', `gzip -dc ${quoted(archive)} > ${quoted(target)}`], `could not decompress ${archive}`)
   await chmod(target, 0o755).catch(the_error)
 }
-
 const install_version = async (stage, version, flags) => {
   const prefix = data_dir(flags)
   const target = version_root(prefix, version)
   const lock = await read_lock(STATE_DIR)
-  if (lock !== null && lock.version === version && await pid_alive(lock.pid)) {
-    throw new Error(`version ${version} is running; stop the session before updating`)
-  }
+  if (lock !== null && lock.version === version && await pid_alive(lock.pid)) throw new Error(`version ${version} is running; stop the session before updating`)
   const existing = await spawn(['test', '-e', target])
   if (existing !== null && !(existing instanceof Error) && existing.success) {
     await remove(`${target}.old`, { recursive: true }).catch(the_error)
@@ -331,34 +198,22 @@ const perform = async (argv, flags) => {
   const url = same ? latest.url : String(latest.url ?? '').replace(latest.version, version)
   const expected = same ? latest.sha256 : null
   const installed = await stat(`${version_root(data_dir(flags), version)}/bin/dominux`).catch(the_error)
-  const current = !(installed instanceof Error)
-  if (requested === null && version === VERSION && current) {
+  if (requested === null && version === VERSION && !(installed instanceof Error)) {
     console.log(`dominux ${version} is up to date`)
     return 0
   }
-
   if (flags.dryRun) {
     console.log(`would: update ${VERSION} -> ${version}`)
     console.log(`would: download ${url}`)
     if (expected) console.log(`would: verify sha256 ${expected}`)
-    console.log(`would: verify the artifact against latest.json`)
+    console.log('would: verify the artifact against latest.json')
     console.log(`would: point ${current_link(data_dir(flags))} at versions/${version}`)
     return 0
   }
-
   if (expected == null) console.warn('dominux: latest.json carries no sha256; relying on the artifact signature')
-  const tty = await is_tty()
   const size = await terminal_size()
-  const progress = create_progress({
-    label: `dominux ${VERSION} -> ${version}`,
-    total: Number(latest.size) || 0,
-    tty,
-    width: size?.columns ?? 80,
-  })
-  const bytes = await download(url, { expected: Number(latest.size) || 0, progress }).catch((error) => {
-    progress.abort()
-    return error
-  })
+  const progress = create_progress({ label: `dominux ${VERSION} -> ${version}`, total: Number(latest.size) || 0, tty: await is_tty(), width: size?.columns ?? 80 })
+  const bytes = await download(url, { expected: Number(latest.size) || 0, progress }).catch((error) => { progress.abort(); return error })
   if (bytes instanceof Error) throw bytes
   progress.done(bytes.length)
   const name = artifact_name(url)
@@ -366,40 +221,27 @@ const perform = async (argv, flags) => {
   const archive = `${CACHE_DIR}/${name}`
   await writeFile(archive, bytes)
   const actual = await sha256_file(archive)
-  if (actual instanceof Error) {
-    await remove(archive).catch(the_error)
-    throw actual
-  }
+  if (actual instanceof Error) { await remove(archive).catch(the_error); throw actual }
   if (expected !== null && expected.toLowerCase() !== actual) {
     await remove(archive).catch(the_error)
     throw new Error(`sha256 mismatch: expected ${expected}, got ${actual}`)
   }
   await verify_signature(latest, archive)
-
   const stage = `${CACHE_DIR}/stage-${await self_pid()}`
   await remove(stage, { recursive: true }).catch(the_error)
   await mkdir(stage)
   if (is_archive(name)) {
     await stage_archive(stage, archive)
     const mismatch = await verify_stage(stage, version)
-    if (mismatch !== null && mismatch !== undefined) {
-      throw new Error(`release verification failed: ${mismatch.path}`)
-    }
-  } else {
-    if (is_packed(name)) await stage_packed(stage, archive)
-    else await stage_binary(stage, archive)
-  }
+    if (mismatch !== null && mismatch !== undefined) throw new Error(`release verification failed: ${mismatch.path}`)
+  } else if (is_packed(name)) await stage_packed(stage, archive)
+  else await stage_binary(stage, archive)
   const target = await install_version(stage, version, flags)
   await remove(stage, { recursive: true }).catch(the_error)
   const refresh = await spawn([`${target}/bin/dominux`, 'install', '--no-service', '--prefix', data_dir(flags)])
-  if (refresh === null || refresh instanceof Error || !refresh.success) {
-    throw new Error('the new binary could not finish its install')
-  }
-  if (flags.json) {
-    console.log(JSON.stringify({ ok: true, from: VERSION, to: version, installed: target, url }, null, 2))
-  } else {
-    console.log(`dominux: updated ${VERSION} -> ${version} (${target})`)
-  }
+  if (refresh === null || refresh instanceof Error || !refresh.success) throw new Error('the new binary could not finish its install')
+  if (flags.json) console.log(JSON.stringify({ ok: true, from: VERSION, to: version, installed: target, url }, null, 2))
+  else console.log(`dominux: updated ${VERSION} -> ${version} (${target})`)
   return 0
 }
 
@@ -408,43 +250,23 @@ const resolve_root = async (flags) => {
   if (typeof flags.prefix === 'string') return run_trimmed(['readlink', '-f', `${flags.prefix}/current`])
   return root_of_share(SOURCE_SHARE)
 }
-
 export const verify = async (argv, flags = {}) => {
   const root = await resolve_root(flags)
-  if (root === null || root === '') {
-    console.error('dominux: cannot resolve the installed tree; pass --prefix or --root')
-    return 1
-  }
+  if (root === null || root === '') { console.error('dominux: cannot resolve the installed tree; pass --prefix or --root'); return 1 }
   const manifestText = await readFile(`${root}/share/dominux/manifest.json`, { encoding: 'utf8' }).catch(the_null)
-  if (manifestText === null) {
-    console.error(`dominux: no manifest at ${root}/share/dominux/manifest.json`)
-    return 1
-  }
+  if (manifestText === null) { console.error(`dominux: no manifest at ${root}/share/dominux/manifest.json`); return 1 }
   const manifest = await Promise.resolve().then(() => JSON.parse(manifestText)).catch(the_error)
-  if (manifest instanceof Error) {
-    console.error(`dominux: manifest is not valid JSON: ${manifest.message}`)
-    return 1
-  }
-  const mismatch = await Promise.resolve()
-    .then(async () => (await first_mismatch(root, manifest)) ?? await native_lib_mismatch(root))
-    .catch(the_error)
-  if (mismatch instanceof Error) {
-    console.error(`dominux: verify failed: ${with_update_hint(mismatch.message)}`)
-    return 1
-  }
+  if (manifest instanceof Error) { console.error(`dominux: manifest is not valid JSON: ${manifest.message}`); return 1 }
+  const mismatch = await Promise.resolve().then(async () => (await first_mismatch(root, manifest)) ?? await native_lib_mismatch(root)).catch(the_error)
+  if (mismatch instanceof Error) { console.error(`dominux: verify failed: ${with_update_hint(mismatch.message)}`); return 1 }
   if (flags.json) {
     console.log(JSON.stringify({ root, checked: (manifest.files ?? []).length, mismatch }, null, 2))
     return mismatch === null ? 0 : 1
   }
-  if (mismatch === null) {
-    console.log(`dominux: ${manifest.files?.length ?? 0} files match ${root}`)
-    return 0
-  }
-  if (mismatch.missing) console.error(`dominux: missing ${mismatch.path}`)
-  else console.error(`dominux: ${mismatch.path}: expected ${mismatch.expected}, got ${mismatch.actual}`)
+  if (mismatch === null) { console.log(`dominux: ${manifest.files?.length ?? 0} files match ${root}`); return 0 }
+  console.error(mismatch.missing ? `dominux: missing ${mismatch.path}` : `dominux: ${mismatch.path}: expected ${mismatch.expected}, got ${mismatch.actual}`)
   return 1
 }
-
 export const run = async (argv, flags = {}) => {
   if (flag_set(flags, 'check')) {
     const result = await check().catch(the_error)
@@ -464,3 +286,6 @@ export const run = async (argv, flags = {}) => {
   }
   return code
 }
+
+
+

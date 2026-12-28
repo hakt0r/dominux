@@ -283,7 +283,7 @@ pointer/keyboard pair; Touch/Gesture events, pointer barriers and
 - Not implemented: none (requests are accepted).
 - Redirected windows have no redirect backing storage and `NameWindowPixmap`
   returns an unlinked pixmap; external compositors and window-capture tools are
-  not served. See `ROADMAP.md`.
+  not served.
 
 ### RANDR
 

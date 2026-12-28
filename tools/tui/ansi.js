@@ -1,50 +1,35 @@
 // ansi — a tiny truecolor screen buffer: SGR, width-aware text and boxes.
-
 const ESC = '\x1b'
 const CSI = `${ESC}[`
-
 export const RESET = `${CSI}0m`
 export const HIDE_CURSOR = `${CSI}?25l`
 export const SHOW_CURSOR = `${CSI}?25h`
 export const ALT_ON = `${CSI}?1049h`
 export const ALT_OFF = `${CSI}?1049l`
-
 const ERASE_LINE = `${CSI}2K`
 const ERASE_BELOW = `${CSI}0J`
 const HOME = `${CSI}H`
 const CLEAR = `${CSI}2J`
 const UP = (rows) => `${CSI}${rows}A\r`
-
-const WIDE = [
-  [0x1100, 0x115f], [0x2e80, 0xa4cf], [0xac00, 0xd7a3], [0xf900, 0xfaff],
-  [0xfe30, 0xfe4f], [0xff00, 0xff60], [0xffe0, 0xffe6], [0x1f300, 0x1f64f],
-  [0x1f900, 0x1f9ff], [0x20000, 0x3fffd],
-]
-
+const WIDE = [[0x1100, 0x115f], [0x2e80, 0xa4cf], [0xac00, 0xd7a3], [0xf900, 0xfaff],
+  [0xfe30, 0xfe4f], [0xff00, 0xff60], [0xffe0, 0xffe6], [0x1f300, 0x1f64f], [0x1f900, 0x1f9ff], [0x20000, 0x3fffd],]
 const hex_bytes = (value) => {
   const number = Number.parseInt(String(value).replace('#', ''), 16)
   return [(number >> 16) & 0xff, (number >> 8) & 0xff, number & 0xff]
 }
-
 export const rgb = (value) => (Array.isArray(value) ? value : hex_bytes(value))
-
 export const fore = (value) => {
   const [r, g, b] = rgb(value)
   return `${CSI}38;2;${r};${g};${b}m`
 }
-
 export const back = (value) => {
   const [r, g, b] = rgb(value)
   return `${CSI}48;2;${r};${g};${b}m`
 }
-
 export const mix = (from, to, amount) => {
-  const start = rgb(from)
-  const end = rgb(to)
-  const t = Math.max(0, Math.min(1, amount))
+  const start = rgb(from), end = rgb(to), t = Math.max(0, Math.min(1, amount))
   return start.map((value, index) => Math.round(value + (end[index] - value) * t))
 }
-
 export const paint = (text, spec = {}) => {
   const codes = []
   if (spec.color !== undefined) codes.push(fore(spec.color))
@@ -53,17 +38,14 @@ export const paint = (text, spec = {}) => {
   if (spec.dim === true) codes.push(`${CSI}2m`)
   return codes.length === 0 ? text : `${codes.join('')}${text}${RESET}`
 }
-
 const cell_width = (code) => {
   if (code === 0 || (code >= 0x0300 && code <= 0x036f)) return 0
   return WIDE.some(([low, high]) => code >= low && code <= high) ? 2 : 1
 }
-
 const escape_at = (text, index) => {
   const match = /^\x1b\[[0-9;?]*[A-Za-z]/.exec(text.slice(index))
   return match === null ? 1 : match[0].length
 }
-
 export const visibleWidth = (text) => {
   let width = 0
   let index = 0
@@ -79,8 +61,6 @@ export const visibleWidth = (text) => {
   return width
 }
 
-export const stripAnsi = (text) => text.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '')
-
 export const truncate = (text, width) => {
   if (visibleWidth(text) <= width) return text
   let out = ''
@@ -95,9 +75,7 @@ export const truncate = (text, width) => {
       index += size
       continue
     }
-    const code = text.codePointAt(index)
-    const size = code > 0xffff ? 2 : 1
-    const cell = cell_width(code)
+    const code = text.codePointAt(index), size = code > 0xffff ? 2 : 1, cell = cell_width(code)
     if (used + cell > width) break
     out += text.slice(index, index + size)
     used += cell
@@ -105,17 +83,13 @@ export const truncate = (text, width) => {
   }
   return styled ? `${out}${RESET}` : out
 }
-
 export const padRight = (text, width) => {
   const gap = width - visibleWidth(text)
   return gap > 0 ? `${text}${' '.repeat(gap)}` : text
 }
-
 export const fit = (text, width) => padRight(truncate(text, width), width)
-
 export const wrap = (text, width) => {
-  const words = String(text).split(/\s+/).filter(Boolean)
-  const lines = []
+  const words = String(text).split(/\s+/).filter(Boolean), lines = []
   let line = ''
   for (const word of words) {
     const next = line === '' ? word : `${line} ${word}`
@@ -129,7 +103,6 @@ export const wrap = (text, width) => {
   if (line !== '') lines.push(line)
   return lines
 }
-
 export const panel = ({ width, title = '', lines, glyphs, border, titleColor = border }) => {
   const inner = Math.max(2, width - 4)
   const label = title === '' ? '' : ` ${title} `
@@ -145,7 +118,6 @@ export const panel = ({ width, title = '', lines, glyphs, border, titleColor = b
   const foot = paint(glyphs.bl + glyphs.h.repeat(Math.max(0, width - 2)) + glyphs.br, { color: border })
   return [head, ...body, foot]
 }
-
 export const createScreen = () => {
   let drawn = 0
   let active = false

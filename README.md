@@ -99,7 +99,7 @@ backends stay separated so either can be replaced without touching the protocol.
 | RENDER | filters, alpha maps, axis-aligned transforms, clip lists, repeat modes, gradients, glyphs, traps through the Vulkan pipeline |
 | PRESENT | 6 minor opcodes; flip/async/fence completions with kernel-anchored MSC |
 | SHAPE | 9 minor opcodes; bounding/clip/input shapes drive compositing and hit-testing, ShapeNotify |
-| Composite | 9 minor opcodes advertised; redirect/`NameWindowPixmap` are state stubs without backing storage (see `docs/ROADMAP.md`) |
+| Composite | 9 minor opcodes advertised; redirect/`NameWindowPixmap` are state stubs without backing storage |
 | RANDR | 20 minor opcodes; outputs, CRTCs, monitors, providers and rescan |
 | MIT-SHM | 8 minor opcodes |
 | SYNC | 20 minor opcodes; xshmfence pages shared with Present/DRI3 fences |
@@ -151,8 +151,9 @@ limited to the client's RENDER markers: QEMU's `egl-headless` backend cannot
 screendump, and the venus dmabuf is not mmappable from the guest. That is a
 verification gap, not a rendering gap. We will not pretend otherwise.
 
-Remaining open work is tracked in [`ROADMAP.md`](./ROADMAP.md); hardware results
-and known environment quirks live in [`docs/DAILY-RUN.md`](./docs/DAILY-RUN.md).
+Implemented behavior and protocol details live in [`docs/README.md`](./docs/README.md);
+hardware results and known environment quirks live in
+[`docs/DAILY-RUN.md`](./docs/DAILY-RUN.md).
 
 ## Launch and update
 

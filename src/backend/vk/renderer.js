@@ -1,5 +1,3 @@
-// renderer — the 2D compositor surface described by API.md.
-
 import { NULL } from '../shim.js'
 import { entry, check, read_u64 } from './abi.js'
 import { create_objects } from './pipeline.js'
@@ -13,71 +11,39 @@ import { BUFFER_IMAGE_COPY, IMAGE_COPY } from './transfer.js'
 import { VIEWPORT, RECT2D } from './viewport.js'
 import { RENDER_PASS_BEGIN } from './pass.js'
 import { PUSH_CONSTANT_SIZE } from './consts.js'
-
-const SCRATCH = Object.freeze({
-  barrier: () => V.IMAGE_MEMORY_BARRIER.size,
-  viewport: () => VIEWPORT.size,
-  scissor: () => RECT2D.size,
-  region: () => BUFFER_IMAGE_COPY.size,
-  push: () => PUSH_CONSTANT_SIZE,
-  imageCopy: () => IMAGE_COPY.size,
-  allocInfo: () => DESCRIPTOR_SET_ALLOCATE.size,
-  texInfo: () => DESCRIPTOR_IMAGE_INFO.size,
-  maskInfo: () => DESCRIPTOR_IMAGE_INFO.size,
-  writes: () => WRITE_DESCRIPTOR_SET.size * 2,
-  handles: () => 16,
-  offsets: () => 16,
-  out: () => 8,
-  passBegin: () => RENDER_PASS_BEGIN.size,
-  begin: () => V.COMMAND_BUFFER_BEGIN.size,
-  submit: () => V.SUBMIT_INFO.size,
-  commandBuffers: () => 16,
-  fences: () => 16,
-})
-
-const create_commands = async (renderer) => {
-  const ctx = renderer.ctx
-  const shim = renderer.shim
-  const poolInfo = await shim.alloc(V.COMMAND_POOL_CREATE.size)
+const SCRATCH = Object.freeze({ barrier: () => V.IMAGE_MEMORY_BARRIER.size, viewport: () => VIEWPORT.size,
+  scissor: () => RECT2D.size, region: () => BUFFER_IMAGE_COPY.size, push: () => PUSH_CONSTANT_SIZE,
+  imageCopy: () => IMAGE_COPY.size, allocInfo: () => DESCRIPTOR_SET_ALLOCATE.size,
+  texInfo: () => DESCRIPTOR_IMAGE_INFO.size, maskInfo: () => DESCRIPTOR_IMAGE_INFO.size,
+  writes: () => WRITE_DESCRIPTOR_SET.size * 2, handles: () => 16, offsets: () => 16, out: () => 8,
+  passBegin: () => RENDER_PASS_BEGIN.size, begin: () => V.COMMAND_BUFFER_BEGIN.size, submit: () => V.SUBMIT_INFO.size,
+  commandBuffers: () => 16, fences: () => 16,})
+const create_commands = async (renderer) => { const ctx = renderer.ctx
+  const shim = renderer.shim, poolInfo = await shim.alloc(V.COMMAND_POOL_CREATE.size)
   await V.write_command_pool_create(poolInfo, ctx.queueFamily)
-  const createPool = await entry(ctx, 'vkCreateCommandPool', 'i32(i64, ptr, ptr, ptr)')
-  const poolOut = await shim.alloc(8)
+  const createPool = await entry(ctx, 'vkCreateCommandPool', 'i32(i64, ptr, ptr, ptr)'), poolOut = await shim.alloc(8)
   check(await createPool(ctx.device, poolInfo, NULL, poolOut), 'vkCreateCommandPool')
-  const pool = await read_u64(poolOut)
-  const bufferInfo = await shim.alloc(V.COMMAND_BUFFER_ALLOCATE.size)
+  const pool = await read_u64(poolOut), bufferInfo = await shim.alloc(V.COMMAND_BUFFER_ALLOCATE.size)
   await V.write_command_buffer_allocate(bufferInfo, pool)
-  const allocate = await entry(ctx, 'vkAllocateCommandBuffers', 'i32(i64, ptr, ptr)')
-  const bufferOut = await shim.alloc(8)
+  const allocate = await entry(ctx, 'vkAllocateCommandBuffers', 'i32(i64, ptr, ptr)'), bufferOut = await shim.alloc(8)
   check(await allocate(ctx.device, bufferInfo, bufferOut), 'vkAllocateCommandBuffers')
-  const buffer = await read_u64(bufferOut)
-  const fenceInfo = await shim.alloc(V.FENCE_CREATE.size)
+  const buffer = await read_u64(bufferOut), fenceInfo = await shim.alloc(V.FENCE_CREATE.size)
   await V.write_fence_create(fenceInfo)
-  const createFence = await entry(ctx, 'vkCreateFence', 'i32(i64, ptr, ptr, ptr)')
-  const fenceOut = await shim.alloc(8)
+  const createFence = await entry(ctx, 'vkCreateFence', 'i32(i64, ptr, ptr, ptr)'), fenceOut = await shim.alloc(8)
   check(await createFence(ctx.device, fenceInfo, NULL, fenceOut), 'vkCreateFence')
   const fence = await read_u64(fenceOut)
-  return { pool, buffer, fence }
-}
-
-const create_scratch = async (shim) => {
-  const scratch = {}
+  return { pool, buffer, fence }}
+const create_scratch = async (shim) => { const scratch = {}
   const owned = []
-  for (const [name, size] of Object.entries(SCRATCH)) {
-    scratch[name] = await shim.alloc(size())
-    owned.push(scratch[name])
-  }
+  for (const [name, size] of Object.entries(SCRATCH)) { scratch[name] = await shim.alloc(size())
+    owned.push(scratch[name])}
   await shim.write_bytes(scratch.offsets, new Uint8Array(16))
-  return { scratch, owned }
-}
-
-export const create_renderer = async (ctx) => {
-  const shim = ctx.shim
-  const renderer = {
-    ctx, shim, ops: [], views: new Map(), framebuffers: new Map(), images: new Set(),
+  return { scratch, owned }}
+export const create_renderer = async (ctx) => { const shim = ctx.shim
+  const renderer = { ctx, shim, ops: [], views: new Map(), framebuffers: new Map(), images: new Set(),
     scratchCopies: new Map(),
     pendingImages: new Set(), pendingFrees: new Set(), destroyed: false, pending: false, pendingBuffers: [],
-    serial: Promise.resolve(),
-  }
+    serial: Promise.resolve(),}
   const allocated = await create_scratch(shim)
   renderer.scratch = allocated.scratch
   renderer.scratchList = allocated.owned
@@ -85,82 +51,52 @@ export const create_renderer = async (ctx) => {
   renderer.commandPool = commands.pool
   renderer.commandBuffer = commands.buffer
   renderer.fence = commands.fence
-  const modules = {
-    composeVert: await create_shader_module(ctx, shim, SPIRV.COMPOSE_VERT),
+  const modules = { composeVert: await create_shader_module(ctx, shim, SPIRV.COMPOSE_VERT),
     composeFrag: await create_shader_module(ctx, shim, SPIRV.COMPOSE_FRAG),
     triVert: await create_shader_module(ctx, shim, SPIRV.TRI_VERT),
-    triFrag: await create_shader_module(ctx, shim, SPIRV.TRI_FRAG),
-  }
+    triFrag: await create_shader_module(ctx, shim, SPIRV.TRI_FRAG),}
   await create_objects(renderer, modules)
-  renderer.fn = {
-    bindPipeline: await entry(ctx, 'vkCmdBindPipeline', 'void(i64, i32, i64)'),
+  renderer.fn = { bindPipeline: await entry(ctx, 'vkCmdBindPipeline', 'void(i64, i32, i64)'),
     bindSet: await entry(ctx, 'vkCmdBindDescriptorSets', 'void(i64, i32, i64, i32, i32, ptr, i32, ptr)'),
     pushConstants: await entry(ctx, 'vkCmdPushConstants', 'void(i64, i64, i32, i32, i32, ptr)'),
     draw: await entry(ctx, 'vkCmdDraw', 'void(i64, i32, i32, i32, i32)'),
-    scissor: await entry(ctx, 'vkCmdSetScissor', 'void(i64, i32, i32, ptr)'),
-  }
+    scissor: await entry(ctx, 'vkCmdSetScissor', 'void(i64, i32, i32, ptr)'),}
   const white = create_image(renderer, 1, 1)
   if (white instanceof Error) throw white
   renderer.white = white
-  renderer.ops.push({
-    kind: 'upload', image: white, x: 0, y: 0, width: 1, height: 1, stride: 4,
-    bytes: new Uint8Array([255, 255, 255, 255]),
-  })
+  renderer.ops.push({ kind: 'upload', image: white, x: 0, y: 0, width: 1, height: 1, stride: 4,
+    bytes: new Uint8Array([255, 255, 255, 255]),})
   attach_api(renderer)
-  return renderer
-}
-
+  return renderer}
 const attach_api = (renderer) => {
   renderer.image = (width, height, format) => create_image(renderer, width, height, format)
   renderer.view = (image) => image.view ?? null
   renderer.framebuffer = (image) => image.framebuffer ?? null
-  renderer.queue = (op) => {
-    renderer.ops.push(op)
-  }
-  renderer.upload = async (image, area) => {
-    renderer.ops.push({
-      kind: 'upload', image,
-      x: area.x, y: area.y, width: area.width, height: area.height,
-      stride: area.stride, bytes: area.bytes,
-    })
-  }
+  renderer.queue = (op) => { renderer.ops.push(op)}
+  renderer.upload = async (image, area) => { renderer.ops.push({ kind: 'upload', image,
+      x: area.x, y: area.y, width: area.width, height: area.height, stride: area.stride, bytes: area.bytes,})}
   renderer.transfer = (source, target, rects) => {
-    renderer.ops.push({ kind: 'transfer', source, target, rects: rects ?? null })
-  }
+    renderer.ops.push({ kind: 'transfer', source, target, rects: rects ?? null })}
   renderer.flush = (options) => exclusive(renderer, () => flush_renderer(renderer, options))
   renderer.readback = (image, area) => exclusive(renderer, () => readback_image(renderer, image, area))
-  renderer.free_image = (image) => {
-    if (image !== null && image !== undefined) renderer.pendingFrees.add(image)
-  }
-  renderer.destroy = () => exclusive(renderer, () => destroy_renderer(renderer))
-}
-
-const exclusive = (renderer, task) => {
-  const run = renderer.serial.then(task, task)
+  renderer.free_image = (image) => { if (image != null) renderer.pendingFrees.add(image)}
+  renderer.destroy = () => exclusive(renderer, () => destroy_renderer(renderer))}
+const exclusive = (renderer, task) => { const run = renderer.serial.then(task, task)
   renderer.serial = run.then(() => undefined, () => undefined)
-  return run
-}
-
+  return run}
 const destroy_all = async (ctx, name, signature, handles) => {
   const callable = await ctx.loader.resolve(ctx.instance, name, signature)
   if (callable === null) return
-  for (const handle of handles) await callable(ctx.device, handle, NULL)
-}
-
-const destroy_scratch = async (renderer, image) => {
-  const ctx = renderer.ctx
-  if (image.view !== undefined && image.view !== null) {
+  for (const handle of handles) await callable(ctx.device, handle, NULL)}
+const destroy_scratch = async (renderer, image) => { const ctx = renderer.ctx
+  if (image.view != null) {
     const destroyView = await ctx.loader.resolve(ctx.instance, 'vkDestroyImageView', 'void(i64, i64, ptr)')
     if (destroyView !== null) await destroyView(ctx.device, image.view, NULL)
-    renderer.views.delete(image.handle)
-  }
+    renderer.views.delete(image.handle)}
   if (typeof image.destroy === 'function') await image.destroy(ctx.device, image.handle, NULL)
   const free = await ctx.loader.resolve(ctx.instance, 'vkFreeMemory', 'void(i64, i64, ptr)')
-  if (free !== null && image.memory !== undefined && image.memory !== null) await free(ctx.device, image.memory, NULL)
-}
-
-const destroy_renderer = async (renderer) => {
-  if (renderer.destroyed) return
+  if (free !== null && image.memory != null) await free(ctx.device, image.memory, NULL)}
+const destroy_renderer = async (renderer) => { if (renderer.destroyed) return
   renderer.destroyed = true
   const ctx = renderer.ctx
   await settle(renderer)
@@ -184,5 +120,4 @@ const destroy_renderer = async (renderer) => {
   await destroy_all(ctx, 'vkDestroyFence', 'void(i64, i64, ptr)', [renderer.fence])
   await destroy_all(ctx, 'vkDestroyCommandPool', 'void(i64, i64, ptr)', [renderer.commandPool])
   renderer.views.clear()
-  renderer.framebuffers.clear()
-}
+  renderer.framebuffers.clear()}

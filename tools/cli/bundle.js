@@ -1,26 +1,16 @@
 // bundle — show the host packages behind a profile's components and install
 // them with the detected package manager. The session itself never installs.
-
 import { CONFIG_DIR } from './paths.js'
 import { run_inherit, run_trimmed } from './exec.js'
 import { path_binaries } from '../session/assets.js'
 import { COMPONENTS, package_manager, packages_for } from '../session/components.js'
 import { DEFAULT_SESSION, read_profile } from '../session/profile.js'
 import { env } from 'rt:io'
-
-const INSTALLERS = Object.freeze({
-  debian: (names) => ['apt-get', 'install', '-y', ...names],
-  fedora: (names) => ['dnf', 'install', '-y', ...names],
+const INSTALLERS = Object.freeze({ debian: (names) => ['apt-get', 'install', '-y', ...names], fedora: (names) => ['dnf', 'install', '-y', ...names],
   arch: (names) => ['pacman', '-S', '--needed', '--noconfirm', ...names],
-  suse: (names) => ['zypper', 'install', '-y', ...names],
-  alpine: (names) => ['apk', 'add', ...names],
-})
-
-const the_error = (error) => error
-
-const is_root = async () => (await run_trimmed(['id', '-u'])) === '0'
+  suse: (names) => ['zypper', 'install', '-y', ...names], alpine: (names) => ['apk', 'add', ...names],})
+const the_error = (error) => error, is_root = async () => (await run_trimmed(['id', '-u'])) === '0'
 const escalate = async (argv) => (await is_root()) ? argv : ['sudo', ...argv]
-
 const profile_of = async (flags) => {
   const profile = await read_profile(CONFIG_DIR, String(flags.session ?? DEFAULT_SESSION)).catch(the_error)
   if (profile instanceof Error) {
@@ -29,7 +19,6 @@ const profile_of = async (flags) => {
   }
   return profile
 }
-
 const packages_of = (profile, manager) => {
   const names = []
   for (const id of profile.components) {
@@ -38,7 +27,6 @@ const packages_of = (profile, manager) => {
   }
   return [...new Set(names)]
 }
-
 const list = async (flags) => {
   const profile = await profile_of(flags)
   if (profile === null) return 1
@@ -53,12 +41,10 @@ const list = async (flags) => {
   }
   return 0
 }
-
 const install = async (flags) => {
   const profile = await profile_of(flags)
   if (profile === null) return 1
-  const manager = package_manager(await path_binaries(env('PATH')))
-  const names = packages_of(profile, manager)
+  const manager = package_manager(await path_binaries(env('PATH'))), names = packages_of(profile, manager)
   if (names.length === 0) {
     console.log(`dominux: no packages mapped for ${profile.name} on ${manager}`)
     return 0
@@ -73,7 +59,6 @@ const install = async (flags) => {
   }
   return 0
 }
-
 export const run = async (argv, flags = {}) => {
   const verb = argv[0] ?? 'list'
   if (verb === 'list') return list(flags)

@@ -1,5 +1,4 @@
 // launcher — the full-screen dominux launcher and its screens.
-
 import { stat } from 'rt:io'
 import { DATA_DIR, HOMEPAGE_URL, VERSION, is_tty, terminal_size } from '../cli/paths.js'
 import { back, createScreen, fit, paint, panel, padRight, RESET, truncate, visibleWidth, wrap } from './ansi.js'
@@ -8,13 +7,9 @@ import { DM, SESSIONS, dm_detail, sessions_detail } from './menus.js'
 import { plain as plain_summary } from './plain.js'
 import { glyphs, logo, palette, tagline, wordmark } from './theme.js'
 import * as keys from './keys.js'
-
-const MODULES = {
-  doctor: () => import('../cli/doctor.js'), update: () => import('../cli/update.js'),
+const MODULES = { doctor: () => import('../cli/doctor.js'), update: () => import('../cli/update.js'),
   service: () => import('../cli/service.js'), install: () => import('../cli/install.js'),
-  session: () => import('../cli/session.js'), dm: () => import('../cli/dm.js'),
-}
-
+  session: () => import('../cli/session.js'), dm: () => import('../cli/dm.js'),}
 const BACK = { id: 'back', label: 'Back', hint: 'Return to the launcher menu.' }
 const HOME = Object.freeze([
   { id: 'session', label: 'Start session', hint: 'Hand the terminal to the compositor: a Vulkan-only X11 session on the bare KMS plane. No GL, no legacy.' },
@@ -25,61 +20,33 @@ const HOME = Object.freeze([
   { route: 'services', label: 'Services', hint: 'Manage the systemd user units: enable, start, stop and inspect their state.' },
   { route: 'doctor', label: 'Doctor', hint: 'Probe the machine: DRM nodes, Vulkan ICDs, input devices and install integrity.' },
   { route: 'about', label: 'About', hint: 'Version, homepage and how to audit the tree yourself.' },
-  { id: 'quit', label: 'Quit', hint: 'Close the launcher and return to the shell. Nothing is written.' },
-])
+  { id: 'quit', label: 'Quit', hint: 'Close the launcher and return to the shell. Nothing is written.' },])
 const UPDATE = Object.freeze([
   { id: 'update-check', label: 'Check for updates', hint: 'Ask the release channel for the newest manifest. The network is touched only when you ask.' },
-  { id: 'update-install', label: 'Install update', hint: 'Download, verify and install the latest release over the current one.' },
-  BACK,
-])
-const SERVICES = Object.freeze([
-  { id: 'service-enable', label: 'Enable units', hint: 'Install the systemd user units and link them into the default target.' },
+  { id: 'update-install', label: 'Install update', hint: 'Download, verify and install the latest release over the current one.' }, BACK,])
+const SERVICES = Object.freeze([{ id: 'service-enable', label: 'Enable units', hint: 'Install the systemd user units and link them into the default target.' },
   { id: 'service-start', label: 'Start units', hint: 'Start the dominux user units now.' },
   { id: 'service-stop', label: 'Stop units', hint: 'Stop the dominux user units now.' },
-  { id: 'service-status', label: 'Status', hint: 'Print the units and their current state.' },
-  BACK,
-])
-const HELP = Object.freeze([
-  ['↑ ↓ / j k', 'move the selection'],
-  ['⏎', 'activate the selection'],
-  ['1 … 9', 'quick jump to a row'],
-  ['esc', 'back, or quit from home'],
-  ['q', 'quit the launcher'],
-  ['?', 'toggle this help'],
-  ['^C', 'abandon the launcher'],
-])
-const TITLES = Object.freeze({
-  home: ['MENU', 'INSPECT'], update: ['RELEASE', 'RELEASE'], services: ['UNITS', 'UNITS'],
-  install: ['INSTALL', 'PLAN'], doctor: ['CHECKS', 'DETAIL'], about: ['ABOUT', 'ABOUT'],
-  sessions: ['PROFILES', 'DETAIL'], dm: ['DISPLAY', 'DETAIL'],
-})
+  { id: 'service-status', label: 'Status', hint: 'Print the units and their current state.' }, BACK,])
+const HELP = Object.freeze([['↑ ↓ / j k', 'move the selection'], ['⏎', 'activate the selection'],
+  ['1 … 9', 'quick jump to a row'], ['esc', 'back, or quit from home'], ['q', 'quit the launcher'], ['?', 'toggle this help'], ['^C', 'abandon the launcher'],])
+const TITLES = Object.freeze({ home: ['MENU', 'INSPECT'], update: ['RELEASE', 'RELEASE'], services: ['UNITS', 'UNITS'],
+  install: ['INSTALL', 'PLAN'], doctor: ['CHECKS', 'DETAIL'], about: ['ABOUT', 'ABOUT'], sessions: ['PROFILES', 'DETAIL'], dm: ['DISPLAY', 'DETAIL'],})
 const VIEWS = Object.freeze({ home: HOME, update: UPDATE, services: SERVICES, install: INSTALL, about: [BACK], sessions: SESSIONS, dm: DM })
-const state = {
-  view: 'home', cursor: 0, status: '', help: false, suspended: false,
-  installed: null, doctor: null, doctorNote: '', update: null, updateNote: '', flags: {},
-}
-
-const screen = createScreen()
-const the_error = (error) => error
-const the_null = () => null
-const found = () => true
-const missing = () => false
-const exists = (path) => stat(path).then(found, missing)
-const load = (name) => MODULES[name]().catch(the_error)
+const state = { view: 'home', cursor: 0, status: '', help: false, suspended: false,
+  installed: null, doctor: null, doctorNote: '', update: null, updateNote: '', flags: {},}
+const screen = createScreen(), the_error = (error) => error, the_null = () => null, found = () => true, missing = () => false
+const exists = (path) => stat(path).then(found, missing), load = (name) => MODULES[name]().catch(the_error)
 const version_of = (value) => (typeof value === 'string' ? value : value?.latest ?? value?.version ?? value?.tag ?? null)
-const headline = (text) => paint(text, { color: palette.violet, bold: true })
-const focus = (text) => paint(text, { color: palette.accent, bold: true })
+const headline = (text) => paint(text, { color: palette.violet, bold: true }), focus = (text) => paint(text, { color: palette.accent, bold: true })
 const note = (text, width) => wrap(text ?? '', width).map((line) => paint(line, { color: palette.text }))
 const kv = (label, value) => paint(padRight(label, 10), { color: palette.dim }) + paint(String(value), { color: palette.text })
 const center = (text, width) => `${' '.repeat(Math.max(0, Math.floor((width - visibleWidth(text)) / 2)))}${text}`
-
 const normalize_checks = (value) => {
   const list = Array.isArray(value) ? value : Array.isArray(value?.checks) ? value.checks : []
-  return list.map((entry, index) => (typeof entry === 'string'
-    ? { name: entry, ok: true, detail: '' }
+  return list.map((entry, index) => (typeof entry === 'string' ? { name: entry, ok: true, detail: '' }
     : { name: entry?.name ?? entry?.label ?? entry?.id ?? `check ${index + 1}`, ok: entry?.ok ?? entry?.passed ?? (entry?.error === undefined), detail: entry?.detail ?? entry?.message ?? '' }))
 }
-
 const installed_text = () => (state.installed === null ? 'checking' : state.installed ? 'present' : 'not installed')
 const update_text = () => {
   if (state.update === null) return state.updateNote === '' ? 'not checked' : state.updateNote
@@ -107,18 +74,14 @@ const chips = () => {
   }
   return parts.join(' ')
 }
-
 const doctor_items = () => {
   const rerun = { id: 'doctor-rerun', label: 'Re-run checks', hint: 'Probe the machine again.' }
   if (state.doctor === null) return [rerun, BACK]
-  const checks = state.doctor.map((check) => ({
-    id: 'doctor-check', check, hint: check.detail === '' ? check.name : `${check.name}: ${check.detail}`,
-    label: `${check.ok ? glyphs.ok : glyphs.fail} ${check.name}`,
-  }))
+  const checks = state.doctor.map((check) => ({ id: 'doctor-check', check, hint: check.detail === '' ? check.name : `${check.name}: ${check.detail}`,
+    label: `${check.ok ? glyphs.ok : glyphs.fail} ${check.name}`,}))
   return [...checks, rerun, BACK]
 }
-const items_of = () => (state.view === 'doctor' ? doctor_items() : VIEWS[state.view] ?? HOME)
-const selected = () => items_of()[state.cursor]
+const items_of = () => (state.view === 'doctor' ? doctor_items() : VIEWS[state.view] ?? HOME), selected = () => items_of()[state.cursor]
 const go = (view) => {
   state.view = view
   state.cursor = 0
@@ -136,38 +99,22 @@ const menu_rows = (width, items, slots) => {
   const start = window_start(items.length, slots)
   return items.slice(start, start + slots).map((item, offset) => item_row(width - 4, item, start + offset))
 }
-const DETAILS = {
-  home: (width) => [
-    focus(selected()?.label ?? ''), ...note(selected()?.hint, width), '', headline('STATE'),
+const DETAILS = { home: (width) => [focus(selected()?.label ?? ''), ...note(selected()?.hint, width), '', headline('STATE'),
     kv('version', VERSION), kv('install', installed_text()), kv('update', update_text()),
-    kv('doctor', doctor_text()), kv('home', HOMEPAGE_URL),
-  ],
-  update: (width) => [
+    kv('doctor', doctor_text()), kv('home', HOMEPAGE_URL),], update: (width) => [
     headline('RELEASE'), kv('current', VERSION), kv('latest', version_of(state.update) ?? 'unknown'),
     kv('status', update_text()), '', ...note(selected()?.hint, width),
-    ...(state.updateNote === '' ? [] : [paint(state.updateNote, { color: palette.warn })]),
-  ],
-  services: (width) => [
-    headline('SYSTEMD USER UNITS'), '',
-    ...SERVICES.slice(0, 4).flatMap((item) => [focus(item.label), ...note(item.hint, width), '']),
-  ],
-  install: install_detail,
-  about: (width) => [
-    focus('DOMINUX'), paint(tagline, { color: palette.dim }), '',
+    ...(state.updateNote === '' ? [] : [paint(state.updateNote, { color: palette.warn })]),], services: (width) => [headline('SYSTEMD USER UNITS'), '',
+    ...SERVICES.slice(0, 4).flatMap((item) => [focus(item.label), ...note(item.hint, width), '']),],
+  install: install_detail, about: (width) => [focus('DOMINUX'), paint(tagline, { color: palette.dim }), '',
     kv('version', VERSION), kv('homepage', HOMEPAGE_URL), kv('prefix', DATA_DIR), '',
     ...note('The launcher is plain ESM on jsrex. The server is small enough to audit: tools/, src/ and kernel/ are the whole tree. No network access happens unless you choose Update.', width), '',
-    paint(`audit: verify against ${DATA_DIR}/manifest.json`, { color: palette.dim }),
-  ],
-  doctor: (width) => {
-    const check = selected()?.check
-    const head = check === undefined
+    paint(`audit: verify against ${DATA_DIR}/manifest.json`, { color: palette.dim }),], doctor: (width) => {
+    const check = selected()?.check, head = check === undefined
       ? [headline('PROBES'), ...note('Doctor looks at the DRM nodes, the Vulkan ICDs, the input devices and the install manifest.', width)]
       : [paint(`${check.ok ? 'PASS' : 'FAIL'} · ${check.name}`, { color: check.ok ? palette.good : palette.bad, bold: true }), ...note(check.detail, width)]
     return [...head, '', kv('result', doctor_text()), ...(state.doctorNote === '' ? [] : [paint(state.doctorNote, { color: palette.warn })])]
-  },
-  sessions: (width) => sessions_detail(width, selected()),
-  dm: (width) => dm_detail(width, selected()),
-}
+  }, sessions: (width) => sessions_detail(width, selected()), dm: (width) => dm_detail(width, selected()),}
 const detail_of = (width) => (DETAILS[state.view] ?? DETAILS.about)(width)
 const help_rows = () => HELP.map(([binding, what]) => paint(padRight(binding, 12), { color: palette.accent, bold: true }) + paint(what, { color: palette.text }))
 const fit_rows = (rows, height, width) => {
@@ -188,37 +135,28 @@ const frame_line = (content, size, width, offset) => {
   return `${back(palette.bg)}${padded.replace(/\x1b\[0m/g, `${RESET}${back(palette.bg)}`)}${RESET}`
 }
 const compose = (size) => {
-  const columns = Math.max(12, Math.min(Number(size.columns) || 80, 1000))
-  const rows = Math.max(6, Math.min(Number(size.rows) || 24, 500))
-  const width = Math.max(12, Math.min(columns - 2, 110))
-  const offset = Math.max(0, Math.floor((columns - width) / 2))
-  const budget = Math.max(6, rows - 1)
-  const wide = width >= 92
-  const head = []
+  const columns = Math.max(12, Math.min(Number(size.columns) || 80, 1000)), rows = Math.max(6, Math.min(Number(size.rows) || 24, 500))
+  const width = Math.max(12, Math.min(columns - 2, 110)), offset = Math.max(0, Math.floor((columns - width) / 2)), budget = Math.max(6, rows - 1)
+  const wide = width >= 92, head = []
   if (budget >= 20) {
-    const mark = logo(width)
-    const lead = ' '.repeat(Math.max(0, Math.floor((width - visibleWidth(mark[0])) / 2)))
+    const mark = logo(width), lead = ' '.repeat(Math.max(0, Math.floor((width - visibleWidth(mark[0])) / 2)))
     head.push(...mark.map((line) => lead + line), '')
     if (budget >= 30) head.push(center(paint(tagline, { color: palette.dim }), width), '')
   } else if (budget >= 10) {
     head.push(center(wordmark(), width), '')
   }
   head.push(center(chips(), width), '')
-  const tail = ['', fit(status_line(), width), fit(footer(), width)]
-  const room = Math.max(3, budget - head.length - tail.length)
-  const lines = [...head]
+  const tail = ['', fit(status_line(), width), fit(footer(), width)], room = Math.max(3, budget - head.length - tail.length), lines = [...head]
   if (state.help === true) {
     const help_width = Math.min(width, 72)
     const box = panel({ width: help_width, title: 'KEYS', lines: help_rows(), glyphs, border: palette.borderActive, titleColor: palette.accent })
     const pad = ' '.repeat(Math.max(0, Math.floor((width - help_width) / 2)))
     lines.push(...box.map((line) => pad + line))
   } else {
-    const items = items_of()
-    const slots = Math.max(1, Math.min(items.length, room - 2))
+    const items = items_of(), slots = Math.max(1, Math.min(items.length, room - 2))
     const [menu_title, side_title] = TITLES[state.view] ?? TITLES.home
     if (wide === true) {
-      const menu_width = Math.floor((width - 1) * 0.46)
-      const side_width = width - menu_width - 1
+      const menu_width = Math.floor((width - 1) * 0.46), side_width = width - menu_width - 1
       const height = Math.min(room, Math.max(slots + 2, Math.floor(budget / 2)))
       const menu = panel({ width: menu_width, title: menu_title, lines: fit_rows(menu_rows(menu_width, items, slots), height - 2, menu_width - 4), glyphs, border: palette.borderActive, titleColor: palette.violet })
       const side = panel({ width: side_width, title: side_title, lines: fit_rows(detail_of(side_width - 4), height - 2, side_width - 4), glyphs, border: palette.border, titleColor: palette.accent })
@@ -238,7 +176,6 @@ const compose = (size) => {
   lines.push(...tail)
   return lines.slice(0, budget).map((line) => frame_line(line, size, width, offset))
 }
-
 let painting = Promise.resolve()
 const paint_once = async () => {
   if (state.suspended === true) return
@@ -304,7 +241,6 @@ const start_session = async () => {
   const code = await handoff(() => module.run([], { service: false }))
   state.status = code instanceof Error ? `session: ${code.message}` : 'session ended — back at the launcher'
 }
-
 const SERVICE_VERBS = Object.freeze({ 'service-enable': 'enable', 'service-start': 'start', 'service-stop': 'stop', 'service-status': 'status' })
 const activate = async (item) => {
   if (item.id === 'quit') return 'quit'
@@ -322,7 +258,6 @@ const activate = async (item) => {
     case 'doctor-check': state.status = selected()?.hint ?? ''
   }
 }
-
 const move = async (delta) => {
   const count = items_of().length
   state.cursor = (state.cursor + delta + count) % count
@@ -386,7 +321,6 @@ const interactive = async (flags) => {
   }
   return code
 }
-
 export const run = async (_argv, flags) => {
   state.flags = flags ?? {}
   if (state.flags.plain === true || !(await is_tty())) return plain()

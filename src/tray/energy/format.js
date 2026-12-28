@@ -1,36 +1,12 @@
-const SECONDS_PER_MINUTE = 60
-const MINUTES_PER_HOUR = 60
-const WATT_DECIMALS = 1
-const WH_DECIMALS = 1
-const VOLT_DECIMALS = 2
-const AMP_DECIMALS = 2
-const CELSIUS_DECIMALS = 1
-
 const finite = (value) => typeof value === 'number' && Number.isFinite(value)
-
-export const duration_text = (seconds) => {
-  if (!finite(seconds) || seconds <= 0) return ''
-  const minutes = Math.max(1, Math.round(seconds / SECONDS_PER_MINUTE))
-  const hours = Math.floor(minutes / MINUTES_PER_HOUR)
-  const rest = minutes % MINUTES_PER_HOUR
-  if (hours === 0) return `${rest}m`
-  return rest === 0 ? `${hours}h` : `${hours}h ${rest}m`
-}
-
-export const percent_text = (percent) => (finite(percent) ? `${Math.round(percent)}%` : '')
-
-export const watts_text = (watts) => (finite(watts) ? `${watts.toFixed(WATT_DECIMALS)} W` : '')
-
-export const energy_text = (watt_hours) => (finite(watt_hours) ? `${watt_hours.toFixed(WH_DECIMALS)} Wh` : '')
-
-export const volts_text = (volts) => (finite(volts) ? `${volts.toFixed(VOLT_DECIMALS)} V` : '')
-
-export const amps_text = (amps) => (finite(amps) ? `${amps.toFixed(AMP_DECIMALS)} A` : '')
-
-export const celsius_text = (celsius) => (finite(celsius) ? `${celsius.toFixed(CELSIUS_DECIMALS)} C` : '')
-
-export const label_of = (name) => {
+const fixed = (value, digits, unit) => finite(value) ? `${value.toFixed(digits)} ${unit}` : ''
+export const duration_text = (seconds) => { if (!finite(seconds) || seconds <= 0) return ''
+  const minutes = Math.max(1, Math.round(seconds / 60)); const hours = Math.floor(minutes / 60)
+  const rest = minutes % 60; return hours === 0 ? `${rest}m` : rest === 0 ? `${hours}h` : `${hours}h ${rest}m`}
+export const percent_text = (percent) => finite(percent) ? `${Math.round(percent)}%` : ''
+export const watts_text = (watts) => fixed(watts, 1, 'W')
+export const energy_text = (watt_hours) => fixed(watt_hours, 1, 'Wh')
+export const volts_text = (volts) => fixed(volts, 2, 'V'); export const amps_text = (amps) => fixed(amps, 2, 'A')
+export const celsius_text = (celsius) => fixed(celsius, 1, 'C'); export const label_of = (name) => {
   const words = String(name ?? '').replace(/[-_]/g, ' ').trim()
-  if (words === '') return ''
-  return words.charAt(0).toUpperCase() + words.slice(1)
-}
+  return words === '' ? '' : words.charAt(0).toUpperCase() + words.slice(1)}

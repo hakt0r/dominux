@@ -1,7 +1,5 @@
 // help — per-command usage printed by `dominux help <verb>` and `<verb> --help`.
-
-export const COMMAND_HELP = Object.freeze({
-  ui: `dominux [ui]
+export const COMMAND_HELP = Object.freeze({ ui: `dominux [ui]
 
 the launcher. Arrow keys or j/k move, Enter selects, Esc goes back, q quits,
 ? shows the key map. Off a terminal it prints this summary instead.
@@ -294,5 +292,4 @@ detected package manager (apt, dnf, pacman, zypper, apk) with sudo.
 flags: --session NAME   profile (default dominux)
        --dry-run         print the command without running it`,
 })
-
 export const help_for = (verb) => COMMAND_HELP[verb] ?? null

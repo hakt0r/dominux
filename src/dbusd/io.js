@@ -1,215 +1,83 @@
-import { parse_message } from '../dbus/message.js'
-import { validate_body_fds } from '../dbus/codec.js'
-import { handle_driver } from './driver.js'
-import { dispatch_message } from './route.js'
-import { ERROR_NAMES, DRIVER_INTERFACE, DRIVER_NAME } from './errors.js'
-import { close_fd_list, create_fd_batch, release_fd_batch, retain_fd_batch } from './fds.js'
-import { safe_call } from './util.js'
-
-const NO_REPLY_EXPECTED = 1
-
-const is_hello = (message) =>
-  message.type === 'method_call' &&
-  message.fields.destination === DRIVER_NAME &&
-  message.fields.member === 'Hello' &&
+import { parse_message } from '../dbus/message.js'; import { validate_body_fds } from '../dbus/codec.js'; import { handle_driver } from './driver.js'; import { dispatch_message } from './route.js'; import { ERROR_NAMES, DRIVER_INTERFACE, DRIVER_NAME } from './errors.js'; import { close_fd_list, create_fd_batch, release_fd_batch, retain_fd_batch } from './fds.js'; import { safe_call } from './util.js'; const NO_REPLY_EXPECTED = 1; const EMPTY = new Uint8Array(0); const is_hello = (message) =>
+  message.type === 'method_call' && message.fields.destination === DRIVER_NAME && message.fields.member === 'Hello' &&
   (message.fields.interface === undefined || message.fields.interface === DRIVER_INTERFACE)
-
-const as_fds = (value) => (Array.isArray(value) ? value : [])
-
-const normalize_chunk = (chunk) => {
+const as_fds = (value) => (Array.isArray(value) ? value : []); const normalize_chunk = (chunk) => {
   if (chunk instanceof Uint8Array) return { bytes: chunk, fds: [] }
-  if (chunk !== null && typeof chunk === 'object' && chunk.bytes instanceof Uint8Array) {
-    return { bytes: chunk.bytes, fds: as_fds(chunk.fds) }
-  }
-  if (chunk !== null && typeof chunk === 'object' && chunk.eof === true) return { eof: true, bytes: new Uint8Array(0), fds: [] }
-  return null
-}
-
+  if (chunk !== null && typeof chunk === 'object' && chunk.bytes instanceof Uint8Array) return { bytes: chunk.bytes, fds: as_fds(chunk.fds) }
+  if (chunk !== null && typeof chunk === 'object' && chunk.eof === true) return { eof: true, bytes: EMPTY, fds: [] }
+  return null }
 const reject_fds = (server, conn, fds, reason) => {
-  close_fd_list(fds, server.close_fd)
-  server.disconnect(conn, reason)
-}
-
-const valid_fds = (fds, limit) => {
-  if (fds.length > limit) return false
-  return fds.every((fd) => Number.isInteger(fd) && fd >= 0)
-}
-
-const check_message_fds = (server, conn, message, fds) => {
-  const expected = message.fields.unixFds ?? 0
-  if (!Number.isInteger(expected) || expected < 0 || expected > server.max_unix_fds) {
-    reject_fds(server, conn, fds, 'fd_limit')
-    return false
-  }
+  close_fd_list(fds, server.close_fd); server.disconnect(conn, reason) }
+const valid_fds = (fds, limit) => fds.length <= limit && fds.every((fd) => Number.isInteger(fd) && fd >= 0); const check_message_fds = (server, conn, message, fds) => {
+  const expected = message.fields.unixFds ?? 0; if (!Number.isInteger(expected) || expected < 0 || expected > server.max_unix_fds) {
+    reject_fds(server, conn, fds, 'fd_limit'); return false }
   if (expected !== fds.length) {
-    reject_fds(server, conn, fds, expected === 0 ? 'stray_fds' : 'fd_mismatch')
-    return false
-  }
-  if (expected === 0) return true
-  if (validate_body_fds(message.signature, message.body, expected) instanceof Error) {
-    reject_fds(server, conn, fds, 'fd_index')
-    return false
-  }
-  return true
-}
-
-export const handle_frame = (server, conn, frame, message, batch) => {
+    reject_fds(server, conn, fds, expected === 0 ? 'stray_fds' : 'fd_mismatch'); return false }
+  if (expected === 0) return true; if (validate_body_fds(message.signature, message.body, expected) instanceof Error) {
+    reject_fds(server, conn, fds, 'fd_index'); return false }
+  return true }
+const handle_frame = (server, conn, frame, message, batch) => {
   if (conn.monitor) {
-    server.disconnect(conn, 'monitor_send')
-    return 0
-  }
-  if (conn.hello_done) return dispatch_message(server, conn, frame, message, batch)
-  if (is_hello(message)) return handle_driver(server, conn, message)
-  if (message.type === 'method_call' && (message.flags & NO_REPLY_EXPECTED) === 0) {
-    server.error(conn, message, ERROR_NAMES.AccessDenied, 'Client tried to send a message other than Hello without being registered')
-  }
-  server.defer_close(conn, 'not_registered')
-  return 0
-}
-
+    server.disconnect(conn, 'monitor_send'); return 0 }
+  if (conn.hello_done) return dispatch_message(server, conn, frame, message, batch); if (is_hello(message)) return handle_driver(server, conn, message); if (message.type === 'method_call' && (message.flags & NO_REPLY_EXPECTED) === 0) {
+    server.error(conn, message, ERROR_NAMES.AccessDenied, 'Client tried to send a message other than Hello without being registered') }
+  server.defer_close(conn, 'not_registered'); return 0 }
 const dispatch_frame = (server, conn, frame, fds) => {
-  const message = parse_message(frame, { max_length: server.max_message_length })
-  if (message instanceof Error) {
-    reject_fds(server, conn, fds, 'malformed_message')
-    return
-  }
-  if (!check_message_fds(server, conn, message, fds)) return
-  const batch = fds.length > 0 ? retain_fd_batch(create_fd_batch(fds, server.close_fd)) : null
-  server.stats.messages += 1
-  try {
-    handle_frame(server, conn, frame, message, batch)
-  } finally {
-    if (batch !== null) release_fd_batch(batch)
-  }
-}
-
-export const feed_binary = (server, conn, bytes, incoming_fds = []) => {
+  const message = parse_message(frame, { max_length: server.max_message_length }); if (message instanceof Error) {
+    reject_fds(server, conn, fds, 'malformed_message'); return }
+  if (!check_message_fds(server, conn, message, fds)) return; const batch = fds.length > 0 ? retain_fd_batch(create_fd_batch(fds, server.close_fd)) : null; server.stats.messages += 1; try {
+    handle_frame(server, conn, frame, message, batch) } finally {
+    if (batch !== null) release_fd_batch(batch) } }
+const feed_binary = (server, conn, bytes, incoming_fds = []) => {
   if (incoming_fds.length > 0) {
     if (conn.pending_frame_fds.length > 0 || conn.framer.pending > 0) {
-      reject_fds(server, conn, incoming_fds, 'stray_fds')
-      return
-    }
-    conn.pending_frame_fds = incoming_fds
-  }
-  const result = conn.framer.push(bytes)
-  let first = true
-  for (const frame of result.frames) {
-    if (conn.closed || conn.closing) break
-    const fds = first && conn.pending_frame_fds.length > 0 ? conn.pending_frame_fds : []
-    if (fds.length > 0) conn.pending_frame_fds = []
-    first = false
-    dispatch_frame(server, conn, frame, fds)
-  }
+      reject_fds(server, conn, incoming_fds, 'stray_fds'); return }
+    conn.pending_frame_fds = incoming_fds }
+  const result = conn.framer.push(bytes); let first = true; for (const frame of result.frames) {
+    if (conn.closed || conn.closing) break; const fds = first && conn.pending_frame_fds.length > 0 ? conn.pending_frame_fds : []; if (fds.length > 0) conn.pending_frame_fds = []; first = false; dispatch_frame(server, conn, frame, fds) }
   if (result.error !== null) {
     if (conn.pending_frame_fds.length > 0) {
-      close_fd_list(conn.pending_frame_fds, server.close_fd)
-      conn.pending_frame_fds = []
-    }
-    server.disconnect(conn, 'framing_error')
-    return
-  }
+      close_fd_list(conn.pending_frame_fds, server.close_fd); conn.pending_frame_fds = [] }
+    server.disconnect(conn, 'framing_error'); return }
   if (conn.pending_frame_fds.length > 0 && (conn.closed || conn.closing || result.frames.length > 0)) {
-    close_fd_list(conn.pending_frame_fds, server.close_fd)
-    conn.pending_frame_fds = []
-  }
-}
-
-export const feed_auth = (server, conn, bytes, fds = []) => {
+    close_fd_list(conn.pending_frame_fds, server.close_fd); conn.pending_frame_fds = [] } }
+const feed_auth = (server, conn, bytes, fds = []) => {
   if (fds.length > 0) {
-    reject_fds(server, conn, fds, 'auth_fds')
-    return
-  }
-  const result = conn.feed_auth(bytes)
-  if (result.output.length > 0 && !conn.enqueue(result.output)) {
-    server.disconnect(conn, 'queue_overflow')
-    return
-  }
+    reject_fds(server, conn, fds, 'auth_fds'); return }
+  const result = conn.feed_auth(bytes); if (result.output.length > 0 && !conn.enqueue(result.output)) {
+    server.disconnect(conn, 'queue_overflow'); return }
   if (result.error !== null || result.state === 'failed') {
-    server.defer_close(conn, 'auth_failed')
-    return
-  }
-  if (!result.authenticated) return
-  conn.authenticated = true
-  conn.phase = 'open'
-  conn.unix_fd = result.unix_fd
-  conn.auth_guid = result.guid
-  if (result.trailing.length > 0) feed_binary(server, conn, result.trailing)
-}
-
-export const drain_connection = async (server, conn) => {
-  if (conn.closed || conn.closing) return 0
-  if (!conn.authenticated && server.now() >= conn.auth_deadline) {
-    server.defer_close(conn, 'auth_timeout')
-    return 0
-  }
+    server.defer_close(conn, 'auth_failed'); return }
+  if (!result.authenticated) return; conn.authenticated = true; conn.phase = 'open'; conn.unix_fd = result.unix_fd; conn.auth_guid = result.guid; if (result.trailing.length > 0) feed_binary(server, conn, result.trailing) }
+const drain_connection = async (server, conn) => {
+  if (conn.closed || conn.closing) return 0; if (!conn.authenticated && server.now() >= conn.auth_deadline) {
+    server.defer_close(conn, 'auth_timeout'); return 0 }
   if (conn.transport.closed === true) {
-    server.disconnect(conn, 'eof')
-    return 0
-  }
-  const ready = typeof conn.transport.poll === 'function' ? await safe_call(() => conn.transport.poll()) : true
-  if (ready instanceof Error) {
-    server.disconnect(conn, 'poll_error')
-    return 0
-  }
-  if (!ready) return 0
-  let chunks = 0
-  for (;;) {
-    if (conn.closed || conn.closing) break
-    const chunk = await safe_call(() => conn.transport.read())
-    if (chunk instanceof Error) {
-      server.disconnect(conn, 'read_error')
-      break
-    }
+    server.disconnect(conn, 'eof'); return 0 }
+  const ready = typeof conn.transport.poll === 'function' ? await safe_call(() => conn.transport.poll()) : true; if (ready instanceof Error) {
+    server.disconnect(conn, 'poll_error'); return 0 }
+  if (!ready) return 0; let chunks = 0; for (;;) {
+    if (conn.closed || conn.closing) break; const chunk = await safe_call(() => conn.transport.read()); if (chunk instanceof Error) {
+      server.disconnect(conn, 'read_error'); break }
     if (chunk === null || chunk === undefined) {
-      server.disconnect(conn, 'eof')
-      break
-    }
-    const normalized = normalize_chunk(chunk)
-    if (normalized === null) {
-      server.disconnect(conn, 'read_invalid')
-      break
-    }
+      server.disconnect(conn, 'eof'); break }
+    const normalized = normalize_chunk(chunk); if (normalized === null) {
+      server.disconnect(conn, 'read_invalid'); break }
     if (normalized.eof === true) {
-      server.disconnect(conn, 'eof')
-      break
-    }
-    const fds = normalized.fds
-    if (!valid_fds(fds, server.max_unix_fds)) {
-      reject_fds(server, conn, fds, 'fd_limit')
-      break
-    }
+      server.disconnect(conn, 'eof'); break }
+    const fds = normalized.fds; if (!valid_fds(fds, server.max_unix_fds)) {
+      reject_fds(server, conn, fds, 'fd_limit'); break }
     if (normalized.bytes.length === 0) {
-      if (fds.length > 0) {
-        reject_fds(server, conn, fds, 'stray_fds')
-        break
-      }
-      break
-    }
-    chunks += 1
-    if (conn.authenticated) feed_binary(server, conn, normalized.bytes, fds)
-    else feed_auth(server, conn, normalized.bytes, fds)
-  }
-  return chunks
-}
-
+      if (fds.length > 0) reject_fds(server, conn, fds, 'stray_fds'); break }
+    chunks += 1; if (conn.authenticated) feed_binary(server, conn, normalized.bytes, fds)
+    else feed_auth(server, conn, normalized.bytes, fds) }
+  return chunks }
 export const drain_connections = async (server) => {
-  let count = 0
-  for (const conn of [...server.connections.values()]) count += await drain_connection(server, conn)
-  return count
-}
-
-export const flush_connection = async (server, conn) => {
-  if (conn.closed) return
-  if (conn.pending_bytes > 0) {
-    const result = await conn.flush()
-    if (result instanceof Error) {
-      server.disconnect(conn, 'write_error')
-      return
-    }
-  }
-  if (conn.close_reason !== null && conn.pending_bytes === 0) server.disconnect(conn, conn.close_reason)
-}
-
+  let count = 0; for (const conn of [...server.connections.values()]) count += await drain_connection(server, conn); return count }
+const flush_connection = async (server, conn) => {
+  if (conn.closed) return; if (conn.pending_bytes > 0) {
+    const result = await conn.flush(); if (result instanceof Error) {
+      server.disconnect(conn, 'write_error'); return } }
+  if (conn.close_reason !== null && conn.pending_bytes === 0) server.disconnect(conn, conn.close_reason) }
 export const flush_connections = async (server) => {
-  for (const conn of [...server.connections.values()]) await flush_connection(server, conn)
-}
+  for (const conn of [...server.connections.values()]) await flush_connection(server, conn) }

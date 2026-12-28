@@ -1,17 +1,11 @@
 // plan — turn a profile and a resolved component list into argv. No I/O: the
 // session probes, this module decides, and the session spawns.
-
 import { MODES, by_id as index_resolved } from './components.js'
 import { font_family } from './fonts.js'
 import { wallpaper_command } from './wallpaper.js'
-
-const owned_modes = new Set([MODES.SYSTEM, MODES.BUNDLE, 'builtin'])
-const owned = (entry) => entry !== undefined && owned_modes.has(entry.mode)
-const binary = (entry) => entry?.binary ?? ''
-const entry_by = (resolved, names) => resolved.find((entry) => names.includes(entry.name ?? entry.id))
-
+const owned_modes = new Set([MODES.SYSTEM, MODES.BUNDLE, 'builtin']), owned = (entry) => entry !== undefined && owned_modes.has(entry.mode)
+const binary = (entry) => entry?.binary ?? '', entry_by = (resolved, names) => resolved.find((entry) => names.includes(entry.name ?? entry.id))
 export const shell_join = (parts) => parts.map(quote_part).join(' ')
-
 const SHELL_SAFE = /^[\w@%+=:,./-]+$/
 const quote_part = (part) => (SHELL_SAFE.test(part) ? part : `'${String(part).replace(/'/g, `'\\''`)}'`)
 
@@ -80,3 +74,7 @@ export const session_env = (resolved, runtime, profile) => {
 
 export const summarize = (resolved) =>
   resolved.map((entry) => ({ id: entry.id ?? entry.name, mode: entry.mode, binary: entry.binary }))
+
+
+
+

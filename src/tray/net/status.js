@@ -1,147 +1,62 @@
 import { key_mgmt_label } from './security.js'
 import { ACTIVATED, ACTIVATING, DEACTIVATED, ETHERNET, WIFI } from './types.js'
-
-const GOOD_SIGNAL = 60
-const WARN_SIGNAL = 30
-const WIRED_TEXT = '󰈀'
-const OFFLINE_TEXT = '󰖪'
-const VPN_TEXT = '󰦝'
-const SIGNAL_GLYPHS = Object.freeze(['󰤯', '󰤟', '󰤢', '󰤥', '󰤨'])
-// NetworkManager labels a VPN active connection by its connection type, not
-// by the device it creates: `vpn` for tunnels and `wireguard` for its own kind.
-const VPN_TYPES = Object.freeze(['vpn', 'wireguard'])
-
-export const join = (...parts) =>
-  parts.filter((part) => part !== '' && part !== null && part !== undefined).join(' · ')
-
+const SIGNAL_GLYPHS = Object.freeze(['󰤯', '󰤟', '󰤢', '󰤥', '󰤨']); const VPN_TYPES = Object.freeze(['vpn', 'wireguard'])
+export const join = (...parts) => parts.filter((part) => part !== '' && part !== null && part !== undefined).join(' · ')
 export const unavailable = (error = 'NetworkManager is not running') => ({
-  available: false,
-  error,
-  wireless_enabled: false,
-  wwan_enabled: false,
-  wwan_supported: false,
-  connectivity: 0,
-  state: 0,
-  primary_connection: null,
-  devices: [],
-  access_points: [],
-  active_connections: [],
-  profiles: [],
-})
-
+  available: false, error, wireless_enabled: false, wwan_enabled: false, wwan_supported: false,
+  connectivity: 0, state: 0, primary_connection: null,
+  devices: [], access_points: [], active_connections: [], profiles: [],})
 export const is_wifi = (device) => device !== null && device !== undefined && device.type === WIFI
 export const wifi_devices = (state) => state.devices.filter((device) => device.type === WIFI)
 export const wired_devices = (state) => state.devices.filter((device) => device.type === ETHERNET)
-
-export const active_connection = (state) => {
-  const connections = state.active_connections ?? []
+export const active_connection = (state) => { const connections = state.active_connections ?? []
   const primary = connections.find((connection) => connection.path === state.primary_connection)
   if (primary !== undefined && primary.state !== DEACTIVATED) return primary
-  const activated = connections.find((connection) => connection.state === ACTIVATED)
-  return activated ?? connections.find((connection) => connection.state === ACTIVATING) ?? null
-}
-
-export const device_of_active = (state, connection) => {
-  if (connection === null) return null
-  return state.devices.find((device) => connection.devices.includes(device.path)) ?? null
-}
-
+  return connections.find((connection) => connection.state === ACTIVATED) ??
+    connections.find((connection) => connection.state === ACTIVATING) ?? null}
+export const device_of_active = (state, connection) =>
+  connection === null ? null : state.devices.find((device) => connection.devices.includes(device.path)) ?? null
 const is_vpn = (connection) => connection !== null && VPN_TYPES.includes(connection.type)
-
-const underlying_connection = (state) =>
-  (state.active_connections ?? []).find(
-    (connection) =>
-      !is_vpn(connection) && connection.state === ACTIVATED && (connection.devices ?? []).length > 0,
-  ) ?? null
-
+const underlying_connection = (state) => (state.active_connections ?? []).find(
+  (connection) => !is_vpn(connection) && connection.state === ACTIVATED && (connection.devices ?? []).length > 0) ?? null
 const vpn_connection = (state) =>
   (state.active_connections ?? []).find((connection) => is_vpn(connection) && connection.state === ACTIVATED) ?? null
-
-const display_connection = (state) => {
-  const primary = active_connection(state)
-  if (!is_vpn(primary)) return primary
-  return underlying_connection(state) ?? primary
-}
-
+const display_connection = (state) => { const primary = active_connection(state)
+  return !is_vpn(primary) ? primary : underlying_connection(state) ?? primary}
 export const active_connection_for_device = (state, device) =>
   state.active_connections.find((connection) => connection.path === device.active_connection) ??
-  state.active_connections.find((connection) => connection.devices.includes(device.path)) ??
-  null
-
-export const access_point_of_active = (state, device) => {
-  if (!is_wifi(device)) return null
-  const path = device.wireless?.active_access_point
-  return state.access_points.find((ap) => ap.path === path) ??
-    state.access_points.find((ap) => ap.active && ap.device_path === device.path) ??
-    null
-}
-
+  state.active_connections.find((connection) => connection.devices.includes(device.path)) ?? null
+export const access_point_of_active = (state, device) => { if (!is_wifi(device)) return null
+  const path = device.wireless?.active_access_point; return state.access_points.find((ap) => ap.path === path) ??
+    state.access_points.find((ap) => ap.active && ap.device_path === device.path) ?? null}
 const prefers = (next, current) =>
   (next.active && !current.active) || (next.active === current.active && next.strength > current.strength)
-
-export const visible_access_points = (state) => {
-  const groups = new Map()
-  for (const ap of state.access_points) {
-    if (ap.ssid === '') continue
-    const current = groups.get(ap.ssid)
-    if (current === undefined || prefers(ap, current)) groups.set(ap.ssid, ap)
-  }
-  return [...groups.values()]
-}
-
+export const visible_access_points = (state) => { const groups = new Map(); for (const ap of state.access_points) {
+    if (ap.ssid === '') continue; const current = groups.get(ap.ssid)
+    if (current === undefined || prefers(ap, current)) groups.set(ap.ssid, ap)}; return [...groups.values()]}
 export const best_access_point = (state, ssid) =>
-  state.access_points
-    .filter((ap) => ap.ssid === ssid)
-    .reduce((best, ap) => (best === null || prefers(ap, best) ? ap : best), null)
-
-export const profile_for = (state, ssid) =>
-  state.profiles.find((profile) => profile.is_wifi && profile.ssid === ssid) ?? null
-
+  state.access_points.filter((ap) => ap.ssid === ssid).reduce((best, ap) => (best === null || prefers(ap, best) ? ap : best), null)
+export const profile_for = (state, ssid) => state.profiles.find((profile) => profile.is_wifi && profile.ssid === ssid) ?? null
 export const profile_by_uuid = (state, uuid) =>
   uuid === null || uuid === undefined ? null : state.profiles.find((profile) => profile.uuid === uuid) ?? null
-
-export const signal_tone = (signal) => {
-  if (signal === null) return 'dim'
-  if (signal >= GOOD_SIGNAL) return 'good'
-  if (signal >= WARN_SIGNAL) return 'warn'
-  return 'bad'
-}
-
+export const signal_tone = (signal) => signal === null ? 'dim' : signal >= 60 ? 'good' : signal >= 30 ? 'warn' : 'bad'
 export const signal_glyph = (signal) =>
-  signal === null ? SIGNAL_GLYPHS[0] : SIGNAL_GLYPHS[Math.min(SIGNAL_GLYPHS.length - 1, Math.floor(signal / 25))]
-
+  signal === null ? SIGNAL_GLYPHS[0] : SIGNAL_GLYPHS[Math.min(4, Math.floor(signal / 25))]
 export const access_point_detail = (ap) => join(ap.security === 'open' ? 'open' : ap.security, ap.band)
-export const profile_detail = (profile) =>
-  join(key_mgmt_label(profile.key_mgmt), profile.autoconnect ? 'auto-connect' : 'manual')
-
-const link_text = (connection, device, ap) => {
-  const ip = connection.ip || device?.ip || ''
+export const profile_detail = (profile) => join(key_mgmt_label(profile.key_mgmt), profile.autoconnect ? 'auto-connect' : 'manual')
+const link_text = (connection, device, ap) => { const ip = connection.ip || device?.ip || ''
   if (is_wifi(device)) return join('Wi-Fi', ap?.ssid || connection.id, ap === null ? '' : `${ap.strength}%`, ip)
-  return join('Wired', connection.id || device?.interface || '', ip)
-}
-
-export const describe = (state) => {
-  if (!state.available) return state.error
+  return join('Wired', connection.id || device?.interface || '', ip)}; export const describe = (state) => {
+  if (!state.available) return state.error; const connection = display_connection(state)
+  if (connection === null) return 'No connection'; const device = device_of_active(state, connection)
+  const ap = access_point_of_active(state, device); const vpn = vpn_connection(state)
+  return join(link_text(connection, device, ap), vpn === null ? '' : `VPN ${vpn.id || 'active'}`)}
+const with_vpn = (glyph, vpn) => (vpn ? `${glyph} 󰦝` : glyph); export const element_of = (state) => {
+  if (!state.available) return { text: '󰖪', tone: 'dim', title: describe(state), level: 0 }
   const connection = display_connection(state)
-  if (connection === null) return 'No connection'
-  const device = device_of_active(state, connection)
-  const ap = access_point_of_active(state, device)
-  const vpn = vpn_connection(state)
-  return join(link_text(connection, device, ap), vpn === null ? '' : `VPN ${vpn.id || 'active'}`)
-}
-
-const with_vpn = (glyph, vpn) => (vpn ? `${glyph} ${VPN_TEXT}` : glyph)
-
-export const element_of = (state) => {
-  if (!state.available) return { text: OFFLINE_TEXT, tone: 'dim', title: describe(state), level: 0 }
-  const connection = display_connection(state)
-  if (connection === null) return { text: OFFLINE_TEXT, tone: 'warn', title: describe(state), level: 0 }
-  const device = device_of_active(state, connection)
-  const vpn = vpn_connection(state) !== null
-  const tone = vpn ? 'accent' : 'good'
-  if (is_wifi(device)) {
+  if (connection === null) return { text: '󰖪', tone: 'warn', title: describe(state), level: 0 }
+  const device = device_of_active(state, connection); const vpn = vpn_connection(state) !== null
+  const tone = vpn ? 'accent' : 'good'; if (is_wifi(device)) {
     const signal = access_point_of_active(state, device)?.strength ?? 0
-    return { text: with_vpn(signal_glyph(signal), vpn), tone, title: describe(state), level: signal / 100 }
-  }
-  return { text: with_vpn(WIRED_TEXT, vpn), tone, title: describe(state), level: 1 }
-}
+    return { text: with_vpn(signal_glyph(signal), vpn), tone, title: describe(state), level: signal / 100 }}
+  return { text: with_vpn('󰈀', vpn), tone, title: describe(state), level: 1 }}

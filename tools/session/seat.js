@@ -1,16 +1,11 @@
 // seat — the session-side seat/VT/lease hook. Pure: flags and the DM seat
 // environment become explicit server arguments and environment values.
-
 import { env } from 'rt:io'
 import { VT_MODES } from '../../src/seat/model.js'
-
-export const SEAT_ENV_KEYS = Object.freeze([
-  'DOMINUX_SEAT', 'XDG_SEAT', 'DOMINUX_SEAT_CARDS', 'DOMINUX_SEAT_OUTPUTS', 'DOMINUX_SEAT_INPUTS',
+export const SEAT_ENV_KEYS = Object.freeze(['DOMINUX_SEAT', 'XDG_SEAT', 'DOMINUX_SEAT_CARDS', 'DOMINUX_SEAT_OUTPUTS', 'DOMINUX_SEAT_INPUTS',
   'DOMINUX_SEAT_AUTH_DIR', 'DOMINUX_DISPLAY', 'DOMINUX_VT', 'XDG_VTNR', 'DOMINUX_VT_MODE',
   'DOMINUX_VT_ACTIVATE', 'DOMINUX_LEASE_FD', 'DOMINUX_LEASE_SOCKET', 'DOMINUX_SEAT_LEASE',
-  'DOMINUX_SESSION_ID', 'XAUTHORITY', 'DOMINUX_OWN_SERVER', 'DOMINUX_FAST_SWITCH',
-])
-
+  'DOMINUX_SESSION_ID', 'XAUTHORITY', 'DOMINUX_OWN_SERVER', 'DOMINUX_FAST_SWITCH',])
 const text_of = (value) => (typeof value === 'string' && value.trim() !== '' ? value.trim() : null)
 const list_of = (value) => {
   if (Array.isArray(value)) return value.map((entry) => String(entry).trim()).filter(Boolean)
@@ -32,50 +27,25 @@ const bool_of = (value) => {
   return null
 }
 const flag_on = (value) => value === true || (typeof value === 'string' && bool_of(value) === true)
-
 export const seat_env_values = (read = env) =>
   Object.fromEntries(SEAT_ENV_KEYS.map((key) => [key, read(key)]))
-
 export const seat_hook = (flags = {}, environment = {}) => {
-  const read = (key) => text_of(environment?.[key])
-  const seat = text_of(flags.seat) ?? read('DOMINUX_SEAT') ?? read('XDG_SEAT')
+  const read = (key) => text_of(environment?.[key]), seat = text_of(flags.seat) ?? read('DOMINUX_SEAT') ?? read('XDG_SEAT')
   const cards = list_of(flags.cards ?? flags.card) ?? list_of(read('DOMINUX_SEAT_CARDS'))
   const outputs = list_of(flags.outputs ?? flags.output) ?? list_of(read('DOMINUX_SEAT_OUTPUTS'))
-  const inputs = list_of(flags.inputs ?? flags.input) ?? list_of(read('DOMINUX_SEAT_INPUTS'))
-  const vtRaw = flags.vt ?? read('DOMINUX_VT') ?? read('XDG_VTNR')
-  const vt = text_of(vtRaw) === 'none' ? null : int_of(vtRaw, 1)
-  const vtModeRaw = text_of(flags.vtMode) ?? read('DOMINUX_VT_MODE')
-  const vtMode = VT_MODES.includes(vtModeRaw) ? vtModeRaw : null
-  const no_auto = flag_on(flags.noAutoActivate)
+  const inputs = list_of(flags.inputs ?? flags.input) ?? list_of(read('DOMINUX_SEAT_INPUTS')), vtRaw = flags.vt ?? read('DOMINUX_VT') ?? read('XDG_VTNR')
+  const vt = text_of(vtRaw) === 'none' ? null : int_of(vtRaw, 1), vtModeRaw = text_of(flags.vtMode) ?? read('DOMINUX_VT_MODE')
+  const vtMode = VT_MODES.includes(vtModeRaw) ? vtModeRaw : null, no_auto = flag_on(flags.noAutoActivate)
   const auto = no_auto ? false : bool_of(flags.autoActivate ?? read('DOMINUX_VT_ACTIVATE'))
-  const authFile = text_of(flags.auth ?? flags.authFile) ?? read('XAUTHORITY')
-  const authDir = text_of(flags.authDir) ?? read('DOMINUX_SEAT_AUTH_DIR')
-  const displayFile = text_of(flags.displayFile) ?? read('DOMINUX_DISPLAY')
-  const leaseFd = int_of(flags.leaseFd ?? read('DOMINUX_LEASE_FD'), 0)
+  const authFile = text_of(flags.auth ?? flags.authFile) ?? read('XAUTHORITY'), authDir = text_of(flags.authDir) ?? read('DOMINUX_SEAT_AUTH_DIR')
+  const displayFile = text_of(flags.displayFile) ?? read('DOMINUX_DISPLAY'), leaseFd = int_of(flags.leaseFd ?? read('DOMINUX_LEASE_FD'), 0)
   const leaseSocket = text_of(flags.leaseSocket) ?? read('DOMINUX_LEASE_SOCKET')
   const leaseRequested = flag_on(flags.lease) || bool_of(read('DOMINUX_SEAT_LEASE')) === true
   const ownServer = flag_on(flags.ownServer) || read('DOMINUX_OWN_SERVER') === '1'
   const fastSwitch = flag_on(flags.park) || flag_on(flags.fastSwitch) || read('DOMINUX_FAST_SWITCH') === '1'
-  return {
-    seat,
-    cards,
-    outputs,
-    inputs,
-    vt,
-    vtMode,
-    autoActivate: auto,
-    authFile,
-    authDir,
-    displayFile,
-    leaseFd,
-    leaseSocket,
-    leaseRequested,
-    ownServer,
-    fastSwitch,
-    sessionId: read('DOMINUX_SESSION_ID'),
-  }
+  return { seat, cards, outputs, inputs, vt, vtMode, autoActivate: auto, authFile, authDir, displayFile, leaseFd,
+    leaseSocket, leaseRequested, ownServer, fastSwitch, sessionId: read('DOMINUX_SESSION_ID'),}
 }
-
 export const seat_server_args = (hook = {}) => {
   const args = []
   if (typeof hook.seat === 'string' && hook.seat !== '') args.push('-seat', hook.seat)
@@ -93,7 +63,6 @@ export const seat_server_args = (hook = {}) => {
   if (hook.leaseRequested === true) args.push('-lease')
   return args
 }
-
 export const seat_server_env = (hook = {}) => {
   const env = {}
   if (typeof hook.seat === 'string' && hook.seat !== '') {

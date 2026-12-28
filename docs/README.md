@@ -25,14 +25,6 @@ Reference pages and the hardware verification record.
 | [`WAYLAND.md`](./WAYLAND.md), [`MIGRATION.md`](./MIGRATION.md) | Native Wayland client protocol and live session migration. |
 | [`NETWORK.md`](./NETWORK.md), [`NOISE.md`](./NOISE.md), [`RANDR.md`](./RANDR.md) | TCP/xhost access, the baseline warning-noise inventory and output configuration. |
 
-## Next round
-
-| File | What it answers |
-| --- | --- |
-| [`adr/README.md`](./adr/README.md) | Architecture decisions: subsystem isolation (0001), vendoring/bundling (0002), native ABI layering (0003). |
-| [`specs/README.md`](./specs/README.md) | Feature specs: service model, vendoring, D-Bus server, audio server, Bluetooth, tray, waylandX, multiseat/mesh. |
-| [`TODO.md`](./TODO.md) | Remaining open work: hardware matrices, deferred feature items and cross-spec decisions. |
-
 ## Verification
 
 | File | What it answers |
@@ -45,7 +37,6 @@ Reference pages and the hardware verification record.
 | File | What it answers |
 | --- | --- |
 | [`../README.md`](../README.md) | Project overview, status and layout. |
-| [`../ROADMAP.md`](../ROADMAP.md) | Current milestones and remaining open work. |
 | [`../AGENTS.md`](../AGENTS.md) | Local coding rules for protocol, server, extension and backend code. |
 | [`../src/ext/README.md`](../../../js/rt/x11/server/ext/README.md) | The extension handler contract (jsrex engine). |
 | [`../src/server/core/README.md`](../../../js/rt/x11/server/core/README.md) | The core handler map and per-family files (jsrex engine). |

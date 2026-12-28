@@ -63,8 +63,8 @@ and `dxpw_set_port`.
 
 `libdominux-wl.so.1` is built from `wayland/*.c`, the committed
 `protocol/*-protocol.c` files and the vendored static `libwayland-server` 1.26.0
-+ `libffi` 3.4.6 (`vendor/wayland/`, `vendor/libffi/`, rung (c) in
-`docs/specs/VENDORING.md` §2.1). The vendored archives are linked with hidden
++ `libffi` 3.4.6 (`vendor/wayland/`, `vendor/libffi/`, rung (c), pinned in
+`vendor/manifest.json`). The vendored archives are linked with hidden
 visibility; the built library's only `NEEDED` entry is `libc.so.6`. The stripped
 `libdominux-wl.so.1` has a 512 KiB cap in `native/budget.json`, including the
 vendored runtime.

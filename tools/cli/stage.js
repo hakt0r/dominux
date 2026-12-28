@@ -4,18 +4,13 @@
 // user can guess is a name they can pre-create as a symlink, and a root write
 // would follow it. A sibling of the destination lives in a root-owned directory,
 // so only root can plant anything there.
-
 import { chmod, remove, rename, writeFile } from 'rt:io'
-
-const the_error = (error) => error
-const MODE = 0o644
-
+const the_error = (error) => error, MODE = 0o644
 export const random_name = () => {
   const bytes = new Uint8Array(16)
   globalThis.crypto.getRandomValues(bytes)
   return [...bytes].map((value) => value.toString(16).padStart(2, '0')).join('')
 }
-
 export const stage_text = async (path, text) => {
   const temporary = `${path}.dominux-${random_name()}`
   const written = await writeFile(temporary, text).then(() => true, the_error)
