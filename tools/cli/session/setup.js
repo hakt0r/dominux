@@ -2,16 +2,16 @@ import { chmod, env, mkdir, readFile, remove, writeFile } from 'rt:io'
 import { CACHE_DIR, CONFIG_DIR, RUNTIME_DIR, STATE_DIR } from '../paths.js'
 import { find_native, flag_set, lib_dir, SHIM_NAME, SOURCE_SHARE, WAYLAND_LIB } from '../layout.js'
 import { run_text } from '../exec.js'
-import { build_env, wayland_display } from '../session/env.js'
-import { i3_config, i3_config_dir, i3_config_path, wm_basename } from '../session/i3.js'
-import { ensure_profiles } from '../session/profile.js'
-import { resolve_all } from '../session/components.js'
-import { launcher_command, session_env, terminal_command, theme_commands, wm_command } from '../session/plan.js'
-import { build_session_services, load_session_overrides } from '../session/services.js'
-import { ensure_bar_config, ensure_config, preference, profile_for } from '../session/config.js'
-import { ensure_theme, ensure_wallpaper, theme_dir, theme_source, wallpaper_file } from '../session/assets.js'
-import { install_fonts } from '../session/fonts.js'
-import { probe_context } from '../session/probe.js'
+import { build_env, wayland_display } from '../../session/env.js'
+import { i3_config, i3_config_dir, i3_config_path, wm_basename } from '../../session/i3.js'
+import { ensure_profiles } from '../../session/profile.js'
+import { resolve_all } from '../../session/components.js'
+import { launcher_command, session_env, terminal_command, theme_commands, wm_command } from '../../session/plan.js'
+import { build_session_services, load_session_overrides } from '../../session/services.js'
+import { ensure_bar_config, ensure_config, preference, profile_for } from '../../session/config.js'
+import { ensure_theme, ensure_wallpaper, theme_dir, theme_source, wallpaper_file } from '../../session/assets.js'
+import { install_fonts } from '../../session/fonts.js'
+import { probe_context } from '../../session/probe.js'
 import {
   session_label,
   session_runtime,
@@ -19,12 +19,12 @@ import {
   session_seat_env,
   session_socket,
   session_vt,
-} from '../session/runtime.js'
-import { bar_command, bar_invocation, server_command } from '../session/server.js'
-import { seat_env_values, seat_hook, seat_server_env } from '../session/seat.js'
-import { park_policy } from '../session/parking.js'
+} from '../../session/runtime.js'
+import { bar_command, bar_invocation, server_command } from '../../session/server.js'
+import { seat_env_values, seat_hook, seat_server_env } from '../../session/seat.js'
+import { park_policy } from '../../session/parking.js'
 import { display_path_in } from '../../../src/display.js'
-import { rotate_log } from '../session/report.js'
+import { rotate_log } from '../../session/report.js'
 import { the_error, the_null } from '../../../src/async.js'
 const RUNTIME_ROOT = `${STATE_DIR}/runtime`
 const DEFAULT_DPI = 96

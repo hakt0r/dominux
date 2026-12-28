@@ -1,7 +1,8 @@
 import { env, readFile } from 'rt:io'
 import { Command } from 'rt:process'
 import { STATE_DIR, VERSION } from '../paths.js'
-import { flag_set, SERVER_BINARY, SERVER_ENTRY, SERVER_FLAG, SHIM_NAME } from '../layout.js'
+import { flag_set, SERVER_BINARY, SHIM_NAME } from '../layout.js'
+import { SERVER_ENTRY, SERVER_FLAG } from '../../session/server.js'
 import {
   DPI_THEME,
   ensure_wm_config,
