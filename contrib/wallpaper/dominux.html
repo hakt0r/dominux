@@ -6,7 +6,17 @@
   canvas { display: block; }
 </style>
 <canvas id="c" width="2560" height="1600"></canvas>
-<script>
+<script type="module">
+import {
+  TAGLINE,
+  TAGLINE_FONT,
+  TAGLINE_TRACKING,
+  TITLE,
+  TITLE_FONT,
+  TITLE_TRACKING,
+  wallpaper_lockup,
+} from './lockup.js'
+
 const canvas = document.getElementById('c')
 const ctx = canvas.getContext('2d')
 const W = canvas.width
@@ -141,31 +151,39 @@ const vignette = () => {
   ctx.fillRect(0, 0, W, H)
 }
 
+const measure_title = () => {
+  ctx.save()
+  ctx.font = TITLE_FONT
+  if ('letterSpacing' in ctx) ctx.letterSpacing = TITLE_TRACKING
+  const width = ctx.measureText(TITLE).width
+  ctx.restore()
+  return width
+}
+
+const lockup = wallpaper_lockup(W, H, measure_title())
+
 const mark = () => {
-  const x = W * 0.062
-  const y = H - H * 0.118
+  const { x, y, size, offset } = lockup.mark
   ctx.save()
   ctx.strokeStyle = `rgba(${CYAN},0.55)`
   ctx.lineWidth = 2
-  ctx.strokeRect(x, y - 26, 18, 18)
+  ctx.strokeRect(x, y, size, size)
   ctx.strokeStyle = `rgba(${VIOLET},0.5)`
-  ctx.strokeRect(x + 7, y - 19, 18, 18)
+  ctx.strokeRect(x + offset, y + offset, size, size)
   ctx.restore()
 }
 
 const wordmark = () => {
-  const x = W * 0.062 + 48
-  const y = H - H * 0.108
   ctx.save()
   ctx.textBaseline = 'alphabetic'
   ctx.fillStyle = `rgba(${INK},0.30)`
-  ctx.font = '500 42px "DejaVu Sans Mono", ui-monospace, monospace'
-  if ('letterSpacing' in ctx) ctx.letterSpacing = '5px'
-  ctx.fillText('dominux', x, y)
+  ctx.font = TITLE_FONT
+  if ('letterSpacing' in ctx) ctx.letterSpacing = TITLE_TRACKING
+  ctx.fillText(TITLE, lockup.title.x, lockup.title.y)
   ctx.fillStyle = `rgba(154,163,178,0.42)`
-  ctx.font = '400 15px "DejaVu Sans Mono", ui-monospace, monospace'
-  if ('letterSpacing' in ctx) ctx.letterSpacing = '3px'
-  ctx.fillText('X11  ·  DRM  ·  VULKAN', x + 2, y + 30)
+  ctx.font = TAGLINE_FONT
+  if ('letterSpacing' in ctx) ctx.letterSpacing = TAGLINE_TRACKING
+  ctx.fillText(TAGLINE, lockup.tagline.x, lockup.tagline.y)
   ctx.restore()
 }
 

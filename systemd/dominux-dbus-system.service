@@ -1,0 +1,31 @@
+[Unit]
+Description=dominux system bus
+After=dominux-dbus-system.socket
+Requires=dominux-dbus-system.socket
+StartLimitIntervalSec=10s
+StartLimitBurst=5
+
+[Service]
+Type=notify
+NotifyAccess=main
+ExecStart=%h/.local/share/dominux/current/bin/dominux service exec dbus
+Restart=on-failure
+RestartSec=2s
+TimeoutStopSec=5s
+KillSignal=SIGTERM
+User=root
+Group=root
+Environment="DOMINUX_SERVICE=dbus-system"
+Environment="DOMINUX_SCOPE=system"
+Environment="DOMINUX_RUNTIME_DIR=/run/dominux"
+Environment="DOMINUX_SERVICE_STATE_DIR=/var/lib/dominux/dbus-system"
+Environment="DOMINUX_MANAGED_BY=systemd"
+Slice=dominux-system.slice
+RuntimeDirectory=dominux/dbus-system
+StateDirectory=dominux/dbus-system
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=dominux-dbus-system
+
+[Install]
+WantedBy=multi-user.target

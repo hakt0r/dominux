@@ -55,7 +55,7 @@ C'mon, if you read this far you know it's [malicious](https://en.wikipedia.org/w
 - `dominux doctor` — if this says DRM, Vulkan, libraries, components and install integrity are green, you are done arguing.
 - `dominux session` — server + i3 + theme + launcher + terminal. Or `dominux dm enable --now` for tty1.
 
-A release is one self-contained executable. The CLI, the X server, the theme, the wallpaper, the fonts and the native shim are inside it. No `jsrex run` at runtime, no node_modules, no "just install 30 packages first".
+A release is one self-contained executable. The CLI, the X server, the theme, the wallpaper, the fonts and the native libraries are inside it. No `jsrex run` at runtime, no node_modules, no "just install 30 packages first".
 
 ## The rig
 
@@ -176,7 +176,7 @@ dominux service install --now   # systemd user units
 The installer verifies the release SHA-256 before installing; `update` does the
 same and keeps the old version on any failure. A release is one self-contained
 executable — the CLI, the X server and every asset (theme, wallpaper, fonts,
-native shim) are inside it. `--help` works on every command.
+native libraries) are inside it. `--help` works on every command.
 See [`docs/CLI.md`](./docs/CLI.md) for the full surface, the session config, the
 systemd units, the launcher keys and troubleshooting,
 [`docs/BUNDLES.md`](./docs/BUNDLES.md) for the component policy and the display
@@ -187,8 +187,8 @@ manager, [`docs/XKB.md`](./docs/XKB.md) for layouts and dead keys, and
 
 The release ships one standalone executable. It is the CLI, and it is the X
 server when invoked as `--server`; `dominux session` spawns it that way and
-sets `DOMINUX_SHIM`/`LD_LIBRARY_PATH` for the native shim it installs into
-`versions/<v>/lib`. The JS tree is only a build input.
+sets `DOMINUX_SHIM`/`LD_LIBRARY_PATH` for the native libraries it materializes
+into `versions/<v>/lib`. The JS tree is only a build input.
 
 ```sh
 bin/dominux --server -- :1 -auth ~/.Xauthority
@@ -256,22 +256,36 @@ native build and a shell syntax pass.
 ## Layout
 
 ```
-src/protocol/   wire codec and constants: opcodes, extensions, per-extension
-src/server/     state machine: connection, dispatch, resources, windows, input
-src/server/core/  one file per core request family; index.js merges handlers
-src/ext/        one file per X extension, all behind the same handler shape
-src/bar/        the status strip: sensors, model, WGSL field, i3 IPC, X11 dock
-src/backend/    shim, DRM/KMS (drm*.js, structs*.js), Vulkan (vk*.js),
-                evdev, cursor, display, framebuffer
-native/         single C file: mmap/ioctl/socket/SCM_RIGHTS glue and layout probe
+js/rt/x11/server/  (in jsrex) generic wire protocol, core handlers, extensions
+src/server/     dominux adapters: state/hooks, input masters, present,
+                render_ops, drawables, xsettings, boot/splash, migrate
+src/ext/        re-exports the engine extension list and gates GLX/DRI3
+src/backend/    native adapters (native.js, shim.js, wlhost.js, audio.js, bt.js,
+                popup.js, icon.js), DRM/KMS, Vulkan, evdev, cursor, VT, display
+src/audio/      built-in sound server (Pulse/PipeWire codec, engine, control)
+src/bt/         kernel-API Bluetooth stack and BlueZ-compatible D-Bus
+src/dbus/       D-Bus client; src/dbusd/ is the built-in broker
+src/icon/       PNG/XPM/native decoders, XDG theme resolver, cache/compose
+src/mesh/       direct-TCP window proxy agent
+src/seat/       seat config/plan/state, udev/sysfs/netlink discovery, leases, logind
+src/service/    catalog, resolver, supervisor, sockets, systemd units, health
+src/subsystems/ worker entries: dbus, audio, bluetooth, notify, sni, mesh
+src/tray/       providers, menus, popup host, SNI watcher, XEmbed dock
+src/notify/     notification model, icons, toasts/centre
+src/wayland/    waylandX JS host (surfaces, seat, data/dnd, capture, layer)
+src/x11p/       minimal X11 client presenter (DRI3/Present/PutImage)
+src/bar/        status strip: sensors, model, WGSL field, i3 IPC, panels
+src/launcher/   desktop launcher; src/greeter/ graphical greeter
+native/         base shim + wayland/audio/bt/icon/popup feature libs,
+                vendor/ (wayland, libffi, stb_image, nanosvg), manifest/budget
 kernel/         tinyconfig fragment
 rootfs/         initramfs init script and /etc/dominux.json
-tools/          the dominux CLI: session profiles, components, dm, TUI
+tools/          dominux CLI: session, subsystems, audio, seat, mesh, dm, TUI
+tests/          codec, state, feature and doctor fixture tests
+docs/           architecture, protocol, bundles, backend, audio, bluetooth, verification
 contrib/        text-only theme assets and the bundle drop-in directory
-scripts/        build-kernel, make-initramfs, run-qemu, check
+scripts/        build-kernel, make-initramfs, run-qemu, check, native audit
 site/           the homepage at dominux.hktr.de, logo included
-docs/           architecture, protocol, bundles, backend, XKB, VT, release, verification
-tests/          codec and fixture tests
 ```
 
 ## Design rules
@@ -279,9 +293,10 @@ tests/          codec and fixture tests
 - **The wire is the ABI.** Every request is parsed from bytes; no Xlib structs,
   no generated headers, no C server types. If it isn't on the wire, it isn't a
   feature.
-- **JS owns policy, C owns syscalls.** `native/dominux_shim.c` is a flat C ABI
-  over `open`/`ioctl`/`mmap`/`recvmsg`. It contains no display logic. One file.
-  Every other "glue layer" was deleted for a reason.
+- **JS owns policy, C owns syscalls.** `native/dominux_shim.c` is the base flat
+  C ABI over `open`/`ioctl`/`mmap`/`recvmsg`; optional native features live in
+  their own lazily loaded `.so` files (`wayland`, `audio`, `bt`, `icon`,
+  `popup`) behind flat `dx*` ABIs. None contains display logic.
 - **One tick, one flush.** Input, KMS events and client requests are drained per
   loop iteration and every client's output is flushed once, mirroring jsrex's
   batch contract. Nobody gets woken one event at a time.

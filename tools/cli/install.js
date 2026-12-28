@@ -5,7 +5,10 @@ import { VERSION, STATE_DIR } from './paths.js'
 import { run_trimmed } from './exec.js'
 import { PAM_PATH, read_pam_service } from './pam.js'
 import { stage_text } from './stage.js'
+import { sha256_file } from './manifest.js'
 import {
+  BUNDLE_ROOT,
+  DOC_ITEMS,
   NATIVE_LIBS,
   SHIM_NAME,
   TREE_ITEMS,
@@ -89,19 +92,50 @@ const read_first = async (paths) => {
   return null
 }
 
-const copy_library = async (staging, flags) => {
-  if (!flags.dryRun) await mkdir(`${staging}/lib`)
-  for (const library of NATIVE_LIBS) {
-    const found = await read_first([library.name, ...library.aliases].map((name) => `${SOURCE_SHARE}/native/${name}`))
+const matches_hash = async (library, path) => {
+  if (library.sha256 === null || library.sha256 === undefined) return true
+  const actual = await sha256_file(path).catch(the_error)
+  return !(actual instanceof Error) && actual === String(library.sha256).toLowerCase()
+}
+
+export const copy_share_docs = async (staging, flags = {}, { source = BUNDLE_ROOT } = {}) => {
+  const target = share_root(staging)
+  const copied = []
+  for (const item of DOC_ITEMS) {
+    const bytes = await readFile(`${source}/${item}`).catch(the_error)
+    if (bytes instanceof Error) continue
+    say(flags, `copy ${item}`)
+    if (!flags.dryRun) {
+      await mkdir(target).catch(the_error)
+      await writeFile(`${target}/${item}`, bytes)
+    }
+    copied.push(item)
+  }
+  return copied
+}
+
+export const copy_libraries = async (staging, flags = {}, { share = SOURCE_SHARE, libraries = NATIVE_LIBS } = {}) => {
+  if (!flags.dryRun) await mkdir(`${staging}/lib`).catch(the_error)
+  const copied = []
+  for (const library of libraries) {
+    const names = [library.name, ...(library.aliases ?? [])]
+    const found = await read_first(names.map((name) => `${share}/native/${name}`))
     if (found === null) {
-      if (library.name === SHIM_NAME) {
-        console.warn('dominux: native/libdominux.so.1 not built; run `make -C native` before installing')
+      const required = library.required !== undefined ? library.required : library.name === SHIM_NAME
+      if (required) {
+        console.warn(`dominux: native/${library.name} not built; run \`make -C native\` before installing`)
       }
+      continue
+    }
+    if (!await matches_hash(library, found.path)) {
+      console.warn(`dominux: ${found.path} does not match the manifest sha256; skipping`)
       continue
     }
     say(flags, `copy ${found.path} -> lib/${library.name}`)
     if (!flags.dryRun) await writeFile(`${staging}/lib/${library.name}`, found.bytes)
+    copied.push(library.name)
   }
+  return copied
 }
 
 const copy_modules = async (staging, flags) => {
@@ -151,6 +185,20 @@ const publish = async (staging, prefix, version, flags) => {
   }
   await remove(`${target}.old`, { recursive: true }).catch(the_error)
   return true
+}
+
+export const write_install_manifest = async (staging, meta = {}, { version = VERSION, flags = {} } = {}) => {
+  if (flags.dryRun) return null
+  await mkdir(share_root(staging)).catch(the_error)
+  const manifest = await build_manifest(staging, {
+    version,
+    commit: meta.commit,
+    builtAt: meta.builtAt,
+    sourceDateEpoch: meta.sourceDateEpoch,
+    tools: meta.tools,
+  })
+  await write_manifest(staging, manifest)
+  return manifest
 }
 
 const install_service = async (flags) => {
@@ -212,22 +260,12 @@ export const run_install = async (flags = {}) => {
   if (!flags.dryRun) await mkdir(staging)
 
   if (!is_compiled()) await copy_tree(staging, flags)
+  if (is_compiled()) await copy_share_docs(staging, flags)
   await copy_binary(staging, flags)
-  await copy_library(staging, flags)
+  await copy_libraries(staging, flags)
   await copy_modules(staging, flags)
   await ensure_wrapper(staging, flags)
-
-  const needs_manifest = !is_compiled() && !flags.dryRun
-  if (needs_manifest) {
-    const manifest = await build_manifest(staging, {
-      version,
-      commit: meta.commit,
-      builtAt: meta.builtAt,
-      sourceDateEpoch: meta.sourceDateEpoch,
-      tools: meta.tools,
-    })
-    await write_manifest(staging, manifest)
-  }
+  await write_install_manifest(staging, meta, { version, flags })
 
   if (!await publish(staging, prefix, version, flags)) return 1
   await install_pam(flags)

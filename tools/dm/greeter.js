@@ -12,10 +12,9 @@ import { authority_entry, authority_path, dedicated_path, hex, hostname, new_coo
 import { PREFIX, TOOLS_ENTRY, is_tty, self_exe, terminal_size } from '../cli/paths.js'
 import { run_as, run_inherit, run_trimmed } from '../cli/exec.js'
 import { disable, status } from './manager.js'
+import { pam_tty_of, seat_descriptor, seat_environment } from './seat.js'
 
 const PAM_SERVICE = 'dominux'
-const PAM_TTY = '/dev/tty1'
-const DEFAULT_DISPLAY = 1
 const DEFAULT_PATH = '/usr/local/bin:/usr/bin:/bin'
 const RUNTIME_ROOT = '/run/dominux'
 
@@ -36,46 +35,60 @@ export const command_prefix = async () => {
   return [exe, 'run', TOOLS_ENTRY, '--']
 }
 
-const session_argv = (prefix, profile) => [
-  'env', 'XDG_SEAT=seat0', 'XDG_VTNR=1',
-  ...prefix, 'session', '--session', profile.name,
+const seat_env_argv = (seat) => [
+  'env',
+  `XDG_SEAT=${seat.id}`,
+  ...(seat.vt === null ? [] : [`XDG_VTNR=${seat.vt}`]),
+  `DOMINUX_VT_MODE=${seat.vtMode}`,
 ]
 
-const direct_argv = (prefix, profile) => [...prefix, 'session', '--session', profile.name]
+const session_argv = (prefix, profile, seat = null) => [
+  ...seat_env_argv(seat ?? { id: 'seat0', vt: 1, vtMode: 'handover' }),
+  ...prefix, 'session', '--session', profile.name,
+  ...(seat === null ? [] : ['--seat', seat.id]),
+]
+
+const direct_argv = (prefix, profile, seat = null) => [
+  ...prefix, 'session', '--session', profile.name,
+  ...(seat === null ? [] : ['--seat', seat.id]),
+]
 
 const load_auth = () => import('rt:auth').catch(the_null)
 
 const auth_usable = async (auth) =>
   auth !== null && await Promise.resolve().then(() => auth.available()).catch(as_false)
 
-export const session_environment = (user, display, authority) => ({
-  DISPLAY: `:${display}`,
-  DOMINUX_PAM_SERVICE: PAM_SERVICE,
-  DOMINUX_PAM_USER: user.name,
-  DOMINUX_PAM_TTY: PAM_TTY,
-  DOMINUX_PAM_DISPLAY: `:${display}`,
-  HOME: user.home,
-  USER: user.name,
-  LOGNAME: user.name,
-  SHELL: user.shell ?? '/bin/sh',
-  PATH: DEFAULT_PATH,
-  XDG_SEAT: 'seat0',
-  XDG_VTNR: '1',
-  ...(Number.isInteger(user.uid) ? { XDG_RUNTIME_DIR: `/run/user/${user.uid}` } : {}),
-  ...(authority === null ? {} : { XAUTHORITY: authority }),
-})
+export const session_environment = (user, display, authority, seat = null) => {
+  const descriptor = seat ?? { id: 'seat0', display, vt: 1, vtMode: 'handover', displayFile: null, sessionId: null }
+  return {
+    DISPLAY: `:${display}`,
+    DOMINUX_PAM_SERVICE: PAM_SERVICE,
+    DOMINUX_PAM_USER: user.name,
+    DOMINUX_PAM_TTY: pam_tty_of(descriptor),
+    DOMINUX_PAM_DISPLAY: `:${display}`,
+    HOME: user.home,
+    USER: user.name,
+    LOGNAME: user.name,
+    SHELL: user.shell ?? '/bin/sh',
+    PATH: DEFAULT_PATH,
+    ...seat_environment(descriptor),
+    ...(Number.isInteger(user.uid) ? { XDG_RUNTIME_DIR: `/run/user/${user.uid}` } : {}),
+    ...(authority === null ? {} : { XAUTHORITY: authority }),
+  }
+}
 
 const chown = async (user, path) => {
   if (!Number.isInteger(user.uid) || !Number.isInteger(user.gid)) return null
   return run_trimmed(['chown', `${user.uid}:${user.gid}`, path])
 }
 
-const prepare_authority = async (user, display, as_root) => {
+const prepare_authority = async (user, display, as_root, seat = null) => {
   const entry = authority_entry({ address: await hostname(), display, data: new_cookie() })
   if (!as_root) return write_authority(authority_path(user.home), entry).catch(the_error)
-  await mkdir(RUNTIME_ROOT).catch(the_error)
-  await chmod(RUNTIME_ROOT, 0o711).catch(the_error)
-  const path = dedicated_path(user.name, hex(new_cookie().subarray(0, 8)))
+  const root = seat?.authDir ?? RUNTIME_ROOT
+  await mkdir(root).catch(the_error)
+  await chmod(root, 0o711).catch(the_error)
+  const path = dedicated_path(user.name, hex(new_cookie().subarray(0, 8)), root)
   const written = await write_authority(path, entry).catch(the_error)
   if (written instanceof Error) return written
   const owned = await chown(user, path)
@@ -183,7 +196,7 @@ const authenticate = async (state, render, auth) => {
 }
 
 const run_session = async (screen, state, profile, { as_root, current }) => {
-  const argv = session_argv(state.prefix, profile)
+  const argv = session_argv(state.prefix, profile, state.seat)
   const command = as_root && state.user.name !== current
     ? ['su', '-l', state.user.name, '-c', shell_line(argv)]
     : argv
@@ -195,11 +208,11 @@ const run_session = async (screen, state, profile, { as_root, current }) => {
 }
 
 const run_as_user = async (screen, state, profile, as_root, user) => {
-  const authority = await prepare_authority(user, state.display, as_root).catch(the_error)
+  const authority = await prepare_authority(user, state.display, as_root, state.seat).catch(the_error)
   if (authority instanceof Error) console.error(`dominux: Xauthority: ${authority.message}`)
-  const env = session_environment(user, state.display, authority instanceof Error ? null : authority)
+  const env = session_environment(user, state.display, authority instanceof Error ? null : authority, state.seat)
   const options = as_root ? { uid: user.uid, gid: user.gid, env } : { env }
-  const result = await handoff(screen, () => run_as(direct_argv(state.prefix, profile), options))
+  const result = await handoff(screen, () => run_as(direct_argv(state.prefix, profile, state.seat), options))
   state.status = result instanceof Error
     ? `session failed: ${result.message}`
     : `session exited (${result.code ?? result.signal ?? 'unknown'})`
@@ -314,14 +327,15 @@ const profiles = () => profile_names().map((name) => BUILTIN[name])
 
 export const run = async (argv, flags = {}) => {
   if (flags.list || !(await is_tty())) return plain()
-  const display = Number.parseInt(flags.display, 10)
+  const seat = seat_descriptor({ flags, env: { XDG_VTNR: env('XDG_VTNR') } })
   const state = {
     profiles: profiles(),
     users: await users(),
     userIndex: 0,
     user: null,
     prefix: await command_prefix(),
-    display: Number.isInteger(display) && display >= 0 ? display : DEFAULT_DISPLAY,
+    seat,
+    display: seat.display,
     prompt: null,
     cursor: 0,
     status: '',

@@ -54,14 +54,14 @@ const masked_client = (state, window, mask) => {
   return client
 }
 
-await test('bytes encodes the header and all eight settings in order', () => {
+await test('bytes encodes the header and all nine settings in order', () => {
   const xsettings = create_xsettings({ state: create_state({ width: 100, height: 100 }) })
   const bytes = xsettings.bytes({ milli: 1500, dpi: 144 })
   const parsed = parse(bytes)
   assert.equal(parsed.byteOrder, 0, 'LSBFirst')
   assert.deepEqual(parsed.pads, [0, 0])
   assert.equal(parsed.unused, 0)
-  assert.equal(parsed.count, 8)
+  assert.equal(parsed.count, 9)
   assert.equal(parsed.end, bytes.length, 'the payload has no trailing slack')
   assert.deepEqual(parsed.settings.map((setting) => setting.name), [
     'Gdk/WindowScalingFactor',
@@ -72,6 +72,7 @@ await test('bytes encodes the header and all eight settings in order', () => {
     'Xft/HintStyle',
     'Xft/RGBA',
     'Gtk/CursorThemeSize',
+    'Net/IconThemeName',
   ])
 })
 
@@ -88,13 +89,14 @@ await test('bytes encodes integer and string values to spec', () => {
   assert.equal(value('Xft/HintStyle'), 'hintslight')
   assert.equal(value('Xft/RGBA'), 'rgb')
   assert.equal(value('Gtk/CursorThemeSize'), 36)
-  assert.deepEqual(parsed.settings.map((setting) => setting.kind), [0, 0, 0, 0, 0, 1, 1, 0])
+  assert.equal(value('Net/IconThemeName'), 'hicolor')
+  assert.deepEqual(parsed.settings.map((setting) => setting.kind), [0, 0, 0, 0, 0, 1, 1, 0, 1])
   assert.equal(kind('Xft/RGBA'), 1)
 })
 
 await test('every setting carries the payload serial', () => {
   const parsed = parse(create_xsettings().bytes({ milli: 1000, dpi: 96 }))
-  assert.deepEqual(parsed.settings.map((setting) => setting.serial), new Array(8).fill(parsed.serial))
+  assert.deepEqual(parsed.settings.map((setting) => setting.serial), new Array(9).fill(parsed.serial))
 })
 
 await test('two applies bump the serial, even with unchanged values', () => {
@@ -192,6 +194,19 @@ await test('apply also writes Xft.dpi into the root RESOURCE_MANAGER', () => {
   assert.equal(property.type, state.atoms.intern('STRING'))
   assert.equal(property.format, 8)
   assert.equal(new TextDecoder().decode(property.data), 'Xft.dpi:\t144\n')
+})
+
+await test('Net/IconThemeName follows manager and scale overrides', () => {
+  const custom = parse(create_xsettings({ iconTheme: 'Papirus' }).bytes({ milli: 1000, dpi: 96 }))
+  const nameOf = (parsed) => parsed.settings.find((setting) => setting.name === 'Net/IconThemeName')
+  assert.equal(nameOf(custom).value, 'Papirus')
+  const scaled = parse(create_xsettings().bytes({ milli: 1000, dpi: 96, icon_theme: 'Adwaita' }))
+  assert.equal(nameOf(scaled).value, 'Adwaita')
+  const state = create_state({ width: 100, height: 100 })
+  const manager = create_xsettings({ state })
+  assert.equal(manager.apply({ milli: 1000, dpi: 96, icon_theme: 'Adwaita' }), true)
+  assert.equal(manager.apply({ milli: 1000, dpi: 96, icon_theme: 'Adwaita' }), false)
+  assert.equal(manager.apply({ milli: 1000, dpi: 96, icon_theme: 'Papirus' }), true)
 })
 
 await test('garbage scales and states never throw', () => {

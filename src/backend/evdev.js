@@ -1,11 +1,13 @@
 // evdev — /dev/input/event* discovery, hotplug rescan and the drain loop. Ioctl
 // probing lives in evdev_probe.js and pure event translation in evdev_events.js.
 
+import { readFile } from 'rt:io'
 import { load_shim } from './shim.js'
 import * as S from './structs.js'
-import { motion, button, key, scroll } from '../server/input.js'
-import { attach_evdev, detach_evdev, device_source } from '../server/devices.js'
+import { keyboard_of, motion, button, key, pointer_of, scroll } from '../server/input.js'
+import { attach_evdev, detach_evdev, device_master, device_source } from '../server/devices.js'
 import {
+  EVIOCGRAB,
   event_files,
   open_device,
   read_absinfo,
@@ -30,13 +32,42 @@ import {
   x_keycode,
 } from './evdev_events.js'
 import { gesture_reset } from './touchpad.js'
-import { create_vt_control, vt_target } from './evdev_vt.js'
+import { IDLE_VT, create_vt_control, vt_target } from './evdev_vt.js'
 
 const BATCH = 64
 const MAX_READS = 16
+const DISCARD_READS = 64
 const RESCAN_MS = 1000
 const EAGAIN = 11
 const EWOULDBLOCK = 11
+const ERROR = (error) => error
+const as_null = () => null
+const INPUT_MAJOR = 13
+
+const event_number = (path) => {
+  const match = /^event(\d+)$/.exec(String(path ?? '').split('/').pop() ?? '')
+  return match === null ? null : Number(match[1])
+}
+
+export const default_devnum = async (path) => {
+  const base = String(path ?? '').split('/').pop() ?? ''
+  const text = await readFile(`/sys/class/input/${base}/dev`, { encoding: 'utf8' }).catch(as_null)
+  if (typeof text === 'string') {
+    const match = /^(\d+):(\d+)/.exec(text.trim())
+    if (match !== null) return { major: Number(match[1]), minor: Number(match[2]) }
+  }
+  const index = event_number(path)
+  if (index === null) return null
+  return { major: INPUT_MAJOR, minor: 64 + index }
+}
+
+const grab_device = async (shim, device, grab) => {
+  if (typeof shim.ioctl_val !== 'function') return null
+  const rc = await shim.ioctl_val(device.fd, EVIOCGRAB, grab ? 1 : 0).catch(ERROR)
+  if (rc instanceof Error || rc < 0) return rc instanceof Error ? rc : null
+  device.grabbed = grab
+  return null
+}
 
 const event_time = (event) => event.sec * 1000 + Math.floor(event.usec / 1000)
 
@@ -48,7 +79,8 @@ const event_epoch = (state, mono) => {
 }
 
 const feed = (state, device, events) => {
-  const source = device_source(device)
+  const source = device_source(device, state)
+  if (source === null || source.floating === true) return
   for (const event of events) {
     state.time = event_epoch(state, event.time)
     if (event.type === 'motion') motion(state, event.x, event.y, event.dx, event.dy, source)
@@ -58,20 +90,26 @@ const feed = (state, device, events) => {
   }
 }
 
+const attached_keyboard = (state, device) => {
+  const master = device_master(state, device)
+  return keyboard_of(state, master) ?? state.input.keyboard
+}
+
 const apply_device_defaults = (state, device) => {
   if (device.applied) return
   device.applied = true
+  const keyboard = attached_keyboard(state, device)
   if (device.caps.keyboard && device.rep !== null) {
-    if (device.rep.delay > 0) state.input.keyboard.repeatDelay = device.rep.delay
+    if (device.rep.delay > 0) keyboard.repeatDelay = device.rep.delay
     if (device.rep.period > 0) {
-      state.input.keyboard.repeatInterval = device.rep.period
-      state.input.keyboard.repeatRate = Math.max(1, Math.round(1000 / device.rep.period))
+      keyboard.repeatInterval = device.rep.period
+      keyboard.repeatRate = Math.max(1, Math.round(1000 / device.rep.period))
     }
-    if (state.input.keyboard.leds === 0) state.input.keyboard.leds = leds_from_evdev(device.leds)
+    if (keyboard.leds === 0) keyboard.leds = leds_from_evdev(device.leds)
   }
   for (const code of device.keys) {
     const keycode = x_keycode(code)
-    if (keycode !== null) state.input.keysDown.add(keycode)
+    if (keycode !== null) keyboard.keysDown.add(keycode)
   }
 }
 
@@ -114,9 +152,11 @@ const resync = async (shim, device, time) => {
 }
 
 const sync_leds = async (shim, state) => {
-  const mask = leds_to_evdev(state.input.keyboard.leds)
   for (const device of state.input.evdev ?? []) {
-    if (!device.caps.keyboard || device.lastLeds === mask) continue
+    if (!device.caps.keyboard || device.paused === true) continue
+    const keyboard = attached_keyboard(state, device)
+    const mask = leds_to_evdev(keyboard.leds ?? 0)
+    if (device.lastLeds === mask) continue
     await write_leds(shim, device.fd, mask)
     device.lastLeds = mask
   }
@@ -162,7 +202,9 @@ const handle_event = async (shim, state, device, event, emit, vt) => {
       return
     }
     const time = event_time(event)
-    const moved = motion_event(device, state.input.pointer, time)
+    const master = device_master(state, device)
+    const pointer = pointer_of(state, master) ?? state.input.pointer
+    const moved = motion_event(device, pointer, time)
     if (moved !== null) emit(moved)
     for (const gesture of gesture_events(device, time)) emit(gesture)
     return
@@ -186,40 +228,82 @@ export const open_input = async ({
   now = Date.now,
   state: attached = null,
   vt: vt_control = null,
+  vtMode = 'handover',
+  grab = true,
+  logind = null,
+  devnum_of = null,
 } = {}) => {
   const shim = provided ?? await load_shim()
-  const vt = vt_control ?? await create_vt_control({ shim })
+  const vt = vt_control ?? (vtMode === 'handover' ? await create_vt_control({ shim }) : IDLE_VT)
   const scan_paths = list_paths ?? event_files
   const devices = []
   const activePaths = new Map()
   const ignored = new Set()
+  const resolver = devnum_of ?? ((path) => default_devnum(path))
   let initialized = false
   let lastScan = 0
+  let paused = false
+  let lastState = attached
+  let logindWatch = null
 
   const register = (state, device) => {
     attach_evdev(state, device)
     apply_device_defaults(state, device)
   }
 
+  const release_logind = async (devnum) => {
+    if (logind === null || typeof logind.release_device !== 'function' || devnum === null) return null
+    await Promise.resolve().then(() => logind.release_device({ devnum })).catch(ERROR)
+    return null
+  }
+
   const remove_active = async (state, device, close = true) => {
     const index = devices.indexOf(device)
     if (index >= 0) devices.splice(index, 1)
     activePaths.delete(device.path)
-    feed(state, device, release_events(device, 0))
-    detach_evdev(state, device)
-    state.input.evdev = devices
+    if (state !== null && state !== undefined) feed(state, device, release_events(device, 0))
+    if (state !== null && state !== undefined) detach_evdev(state, device)
+    if (state !== null && state !== undefined) state.input.evdev = devices
+    if (device.grabbed === true) await grab_device(shim, device, false)
+    if (device.fromLogind === true) await release_logind(device.devnum)
     if (close && device.fd >= 0) {
       await shim.close(device.fd)
       device.fd = -1
     }
   }
 
-  const open_raw = (path) => open_device(
-    shim,
-    path,
-    attached?.screen?.width ?? screenWidth,
-    attached?.screen?.height ?? screenHeight,
-  )
+  const take_logind = async (path) => {
+    if (logind === null || typeof logind.take_device !== 'function') return null
+    const devnum = await Promise.resolve().then(() => resolver(path)).catch(ERROR)
+    if (devnum instanceof Error || devnum === null) return null
+    const taken = await Promise.resolve().then(() => logind.take_device({ path, devnum })).catch(ERROR)
+    if (taken instanceof Error || !taken?.ok || !Number.isInteger(taken.fd) || taken.fd < 0) {
+      return { devnum }
+    }
+    return { fd: taken.fd, devnum, paused: taken.paused === true, logind: true }
+  }
+
+  const open_raw = async (path) => {
+    const taken = await take_logind(path)
+    const device = await open_device(
+      shim,
+      path,
+      attached?.screen?.width ?? screenWidth,
+      attached?.screen?.height ?? screenHeight,
+      {
+        ...(taken === null ? {} : { fd: taken.fd, devnum: taken.devnum, logind: taken.logind === true }),
+      },
+    )
+    if (taken !== null && taken.devnum) {
+      if (device !== null) device.devnum = taken.devnum
+      else if (taken.fd !== undefined) await shim.close(taken.fd).catch(ERROR)
+    }
+    if (device !== null) {
+      if (taken !== null && taken.paused === true) device.paused = true
+      await grab_device(shim, device, grab)
+    }
+    return device
+  }
 
   const scan = async (state) => {
     const paths = await scan_paths()
@@ -238,6 +322,7 @@ export const open_input = async ({
       const group = [...devices, device]
       if (is_companion_mouse(device, group)) {
         ignored.add(path)
+        if (device.grabbed === true) await grab_device(shim, device, false)
         await shim.close(device.fd)
         continue
       }
@@ -246,6 +331,7 @@ export const open_input = async ({
       }
       if (!wanted_device(filter, device)) {
         ignored.add(path)
+        if (device.grabbed === true) await grab_device(shim, device, false)
         await shim.close(device.fd)
         continue
       }
@@ -274,6 +360,7 @@ export const open_input = async ({
       activePaths.set(device.path, device)
     } else {
       ignored.add(device.path)
+      if (device.grabbed === true) await grab_device(shim, device, false)
       await shim.close(device.fd)
       device.fd = -1
     }
@@ -285,7 +372,103 @@ export const open_input = async ({
     initialized = true
   }
 
+  const paused_state = async (state) => {
+    if (paused) return null
+    paused = true
+    const source = state ?? lastState
+    const stamp = now()
+    for (const device of devices) {
+      if (device.grabbed === true) await grab_device(shim, device, false)
+      if (source !== null && source !== undefined) feed(source, device, release_events(device, stamp))
+      device.keys.clear()
+      device.touching = false
+      device.dropped = false
+      device.lastX = null
+      device.lastY = null
+    }
+    return null
+  }
+
+  const discard_queue = async (device, buffer) => {
+    let reads = 0
+    while (reads < DISCARD_READS) {
+      const chunk = await read_chunk(shim, device, buffer)
+      if (device.dead) break
+      if (chunk.length === 0) break
+      reads += 1
+    }
+    return null
+  }
+
+  const resumed_state = async (state) => {
+    const source = state ?? lastState
+    paused = false
+    const stamp = now()
+    const buffer = await shim.alloc(BATCH * S.INPUT_EVENT.size)
+    try {
+      for (const device of [...devices]) {
+        if (device.paused) continue
+        if (device.dead) continue
+        await discard_queue(device, buffer)
+        if (device.dead) {
+          if (source !== null && source !== undefined) await remove_active(source, device)
+          continue
+        }
+        await grab_device(shim, device, grab)
+        const recovered = await resync(shim, device, stamp)
+        if (source !== null && source !== undefined) {
+          const emit = (event) => feed(source, device, [event])
+          for (const event of recovered) emit(event)
+        }
+      }
+    } finally {
+      await shim.free(buffer)
+    }
+    return null
+  }
+
+  const replace_fd = async (resume) => {
+    const device = devices.find((entry) => entry.devnum !== null && entry.devnum.major === resume.major && entry.devnum.minor === resume.minor) ?? null
+    if (device === null) {
+      if (Number.isInteger(resume.fd) && resume.fd >= 0) await shim.close(resume.fd).catch(ERROR)
+      return null
+    }
+    if (device.grabbed === true) await grab_device(shim, device, false)
+    if (device.fd >= 0) await shim.close(device.fd).catch(ERROR)
+    device.fd = resume.fd
+    device.dead = false
+    device.paused = false
+    device.dropped = false
+    device.fromLogind = true
+    return device
+  }
+
+  const watch_logind = async () => {
+    if (logind === null || typeof logind.watch !== 'function' || logindWatch !== null) return null
+    const watched = await Promise.resolve().then(() => logind.watch({
+      on_pause: async (pause, decision) => {
+        await paused_state(lastState)
+        return decision
+      },
+      on_resume: async (resume, decision) => {
+        if (Number.isInteger(resume.fd) && resume.fd >= 0) await replace_fd(resume)
+        await resumed_state(lastState)
+        return decision
+      },
+    })).catch(ERROR)
+    if (watched instanceof Error || !watched || watched.ok === false) return null
+    logindWatch = watched
+    return null
+  }
+
+  await watch_logind()
+
   const drain = async (state) => {
+    lastState = state
+    if (logind !== null && typeof logind.tick === 'function') {
+      await Promise.resolve().then(() => logind.tick()).catch(ERROR)
+    }
+    if (paused) return null
     state.input.evdev = devices
     if (!initialized) {
       initialized = true
@@ -298,7 +481,7 @@ export const open_input = async ({
     }
     const buffer = await shim.alloc(BATCH * S.INPUT_EVENT.size)
     for (const device of [...devices]) {
-      if (device.dead) continue
+      if (device.dead || device.paused) continue
       const emit = (event) => feed(state, device, [event])
       let reads = 0
       while (reads < MAX_READS) {
@@ -318,23 +501,36 @@ export const open_input = async ({
   }
 
   const close = async () => {
+    if (logindWatch !== null && typeof logindWatch.close === 'function') logindWatch.close()
+    logindWatch = null
     for (const device of devices) {
+      if (device.grabbed === true) await grab_device(shim, device, false)
+      if (device.fromLogind === true) await release_logind(device.devnum)
       if (device.fd >= 0) {
         await shim.close(device.fd)
         device.fd = -1
       }
     }
+    if (logind !== null && typeof logind.close === 'function') await Promise.resolve().then(() => logind.close()).catch(ERROR)
     await vt.close()
   }
 
   warn_no_input(devices)
   return {
     get fds() {
-      return devices.map((device) => ({ fd: device.fd, kind: 'input', name: device.name, path: device.path }))
+      if (paused) return []
+      return devices
+        .filter((device) => !device.paused)
+        .map((device) => ({ fd: device.fd, kind: 'input', name: device.name, path: device.path }))
     },
     get devices() {
       return devices
     },
+    get paused() {
+      return paused
+    },
+    pause: (state = null) => paused_state(state),
+    resume: (state = null) => resumed_state(state),
     drain,
     close,
   }

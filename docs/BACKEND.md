@@ -1,45 +1,45 @@
 # Backend contracts
 
 Four layers: syscall shim, struct staging, DRM/KMS, Vulkan. Each is replaceable.
+The native side is six shared objects, each with a flat `dx*` ABI and its own
+manifest entry (`native/libs.manifest`) and size cap (`native/budget.json`):
+`libdominux.so.1` (required base shim; syscall glue and the optional PipeWire
+`dxpw_*` client), `libdominux-wl.so.1` (`dxwl_*` Wayland host), and the optional
+`libdominux-popup.so.1`, `libdominux-audio.so.1`, `libdominux-bt.so.1` and
+`libdominux-icon.so.1` feature libraries. `src/backend/native.js` is the shared
+resolver (`open_native`); `src/backend/shim.js` remains the only door to the
+base shim.
 
 ## 1. `shim.js` — syscalls
 
-`native/dominux_shim.c` is the only compiled artifact in the project. Its ABI is
-`native/dominux_shim.h`; the core syscalls are:
+`native/dominux_shim.c` is the base shim. Its ABI is
+`native/dominux_shim.h` (hidden visibility, `dominux_shim.map` exports only
+`dx_*`); the core syscalls are:
 
 | C signature |
 | --- |
-| `void *dx_alloc(size_t bytes)` |
-| `void dx_free(void *ptr)` |
-| `void *dx_mmap(size_t length, int prot, int flags, int fd, long offset)` |
-| `int dx_munmap(void *ptr, size_t length)` |
-| `int dx_open(const char *path, int flags, int mode)` |
-| `int dx_close(int fd)` |
-| `long dx_read(int fd, void *buf, size_t count)` |
-| `long dx_write(int fd, const void *buf, size_t count)` |
-| `int dx_ioctl(int fd, unsigned long request, void *arg)` |
-| `int dx_open_card(const char *path)` |
-| `int dx_socket_unix(void)` |
-| `int dx_bind_unix(int fd, const char *path, int mode)` |
-| `int dx_listen(int fd, int backlog)` |
-| `int dx_accept(int fd)` |
-| `int dx_set_nonblock(int fd)` |
-| `int dx_connect_unix(const char *path)` |
-| `int dx_set_timeout(int fd, int milliseconds)` |
-| `long dx_recv(int fd, void *buf, size_t count)` |
-| `long dx_send(int fd, const void *buf, size_t count)` |
-| `long dx_recv_fds(int fd, void *buf, size_t count, int *fds, int max_fds)` |
-| `long dx_send_fds(int fd, const void *buf, size_t count, const int *fds, int fd_count)` |
+| `void *dx_alloc(size_t bytes)`, `void dx_free(void *ptr)` |
+| `void *dx_mmap(size_t length, int prot, int flags, int fd, long offset)`, `int dx_munmap(void *ptr, size_t length)` |
+| `int dx_open(const char *path, int flags, int mode)`, `int dx_close(int fd)`, `long dx_read(int fd, void *buf, size_t count)`, `long dx_write(int fd, const void *buf, size_t count)`, `int dx_open_card(const char *path)` |
+| `int dx_ioctl(int fd, unsigned long request, void *arg)`, `int dx_ioctl_val(int fd, unsigned long request, long value)` |
+| `int dx_socket_unix(void)`, `int dx_bind_unix(int fd, const char *path, int mode)`, `int dx_socket_dgram_unix(void)`, `int dx_bind_dgram_unix(int fd, const char *path, int mode)`, `long dx_send_dgram_unix(int fd, const char *path, const void *buf, long count)` |
+| `int dx_socket_tcp(void)`, `int dx_bind_tcp(int fd, int port)`, `int dx_bind_tcp_host(int fd, const char *host, int port)`, `int dx_set_nodelay(int fd)`, `int dx_peer_addr(int fd, char *out, unsigned long len)`, `int dx_peer_cred(int fd, int *pid, unsigned int *uid, unsigned int *gid)` |
+| `int dx_listen(int fd, int backlog)`, `int dx_accept(int fd)`, `int dx_set_nonblock(int fd)`, `int dx_connect_unix(const char *path)`, `int dx_set_timeout(int fd, int milliseconds)`, `long dx_recv(int fd, void *buf, size_t count)`, `long dx_send(int fd, const void *buf, size_t count)`, `long dx_recv_fds(int fd, void *buf, size_t count, int *fds, int max_fds)`, `long dx_send_fds(int fd, const void *buf, size_t count, const int *fds, int fd_count)` |
 | `int dx_poll(void *fds, unsigned long nfds, int timeout_ms)` |
-| `int dx_getpid(void)` |
-| `int dx_errno(void)` |
-| `const char *dx_strerror(int err)` |
+| `void *dx_shmat(int shmid)`, `void *dx_shmat_flags(int shmid, int flags)`, `int dx_shmdt(void *ptr)`, `long dx_shm_size(int shmid)`, `int dx_shm_new(long size)`, `int dx_shm_free(int shmid)`, `void *dx_ptr_offset(void *ptr, size_t offset)`, `long dx_fd_size(int fd)`, `int dx_memfd_create(const char *name, long size)`, `int dx_dup(int fd)`, `int dx_dup3(int oldfd, int newfd)` |
+| `int dx_shmfence_trigger(void *addr)`, `int dx_shmfence_reset(void *addr)`, `int dx_shmfence_query(void *addr)` |
+| `int dx_getpid(void)`, `int dx_getuid(void)`, `int dx_kill(int pid, int sig)`, `int dx_wait_status(int pid, int *code, int *signal)`, `int dx_spawn_activated(const char *argv_blob, int argc, const char *env_blob, int envc, const char *cwd, const int *fds, int fd_count, int *out_pid, int *out_stdout, int *out_stderr)` |
+| `int dx_errno(void)`, `const char *dx_strerror(int err)` |
+| `int dx_poke_ptr(void *base, size_t offset, void *value)`, `void *dx_peek_ptr(const void *base, size_t offset)` |
 
-`src/backend/shim.js` binds the symbols in its `SYMBOLS` table, including
-`dx_connect_unix` and `dx_set_timeout`. It exports `NULL`, `is_null`,
-`read_bytes`, `write_bytes`, `cstring` and `load_shim`. Bulk memory crosses the
-boundary with `read_bytes`/`write_bytes`, which call `rt:ffi`'s
-`readMemory`/`writeMemory`.
+`src/backend/shim.js` binds the symbols in its `SYMBOLS` table and exports
+`NULL`, `is_null`, `read_bytes`, `write_bytes`, `cstring` and `load_shim`. Bulk
+memory crosses the boundary with `read_bytes`/`write_bytes`, which call
+`rt:ffi`'s `readMemory`/`writeMemory`. Other `src/backend/` adapters load
+feature libraries through `src/backend/native.js`: `wlhost.js` (`libdominux-wl`),
+`audio.js` (`libdominux-audio`), `bt.js` (`libdominux-bt`), `popup.js`
+(`libdominux-popup`), `icon.js` (`libdominux-icon`), plus `sock.js`,
+`dbusd.js`, `lease.js` and `mesh.js` for shared descriptor/socket helpers.
 
 ## 2. Struct staging
 

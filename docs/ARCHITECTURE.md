@@ -1,14 +1,18 @@
 # Architecture
 
+The wire protocol and generic X server state live in the jsrex runtime
+(`js/rt/x11/server/{protocol,core,ext,grabs}`). dominux supplies the policy,
+rendering, input, display and feature adapters around that engine.
+
 ```
 clients ── unix socket ──► connection.js ──► dispatch.js ──► core/* or ext/*
-                                                             │
+        (jsrex rt:x11/server)                              │
                                                     state.js (resources,
                                                     windows, input, damage)
-                                                             │
-                                       backend/display.js ──► drm_atomic.js
-                                                             │ vkimage.js
-                                                             │ vkrender.js
+                                                             │ hooks
+                                       src/server/state.js ──► backend/display.js
+                                                             │ drm_atomic.js
+                                                             │ vkimage.js / vkrender.js
 ```
 
 ## Tick
@@ -48,7 +52,8 @@ one-flush contract.
 - **Pixmaps are the only pixel containers.** RENDER pictures and DRI3 buffers
   resolve to a pixmap record.
 - **Input devices are server-owned.** The virtual core pointer/keyboard always
-  exist; evdev devices are slaves. XI2 device IDs are stable for a session.
+  exist; evdev devices are slaves. XI2 device IDs and master pairs are stable
+  for a session (`src/server/input/*`, `rt:x11/server/input/masters.js`).
 
 ## Why no EGL/GBM
 
@@ -63,59 +68,67 @@ client dmabuf ──► VkImage (DMA_BUF import) ──► blit ──► scanou
 
 ## Files and responsibilities
 
-### `src/protocol/`
+### `js/rt/x11/server/` (jsrex engine)
 
-| File | Owns |
+| Path | Owns |
 | --- | --- |
-| `reader.js` · `writer.js` | byte cursors, endianness, padding, header helpers |
-| `setup.js` · `events.js` · `replies.js` · `errors.js` | handshake and 32-byte packets |
-| `opcodes.js` | core opcodes, event/error codes, masks and enums |
-| `atoms.js` · `xauth.js` · `schema.js` | atom table, Xauthority, request fixtures |
-| `extensions.js` · `<extension>.js` | registry and per-extension constants |
-
-### `src/server/`
-
-| File | Owns |
-| --- | --- |
+| `protocol/` | opcodes, extension constants, setup/reply/event codecs, reader/writer, atoms, Xauthority, schema |
 | `connection.js` · `dispatch.js` · `ctx.js` | framing, routing, per-request context |
-| `loop.js` · `state.js` | poll/drain/flush loop and the mutable server record |
-| `resources.js` · `windows.js` | ID space, ownership, window tree |
-| `properties.js` · `selections.js` · `present.js` | properties, selections, present queue |
-| `input.js` · `keymap.js` · `events.js` | input model, keymap, mask delivery |
-| `damage.js` · `regions.js` · `pictures.js` | damage records, rectangle algebra, RENDER pictures |
-| `extensions.js` | binds module handlers to majors 128+ |
+| `state.js` · `resources.js` · `windows.js` | generic state record, ID space, ownership, window tree |
+| `properties.js` · `selections.js` · `damage.js` · `regions.js` · `pictures.js` | properties, selections, damage, rectangle algebra, RENDER pictures |
+| `core/*` | one file per core request family; `core/index.js` merges `*_HANDLERS` |
+| `ext/*` | one file per extension; `ext/index.js` exports `MODULES` |
+| `grabs*` · `input/masters.js` · `keymap.js` | grabs, MPX masters, generic keymap |
 
-### `src/server/core/`
+### `src/server/` (dominux policy and adapters)
 
-| File | Covers |
+| File | Owns |
 | --- | --- |
-| `index.js` | merges every `*_HANDLERS` map into `CORE_HANDLERS` |
-| `windows.js` · `atoms.js` · `selection.js` | tree, attributes, atoms, properties, selections |
-| `draw.js` · `draw_paths.js` · `draw_text.js` · `gc.js` | pixmaps, GCs, images, paths, text |
-| `input.js` · `keyboard.js` · `fonts.js` | pointer/focus, keymap/control, font metrics |
-| `colormap.js` · `cursor.js` · `misc.js` | colormaps, cursors, extensions, screen saver |
-| `helpers.js` | CW parsing and delivery helpers (not a handler map) |
+| `state.js` · `hooks.js` | creates the engine state and supplies dominux hooks for draw, input, cursor, present, RandR, XKB |
+| `loop.js` · `listen.js` · `discovery.js` | poll/drain/flush loop, listeners, session discovery |
+| `input.js` · `input/*` | dominux input model, per-master pointer/keyboard/cursor, barriers |
+| `devices.js` · `render_ops.js` · `drawables.js` | device sources, compositor op bridge, drawable/pixel ownership |
+| `present.js` · `present-fence.js` · `present-source.js` | Present queue, fences, source retention |
+| `damage-frame.js` · `scale.js` · `xsettings.js` | damage framing, live UI scale, XSETTINGS manager |
+| `boot.js` · `bootfeed.js` · `splash.js` | boot state, journal/kernel feed, splash and askpass |
+| `migrate/*` · `compositor-selection.js` | live session snapshot/restore and compositing selection |
 
-### `src/ext/`
+### `src/ext/index.js`
 
-One file per extension. `index.js` is the ordered `MODULES` list that
-`server/extensions.js` binds to the registry.
+Re-exports the engine `MODULES` and gates advertised extensions (GLX and DRI3
+are hidden only when nested inside another X server).
 
 ### `src/backend/`
 
 | File | Owns |
 | --- | --- |
-| `shim.js` | the only `rt:ffi` consumer; loads `libdominux.so.1` |
-| `drm_common.js` · `structs_base.js` | ioctl encoding, DRM constants, byte helpers |
-| `structs.js` · `structs_atomic.js` · `structs_input.js` | DRM and input struct layouts |
+| `native.js` · `shim.js` | shared native library resolver; base shim bindings (`libdominux.so.1`) |
+| `wlhost.js` · `audio.js` · `bt.js` · `popup.js` · `icon.js` | feature-library adapters (`libdominux-{wl,audio,bt,popup,icon}`) |
+| `sock.js` · `dbusd.js` · `lease.js` · `mesh.js` | shared descriptor/socket helpers, system-bus and lease/mesh transport |
+| `drm_common.js` · `structs_base.js` · `structs*.js` | ioctl encoding, DRM constants, byte layouts |
 | `drm.js` · `drm_atomic.js` | resources, modes, dumb buffers, atomic commit, page flip |
-| `vkbase.js` · `vkstructs.js` · `vkcmds.js` | Vulkan staging helpers and struct layouts |
-| `vkimage.js` · `vkrender.js` · `vulkan.js` | dmabuf import/export, fill/blit, instance/device |
-| `evdev.js` · `cursor.js` · `framebuffer.js` | input, cursor bitmaps, dirty regions, present queue |
-| `display.js` | the KMS + Vulkan + evdev contract `main.js` drives, with VT gating of present/drain/flips |
-| `vt.js` · `console.js` | VT ownership, `VT_PROCESS`/`KD_GRAPHICS`, sysfs active-VT watcher, DRM master handover |
-| `head-model.js` · `head-layout.js` · `head-scanout.js` · `head-prime.js` | per-head records/aliases, virtual root layout and screen/input bounds, per-head plane/mode/buffer allocation |
-| `head-present.js` · `head-flip.js` · `kms-flip.js` · `render-wait.js` | virtual-root compose + per-head blit, frame tokens/flip completion, page-flip issue and serialized renderer waits |
-| `kms-present.js` · `kms-timeout.js` · `kms-reacquire.js` · `drm-drain.js` | single-head present path, poll deadlines, VT reacquire, event draining/routing |
-| `modeset.js` · `modeset-rescan.js` · `modeset-auto.js` | RandR configure/rescan contract over injectable KMS ops, hotplug auto-enable/remove |
-| `hotplug.js` · `randr-serial.js` · `head-mode.js` | debounce/retry scheduling, configure/rescan serialization, single/multi-head path transition |
+| `vkbase.js` · `vkstructs.js` · `vkcmds.js` · `vkimage.js` · `vkrender.js` · `vulkan.js` | Vulkan staging, dmabuf import/export, fill/blit, instance/device |
+| `evdev.js` · `evdev_*.js` · `cursor.js` · `framebuffer.js` | input, touchpad/gesture parsing, cursor bitmaps, dirty regions, present queue |
+| `display.js` · `vt.js` · `console.js` · `journal.js` | the KMS + Vulkan + evdev contract `main.js` drives, VT handover, boot logs |
+| `head-*.js` · `kms-*.js` · `drm-drain.js` · `render-wait.js` | per-head modeset/present/flip, poll deadlines, VT reacquire, event drain/routing |
+| `modeset*.js` · `hotplug.js` · `randr-serial.js` | RandR configure/rescan, hotplug auto-enable/remove and serialization |
+| `nested.js` · `xkb.js` · `xkb-ffi.js` · `displayfd.js` · `askpass.js` | nested host X, XKB (libxkbcommon), display-fd, askpass |
+| `compositor.js` · `direct.js` · `cursor-art.js` · `pixmap.js` · `scanout*.js` | CPU composite/present paths, direct scanout, scanout targets |
+
+### Feature subsystems
+
+| Path | Owns |
+| --- | --- |
+| `src/audio/` | built-in sound server engine facade, Pulse/PipeWire wire codec, service state/control, BT A2DP policy |
+| `src/bt/` | kernel-API Bluetooth stack (mgmt, adapter/devices, pairing, GATT, HID/HOGP, A2DP, HFP, OBEX, PAN) and `org.bluez` D-Bus |
+| `src/dbus/` · `src/dbusd/` | D-Bus client (codec, message, bus, fd passing) and built-in broker (`org.freedesktop.DBus` driver) |
+| `src/icon/` | PNG/XPM and native JPEG/GIF/BMP/SVG decoding, XDG theme resolution, scale/composite/cache |
+| `src/mesh/` | direct-TCP window proxy agent: config/bind policy, sessions, capture, presentation, input/clipboard bridges, mDNS |
+| `src/seat/` | seat config/plan/state, sysfs+netlink+udev-parser discovery, logind fds, DRM lease protocol, parked sessions |
+| `src/service/` | catalog definition/resolver, supervisor, sockets/readiness, cgroup/privileges, systemd delegation, control/health |
+| `src/subsystems/` | built-in worker entries: `dbus`, `audio`, `bluetooth`, `notify`, `sni`, `mesh` |
+| `src/tray/` | providers, registry, menu kit, popup host/service client, SNI watcher/item/menu, XEmbed dock |
+| `src/wayland/` | waylandX JS host: surfaces/windows, seat/input, data/dnd, presentation, capture, layer, outputs |
+| `src/x11p/` | minimal X11 client presenter (DRI3/Present/PutImage) for bar/popup/mesh |
+| `src/notify/` | notification model, icons, toasts/centre, provider |
+| `src/bar/` · `src/launcher/` · `src/greeter/` | status strip, desktop launcher, graphical greeter |

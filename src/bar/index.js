@@ -16,6 +16,10 @@ const EMPTY_GAUGES = Object.freeze([])
 const SAMPLE_SECONDS = 1 / 30
 const GAUGE_EASE_MS = 110
 const the_error = (error) => error
+const report_error = (error) => {
+  console.error("dominux bar: click handler failed: " + String(error && error.stack || error))
+  return error
+}
 
 const eased_gauges = (shown, target, alpha) =>
   target.map((gauge, index) => {
@@ -27,7 +31,10 @@ const same_icon = (left, right) =>
   left.key === String(right.key ?? '') &&
   left.icon === (right.icon ?? null) &&
   left.glyph === String(right.glyph ?? '') &&
-  left.tone === String(right.tone ?? 'text')
+  left.tone === String(right.tone ?? 'text') &&
+  left.tooltip === String(right.tooltip ?? '') &&
+  left.attention === (right.attention ?? null) &&
+  left.overlay === (right.overlay ?? null)
 
 const same_icons = (left, right) =>
   left.length === right.length && left.every((entry, index) => same_icon(entry, right[index]))
@@ -80,6 +87,7 @@ export const create_bar = async ({
   let revision = model_key(model)
   let active_menu = ''
   let hover_gauge = null
+  let hover_icon = ''
   let last_sample = -Infinity
   let shown_gauges = EMPTY_GAUGES
   let shown_at = 0
@@ -122,21 +130,25 @@ export const create_bar = async ({
     return null
   }
   const hover = (x, y) => {
-    const gauge = gauge_hit(layout_of().gauge_slots, x, y)
+    const layout = layout_of()
+    const gauge = gauge_hit(layout.gauge_slots, x, y)
     const next = gauge === null ? null : gauge.index
-    if (next === hover_gauge) return gauge
+    const slot = layout.sni.slots.find((entry) => x >= entry.x && x < entry.x + entry.size) ?? null
+    const next_icon = slot === null ? '' : slot.key
+    if (next === hover_gauge && next_icon === hover_icon) return gauge
     hover_gauge = next
-    adopt({ ...model, hover_gauge })
+    hover_icon = next_icon
+    adopt({ ...model, hover_gauge, hover_icon })
     return gauge
   }
   const click = (x, window_y, button = 1) => {
     hover(x, window_y)
     const hit = hit_test(x, window_y)
     if (hit?.kind === 'provider' && typeof on_element === 'function') {
-      Promise.resolve(on_element(hit.id, x, window_y)).catch(the_error)
+      Promise.resolve(on_element(hit.id, x, window_y)).catch(report_error)
     }
     if (hit?.kind === 'sni' && typeof on_icon === 'function') {
-      Promise.resolve(on_icon(hit.id, x, window_y, button)).catch(the_error)
+      Promise.resolve(on_icon(hit.id, x, window_y, button)).catch(report_error)
     }
     return hit
   }
@@ -204,6 +216,7 @@ export const create_bar = async ({
         theme,
         active_menu,
         hover_gauge,
+        hover_icon,
         notify_summary,
       }))
       return sampled()

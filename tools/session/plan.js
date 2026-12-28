@@ -1,26 +1,24 @@
 // plan — turn a profile and a resolved component list into argv. No I/O: the
 // session probes, this module decides, and the session spawns.
 
-import { MODES, by_id as index_resolved, component_env } from './components.js'
+import { MODES, by_id as index_resolved } from './components.js'
 import { font_family } from './fonts.js'
 import { wallpaper_command } from './wallpaper.js'
 
-const present = (entry) => entry !== undefined && entry.mode !== MODES.MISSING
-const owned = (entry) => entry !== undefined && (entry.mode === MODES.SYSTEM || entry.mode === MODES.BUNDLE)
+const owned_modes = new Set([MODES.SYSTEM, MODES.BUNDLE, 'builtin'])
+const owned = (entry) => entry !== undefined && owned_modes.has(entry.mode)
 const binary = (entry) => entry?.binary ?? ''
-const basename = (path) => String(path ?? '').split('/').pop()
-const has_binary = (binaries, name) =>
-  typeof binaries?.has === 'function' ? binaries.has(name) : (binaries ?? []).includes(name)
+const entry_by = (resolved, names) => resolved.find((entry) => names.includes(entry.name ?? entry.id))
+
+export const shell_join = (parts) => parts.map(quote_part).join(' ')
 
 const SHELL_SAFE = /^[\w@%+=:,./-]+$/
-const quote = (part) => (SHELL_SAFE.test(part) ? part : `'${String(part).replace(/'/g, `'\\''`)}'`)
-
-export const shell_join = (parts) => parts.map(quote).join(' ')
+const quote_part = (part) => (SHELL_SAFE.test(part) ? part : `'${String(part).replace(/'/g, `'\\''`)}'`)
 
 export const launcher_command = (resolved, theme_dir, invocation = null) => {
   if (Array.isArray(invocation) && invocation.length > 0) return `${shell_join(invocation)} launcher`
   const entry = index_resolved(resolved).launcher
-  if (!present(entry)) return null
+  if (entry === undefined || entry.mode === MODES.MISSING) return null
   switch (entry.binary) {
     case 'rofi': return `rofi -config "${theme_dir}/rofi.rasi" -show drun`
     case 'bemenu': return 'bemenu-run'
@@ -32,7 +30,7 @@ export const launcher_command = (resolved, theme_dir, invocation = null) => {
 
 export const terminal_command = (resolved, theme_dir) => {
   const entry = index_resolved(resolved).terminal
-  if (!present(entry)) return null
+  if (entry === undefined || entry.mode === MODES.MISSING) return null
   switch (entry.binary) {
     case 'alacritty': return `alacritty --config-file "${theme_dir}/alacritty.toml"`
     case 'kitty': return `kitty --config "${theme_dir}/kitty.conf"`
@@ -51,43 +49,6 @@ export const wm_command = (profile, config_path) => {
 
 export const bar_argv = (invocation, display) => [...invocation, 'bar', '--display', String(display)]
 
-const dbus_command = (entry, runtime) => ({
-  id: 'dbus',
-  argv: [binary(entry), '--session', '--nofork', '--address', `unix:path=${runtime}/bus`],
-  waitFor: `${runtime}/bus`,
-  supervise: true,
-})
-
-const sound_commands = (resolved, binaries) => {
-  const entry = index_resolved(resolved).sound
-  if (!owned(entry)) return []
-  if (entry.binary === 'pulseaudio') {
-    return [{ id: 'sound', argv: ['pulseaudio', '--daemonize=no', '--exit-idle-time=-1', '--log-target=stderr'], supervise: true }]
-  }
-  const commands = [{ id: 'sound', argv: [binary(entry)], supervise: true }]
-  if (has_binary(binaries, 'wireplumber')) commands.push({ id: 'sound-session', argv: ['wireplumber'], supervise: true })
-  if (has_binary(binaries, 'pipewire-pulse')) commands.push({ id: 'sound-pulse', argv: ['pipewire-pulse'], supervise: true })
-  return commands
-}
-
-const secrets_command = (resolved) => {
-  const entry = index_resolved(resolved).secrets
-  if (!owned(entry)) return []
-  if (basename(entry.binary) === 'gnome-keyring-daemon') {
-    return [{ id: 'secrets', argv: [binary(entry), '--replace', '--components=secrets', '--daemonize'], supervise: false }]
-  }
-  return [{ id: 'secrets', argv: [binary(entry), '--daemon'], supervise: false }]
-}
-
-export const daemon_commands = (resolved, binaries, runtime) => {
-  const commands = []
-  const dbus = index_resolved(resolved).dbus
-  if (owned(dbus)) commands.push(dbus_command(dbus, runtime))
-  commands.push(...sound_commands(resolved, binaries))
-  commands.push(...secrets_command(resolved))
-  return commands
-}
-
 export const theme_commands = (resolved, binaries, theme_dir, wallpaper_path) => {
   const commands = []
   if (has_binary(binaries, 'xrdb')) commands.push({ id: 'xresources', argv: ['xrdb', '-merge', `${theme_dir}/Xresources`], supervise: false })
@@ -99,10 +60,23 @@ export const theme_commands = (resolved, binaries, theme_dir, wallpaper_path) =>
   return commands
 }
 
-export const session_env = (resolved, runtime, profile) => ({
-  ...component_env(resolved, runtime),
-  ...(profile.env ?? {}),
-})
+const has_binary = (binaries, name) =>
+  typeof binaries?.has === 'function' ? binaries.has(name) : (binaries ?? []).includes(name)
+
+export const session_env = (resolved, runtime, profile) => {
+  const env = {}
+  const dbus = entry_by(resolved, ['dbus'])
+  if (owned(dbus)) env.DBUS_SESSION_BUS_ADDRESS = `unix:path=${runtime}/bus`
+  const audio = entry_by(resolved, ['audio', 'sound'])
+  if (owned(audio)) {
+    env.PULSE_SERVER = `unix:${runtime}/pulse/native`
+    env.PIPEWIRE_REMOTE = `${runtime}/pipewire-0`
+    env.PIPEWIRE_RUNTIME_DIR = runtime
+  }
+  if (owned(entry_by(resolved, ['notify']))) env.DOMINUX_NOTIFY_CONTROL = `${runtime}/notify/control`
+  if (owned(entry_by(resolved, ['sni']))) env.DOMINUX_SNI_CONTROL = `${runtime}/sni/control`
+  return { ...env, ...(profile.env ?? {}) }
+}
 
 export const summarize = (resolved) =>
-  resolved.map((entry) => ({ id: entry.id, mode: entry.mode, binary: entry.binary }))
+  resolved.map((entry) => ({ id: entry.id ?? entry.name, mode: entry.mode, binary: entry.binary }))

@@ -1,6 +1,8 @@
 #ifndef DOMINUX_PW_H
 #define DOMINUX_PW_H
 
+#include "dominux_export.h"
+
 #include <pthread.h>
 #include <stdbool.h>
 #include <stddef.h>
@@ -189,23 +191,23 @@ int dxpw_pw_load(void);
 #define pw_stream_dequeue_buffer dxpw_pw.stream_dequeue_buffer
 #define pw_stream_queue_buffer dxpw_pw.stream_queue_buffer
 
-int dxpw_open(void);
-void dxpw_close(void);
-void *dxpw_buffer(void);
-int dxpw_snapshot(void);
-int dxpw_reconcile(void);
-const char *dxpw_error(void);
-int dxpw_set_default(const char *name, int source);
-int dxpw_set_volume(int id, int milli);
-int dxpw_set_mute(int id, int mute);
-int dxpw_set_profile(int id, int profile);
-int dxpw_set_port(int id, int index);
+DX_EXPORT int dxpw_open(void);
+DX_EXPORT void dxpw_close(void);
+DX_EXPORT void *dxpw_buffer(void);
+DX_EXPORT int dxpw_snapshot(void);
+DX_EXPORT int dxpw_reconcile(void);
+DX_EXPORT const char *dxpw_error(void);
+DX_EXPORT int dxpw_set_default(const char *name, int source);
+DX_EXPORT int dxpw_set_volume(int id, int milli);
+DX_EXPORT int dxpw_set_mute(int id, int mute);
+DX_EXPORT int dxpw_set_profile(int id, int profile);
+DX_EXPORT int dxpw_set_port(int id, int index);
 
 /* Writes [sink_l, sink_r, source_l, source_r] as linear peak amplitudes in
    0..1 and returns 4; returns 0 and writes nothing before the first captured
    block or when the capacity is below 4. A retargeted, paused or errored stream
    publishes zeroes. */
-int dxpw_levels(float *out, int capacity);
+DX_EXPORT int dxpw_levels(float *out, int capacity);
 
 void dxpw_levels_init(dxpw *self);
 void dxpw_levels_refresh(dxpw *self);

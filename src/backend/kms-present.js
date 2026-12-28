@@ -323,10 +323,10 @@ export const present_kms = async (target) => {
     backend.flipPending = false
     backend.directPending = false
   }
+  if (backend.directPending === true) return null
   if (backend.primeStaged !== null) {
     return backend.flipPending === true ? null : commit_staged(target)
   }
-  if (backend.directPending === true) return null
   if (backend.primeAwait !== null && backend.primeAwait !== undefined) return null
   if (backend.exportImages !== null && backend.exportImages !== undefined && free_export(backend) === null) {
     trace('kms/wait', () => ({ reason: 'no free export', front: backend.primeFront, flip: backend.primeFlipTo, staged: backend.primeStaged }))

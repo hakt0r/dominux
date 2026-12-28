@@ -1,7 +1,7 @@
 // modeset-rescan — refresh connectors, auto-disable lost heads, auto-enable
 // newly usable outputs on the driven card and publish the rebuilt output table.
 
-import { merge_outputs } from './outputs.js'
+import { merge_outputs, scope_card, scope_of } from './outputs.js'
 import { notify_hotplug } from 'rt:x11/server/ext/randr.js'
 import {
   active_heads,
@@ -55,7 +55,8 @@ const refresh_cards = async (state, cardIndices, ops) => {
       continue
     }
     if (backend.autoLogged instanceof Set) backend.autoLogged.delete(`rescan:${index}`)
-    cardsByIndex.set(index, { ...card, drm })
+    const next = scope_card({ ...card, drm }, scope_of(state.config)) ?? { ...card, drm }
+    cardsByIndex.set(index, next)
     refreshed += 1
   }
   backend.drms = new Map(cardsByIndex)
@@ -131,7 +132,8 @@ const rescan_locked = async (state, ops) => {
   backend.hotplugPending = hotplug_pending(backend)
   if (refreshed === 0) return false
   const cards = [...cardsByIndex.values()]
-  const fresh = merge_outputs(cards)
+  const scope = scope_of(state.config)
+  const fresh = merge_outputs(cards, null, scope)
   clear_disconnected_disabled(backend, fresh)
   const oldOutputs = backend.outputs.map((record) => ({ ...record }))
   const disabled = await auto_disable_unusable(state, fresh, cardsByIndex, drivenIndex, ops)
@@ -144,7 +146,7 @@ const rescan_locked = async (state, ops) => {
     if (backend.multihead === true) backend.needFullCompose = true
     auto_damage_heads(state)
   }
-  const finalOutputs = merge_outputs(cards, selection_of(backend))
+  const finalOutputs = merge_outputs(cards, selection_of(backend), scope)
   const changedTable = signature(oldOutputs) !== signature(finalOutputs)
   if (!changedTable && disabled.length === 0 && enabled.length === 0) return false
   const changes = changes_of(oldOutputs, finalOutputs, disabled)

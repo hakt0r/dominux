@@ -64,11 +64,18 @@ const exchange = async (transport, state) => {
     const verb = reply.split(' ')[0]
     if (verb === 'OK') {
       const guid = reply.slice(2).trim()
+      if (state.unix_fd) {
+        const negotiate = await send_text(transport, 'NEGOTIATE_UNIX_FD\r\n')
+        if (negotiate instanceof Error) return negotiate
+        const answer = await next_line(transport, state)
+        if (answer instanceof Error) return answer
+        if (answer !== 'AGREE_UNIX_FD') return new Error(`dbus: unix fd negotiation failed: ${answer}`)
+      }
       const begun = await send_text(transport, BEGIN)
       if (begun instanceof Error) return begun
       transport.unread(state.buffer)
       state.buffer = new Uint8Array(0)
-      return { guid }
+      return { guid, unix_fd: state.unix_fd }
     }
     if (verb === 'DATA') {
       const answered = await send_text(transport, data_line(state.hex))
@@ -91,6 +98,7 @@ export const authenticate = async (transport, options = {}) => {
   const state = {
     buffer: new Uint8Array(0),
     hex,
+    unix_fd: options.unix_fd === true,
     deadline: Date.now() + (options.timeout ?? AUTH_TIMEOUT_MS),
   }
   try {

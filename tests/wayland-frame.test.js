@@ -124,6 +124,26 @@ await test('feedback waits for a commit instead of being presented for idle cont
   assert.equal(calls.presentation_done.length, 1)
 })
 
+await test('forgetting a surface drops pending callbacks and feedback records', async () => {
+  const { state, display, calls, clock, at } = setup()
+  clock.request(7, 11)
+  clock.feedback(7, 501)
+  clock.commit(7)
+  assert.ok(clock.records.has(7), 'the surface has a pending record')
+  const record = clock.records.get(7)
+  clock.forget(7)
+  assert.equal(clock.records.has(7), false, 'the record is gone')
+  assert.deepEqual(record.tokens, [], 'pending callbacks are released')
+  assert.deepEqual(record.feedbacks, [], 'pending feedback records are released')
+  assert.equal(clock.timeout(NOW / 1000), Infinity, 'no deadline remains for the loop')
+  assert.equal(display.poll_timeout(null, NOW / 1000), 60000, 'the original timeout is restored')
+  at(TARGET)
+  await clock.present()
+  assert.deepEqual(calls.frame_done, [], 'no callback fires after surface destruction')
+  assert.deepEqual(calls.presentation_done, [], 'no feedback fires after surface destruction')
+  assert.equal(state.flushReadbacks !== undefined, true)
+})
+
 await test('presentation time splits into seconds and nanoseconds', () => {
   const time = split_time(5 * 1000000000 + 250000000)
   assert.equal(time.tv_sec_hi, 0)

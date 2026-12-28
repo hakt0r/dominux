@@ -1,0 +1,28 @@
+[Unit]
+Description=freedesktop notification service
+After=dominux-notify.socket dominux-dbus.service dominux-server.service
+Requires=dominux-notify.socket dominux-server.service
+Wants=dominux-dbus.service
+PartOf=dominux.service
+StartLimitIntervalSec=10s
+StartLimitBurst=5
+
+[Service]
+Type=simple
+ExecStart=%h/.local/share/dominux/current/bin/dominux service exec notify
+Restart=on-failure
+RestartSec=1s
+TimeoutStopSec=5s
+KillSignal=SIGTERM
+Environment="DOMINUX_SERVICE=notify"
+Environment="DOMINUX_SCOPE=session"
+Environment="DOMINUX_RUNTIME_DIR=%t/dominux"
+Environment="DOMINUX_SERVICE_STATE_DIR=%S/dominux/notify"
+Environment="DOMINUX_MANAGED_BY=systemd"
+Slice=dominux.slice
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=dominux-notify
+
+[Install]
+WantedBy=dominux-session.target

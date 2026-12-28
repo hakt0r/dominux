@@ -6,6 +6,7 @@ import { SCROLL_UNITS_PER_DETENT } from '../backend/touchpad.js'
 import { allocate_device_id } from 'rt:x11/server/ext/xinput-device.js'
 import { deliver_xi_device_changed, deliver_xi_hierarchy } from 'rt:x11/server/ext/xinput-events.js'
 import { XINPUT_HIERARCHY_FLAG, XINPUT_SCROLL_FLAG, XINPUT_SCROLL_TYPE } from 'rt:x11/server/protocol/xinput.js'
+import { core_master, master_of_device } from 'rt:x11/server/input/masters.js'
 
 const XINPUT_DEVICE = Object.freeze({
   MasterPointer: 1, MasterKeyboard: 2, SlavePointer: 3, SlaveKeyboard: 4, FloatingSlave: 5,
@@ -112,10 +113,29 @@ const use_code = (device) => {
   return device.type === 'keyboard' ? XINPUT_DEVICE.SlaveKeyboard : XINPUT_DEVICE.SlavePointer
 }
 
+const core_device_id = (state, type) => {
+  const core = core_master(state)
+  if (core !== null && core !== undefined) return type === 'keyboard' ? core.keyboardId : core.pointerId
+  return type === 'keyboard' ? state.input?.core?.keyboard ?? 3 : state.input?.core?.pointer ?? 2
+}
+
+const attach_master_id = (state, evdev, type) => {
+  if (Number.isInteger(evdev.masterId)) {
+    const found = state.input.devices.find((device) =>
+      device.id === evdev.masterId && device.use === 'master' && device.type === type)
+    if (found !== undefined) return found.id
+    for (const pair of state.input?.masters?.values?.() ?? []) {
+      const id = type === 'keyboard' ? pair.keyboardId : pair.pointerId
+      if (id === evdev.masterId) return id
+    }
+  }
+  return core_device_id(state, type)
+}
+
 export const attach_evdev = (state, evdev) => {
   if (evdev.xiDevice !== undefined && evdev.xiDevice !== null) return evdev.xiDevice
   const type = type_of(evdev)
-  const masterId = type === 'keyboard' ? 3 : 2
+  const masterId = attach_master_id(state, evdev, type)
   const id = allocate_device_id(state)
   const valuators = build_valuators(evdev, type)
   const scrolls = build_scrolls(evdev, type)
@@ -142,7 +162,6 @@ export const attach_evdev = (state, evdev) => {
   device.properties = seed_properties(state, device, evdev)
   evdev.xiId = id
   evdev.xiType = type
-  evdev.xiMasterId = masterId
   evdev.xiDevice = device
   state.input.devices.push(device)
   const flags = XINPUT_HIERARCHY_FLAG.SlaveAdded | XINPUT_HIERARCHY_FLAG.SlaveAttached |
@@ -160,20 +179,43 @@ export const detach_evdev = (state, evdev) => {
   const flags = XINPUT_HIERARCHY_FLAG.SlaveRemoved | XINPUT_HIERARCHY_FLAG.SlaveDetached |
     XINPUT_HIERARCHY_FLAG.DeviceDisabled
   deliver_xi_hierarchy(state, flags, [info_of(device, flags)])
-  deliver_xi_device_changed(state, device, device.attachment ?? 2)
+  deliver_xi_device_changed(state, device, device.attachment ?? core_device_id(state, device.type))
   delete evdev.xiDevice
   delete evdev.xiId
   delete evdev.xiType
-  delete evdev.xiMasterId
   return device
 }
 
-export const device_source = (device) => {
-  if (device.xiId !== undefined) {
-    return { deviceid: device.xiMasterId ?? 2, sourceid: device.xiId, master: true }
+const live_record = (state, device) => {
+  if (device?.xiDevice !== undefined && device?.xiDevice !== null) return device.xiDevice
+  if (state !== null && state !== undefined && device?.xiId !== undefined) {
+    return state.input.devices.find((entry) => entry.id === device.xiId) ?? null
+  }
+  return null
+}
+
+export const device_source = (device, state = null) => {
+  const record = live_record(state, device)
+  if (record !== null) {
+    const attachment = record.attachment ?? 0
+    if (attachment === 0) return { deviceid: 0, sourceid: record.id, master: false, floating: true }
+    return { deviceid: attachment, sourceid: record.id, master: true }
+  }
+  if (state !== null && state !== undefined) {
+    const keyboard = device.caps?.keyboard === true && device.caps?.pointer !== true
+    const masterId = core_device_id(state, keyboard ? 'keyboard' : 'pointer')
+    const sourceId = state.input.devices.find((entry) =>
+      entry.use === 'slave' && entry.type === (keyboard ? 'keyboard' : 'pointer'))?.id ?? (keyboard ? 5 : 4)
+    return { deviceid: masterId, sourceid: sourceId, master: true }
   }
   const keyboard = device.caps?.keyboard === true && device.caps?.pointer !== true
   return keyboard
     ? { deviceid: 3, sourceid: 5, master: true }
     : { deviceid: 2, sourceid: 4, master: true }
+}
+
+export const device_master = (state, device) => {
+  const record = live_record(state, device)
+  if (record === null) return null
+  return master_of_device(state, record.id)
 }

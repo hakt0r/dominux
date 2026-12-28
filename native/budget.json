@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "libraries": {
+    "libdominux.so.1": 131072,
+    "libdominux-wl.so.1": 524288,
+    "libdominux-popup.so.1": 524288,
+    "libdominux-dbus.so.1": 524288,
+    "libdominux-audio.so.1": 1572864,
+    "libdominux-bt.so.1": 524288,
+    "libdominux-icon.so.1": 262144,
+    "libdominux-mesh.so.1": 524288
+  },
+  "default_feature_bytes": 524288,
+  "vendor_static_bytes": 2097152,
+  "total_native_bytes": 4194304,
+  "release_gz_soft_bytes": 62914560,
+  "release_gz_hard_bytes": 67108864
+}

@@ -176,13 +176,13 @@ test('the watcher state is readable through org.freedesktop.DBus.Properties', as
   await properties_call(bus, 'Get', [WATCHER_IFACE, 'RegisteredStatusNotifierItems'], 60)
   assert.equal(reply_to(bus, 60).signature, 'v')
   assert.deepEqual(reply_to(bus, 60).body, [
-    { signature: 'as', value: ['org.example.Item:/StatusNotifierItem'] },
+    { signature: 'as', value: ['org.example.Item'] },
   ])
   await properties_call(bus, 'GetAll', [WATCHER_IFACE], 61)
   const all = reply_to(bus, 61)
   assert.equal(all.signature, 'a{sv}')
   assert.equal(all.body[0].get('IsStatusNotifierHostRegistered').value, true)
-  assert.deepEqual(all.body[0].get('RegisteredStatusNotifierItems').value, ['org.example.Item:/StatusNotifierItem'])
+  assert.deepEqual(all.body[0].get('RegisteredStatusNotifierItems').value, ['org.example.Item'])
   assert.equal(all.body[0].get('ProtocolVersion').value, 0)
   const announced = bus.emitted.find((entry) => entry.member === 'PropertiesChanged')
   assert.equal(announced.signature, 'sa{sv}as')
@@ -191,7 +191,7 @@ test('the watcher state is readable through org.freedesktop.DBus.Properties', as
 
 test('watcher owns its name and serves the protocol basics', async () => {
   const { bus, watcher } = await setup()
-  assert.deepEqual(bus.names, [WATCHER_IFACE])
+  assert.deepEqual(bus.names, ['org.freedesktop.StatusNotifierWatcher', WATCHER_IFACE])
   await call_method(bus, 'ProtocolVersion', [], { serial: 50 })
   assert.deepEqual(reply_to(bus, 50), {
     type: 'method_return',
@@ -206,7 +206,12 @@ test('watcher owns its name and serves the protocol basics', async () => {
   await call_method(bus, 'IsStatusNotifierHostRegistered', [], { serial: 53 })
   assert.deepEqual(reply_to(bus, 53).body, [true])
   await watcher.stop()
-  assert.deepEqual(bus.names, [WATCHER_IFACE, `-${WATCHER_IFACE}`])
+  assert.deepEqual(bus.names, [
+    'org.freedesktop.StatusNotifierWatcher',
+    WATCHER_IFACE,
+    '-org.freedesktop.StatusNotifierWatcher',
+    `-${WATCHER_IFACE}`,
+  ])
 })
 
 test('registration by bus name fetches the item properties', async () => {
@@ -241,7 +246,7 @@ test('registration by object path resolves against the caller', async () => {
   assert.equal(get_all.path, '/org/example/Item')
   await call_method(bus, 'RegisteredStatusNotifierItems', [], { serial: 60 })
   assert.equal(reply_to(bus, 60).signature, 'as')
-  assert.deepEqual(reply_to(bus, 60).body, [[':1.9:/org/example/Item']])
+  assert.deepEqual(reply_to(bus, 60).body, [[':1.9/org/example/Item']])
 })
 
 test('an item without a pixmap falls back to the glyph and a passive status', async () => {

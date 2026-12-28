@@ -1,51 +1,57 @@
 # TRAY-BT — the Bluetooth element
 
-`src/tray/bt/` is the Bluetooth tray provider. It reads BlueZ only through
-non-interactive `bluetoothctl` invocations (argv arrays, never a shell) and
-degrades to a dim element when the tool or the adapter is absent.
+`src/tray/bt/` is the Bluetooth tray provider. It talks to the BlueZ-compatible
+D-Bus service (`org.bluez`) over the system bus (`src/dbus`), registers a
+pairing agent, and degrades to a dim element when the bus or adapter is absent.
+It never shells out to `bluetoothctl`.
 
 | File | Job |
 | --- | --- |
-| `parse.js` | `bluetoothctl` text → `{ controller, devices, info }` records |
-| `commands.js` | exact argv builders, `system_runner` (via `rt:process`) and `safe_run` |
-| `state.js` | `read_state`, `action_argv`, `apply` |
-| `index.js` | `create_bt` and the element/menu rendering |
+| `agent.js` | serves `org.bluez.Agent1` at `/org/dominux/bt/agent` (confirm/passkey/PIN prompts) |
+| `backend.js` | `GetManagedObjects` seed, ObjectManager/PropertiesChanged updates, adapter/device calls |
+| `bluez.js` | interface/path constants and call helpers |
+| `device.js` | adapter/device normalization, type labels and battery tone |
+| `pairing.js` | one pairing job per address: power, pair, trust, connect, retry/deadline |
+| `menu.js` | element and menu model rendering |
+| `index.js` | `create_bt`: bus connection, reconnect backoff, actions and dialog state |
 
 ## API
 
 ```js
 import { create_bt } from './bt/index.js'
-const bt = create_bt({ runner = system_runner, interval = 8000 })
+
+const bt = create_bt({ connect, bus, now, interval = 1000 })
 ```
 
-`runner(argv)` returns `{ code, stdout, stderr }`; a spawn failure is
-`code: 127`. Tests inject a fake runner, so no real `bluetoothctl` runs.
+Injection seams are the bus connection (`connect`/`bus`), clock and tick
+interval. A missing bus or a `GetManagedObjects` failure leaves the provider
+quiet and retries every 5 s.
 
 ## Bar element
 
-| State | Text | Tone |
+| State | Glyph | Tone |
 | --- | --- | --- |
-| device connected | `bt <count>` | `good` |
-| powered, idle | `bt on` | `warn` |
-| powered off | `bt off` | `dim` |
-| missing tool / adapter | `bt --` | `dim` |
+| BlueZ unavailable | `󰂲` | `dim` |
+| powered off / no adapter | `󰂲` | `dim` |
+| powered, no connected devices | `󰂯` | `warn` |
+| connected devices | `󰂱` | `good` (badge = count) |
 
 ## Menu
 
-Header carries the adapter alias and address. A toggle maps to
-`power:on` / `power:off`; `Connected` rows disconnect and show class, battery
-and a battery meter (warn below 20%); `Paired` rows connect; `Scan for devices`
-runs `bluetoothctl --timeout 10 scan on` and the following state read shows the
-new devices. A failed action leaves a `kind: 'label'` row with tone `bad`.
+Header shows the adapter alias and state. Adapter rows: power toggle, scan/stop
+(30 s discovery), and discoverable toggle when discoverable. Device rows show
+active/connected devices, up to six discovered devices while scanning, and
+idle paired devices folded behind a `Known devices (N)` row. A device context
+view offers connect/disconnect, trusted toggle, rename and remove. Pairing
+prompts render as input/secret rows with `Pair`/`Confirm` and cancel actions.
 
-## Actions
+Actions: `power:on|off`, `scan:start|stop`, `discoverable:on|off`,
+`device:<addr>:connect|disconnect|pair|trust|remove|rename`, `bt:known`,
+`bt:more:<addr>`, `bt:back`, `bt:pair-submit`, `bt:dialog-close`, `nav:back`.
+Unknown ids are ignored; a failed action renders an error label row.
 
-| Id | Command |
-| --- | --- |
-| `power:on` / `power:off` | `bluetoothctl power on\|off` |
-| `device:<addr>:connect` | `bluetoothctl connect <addr>` |
-| `device:<addr>:disconnect` | `bluetoothctl disconnect <addr>` |
-| `device:<addr>:pair` | `bluetoothctl pair <addr>` |
-| `scan:start` | `bluetoothctl --timeout 10 scan on` |
+## Tests
 
-Every action re-reads state afterwards. Unknown ids are ignored.
+`tests/tray-bt.test.js` drives the provider over a fake system bus with the
+exact BlueZ object/interface shapes and a fake pairing agent. No real daemon or
+radio is used in `jsrex test`.

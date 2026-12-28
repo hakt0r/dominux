@@ -3,6 +3,7 @@
 
 import { test, assert } from 'test:runner'
 import { DXWL_TEXT, EVENT_BYTES, EVENT_OFFSETS, EVENT_TYPES, is_known_event, parse_event } from '../src/wayland/events.js'
+import { create_host } from '../src/wayland/host.js'
 import { open_wayland, wayland_socket_name } from '../src/wayland/index.js'
 import { build_env, wayland_display } from '../tools/session/env.js'
 
@@ -78,9 +79,24 @@ await test('text stops at the first NUL inside the 256-byte tail', () => {
 
 await test('an unknown event type is recognized as unknown, not decoded', () => {
   assert.ok(is_known_event(EVENT_TYPES.ERROR))
+  assert.ok(is_known_event(EVENT_TYPES.CURSOR))
   assert.ok(!is_known_event(0))
-  assert.ok(!is_known_event(99))
-  assert.equal(parse_event(event_bytes({ type: 99 })).type, 99)
+  assert.ok(!is_known_event(999))
+  assert.equal(parse_event(event_bytes({ type: 999 })).type, 999)
+})
+
+await test('an error record carries the client and object context beside the code', () => {
+  const event = parse_event(event_bytes({
+    type: EVENT_TYPES.ERROR,
+    a: 4,
+    b: 12,
+    c: 7,
+    text: 'client 12 object 7: unsupported format',
+  }))
+  assert.equal(event.a, 4)
+  assert.equal(event.b, 12)
+  assert.equal(event.c, 7)
+  assert.match(event.text, /client 12 object 7/)
 })
 
 await test('a truncated record is rejected rather than read past its end', () => {
@@ -119,4 +135,67 @@ await test('a missing wayland library returns null instead of throwing', async (
     { wayland: true, wlLibrary: '/nonexistent/libdominux-wl.so.1' },
   )
   assert.equal(handle, null)
+})
+
+await test('host dispatch checks the event drop counter and reports overflow once', async () => {
+  let dropped = 0
+  const wl = {
+    call: async (name) => {
+      if (name === 'dispatch') return 0
+      if (name === 'events_dropped') return dropped
+      if (name === 'fd') return 7
+      return name === 'start' || name === 'subscribe' ? 0 : 0
+    },
+    has: (name) => name === 'events_dropped',
+    subscribe: async () => 0,
+    socket_path: async () => '/run/x/dominux-1-wayland',
+    attach_sink: async () => ({ sink: 1, flush: async () => {} }),
+    close: async () => {},
+  }
+  const reports = []
+  const host = await create_host(wl, 'dominux-1-wayland', () => null, { report: (error) => reports.push(error.message) })
+  await host.dispatch()
+  assert.equal(reports.length, 0, 'nothing is reported when no events were dropped')
+  dropped = 3
+  await host.dispatch()
+  assert.equal(reports.length, 1, 'the first drop is reported')
+  assert.match(reports[0], /dropped 3 event/)
+  dropped = 9
+  await host.dispatch()
+  assert.equal(reports.length, 1, 'later drops do not spam the log')
+  await host.stop()
+})
+
+await test('host dispatch checks the return code and reports a failure streak once', async () => {
+  const results = [-1, -1, 0, -1]
+  let flushes = 0
+  let closes = 0
+  const wl = {
+    call: async (name) => {
+      if (name === 'dispatch') return results.shift()
+      if (name === 'fd') return 7
+      return name === 'start' || name === 'subscribe' ? 0 : 0
+    },
+    has: () => false,
+    subscribe: async () => 0,
+    socket_path: async () => '/run/x/dominux-1-wayland',
+    attach_sink: async () => ({ sink: 1, flush: async () => { flushes += 1 } }),
+    close: async () => { closes += 1 },
+  }
+  const reports = []
+  const host = await create_host(wl, 'dominux-1-wayland', () => null, { report: (error) => reports.push(error.message) })
+  assert.ok(host !== null)
+  assert.equal(host.fd, 7)
+  assert.equal(host.socket, '/run/x/dominux-1-wayland')
+  await host.dispatch()
+  await host.dispatch()
+  assert.equal(reports.length, 1, 'a repeated dispatch failure is reported once')
+  assert.equal(flushes, 0, 'no events are drained after a failed dispatch')
+  await host.dispatch()
+  assert.equal(flushes, 1, 'a successful dispatch drains the queue')
+  await host.dispatch()
+  assert.equal(reports.length, 2, 'a new failure after recovery is reported again')
+  await host.stop()
+  await host.stop()
+  assert.equal(closes, 1, 'stop is idempotent')
 })

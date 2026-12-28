@@ -1,0 +1,43 @@
+{
+  "version": 1,
+  "vendors": [
+    {
+      "name": "stb_image",
+      "version": "2.34",
+      "license": "MIT",
+      "linkage": "static",
+      "source_sha256": "dfc2aadda6295f67f677587773f25e5bf8c8ad427ed0db7c518525c91e72e020",
+      "archive": "stb_image.h",
+      "url": "https://github.com/nothings/stb",
+      "source_url": "https://raw.githubusercontent.com/nothings/stb/21866938dc8288aec83f31bb02e655a0d3847cd7/stb_image.h"
+    },
+    {
+      "name": "nanosvg",
+      "version": "239e102ec2c691f2902e20ace2ed36ee4a35cfe6",
+      "license": "Zlib",
+      "linkage": "static",
+      "source_sha256": "e34fd5d084be106cea972d19ce5d27fd96d17ba89f8d06bdceee058420c8b2b0",
+      "archive": "nanosvg.h",
+      "url": "https://github.com/memononen/nanosvg",
+      "source_url": "https://raw.githubusercontent.com/memononen/nanosvg/239e102ec2c691f2902e20ace2ed36ee4a35cfe6/src/nanosvg.h"
+    },
+    {
+      "name": "wayland",
+      "version": "1.26.0",
+      "license": "MIT",
+      "linkage": "static",
+      "source_sha256": "56b3a985cbfe17a926e3bcf037e4d374f44eaa33f3a4b364549dddf0d324cebc",
+      "url": "https://gitlab.freedesktop.org/wayland/wayland",
+      "source_url": "https://gitlab.freedesktop.org/wayland/wayland/-/archive/1.26.0/wayland-1.26.0.tar.gz"
+    },
+    {
+      "name": "libffi",
+      "version": "3.4.6",
+      "license": "MIT",
+      "linkage": "static",
+      "source_sha256": "b0dea9df23c863a7a50e825440f3ebffabd65df1497108e5d437747843895a4e",
+      "url": "https://github.com/libffi/libffi",
+      "source_url": "https://github.com/libffi/libffi/releases/download/v3.4.6/libffi-3.4.6.tar.gz"
+    }
+  ]
+}

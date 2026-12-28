@@ -208,7 +208,7 @@ test('host renders the provider menu at the clicked coordinates', async () => {
   assert.ok(opened[1].includes('<title>Network</title>'))
   assert.equal(opened[2], 40)
   assert.equal(opened[3], 24)
-  assert.equal(opened[4], 340)
+  assert.equal(opened[4], 300)
   assert.ok(opened[5] >= HEADER_HEIGHT)
   assert.equal(host.open_id, 'net')
 })
@@ -247,7 +247,7 @@ test('closing prefetches the shown document for the next open', async () => {
 test('host clamps x to the screen width it is told', async () => {
   const { native, host } = host_fixture({ anchor: { height: 24, width: 500 } })
   await host.open('net', 400, 24)
-  assert.equal(open_call(native)[2], 160)
+  assert.equal(open_call(native)[2], 200)
 })
 
 test('host drops below the anchor when y is above it', async () => {

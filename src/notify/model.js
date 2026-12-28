@@ -105,7 +105,11 @@ const hint_of = (hints, name) => {
   return hints[name]
 }
 
-const variant_of = (value) => (value instanceof Map && value.has('value') ? value.get('value') : value)
+const variant_of = (value) => {
+  if (value instanceof Map && value.has('value')) return value.get('value')
+  if (value !== null && typeof value === 'object' && !Array.isArray(value) && 'value' in value) return value.value
+  return value
+}
 
 const urgency_of = (hints) => {
   const value = Math.trunc(Number(variant_of(hint_of(hints, 'urgency'))))
@@ -174,6 +178,7 @@ export const create_model = ({ default_timeout = DEFAULT_TIMEOUT, start_id = 1 }
       id,
       app_name: clip(raw.app_name, MAX_APP),
       app_icon: text_of(raw.app_icon),
+      icon: raw.icon ?? null,
       summary: clip(raw.summary, MAX_SUMMARY),
       body: body_of(raw.body),
       actions: actions_of(raw.actions),

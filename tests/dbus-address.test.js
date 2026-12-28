@@ -1,5 +1,5 @@
 import { test, assert } from 'test:runner'
-import { parse_address, percent_decode } from '../src/dbus/address.js'
+import { format_address, parse_address, percent_decode, percent_encode } from '../src/dbus/address.js'
 
 await test('a filesystem path is parsed', () => {
   const endpoint = parse_address('unix:path=/run/user/1000/bus')
@@ -11,9 +11,9 @@ await test('the first supported entry in a list wins', () => {
   assert.deepEqual(endpoint, { transport: 'unix', path: '/first' })
 })
 
-await test('unknown keys are ignored next to a path', () => {
+await test('a guid parameter is parsed next to a path', () => {
   const endpoint = parse_address('unix:guid=deadbeef,path=/tmp/bus')
-  assert.deepEqual(endpoint, { transport: 'unix', path: '/tmp/bus' })
+  assert.deepEqual(endpoint, { transport: 'unix', path: '/tmp/bus', guid: 'deadbeef' })
 })
 
 await test('percent escapes decode in the path', () => {
@@ -22,10 +22,21 @@ await test('percent escapes decode in the path', () => {
   assert.equal(percent_decode('a%2Fb%25c'), 'a/b%c')
 })
 
-await test('unsupported transports and abstract names are skipped', () => {
+await test('abstract unix names are parsed and transports without an endpoint are rejected', () => {
+  assert.deepEqual(parse_address('unix:abstract=/tmp/dbus-abc'), { transport: 'unix', abstract: '/tmp/dbus-abc' })
   assert.ok(parse_address('tcp:host=localhost') instanceof Error)
-  assert.ok(parse_address('unix:abstract=/tmp/dbus-abc') instanceof Error)
   assert.ok(parse_address('unix:guid=42') instanceof Error)
+})
+
+await test('an endpoint formats back to an escaped address', () => {
+  const endpoint = { transport: 'unix', path: '/tmp/my bus', guid: 'deadbeef' }
+  assert.equal(format_address(endpoint), 'unix:path=/tmp/my%20bus,guid=deadbeef')
+  assert.deepEqual(parse_address(format_address(endpoint)), endpoint)
+  assert.equal(format_address({ transport: 'unix', abstract: '/tmp/dbus-a b' }), 'unix:abstract=/tmp/dbus-a%20b')
+  assert.equal(percent_encode('a b/c%'), 'a%20b/c%25')
+  assert.ok(format_address({ transport: 'unix' }) instanceof Error)
+  assert.ok(format_address({ transport: 'unix', path: '/a', abstract: '/b' }) instanceof Error)
+  assert.ok(format_address({ transport: 'tcp', path: '/a' }) instanceof Error)
 })
 
 await test('an empty or malformed address is an Error value', () => {

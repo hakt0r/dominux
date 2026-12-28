@@ -31,6 +31,10 @@ command -v make >/dev/null 2>&1 || {
     exit 1
 }
 make -C projects/dominux/native
+sh projects/dominux/scripts/audit-native.sh
+sh projects/dominux/scripts/license-check.sh
+sh projects/dominux/scripts/size-budget.sh
+sh projects/dominux/scripts/vendor.sh --verify --offline
 
 for script in projects/dominux/scripts/*.sh projects/dominux/rootfs/init; do
     [ -f "$script" ] || continue

@@ -13,9 +13,11 @@ import { notify_destroy } from 'rt:x11/server/events.js'
 import { load_shim } from '../backend/shim.js'
 import { primary_head } from '../backend/head-model.js'
 import { open_wayland } from '../wayland/index.js'
-import { repeat_key, sync_pointer_cursor } from './input.js'
+import { masters_of, repeat_key, sync_pointer_cursor } from './input.js'
 import { release_client_grabs } from 'rt:x11/server/grabs.js'
 import { trace_refresh } from './trace.js'
+import { seat_discovery_wait, start_seat_discovery, stop_seat_discovery, tick_seat_discovery } from './discovery.js'
+import { bind_tcp, tcp_host_of, tcp_port_of } from './listen.js'
 
 const POLLIN = 1
 const POLLOUT = 4
@@ -121,6 +123,9 @@ export const fill_entries = (entries, listeners, state, display, wayland) => {
   for (const entry of display.poll_fds ?? []) {
     count = entry_at(entries, count, entry.fd, POLLIN, entry, entry.kind ?? 'display')
   }
+  const watch = state?.seatDiscovery ?? null
+  const watch_fd = typeof watch?.fd === 'function' ? watch.fd() : -1
+  if (Number.isInteger(watch_fd) && watch_fd >= 0) count = entry_at(entries, count, watch_fd, POLLIN, 'seat-uevent', 'seat-uevent')
   if (wayland !== null) count = entry_at(entries, count, wayland.fd, POLLIN, 'wayland', 'wayland')
   return count
 }
@@ -148,14 +153,7 @@ const destroy_window = (state, window, silent = false) => {
 }
 
 const socket_path = (display) => `/tmp/.X11-unix/X${display}`
-const TCP_PORT_BASE = 6000
 const PEER_BYTES = 4096
-
-const tcp_port = (config) => {
-  const port = config.tcpPort ?? TCP_PORT_BASE + config.display
-  if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error(`dominux: invalid TCP port: ${port}`)
-  return port
-}
 
 const lock_pid = (text) => Number.parseInt(text.trim(), 10)
 
@@ -190,20 +188,11 @@ const bind_socket = async (shim, path, log) => {
   return fd
 }
 
-const bind_tcp = async (shim, port, log) => {
-  const fd = await shim.socket_tcp()
-  if (fd < 0) throw new Error(`dominux: socket(AF_INET) failed: ${await shim.strerror(await shim.errno())}`)
-  if ((await shim.bind_tcp(fd, port)) < 0) {
-    throw new Error(`dominux: bind tcp :${port} failed: ${await shim.strerror(await shim.errno())}`)
-  }
-  if ((await shim.listen(fd, 128)) < 0) throw new Error('dominux: listen(2) failed on tcp')
-  log.info('server', 'listening', { transport: 'tcp', port })
-  return fd
-}
-
-const prepare_listeners = async (config, log, shim) => {
+export const prepare_listeners = async (config, log, shim) => {
   const transports = Array.isArray(config.listen) ? config.listen : ['unix']
   if (transports.length === 0) throw new Error('dominux: no listen transport selected')
+  const tcpHost = transports.includes('tcp') ? tcp_host_of(config) : null
+  const tcpPort = transports.includes('tcp') ? tcp_port_of(config) : null
   const listeners = []
   let lock = null
   let unixPath = null
@@ -214,11 +203,12 @@ const prepare_listeners = async (config, log, shim) => {
     listeners.push({ fd: await bind_socket(shim, unixPath, log), transport: 'unix', name: unixPath })
   }
   if (transports.includes('tcp')) {
-    const port = tcp_port(config)
-    listeners.push({ fd: await bind_tcp(shim, port, log), transport: 'tcp', name: `:${port}` })
+    listeners.push({ ...await bind_tcp(shim, tcpHost, tcpPort, log), transport: 'tcp' })
   }
   return { listeners, lock, unixPath }
 }
+
+export { bind_tcp, tcp_host_of, tcp_port_of }
 
 const write_pollfds = async (shim, block, bytes, view, entries, count) => {
   for (let index = 0; index < count; index++) {
@@ -295,22 +285,39 @@ const close_fds = async (shim, fds) => {
   }
 }
 
-const pump_repeat = (state, now) => {
-  const keyboard = state.input.keyboard
-  if (!keyboard.repeatEnabled) {
-    state.input.repeatTimers.clear()
+const keyboard_pairs = (state) => {
+  const masters = masters_of(state)
+  return masters instanceof Map && masters.size > 0 ? [...masters.values()] : [null]
+}
+
+const repeat_timers_of = (state, pair) => {
+  const keyboard = pair === null || pair === undefined ? state.input.keyboard : pair.keyboard
+  return keyboard?.repeatTimers ?? (pair === null || pair === undefined ? state.input.repeatTimers ?? null : null)
+}
+
+const repeat_keyboard = (state, pair, now) => {
+  const keyboard = pair === null || pair === undefined ? state.input.keyboard : pair.keyboard
+  const timers = repeat_timers_of(state, pair)
+  if (timers === null) return
+  if (keyboard.repeatEnabled === false) {
+    timers.clear()
     return
   }
+  const keysDown = keyboard.keysDown ?? state.input.keysDown
   const interval = 1000 / keyboard.repeatRate
-  for (const [keycode, due] of state.input.repeatTimers) {
-    if (!state.input.keysDown.has(keycode)) {
-      state.input.repeatTimers.delete(keycode)
+  for (const [keycode, due] of timers) {
+    if (keysDown !== undefined && !keysDown.has(keycode)) {
+      timers.delete(keycode)
       continue
     }
     if (now < due) continue
-    repeat_key(state, keycode, now)
-    state.input.repeatTimers.set(keycode, now + interval)
+    repeat_key(state, keycode, now, pair)
+    timers.set(keycode, now + interval)
   }
+}
+
+const pump_repeat = (state, now) => {
+  for (const pair of keyboard_pairs(state)) repeat_keyboard(state, pair, now)
 }
 
 const CLIENT_OUTPUT_LIMIT = 32 * 1024 * 1024
@@ -410,10 +417,16 @@ const fd_block_of = async (shim, fds) => {
 
 const free_client = (state, client) => {
   const owned = [...state.resources.values()].filter((record) => record.owner === client.id)
+  const retained = client?.closeDownMode === 1 || client?.closeDownMode === 2
   for (const record of owned) {
     if (record.id === state.screen.root) continue
-    if (record.type === 'window') destroy_window(state, record)
-    else free_resource(state, record.id)
+    if (record.type === 'window') {
+      if (!retained) destroy_window(state, record)
+      else record.owner = 0
+      continue
+    }
+    if (record.type === 'pixmap' && !retained) drawable_destroy(state, record)
+    free_resource(state, record.id)
   }
 }
 
@@ -431,7 +444,9 @@ export const reap = async (state, shim, log) => {
     state.clients = state.clients.filter((other) => other !== client)
     log.debug('client', 'closed', { id: client.id })
   }
-  if (closed.length > 0) sync_pointer_cursor(state)
+  if (closed.length > 0) {
+    for (const pair of keyboard_pairs(state)) sync_pointer_cursor(state, undefined, pair)
+  }
 }
 
 const poll_timeout_of = (display, state, now) => {
@@ -442,7 +457,11 @@ const poll_timeout_of = (display, state, now) => {
 
 const repeat_timeout = (state, now) => {
   let next = IDLE_WAIT_MS
-  for (const due of state.input.repeatTimers.values()) next = Math.min(next, due - now)
+  for (const pair of keyboard_pairs(state)) {
+    const timers = repeat_timers_of(state, pair)
+    if (timers === null) continue
+    for (const due of timers.values()) next = Math.min(next, due - now)
+  }
   return Math.max(0, Math.floor(next))
 }
 
@@ -476,6 +495,7 @@ const splash_damage = (state) => {
 const captures_keys = (state) => state.splash?.captures_keys?.() === true
 
 const drain_phase = async (state, display) => {
+  await tick_seat_discovery(state)
   if (!captures_keys(state)) return display.drain(state)
   const keyboard = state.input.keyboard
   const focus = keyboard.focus
@@ -522,6 +542,7 @@ export const serve = async (state, display, config) => {
   const shim = await load_shim()
   const wayland = await open_wayland(state, config).catch(no_wayland)
   const { listeners, lock, unixPath } = await prepare_listeners(config, log, shim)
+  await start_seat_discovery(state, config, { log: (message) => log.debug('seat', message) }).catch(noop)
   const buffer = await shim.alloc(READ_CHUNK)
   const fd_block = await shim.alloc(MAX_FDS * 4)
   let poll_block = await shim.alloc(64 * 8)
@@ -574,7 +595,9 @@ export const serve = async (state, display, config) => {
       const count = fill_entries(poll_entries, listeners, state, display, wayland)
       clear_entries(poll_entries, count)
       const scale_wait = state.scaleTick === undefined ? IDLE_WAIT_MS : SCALE_WAIT_MS
-      const timeout = Math.min(poll_timeout_of(display, state, tickStart), repeat_timeout(state, tickStart), scale_wait)
+      const discovery_wait = seat_discovery_wait(state, tickStart)
+      const watch_wait = discovery_wait === null ? IDLE_WAIT_MS : Math.max(0, discovery_wait)
+      const timeout = Math.min(poll_timeout_of(display, state, tickStart), repeat_timeout(state, tickStart), scale_wait, watch_wait)
       const wait_started = Date.now()
       interrupted = false
       await poll_once(poll_entries, count, timeout)
@@ -657,6 +680,7 @@ export const serve = async (state, display, config) => {
     if (wayland !== null) await wayland.stop().catch(noop)
     if (unixPath !== null) await remove(unixPath).catch(noop)
     if (lock !== null) await remove(lock).catch(noop)
+    await stop_seat_discovery(state).catch(noop)
     await display.close()
     state.splash?.dismiss?.('shutdown')
     state.bootfeed?.stop?.()

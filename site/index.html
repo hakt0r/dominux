@@ -4,13 +4,14 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>dominux — a Vulkan-only X11 server</title>
-  <meta name="description</title>" content="dominux is a Vulkan-only X11 server with its own bus, sound, Bluetooth, tray and mesh. DRM/KMS scanout. No Xorg. No compositor in the middle.">
+  <meta name="description" content="dominux is a Vulkan-only X11 server with its own bus, sound, Bluetooth, tray and mesh. DRM/KMS scanout. No Xorg. No compositor in the middle.">
   <meta name="color-scheme" content="dark">
   <meta name="theme-color" content="#06070a">
   <link rel="icon" href="/assets/logo_mono.svg" type="image/svg+xml">
   <link rel="icon" href="/assets/logo_mono.png" type="image/png">
   <link rel="apple-touch-icon" href="/assets/logo_mono.png">
   <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/tour.css">
 </head>
 <body>
   <a class="skip" href="#main">skip to content</a>
@@ -25,6 +26,7 @@
       <a href="#spec">spec</a>
       <a href="#install">install</a>
       <a href="#latest">latest</a>
+      <a href="#shots">shots</a>
       <a href="#features">features</a>
       <a href="#trust">trust</a>
     </nav>
@@ -336,9 +338,128 @@ file dominux
       </div>
     </section>
 
-    <section id="features" class="section">
+    <section id="shots" class="section">
       <header class="sec-head">
         <span class="sec-num">03</span>
+        <h2>see it running</h2>
+        <span class="rule" aria-hidden="true"></span>
+      </header>
+      <div class="tour" data-tour aria-roledescription="carousel" aria-label="dominux feature screenshots">
+        <div class="tour-stage">
+          <div class="tour-frame">
+            <div class="tour-chrome" aria-hidden="true">
+              <span class="dot"></span><span class="dot"></span><span class="dot"></span>
+              <span class="tour-caption">live capture · dominux 0.11.9</span>
+              <span class="tour-counter" data-tour-counter>01 / 09</span>
+            </div>
+            <div class="tour-viewport">
+          <figure class="tour-slide is-active" data-tour-slide role="tabpanel" id="tour-panel-desktop" aria-labelledby="tour-tab-desktop" aria-hidden="false">
+            <img src="/assets/features/desktop.webp" width="1280" height="800" alt="dominux desktop with the wallpaper, top bar, a terminal showing active subsystems and the Thunar file manager." loading="eager" decoding="async">
+          </figure>
+          <figure class="tour-slide" data-tour-slide role="tabpanel" id="tour-panel-dbus" aria-labelledby="tour-tab-dbus" aria-hidden="true">
+            <img src="/assets/features/dbus.webp" width="1280" height="800" alt="dominux desktop with a terminal listing the built-in bus names and a desktop notification served by the bar." loading="lazy" decoding="async">
+          </figure>
+          <figure class="tour-slide" data-tour-slide role="tabpanel" id="tour-panel-audio" aria-labelledby="tour-tab-audio" aria-hidden="true">
+            <img src="/assets/features/audio.webp" width="1280" height="800" alt="dominux audio panel open in the bar with the speaker volume and input level, over a terminal showing audio status and devices." loading="lazy" decoding="async">
+          </figure>
+          <figure class="tour-slide" data-tour-slide role="tabpanel" id="tour-panel-bluetooth" aria-labelledby="tour-tab-bluetooth" aria-hidden="true">
+            <img src="/assets/features/bluetooth.webp" width="1280" height="800" alt="dominux Bluetooth tray panel showing an on adapter and a connected keyboard, with a terminal showing the controller details from bluetoothctl." loading="lazy" decoding="async">
+          </figure>
+          <figure class="tour-slide" data-tour-slide role="tabpanel" id="tour-panel-tray" aria-labelledby="tour-tab-tray" aria-hidden="true">
+            <img src="/assets/features/tray.webp" width="1280" height="800" alt="dominux tray icon in the top bar with its SNI context menu open showing Notify me and Quit probe." loading="lazy" decoding="async">
+          </figure>
+          <figure class="tour-slide" data-tour-slide role="tabpanel" id="tour-panel-wayland" aria-labelledby="tour-tab-wayland" aria-hidden="true">
+            <img src="/assets/features/wayland.webp" width="1280" height="800" alt="dominux desktop split between an X11 terminal on the left and a Wayland Thunar window on the right." loading="lazy" decoding="async">
+          </figure>
+          <figure class="tour-slide" data-tour-slide role="tabpanel" id="tour-panel-multiseat" aria-labelledby="tour-tab-multiseat" aria-hidden="true">
+            <img src="/assets/features/multiseat.webp" width="1280" height="800" alt="dominux desktop with a terminal showing seat list and the per-seat display, card, VT and session plan." loading="lazy" decoding="async">
+          </figure>
+          <figure class="tour-slide" data-tour-slide role="tabpanel" id="tour-panel-mesh" aria-labelledby="tour-tab-mesh" aria-hidden="true">
+            <img src="/assets/features/mesh.webp" width="1280" height="800" alt="dominux desktop with a terminal showing mesh status and the mesh service configuration." loading="lazy" decoding="async">
+          </figure>
+          <figure class="tour-slide" data-tour-slide role="tabpanel" id="tour-panel-launcher" aria-labelledby="tour-tab-launcher" aria-hidden="true">
+            <img src="/assets/features/launcher.webp" width="1280" height="800" alt="the dominux launcher open over the desktop with a list of installed applications." loading="lazy" decoding="async">
+          </figure>
+            </div>
+          </div>
+          <div class="tour-meta">
+            <p class="tour-kicker" data-tour-kicker>x11 / drm / vulkan</p>
+            <h3 class="tour-title" data-tour-title>A whole desktop in one binary</h3>
+            <p class="tour-copy" data-tour-copy>i3, the shader-drawn bar, notifications, a file manager and a terminal on a real X11 session. No Xorg. No compositor in the middle. The whole desktop comes out of one executable.</p>
+            <ul class="tour-proof" data-tour-proof>
+              <li>X11 core + 19 extensions</li>
+              <li>Vulkan present, DRM/KMS scanout</li>
+              <li>i3, bar, launcher and terminal</li>
+            </ul>
+            <div class="tour-controls">
+              <button class="tour-arrow" type="button" data-tour-prev aria-label="previous feature">←</button>
+              <span class="tour-hint">use the icons or arrow keys</span>
+              <button class="tour-arrow" type="button" data-tour-next aria-label="next feature">→</button>
+            </div>
+          </div>
+        </div>
+        <div class="tour-icons" role="tablist" aria-label="features">
+        <button class="tour-icon-btn is-active" type="button" role="tab" id="tour-tab-desktop" aria-controls="tour-panel-desktop" aria-selected="true" tabindex="0" data-tour-tab="desktop">
+          <span class="tour-icon-chip">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="3.5" width="19" height="13.5" rx="2"/><path d="M8 21h8M12 17.5V21"/></svg>
+          </span>
+          <span class="tour-icon-label">desktop</span>
+        </button>
+        <button class="tour-icon-btn" type="button" role="tab" id="tour-tab-dbus" aria-controls="tour-panel-dbus" aria-selected="false" tabindex="-1" data-tour-tab="dbus">
+          <span class="tour-icon-chip">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="5" cy="12" r="2"/><circle cx="19" cy="6" r="2"/><circle cx="19" cy="18" r="2"/><path d="M7 12l10-5M7 12l10 5"/></svg>
+          </span>
+          <span class="tour-icon-label">dbus</span>
+        </button>
+        <button class="tour-icon-btn" type="button" role="tab" id="tour-tab-audio" aria-controls="tour-panel-audio" aria-selected="false" tabindex="-1" data-tour-tab="audio">
+          <span class="tour-icon-chip">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path d="M15.5 9a4.2 4.2 0 0 1 0 6"/><path d="M18 6.5a7.8 7.8 0 0 1 0 11"/></svg>
+          </span>
+          <span class="tour-icon-label">audio</span>
+        </button>
+        <button class="tour-icon-btn" type="button" role="tab" id="tour-tab-bluetooth" aria-controls="tour-panel-bluetooth" aria-selected="false" tabindex="-1" data-tour-tab="bluetooth">
+          <span class="tour-icon-chip">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 6.5l10 10-5 4.5V3l5 4.5-10 10"/></svg>
+          </span>
+          <span class="tour-icon-label">bluetooth</span>
+        </button>
+        <button class="tour-icon-btn" type="button" role="tab" id="tour-tab-tray" aria-controls="tour-panel-tray" aria-selected="false" tabindex="-1" data-tour-tab="tray">
+          <span class="tour-icon-chip">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="4" width="19" height="4.5" rx="1.2"/><path d="M5.5 6.2h.01M8.5 6.2h.01"/><rect x="7" y="11.5" width="10" height="8.5" rx="1.5"/><path d="M9.5 14.5h5M9.5 17h3"/></svg>
+          </span>
+          <span class="tour-icon-label">tray</span>
+        </button>
+        <button class="tour-icon-btn" type="button" role="tab" id="tour-tab-wayland" aria-controls="tour-panel-wayland" aria-selected="false" tabindex="-1" data-tour-tab="wayland">
+          <span class="tour-icon-chip">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4.5" width="11" height="9" rx="1.5"/><rect x="10" y="10.5" width="11" height="9" rx="1.5"/></svg>
+          </span>
+          <span class="tour-icon-label">wayland</span>
+        </button>
+        <button class="tour-icon-btn" type="button" role="tab" id="tour-tab-multiseat" aria-controls="tour-panel-multiseat" aria-selected="false" tabindex="-1" data-tour-tab="multiseat">
+          <span class="tour-icon-chip">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="4" width="8.5" height="6.5" rx="1"/><rect x="13" y="4" width="8.5" height="6.5" rx="1"/><path d="M6.75 14v6M3 20h7.5M17.25 14v6M13.5 20h7.5"/></svg>
+          </span>
+          <span class="tour-icon-label">seats</span>
+        </button>
+        <button class="tour-icon-btn" type="button" role="tab" id="tour-tab-mesh" aria-controls="tour-panel-mesh" aria-selected="false" tabindex="-1" data-tour-tab="mesh">
+          <span class="tour-icon-chip">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="4" width="7.5" height="8" rx="1.2"/><rect x="14" y="12" width="7.5" height="8" rx="1.2"/><path d="M10 8h4.5a2 2 0 0 1 2 2v2M14 16H9.5a2 2 0 0 1-2-2v-2"/></svg>
+          </span>
+          <span class="tour-icon-label">mesh</span>
+        </button>
+        <button class="tour-icon-btn" type="button" role="tab" id="tour-tab-launcher" aria-controls="tour-panel-launcher" aria-selected="false" tabindex="-1" data-tour-tab="launcher">
+          <span class="tour-icon-chip">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="4" width="19" height="16" rx="2"/><path d="M6.5 9.5L10 12l-3.5 2.5"/><circle cx="16.5" cy="10" r="2.2"/><path d="M18.1 11.6l2 2"/></svg>
+          </span>
+          <span class="tour-icon-label">launcher</span>
+        </button>
+        </div>
+      </div>
+    </section>
+
+    <section id="features" class="section">
+      <header class="sec-head">
+        <span class="sec-num">04</span>
         <h2>what it does</h2>
         <span class="rule" aria-hidden="true"></span>
       </header>
@@ -404,7 +525,7 @@ file dominux
 
     <section id="trust" class="section">
       <header class="sec-head">
-        <span class="sec-num">04</span>
+        <span class="sec-num">05</span>
         <h2>paranoid by default</h2>
         <span class="rule" aria-hidden="true"></span>
       </header>
@@ -430,6 +551,7 @@ file dominux
     <span class="foot-end">no tracking. no external assets. no compositor in the middle.</span>
   </footer>
 
+  <script type="module" src="/tour.js"></script>
   <script>
     document.documentElement.classList.add('js')
 

@@ -1,0 +1,14 @@
+[Unit]
+Description=freedesktop notification service socket
+Before=dominux-notify.service
+
+[Socket]
+ListenStream=%t/dominux/notify/control
+SocketMode=0600
+DirectoryMode=0700
+RemoveOnStop=yes
+Accept=no
+PartOf=dominux.service
+
+[Install]
+WantedBy=dominux-session.target

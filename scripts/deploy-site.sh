@@ -121,6 +121,8 @@ mkdir -p "$DIST/releases"
 
 cp "$SITE/index.html" "$DIST/index.html"
 cp "$SITE/styles.css" "$DIST/styles.css"
+cp "$SITE/tour.css" "$DIST/tour.css"
+cp "$SITE/tour.js" "$DIST/tour.js"
 cp "$SITE/install.sh" "$DIST/install.sh"
 cp "$SITE/app/index.js" "$DIST/index.js"
 cp -R "$SITE/assets" "$DIST/assets"
@@ -149,7 +151,10 @@ fi
 [ -s "$DIST/index.js" ] || die "staging has no index.js"
 [ -s "$DIST/index.html" ] || die "staging has no index.html"
 [ -s "$DIST/styles.css" ] || die "staging has no styles.css"
+[ -s "$DIST/tour.css" ] || die "staging has no tour.css"
+[ -s "$DIST/tour.js" ] || die "staging has no tour.js"
 [ -s "$DIST/assets/logo.svg" ] || die "staging has no assets/logo.svg"
+[ -s "$DIST/assets/features/manifest.json" ] || die "staging has no feature screenshots"
 [ -s "$DIST/install.sh" ] || die "staging has no install.sh"
 
 STAGED_SHA=$(sha256sum "$DIST/releases/$TARBALL_NAME" | awk '{print $1}')

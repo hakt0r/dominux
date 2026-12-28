@@ -15,7 +15,8 @@ const HEADER_SIZE = 12
 const BYTE_ORDER = 0
 const UNSCALED_DPI = 96 * 1024
 const CURSOR_SIZE = 24
-const DEFAULT_SCALE = Object.freeze({ milli: 1000, dpi: 96 })
+const DEFAULT_ICON_THEME = 'hicolor'
+const DEFAULT_SCALE = Object.freeze({ milli: 1000, dpi: 96, icon_theme: DEFAULT_ICON_THEME })
 
 const encoder = new TextEncoder()
 
@@ -28,15 +29,22 @@ const SETTINGS = Object.freeze([
   { name: 'Xft/HintStyle', kind: 1, value: () => 'hintslight' },
   { name: 'Xft/RGBA', kind: 1, value: () => 'rgb' },
   { name: 'Gtk/CursorThemeSize', kind: 0, value: ({ milli }) => Math.round((CURSOR_SIZE * milli) / 1000) },
+  { name: 'Net/IconThemeName', kind: 1, value: ({ icon_theme }) => icon_theme },
 ])
 
 const pad4 = (size) => (size + 3) & ~3
 
 const finite_or = (value, fallback) => (Number.isFinite(value) ? value : fallback)
 
-const scale_of = (scale) => ({
+const theme_of = (value, fallback) => {
+  const name = String(value ?? '').trim()
+  return name === '' ? fallback : name
+}
+
+const scale_of = (scale, icon_theme = DEFAULT_ICON_THEME) => ({
   milli: finite_or(scale?.milli, DEFAULT_SCALE.milli),
   dpi: finite_or(scale?.dpi, DEFAULT_SCALE.dpi),
+  icon_theme: theme_of(scale?.icon_theme ?? scale?.iconTheme, icon_theme),
 })
 
 const encode_setting = (setting, scale) => {
@@ -146,15 +154,17 @@ const is_state = (state) =>
 
 export const create_xsettings = (options = {}) => {
   const state = options?.state ?? null
+  const icon_theme = theme_of(options?.iconTheme ?? options?.icon_theme, DEFAULT_ICON_THEME)
   let serial = 0
   let applied = null
 
-  const bytes = (scale) => build_bytes(scale_of(scale), serial)
+  const bytes = (scale) => build_bytes(scale_of(scale, icon_theme), serial)
 
   const apply = (scale) => {
     if (!is_state(state)) return false
-    const next = scale_of(scale)
-    const changed = applied === null || applied.milli !== next.milli || applied.dpi !== next.dpi
+    const next = scale_of(scale, icon_theme)
+    const changed = applied === null || applied.milli !== next.milli || applied.dpi !== next.dpi ||
+      applied.icon_theme !== next.icon_theme
     serial = (serial + 1) >>> 0
     applied = next
     const window = ensure_window(state)

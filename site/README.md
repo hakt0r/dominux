@@ -1,15 +1,19 @@
 # dominux site
 
 The homepage at `https://dominux.hktr.de` plus the release installer. Plain
-HTML, hand-written CSS, one inline script. No CDN, no webfonts, no framework,
-no telemetry, no third-party requests.
+HTML, hand-written CSS, one inline script and one small module for the live
+feature tour. No CDN, no webfonts, no framework, no telemetry, no third-party
+requests.
 
 ## Files
 
 | File | Role |
 | --- | --- |
-| `index.html` | the page: logo, wordmark, spec emblems, install card, latest build, features, trust, footer |
+| `index.html` | the page: logo, wordmark, spec emblems, install card, latest build, feature tour, features, trust, footer |
 | `styles.css` | the whole visual system |
+| `tour.css` | feature carousel layout, active icon and slide transitions |
+| `tour.js` | feature carousel keyboard, swipe and icon navigation |
+| `assets/features/` | live dominux 0.11.9 screenshots (WebP) + `manifest.json` captions/proof notes |
 | `assets/logo.svg` | the gremlin with its doodles, vector, used by the project README |
 | `assets/logo_plain.svg` | the gremlin without the doodles, used by the homepage |
 | `assets/logo_mono.svg` | the mono stencil, used as the favicon |

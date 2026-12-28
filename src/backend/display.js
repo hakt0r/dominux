@@ -2,7 +2,7 @@
 // evdev, or a headless screen with no fds. Startup failures reject.
 
 import { env } from 'rt:io'
-import { pick_mode, plane_modifiers } from './drm.js'
+import { open_drm, pick_mode, plane_modifiers } from './drm.js'
 import { create_vulkan } from './vulkan.js'
 import { create_renderer } from './vk/renderer.js'
 import { open_input } from './evdev.js'
@@ -21,13 +21,17 @@ import {
   namespaced_id,
   open_cards,
   pick_crtc,
+  scope_cards,
+  scope_of,
 } from './outputs.js'
+import { acquire_lease, lease_card_index, open_lease_card } from './lease.js'
+import { open_logind_input } from '../seat/logind-bus.js'
 import {
   install_aliases,
   sync_primary_flags,
   update_output_records,
 } from './head-model.js'
-import { relayout_screen } from './head-layout.js'
+import { clamp_pointer, relayout_screen } from './head-layout.js'
 import { attach_head, merge_ops, release_scanout } from './head-scanout.js'
 import {
   flush_prime_await,
@@ -78,10 +82,36 @@ const apply_screen = (state, width, height, mmWidth, mmHeight) => {
     root.width = width
     root.height = height
   }
-  if (state?.input?.pointer !== undefined) {
-    state.input.pointer.x = Math.min(state.input.pointer.x, width - 1)
-    state.input.pointer.y = Math.min(state.input.pointer.y, height - 1)
+  clamp_pointer(state)
+}
+
+const open_acquired_lease = async (config) => {
+  const acquired = await acquire_lease(config)
+  if (acquired instanceof Error) throw acquired
+  const drm = await open_drm(acquired.path, { fd: acquired.fd, lease: true }).catch(the_error)
+  if (drm instanceof Error) {
+    await load_shim().then((shim) => shim.close(acquired.fd)).catch(the_error)
+    throw drm
   }
+  return [{
+    index: lease_card_index(acquired.path),
+    path: acquired.path,
+    leased: true,
+    leaseFd: acquired.fd,
+    leaseId: acquired.leaseId,
+    drm: { ...drm, leased: true },
+  }]
+}
+
+const open_cards_for = async (config) => {
+  if (Number.isInteger(config.leaseFd) && config.leaseFd >= 0) {
+    const leased = await open_lease_card(config, open_drm)
+    if (leased instanceof Error) throw leased
+    return [leased]
+  }
+  if (config.leaseRequested === true) return open_acquired_lease(config)
+  const paths = await list_card_paths({ preferred: config.card, allowed: config.cards })
+  return open_cards(paths)
 }
 
 const headless_display = (config, state) => {
@@ -158,7 +188,7 @@ export const drain_display = async (state, input, options = {}) => {
   }
   tick_sync(state)
   await input.drain(state)
-  await state.backend?.syncCursor?.()
+  await state.backend?.syncCursor?.(state)
   await state.hooks?.ext?.randr?.rescan?.(state)
   return null
 }
@@ -238,12 +268,18 @@ export const open_display = async (config = {}, state) => {
     return display
   }
   if (config.allowHeadless === true) return headless_display(config, state)
-  const paths = await list_card_paths({ preferred: config.card })
-  const cards = await open_cards(paths)
+  const scope = scope_of(config)
+  const opened_cards = await open_cards_for(config)
+  const cards = scope_cards(opened_cards, scope)
   if (cards.length === 0) throw new Error('dominux: no /dev/dri/cardN could be opened')
   const choice = choose_driven(cards, config)
   if (choice === null) throw new Error(`dominux: no card has a connected output (found ${cards.length})`)
   const candidates = candidates_of(choice, config)
+  const leaseCard = opened_cards.find((card) => card.leased === true) ?? null
+  const leased = leaseCard !== null
+  const leaseFd = leaseCard?.leaseFd ?? null
+  const leaseId = leaseCard?.leaseId ?? null
+  const leaseSocket = config.leaseSocket ?? null
   const vulkan = await create_vulkan({
     enableValidation: config.validation === true,
     card: { path: choice.card.path },
@@ -283,13 +319,23 @@ export const open_display = async (config = {}, state) => {
     configMode: config.mode ?? null,
     destroyModeBlobs: true,
     hardwareCursor: false,
+    leaseFd,
+    leaseId,
+    leased,
+    leaseSocket,
   }
   state.backend = backend
   install_aliases(backend)
   const ops = merge_ops()
-  const records = merge_outputs(cards)
-  const opened_vt = await open_vt({ drm_fd: choice.card.drm.fd, on_acquired: () => reacquired(state) })
-    .catch(the_error)
+  const records = merge_outputs(cards, null, scope)
+  const opened_vt = await open_vt({
+    drm_fd: choice.card.drm.fd,
+    vt: config.vt ?? null,
+    vtMode: config.vtMode ?? 'handover',
+    activate: config.autoActivate !== false,
+    lease: leased,
+    on_acquired: () => reacquired(state),
+  }).catch(the_error)
   const vt = opened_vt instanceof Error ? null : opened_vt
   const heads = []
   for (const candidate of candidates) {
@@ -338,7 +384,7 @@ export const open_display = async (config = {}, state) => {
     y: head.y,
     primary: head.primary === true,
     active: true,
-  })))
+  })), scope)
   relayout_screen(state, { damage: false })
   sync_primary_flags(state, primary.outputId)
   update_output_records(state)
@@ -347,10 +393,14 @@ export const open_display = async (config = {}, state) => {
     ? await plane_modifiers(primary.cardFd, primary.planeProperties).catch(the_error)
     : []
   backend.planeModifiers = found instanceof Error ? [] : found
+  const logind = await open_logind_input(config, state).catch(the_error)
   const input = await open_input({
     screenWidth: state.screen.width,
     screenHeight: state.screen.height,
     filter: config.input ?? null,
+    vtMode: config.vtMode ?? 'handover',
+    vt: config.vt ?? null,
+    logind: logind instanceof Error || logind === null ? null : logind,
     state,
   })
   console.log(`dominux: RandR driving ${primary.name} on ${primary.cardPath} (${choice.reason}); ` +
@@ -373,6 +423,7 @@ export const open_display = async (config = {}, state) => {
     poll_timeout: (target, now) => kms_timeout(target, now),
     close: async () => {
       await input.close()
+      if (!(logind instanceof Error) && logind !== null && typeof logind.close === 'function') await logind.close().catch(the_error)
       for (const head of backend.heads) await release_scanout(backend, head, ops).catch(the_error)
       await renderer.destroy().catch(the_error)
       await vulkan.destroy().catch(the_error)

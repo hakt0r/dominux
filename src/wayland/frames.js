@@ -1,9 +1,16 @@
 // frames — deliver wl_surface.frame and wp_presentation feedback on real vblanks.
 // The Present clock anchors on DRM flip completions, so a target is the time of
-// the next display refresh; the loop deadline comes from poll_timeout.
+// the next display refresh; the loop deadline comes from poll_timeout. A
+// superseded commit discards its presentation feedback, and dmabuf releases
+// wait for the presented frame instead of the commit tick.
 
 import { clock_of, current_msc, vblank_ust } from '../backend/vblank.js'
-import { presentation_record, send_presentation } from './presentation.js'
+import {
+  discard_presentation,
+  presentation_record,
+  send_presentation,
+  surface_outputs,
+} from './presentation.js'
 
 const the_error = (error) => error
 
@@ -28,7 +35,15 @@ export const create_frame_clock = (state, host, { now = () => Date.now() * 1000 
   const record_of = (id) => {
     let record = records.get(id)
     if (record === undefined) {
-      record = { id, tokens: [], feedbacks: [], until: null, committed: false }
+      record = {
+        id,
+        tokens: [],
+        feedbacks: [],
+        active: [],
+        pendingRelease: [],
+        until: null,
+        committed: false,
+      }
       records.set(id, record)
     }
     return record
@@ -42,18 +57,44 @@ export const create_frame_clock = (state, host, { now = () => Date.now() * 1000 
     return record.until
   }
 
+  const release_now = (buffer) => {
+    if (typeof host?.release_buffer !== 'function') return null
+    Promise.resolve(host.release_buffer(buffer)).catch(the_error)
+    return null
+  }
+
+  const discard = (surface, feedback) => {
+    const outputs = surface_outputs(state, surface)
+    Promise.resolve(discard_presentation(host, feedback, outputs)).catch(the_error)
+    return null
+  }
+
+  const output_of = (surface) => {
+    const outputs = surface_outputs(state, surface)
+    if (outputs.length === 0) return null
+    return outputs[0]
+  }
+
   const deliver = async (record, until) => {
     if (records.get(record.id) !== record) return null
     record.until = null
     const tokens = record.tokens.splice(0)
-    const feedbacks = record.committed ? record.feedbacks.splice(0) : []
+    const feedbacks = record.committed ? record.active.splice(0) : []
+    const releases = record.pendingRelease.splice(0)
     record.committed = false
     const msc = msc_at(state, until)
     const ms = stamp(msc) | 0
-    for (const token of tokens) await host.frame_done(record.id, token, ms).catch(the_error)
-    if (feedbacks.length === 0) return null
-    const payload = presentation_record(state, mono_us_of(state, msc) * 1000, msc)
-    for (const feedback of feedbacks) await send_presentation(host, feedback, payload)
+    for (const token of tokens) await Promise.resolve(host.frame_done(record.id, token, ms)).catch(the_error)
+    if (feedbacks.length > 0) {
+      const outputs = surface_outputs(state, record.id)
+      const outputId = output_of(record.id)
+      const payload = presentation_record(state, mono_us_of(state, msc) * 1000, msc,
+        outputId === null ? {} : { outputId })
+      for (const feedback of feedbacks) await send_presentation(host, feedback, payload, outputs)
+    }
+    for (const buffer of releases) {
+      if (typeof host?.release_buffer === 'function') await Promise.resolve(host.release_buffer(buffer)).catch(the_error)
+    }
     return null
   }
 
@@ -100,10 +141,23 @@ export const create_frame_clock = (state, host, { now = () => Date.now() * 1000 
     return null
   }
 
-  const commit = (id) => {
+  const commit = (id, buffer = null) => {
     const record = record_of(id)
+    if (record.active.length > 0) {
+      for (const feedback of record.active.splice(0)) discard(record.id, feedback)
+    }
+    record.active = record.feedbacks.splice(0)
     record.committed = true
-    if (record.feedbacks.length > 0) deadline_of(record)
+    if (buffer !== null && buffer !== undefined && buffer >= 0) {
+      for (const previous of record.pendingRelease) {
+        if (previous !== buffer) release_now(previous)
+      }
+      record.pendingRelease = [buffer]
+    } else {
+      for (const previous of record.pendingRelease) release_now(previous)
+      record.pendingRelease = []
+    }
+    if (record.active.length > 0 || record.pendingRelease.length > 0) deadline_of(record)
     return null
   }
 
@@ -113,12 +167,22 @@ export const create_frame_clock = (state, host, { now = () => Date.now() * 1000 
   }
 
   const forget = (id) => {
+    const record = records.get(id)
+    if (record === undefined) return null
     records.delete(id)
+    for (const feedback_id of [...record.active, ...record.feedbacks]) discard(id, feedback_id)
+    for (const buffer of record.pendingRelease) release_now(buffer)
+    record.tokens.length = 0
+    record.feedbacks.length = 0
+    record.active.length = 0
+    record.pendingRelease.length = 0
+    record.until = null
+    record.committed = false
     return null
   }
 
   const present = () => pump()
 
   install()
-  return { request, commit, feedback, forget, present, pump, timeout, records }
+  return { request, commit, feedback, forget, present, pump, timeout, records, discard, release_now }
 }

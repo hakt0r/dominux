@@ -44,6 +44,7 @@ export const route_drm_event = (state, event, options = {}) => {
   if (event.type === DRM_EVENT_HOTPLUG) {
     const now = typeof options.now === 'function' ? options.now() : Date.now()
     const cardIndex = event.cardIndex ?? 0
+    if (backend.drms instanceof Map && backend.drms.size > 0 && !backend.drms.has(cardIndex)) return false
     const entry = { cardIndex, at: now }
     const events = Array.isArray(backend.hotplugEvents) ? backend.hotplugEvents : []
     events.push(entry)

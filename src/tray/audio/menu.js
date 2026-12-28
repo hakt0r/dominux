@@ -6,7 +6,8 @@ import { active_port, default_sink, default_source, device_for, sort_streams, st
 
 const TITLE = 'Audio'
 const ICON = '󰕾'
-const FOOTER = 'pipewire'
+const DEFAULT_FOOTER = 'pipewire'
+const FOOTERS = Object.freeze({ audio: 'audio', pipewire: 'pipewire' })
 const WIDTH = 340
 const MAX_PROFILES = 10
 const MAX_PORTS = 8
@@ -16,6 +17,7 @@ const BACK = 'audio:collapse'
 const UP = 'audio:back'
 
 const clamp_unit = (value) => Math.max(0, Math.min(1, Number(value) || 0))
+const footer_of = (backend) => FOOTERS[backend] ?? DEFAULT_FOOTER
 const route_of = (node) => node.label || node.description || node.name
 const percent_of = (node) => `${node.percent}%`
 const tone_of = (node) => (node.mute ? 'dim' : node.percent > FULL_PERCENT ? 'warn' : 'text')
@@ -198,11 +200,11 @@ const subtitle_of = (state) => {
   return `${route_of(sink)} · ${percent_of(sink)}${muted}`
 }
 
-export const audio_menu = (state, { failure = '', expanded = '' } = {}) => {
+export const audio_menu = (state, { failure = '', expanded = '', backend = DEFAULT_FOOTER } = {}) => {
   const sections = []
   if (failure !== '') sections.push(section('', [item({ kind: 'label', label: failure, tone: 'bad' })]))
   const body = view_sections(state, expanded)
   if (body.length === 0) sections.push(section('', [item({ kind: 'label', label: 'No audio devices', tone: 'dim' })]))
   sections.push(...body)
-  return menu({ title: TITLE, subtitle: subtitle_of(state), icon: ICON, footer: FOOTER, width: WIDTH, sections })
+  return menu({ title: TITLE, subtitle: subtitle_of(state), icon: ICON, footer: footer_of(backend), width: WIDTH, sections })
 }

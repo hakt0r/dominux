@@ -39,7 +39,9 @@ export const hex = (bytes) => [...bytes].map((value) => value.toString(16).padSt
 export const display_number = (display) => String(display).replace(/^:/, '').split('.')[0]
 export const new_cookie = () => random_bytes(COOKIE_BYTES)
 export const authority_path = (home) => `${home}/.Xauthority`
-export const dedicated_path = (user, nonce) => `/run/dominux/xauthority-${user}-${nonce}`
+export const DEDICATED_ROOT = '/run/dominux'
+export const dedicated_path = (user, nonce, root = DEDICATED_ROOT) => `${root}/xauthority-${user}-${nonce}`
+export const cookie_file_path = (root, role, nonce) => `${root}/${role}-${nonce}`
 
 export const authority_entry = ({ family = FAMILY_LOCAL, address, display, name = COOKIE_NAME, data }) => ({
   family,

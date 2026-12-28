@@ -139,6 +139,66 @@ when known, otherwise the first sysfs read.
   `kd_mode`, `release_vt`, `restore_mode` and `close`, and only drives
   `set_master`/`drop_master` on the driven card.
 
+## VT modes and seats
+
+`open_vt()` takes `vtMode` (`handover`, `seat`, `none`) plus an explicit `vt`
+and `activate` flag:
+
+- **`handover`** is the VT_PROCESS/watcher handover described above. An explicit
+  `vt` skips `VT_OPENQRY`; `activate: false` (`-no-auto-activate`,
+  `DOMINUX_VT_ACTIVATE=0`) skips `VT_ACTIVATE`/`VT_WAITACTIVE`, so a
+  non-foreground seat starts without stealing the console. Switching away parks
+  presentation; switching back reacquires master and redraws.
+- **`seat`** is the concurrent multiseat mode. It never consults
+  `/sys/class/tty/tty0/active` or installs the global watcher gate. A leased card
+  never calls `drmSetMaster`/`drmDropMaster`; a separate-card seat drops master
+  only when it stops. Only a seat that owns the console (`consoleOwner`) uses
+  `VT_PROCESS`/`KD_GRAPHICS`; the other seats stay unfrozen.
+- **`none`** is headless/nested/test: presentation is never gated and no VT
+  ioctls or master calls are issued.
+
+Each server discovers its seat's devices from explicit config first, then
+`ID_SEAT` in `/run/udev/data` and `/sys/class/input` / `/sys/class/drm`,
+refreshed by the live `NETLINK_KOBJECT_UEVENT` listener when devices are added
+or removed. The pure decoder/debouncer live in `src/seat/udev.js`, the socket
+transport in `src/seat/netlink.js`/`netlink-libc.js`, and the server watcher in
+`src/server/discovery.js`. The DM probe feeds the same discovered groups into
+`build_plan` for seats with no explicit card/input allowlist.
+
+## Fast switching and VT parking
+
+Fast switching keeps a logged-in user's server alive on its own VT/display
+instead of stopping it when another login appears:
+
+- `dominux session --park` (or `DOMINUX_FAST_SWITCH=1`) starts the server with
+  stdout/stderr redirected to the session log and leaves it out of the session
+  supervisor's stop set. The display lock and X socket stay in place, so the next
+  login picks a different display/VT.
+- A parked server keeps its VT ownership; when the console switches away the
+  existing `VT_PROCESS` (or watcher) release drops DRM master and pauses
+  presentation, and switching back reacquires it. In `seat` mode there is no
+  global VT gate, so a parked server is not frozen by another seat's console.
+- The parked record lives at `/run/dominux/seats/<seat>/parked-<display>.json`
+  (`src/seat/parking.js`) with the seat, session id, display, VT, VT mode,
+  server pid, uid, cookie paths, display file, log, optional logind session id
+  and lease metadata. `src/seat/parking.js` enforces that root and user cookie
+  files are distinct and that a new login never reuses any cookie path owned by
+  a parked session; the old login keeps its own cookie and is never handed to
+  the next user.
+- `tools/session/parking.js` resumes a parked record through
+  `logind.ActivateSession` when a session id comes from the DM, else through
+  `VT_ACTIVATE` on the recorded VT, and degrades to reporting the target when
+  neither is available.
+- `dominux session --own-server` passes explicit `-seat`, `-cards`/`-card`,
+  `-outputs`/`-output`, `-input`, `-vt`, `-vt-mode`, `-no-auto-activate`,
+  `-auth`, `-auth-dir`, `-display-file`, `-lease-fd`, `-lease-socket` and
+  `-lease` options plus the matching `DOMINUX_SEAT_*`, `DOMINUX_VT_*`,
+  `DOMINUX_DISPLAY`, `DOMINUX_LEASE_FD`, `DOMINUX_LEASE_SOCKET`,
+  `DOMINUX_SEAT_LEASE` and `XAUTHORITY` environment values. With an auth file the
+  own server drops `-noauth`; the lease fd hook passes an inherited lease fd
+  straight through to the server's leased-card open path. `--own-server` is
+  rejected when combined with `--attach`.
+
 ## Gating presentation
 
 `attach_vt(display, vt, backend)` records `display.vt` and `backend.vt` and
@@ -233,6 +293,16 @@ fallback. Proven by `tests/vt-watch.test.js`: `/dev/tty0` EACCES falling back to
 `/dev/tty`, pty/`ENOTTY` rejection, sysfs active-VT parsing, the 250 ms watcher
 dropping and re-taking DRM master, present/drain/scanout/direct gating,
 `drain_display` early return, and the failed-reopen restore of the original VT.
+Proven by `tests/vt-modes.test.js`: `none` and `seat` never read the global
+active VT, a leased `seat` never touches DRM master, and explicit handover VT
+with activation off skips `VT_OPENQRY`/`VT_ACTIVATE`. Proven by
+`tests/seat-netlink.test.js` and `tests/seat-watch.test.js`: sockaddr/uevent
+decoding, debounced device filtering, sysfs/udev `ID_SEAT` discovery, the server
+watcher, and DM plan filling from discovery with fake sockets/readers. Proven by
+`tests/session-parking.test.js` and `tests/session-own-server.test.js`: parked
+record validation/atomic files, cookie-reuse refusal, logind/VT resume
+selection, VT parking policy, and `--own-server` explicit server argv/env and
+lease-fd hook.
 
 Proven by `scripts/bootcheck.sh`: the real ioctl calls under
 `CAP_SYS_TTY_CONFIG`, libc's variadic `ioctl` ABI under `rt:ffi`,
@@ -244,6 +314,7 @@ Proven live on host2 (RTX 3060, KMS, Fix pass 3, as a root-owned server):
 `chvt` away and back logged `dominux: VT released` then `dominux: VT acquired`,
 and the post-switch cadence ran at 16353.8 µs mean with zero drops/late frames.
 
-Not covered by the suite: two independent masters contending for one card, and
-a display manager that switches to the VT before spawning the server in a
-separate boot stage.
+Not covered by the suite: two independent masters contending for one card, a
+display manager that switches to the VT before spawning the server in a
+separate boot stage, and a live two-user fast-switch cycle on real hardware
+(synthetic parking/resume and cookie checks are covered).

@@ -32,6 +32,7 @@ export const EVIOCGPROP = (len) => EVIOC(IOC_READ, 0x09, len)
 export const EVIOCGPHYS = (len) => EVIOC(IOC_READ, 0x07, len)
 export const EVIOCSLED = (len) => EVIOC(IOC_WRITE, 0x19, len)
 export const EVIOCGREP = EVIOC(IOC_READ, 0x03, 8)
+export const EVIOCGRAB = EVIOC(IOC_WRITE, 0x90, 4)
 
 export const O_RDONLY = 0
 export const O_NONBLOCK = 0x800
@@ -166,9 +167,10 @@ export const write_leds = async (shim, fd, mask) => {
   await shim.free(ptr)
 }
 
-export const open_device = async (shim, path, width, height) => {
-  const fd = await shim.open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC, 0)
-  if (fd < 0) return null
+export const open_device = async (shim, path, width, height, options = {}) => {
+  const supplied = Number.isInteger(options.fd) && options.fd >= 0 ? options.fd : null
+  const fd = supplied !== null ? supplied : await shim.open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC, 0)
+  if (!(fd >= 0)) return null
   const name = await read_string(shim, fd, EVIOCGNAME(NAME_BYTES))
   const phys = await read_string(shim, fd, EVIOCGPHYS(NAME_BYTES))
   const abs = await abs_ranges(shim, fd)
@@ -178,9 +180,14 @@ export const open_device = async (shim, path, width, height) => {
   const rep_bits = await ioc_bytes(shim, fd, EVIOCGBIT(EV_REP, 1), 1)
   const rep = rep_bits !== null && (rep_bits[0] & 0x03) !== 0 ? await read_repeat(shim, fd) : null
   const leds = await read_leds(shim, fd)
-  return create_device({
+  const device = create_device({
     fd, path, name: name || path, phys, props, abs, caps, keys, keyCodes: caps.keyCodes, rep, leds, width, height,
   })
+  device.devnum = options.devnum ?? null
+  device.grabbed = false
+  device.paused = false
+  device.fromLogind = options.logind === true
+  return device
 }
 
 const name_of = (entry) => (typeof entry === 'string' ? entry : entry.name)

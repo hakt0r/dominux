@@ -1,0 +1,54 @@
+export const BNEP_PSM = 0x000f
+export const BNEP_MTU = 1691
+export const BNEP_EXT_HEADER = 0x80
+export const BNEP_TYPE_MASK = 0x7f
+
+export const BNEP_TYPE = Object.freeze({
+  GENERAL: 0x00,
+  CONTROL: 0x01,
+  COMPRESSED: 0x02,
+  COMPRESSED_SRC_ONLY: 0x03,
+  COMPRESSED_DST_ONLY: 0x04,
+})
+
+export const BNEP_CONTROL = Object.freeze({
+  NOT_UNDERSTOOD: 0x00,
+  SETUP_CONN_REQ: 0x01,
+  SETUP_CONN_RSP: 0x02,
+  FILTER_NET_TYPE_SET: 0x03,
+  FILTER_NET_TYPE_RSP: 0x04,
+  FILTER_MULTI_ADDR_SET: 0x05,
+  FILTER_MULTI_ADDR_RSP: 0x06,
+})
+
+export const BNEP_RESPONSE = Object.freeze({
+  SUCCESS: 0x0000,
+  INVALID_DST: 0x0001,
+  INVALID_SRC: 0x0002,
+  INVALID_SVC: 0x0003,
+  NOT_ALLOWED: 0x0004,
+})
+
+export const BNEP_FILTER_RESPONSE = Object.freeze({
+  SUCCESS: 0x0000,
+  UNSUPPORTED_REQ: 0x0001,
+  INVALID_RANGE: 0x0002,
+  LIMIT_REACHED: 0x0003,
+  DENIED_SECURITY: 0x0004,
+})
+
+export const BNEP_UUID = Object.freeze({
+  PANU: '00001115-0000-1000-8000-00805f9b34fb',
+  NAP: '00001116-0000-1000-8000-00805f9b34fb',
+  GN: '00001117-0000-1000-8000-00805f9b34fb',
+})
+
+export const PAN_UUIDS = Object.freeze([BNEP_UUID.PANU, BNEP_UUID.NAP, BNEP_UUID.GN])
+
+export const ETHER_TYPE = Object.freeze({
+  IPV4: 0x0800,
+  ARP: 0x0806,
+  RARP: 0x8035,
+  IPV6: 0x86dd,
+  VLAN: 0x8100,
+})

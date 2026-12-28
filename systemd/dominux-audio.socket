@@ -1,0 +1,15 @@
+[Unit]
+Description=dominux sound server (PulseAudio/PipeWire compatible) socket
+Before=dominux-audio.service
+
+[Socket]
+ListenStream=%t/dominux/pulse/native
+ListenStream=%t/dominux/pipewire-0
+SocketMode=0600
+DirectoryMode=0700
+RemoveOnStop=yes
+Accept=no
+PartOf=dominux.service
+
+[Install]
+WantedBy=dominux-session.target

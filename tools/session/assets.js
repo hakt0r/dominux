@@ -45,16 +45,14 @@ const sync_file = async (from, to) => {
   await writeFile(to, bytes)
 }
 
+export const THEME_FILES = Object.freeze(['Xresources', 'alacritty.toml', 'kitty.conf', 'rofi.rasi', 'README.md'])
+
 export const ensure_theme = async (source, target) => {
   await mkdir(target)
   const baseline = `${target}/.default`
   await mkdir(baseline)
-  const entries = await list_dir(source)
-  for (const entry of entries) {
-    const path = path_of(source, entry)
-    if (await is_directory(path)) continue
-    const name = name_of(entry)
-    await sync_generated(path, `${target}/${name}`, `${baseline}/${name}`)
+  for (const name of THEME_FILES) {
+    await sync_generated(`${source}/${name}`, `${target}/${name}`, `${baseline}/${name}`)
   }
 }
 

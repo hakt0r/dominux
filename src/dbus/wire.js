@@ -1,10 +1,22 @@
+import { MAX_SIGNATURE_LENGTH, valid_signature } from './signature.js'
+import { decode_utf8 } from './validate.js'
+
 const ENCODER = new TextEncoder()
-const DECODER = new TextDecoder()
 const MAX_SAFE = BigInt(Number.MAX_SAFE_INTEGER)
 const MIN_SAFE = BigInt(Number.MIN_SAFE_INTEGER)
 
+export const MAX_ARRAY_LENGTH = 1 << 26
+
 const to_bigint = (value) => (typeof value === 'bigint' ? value : BigInt(Math.trunc(value)))
 const narrow = (value) => (value >= MIN_SAFE && value <= MAX_SAFE ? Number(value) : value)
+
+const encode_utf8 = (value) => {
+  if (typeof value !== 'string') throw new Error('dbus: string value must be a string')
+  if (value.includes('\0')) throw new Error('dbus: string contains an embedded NUL')
+  const bytes = ENCODER.encode(value)
+  if (bytes.length > MAX_ARRAY_LENGTH) throw new Error('dbus: string exceeds maximum length')
+  return bytes
+}
 
 export const create_writer = (littleEndian) => {
   let buffer = new Uint8Array(256)
@@ -87,14 +99,15 @@ export const create_writer = (littleEndian) => {
       view().setUint32(at, value >>> 0, littleEndian)
     },
     write_string(value) {
-      const bytes = ENCODER.encode(value)
+      const bytes = encode_utf8(value)
       writer.u32(bytes.length)
       writer.raw(bytes)
       writer.u8(0)
     },
     write_signature(value) {
+      if (!valid_signature(value)) throw new Error(`dbus: ${JSON.stringify(value)} is not a signature`)
       const bytes = ENCODER.encode(value)
-      if (bytes.length > 255) throw new Error('dbus: signature too long')
+      if (bytes.length > MAX_SIGNATURE_LENGTH) throw new Error('dbus: signature too long')
       writer.u8(bytes.length)
       writer.raw(bytes)
       writer.u8(0)
@@ -116,6 +129,9 @@ export const create_reader = (bytes, littleEndian) => {
     get position() {
       return position
     },
+    remaining() {
+      return bytes.length - position
+    },
     done() {
       return position >= bytes.length
     },
@@ -124,7 +140,7 @@ export const create_reader = (bytes, littleEndian) => {
       if (position > bytes.length) throw new Error('dbus: truncated padding')
     },
     need(count) {
-      if (position + count > bytes.length) throw new Error('dbus: truncated message')
+      if (count < 0 || position + count > bytes.length) throw new Error('dbus: truncated message')
     },
     u8() {
       reader.need(1)
@@ -187,15 +203,21 @@ export const create_reader = (bytes, littleEndian) => {
     },
     string() {
       const length = reader.u32()
+      if (length > MAX_ARRAY_LENGTH) throw new Error('dbus: string exceeds maximum length')
       const value = reader.raw(length)
-      reader.u8()
-      return DECODER.decode(value)
+      if (reader.u8() !== 0) throw new Error('dbus: string is not NUL terminated')
+      const text = decode_utf8(value)
+      if (text instanceof Error) throw text
+      return text
     },
     signature() {
       const length = reader.u8()
       const value = reader.raw(length)
-      reader.u8()
-      return DECODER.decode(value)
+      if (reader.u8() !== 0) throw new Error('dbus: signature is not NUL terminated')
+      const text = decode_utf8(value)
+      if (text instanceof Error) throw text
+      if (!valid_signature(text)) throw new Error(`dbus: ${JSON.stringify(text)} is not a signature`)
+      return text
     },
   }
 

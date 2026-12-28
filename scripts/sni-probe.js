@@ -118,15 +118,16 @@ const run = async () => {
   bus.on({ type: 'method_call', path: ITEM_PATH, interface: PROPERTIES_IFACE }, on_properties(bus))
   bus.on({ type: 'method_call', path: ITEM_PATH, interface: ITEM_IFACE }, on_item(bus))
   bus.on({ type: 'method_call', path: MENU_PATH, interface: MENU_IFACE }, on_menu(bus, stop))
-  const registered = await bus.call({
+  bus.call({
     destination: WATCHER,
     path: WATCHER_PATH,
     interface: WATCHER,
     member: 'RegisterStatusNotifierItem',
     signature: 's',
     body: [SERVICE],
-  })
-  console.log(registered instanceof Error ? `probe: ${registered.message}` : 'probe: registered')
+  }).then((registered) => {
+    console.log(registered instanceof Error ? `probe: ${registered.message}` : 'probe: registered')
+  }).catch(noop)
   while (stop.value === 0 && term.value === 0) await bus.pump({ timeout: 200 }).catch(noop)
   await bus.release_name(SERVICE).catch(noop)
   await bus.close().catch(noop)

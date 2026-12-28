@@ -11,6 +11,11 @@ const the_zero = () => 0
 // scaled itself would be doubled. It is told 1x and left alone.
 const CLIENT_SCALE = Object.freeze({ milli: 1000, dpi: 96, at: 0 })
 
+const signature_of = (scale) => {
+  const outputs = Object.entries(scale?.outputs ?? {}).sort(([left], [right]) => left.localeCompare(right))
+  return JSON.stringify([scale?.milli, scale?.fallback ?? null, outputs])
+}
+
 export const create_scale_control = ({
   state,
   path = display_path(),
@@ -21,9 +26,11 @@ export const create_scale_control = ({
 } = {}) => {
   let checked = 0
   let milli = 0
+  let signature = ''
 
   const publish = async (scale) => {
     milli = scale.milli
+    signature = signature_of(scale)
     state.displayScale = scale
     state.scale = state.view?.active === true ? CLIENT_SCALE : scale
     const applied = state.xsettings?.apply?.(state.scale) ?? false
@@ -37,7 +44,7 @@ export const create_scale_control = ({
     if (now() - checked < check_ms) return null
     checked = now()
     const scale = await read(path)
-    return scale.milli === milli ? null : publish(scale)
+    return signature_of(scale) === signature ? null : publish(scale)
   }
 
   return { start, tick, publish, get milli() { return milli } }

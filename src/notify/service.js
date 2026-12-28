@@ -3,6 +3,7 @@
 // queue. No socket, no X11, no blocking.
 
 import { create_centre } from './centre.js'
+import { create_notification_icons, has_icon_source } from './icons.js'
 import { create_model } from './model.js'
 import { DISMISS_ACTION, toast_document, toast_height, toast_position, toast_width } from './kit.js'
 import { CENTRE_WIDTH, centre_document, centre_height } from './kit.js'
@@ -14,6 +15,9 @@ export const NOTIFICATIONS_NAME = 'org.freedesktop.Notifications'
 export const NOTIFICATIONS_PATH = '/org/freedesktop/Notifications'
 export const NOTIFICATIONS_INTERFACE = 'org.freedesktop.Notifications'
 export const CAPABILITIES = Object.freeze(['body', 'body-markup', 'actions', 'icon-static', 'persistence', 'replace'])
+export const capabilities_of = ({ icon_static = true } = {}) => Object.freeze(
+  CAPABILITIES.filter((entry) => entry !== 'icon-static' || icon_static === true),
+)
 export const SERVER_INFORMATION = Object.freeze(['dominux', 'dominux', '0.5', '1.2'])
 
 const DEFAULT_DISPLAY = Object.freeze({ width: 1920, height: 1080 })
@@ -25,6 +29,7 @@ const TOP_INDEX = 0
 const MAX_MENU_FRACTION = 0.75
 
 const the_error = (error) => error
+const the_noop_icon = () => null
 const noop = () => {}
 
 const call_rule = () => ({ type: 'method_call', path: NOTIFICATIONS_PATH, interface: NOTIFICATIONS_INTERFACE })
@@ -37,13 +42,70 @@ export const create_notifications = ({
   display = DEFAULT_DISPLAY,
   milli = 1000,
   busy = () => false,
+  icons = undefined,
+  icon_resolver = undefined,
+  resolve_icon = undefined,
+  read_file = undefined,
+  readFile = undefined,
+  stat = undefined,
+  env = undefined,
+  home = undefined,
+  xdg_data_home = undefined,
+  xdg_data_dirs = undefined,
+  native = undefined,
+  decode = undefined,
+  icon_static = undefined,
+  supports_icons = undefined,
+  icon_decoder = undefined,
+  icon_target = 22,
+  icon_theme = 'hicolor',
+  icon_color = undefined,
 } = {}) => {
-  const ratio = clamp_milli(milli) / 1000
-  const origin = { x: Number(display.x) || 0, y: Number(display.y) || 0 }
-  const logical_display = {
-    width: Math.round((Number(display.width) || DEFAULT_DISPLAY.width) / ratio),
-    height: Math.round((Number(display.height) || DEFAULT_DISPLAY.height) / ratio),
+  const ratio_of = (value) => clamp_milli(value) / 1000
+  const display_state_of = (raw, value) => {
+    const ratio = ratio_of(value)
+    return {
+      raw: {
+        x: Number(raw?.x) || 0,
+        y: Number(raw?.y) || 0,
+        width: Number(raw?.width) || DEFAULT_DISPLAY.width,
+        height: Number(raw?.height) || DEFAULT_DISPLAY.height,
+      },
+      ratio,
+      origin: { x: Number(raw?.x) || 0, y: Number(raw?.y) || 0 },
+      logical: {
+        width: Math.round((Number(raw?.width) || DEFAULT_DISPLAY.width) / ratio),
+        height: Math.round((Number(raw?.height) || DEFAULT_DISPLAY.height) / ratio),
+      },
+    }
   }
+  let display_state = display_state_of(display, milli)
+  const icon_engine = create_notification_icons({
+    resolver: icons ?? icon_resolver ?? resolve_icon,
+    read_file,
+    readFile,
+    stat,
+    env,
+    home,
+    xdg_data_home,
+    xdg_data_dirs,
+    native,
+    decode,
+    target: icon_target,
+    scale: ratio_of(milli),
+    theme: icon_theme,
+    color: icon_color ?? (theme !== null && typeof theme === 'object' ? theme.text ?? '#e7e7f2' : '#e7e7f2'),
+  })
+  const declared_icons = icon_static !== undefined
+    ? icon_static
+    : supports_icons !== undefined ? supports_icons : icon_decoder
+  const icons_unavailable =
+    icons === false || icons === null || icon_resolver === false || icon_resolver === null ||
+    resolve_icon === false || resolve_icon === null || open_popup === null || open_popup === false ||
+    decode === false || decode === null || icon_decoder === false || icon_decoder === null ||
+    supports_icons === false
+  const can_show_icons = !icons_unavailable && (declared_icons === undefined || declared_icons === true)
+  const capabilities = capabilities_of({ icon_static: can_show_icons })
   const model = create_model()
   const state = {
     owned: false,
@@ -115,9 +177,16 @@ export const create_notifications = ({
       body: ['unknown method'],
     })
 
-  const notify = (message) => {
+  const notify = async (message) => {
     const [app_name, replaces_id, app_icon, summary, body, actions, hints, expire_timeout] = message.body ?? []
-    const record = model.add({ app_name, replaces_id, app_icon, summary, body, actions, hints, expire_timeout }, now())
+    const raw = { app_name, replaces_id, app_icon, summary, body, actions, hints, expire_timeout }
+    const fast = icon_engine.resolve_sync(raw)
+    const icon = fast !== null
+      ? fast
+      : has_icon_source(raw)
+        ? await Promise.resolve().then(() => icon_engine.resolve(raw)).catch(the_noop_icon)
+        : null
+    const record = model.add({ ...raw, icon }, now())
     state.rendered_key = null
     return reply(message, 'u', [record.id])
   }
@@ -137,7 +206,7 @@ export const create_notifications = ({
       case 'CloseNotification':
         return close_notification(message)
       case 'GetCapabilities':
-        return reply(message, 'as', [[...CAPABILITIES]])
+        return reply(message, 'as', [[...capabilities]])
       case 'GetServerInformation':
         // The spec declares four out args, not one struct: a struct here makes
         // GDBus wrap it as ((ssss)) and libnotify rejects the reply.
@@ -222,25 +291,28 @@ export const create_notifications = ({
 
   // Notifications belong to the panel's output, not the root: `origin` is that
   // output's top-left in physical pixels.
-  const box_at = (at, width, height) => ({
-    x: origin.x + Math.round(at.x * ratio),
-    y: origin.y + Math.round(at.y * ratio),
-    width: Math.round(width * ratio),
-    height: Math.round(height * ratio),
-  })
+  const box_at = (at, width, height) => {
+    const { origin, ratio } = display_state
+    return {
+      x: origin.x + Math.round(at.x * ratio),
+      y: origin.y + Math.round(at.y * ratio),
+      width: Math.round(width * ratio),
+      height: Math.round(height * ratio),
+    }
+  }
 
   const toast_box = (top) =>
     box_at(
-      toast_position(logical_display, toast_width(top), TOP_INDEX),
+      toast_position(display_state.logical, toast_width(top), TOP_INDEX),
       toast_width(top),
       toast_height(top),
     )
 
   const centre_box = (model) =>
     box_at(
-      toast_position(logical_display, CENTRE_WIDTH, TOP_INDEX),
+      toast_position(display_state.logical, CENTRE_WIDTH, TOP_INDEX),
       CENTRE_WIDTH,
-      Math.min(centre_height(model), Math.round(logical_display.height * MAX_MENU_FRACTION)),
+      Math.min(centre_height(model), Math.round(display_state.logical.height * MAX_MENU_FRACTION)),
     )
 
   const forget_handle = () => {
@@ -341,6 +413,22 @@ export const create_notifications = ({
 
   const toggle_centre = () => (state.centre_open ? hide_centre() : show_centre())
 
+  const set_display = (next = null, next_milli = undefined) => {
+    const raw = next !== null && typeof next === 'object' ? next : display_state.raw
+    const value = next_milli === undefined ? Math.round(display_state.ratio * 1000) : next_milli
+    display_state = display_state_of({ ...display_state.raw, ...raw }, value)
+    state.rendered_key = null
+    return geometry()
+  }
+
+  const geometry = () => Object.freeze({
+    x: display_state.raw.x,
+    y: display_state.raw.y,
+    width: display_state.raw.width,
+    height: display_state.raw.height,
+    milli: Math.round(display_state.ratio * 1000),
+  })
+
   const ask = (spec) => {
     const pending = centre.ask(spec)
     state.rendered_key = null
@@ -377,6 +465,10 @@ export const create_notifications = ({
     toggle_centre,
     show_centre,
     hide_centre,
+    set_display,
+    geometry,
+    capabilities: () => Object.freeze([...capabilities]),
+    centre_action: (action, fields = null) => centre.act(action, fields),
     get centre_open() {
       return state.centre_open
     },

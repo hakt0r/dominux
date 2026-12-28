@@ -5,7 +5,8 @@ import { run, run_trimmed } from './exec.js'
 import { sha256_file, file_digests } from './manifest.js'
 import { DATA_DIR } from './paths.js'
 
-export const TREE_ITEMS = Object.freeze(['src', 'scripts', 'tools', 'systemd', 'docs', 'contrib', 'LICENSE', 'README.md'])
+export const DOC_ITEMS = Object.freeze(['LICENSE', 'README.md', 'THIRD_PARTY_NOTICES.md'])
+export const TREE_ITEMS = Object.freeze(['src', 'scripts', 'tools', 'systemd', 'docs', 'contrib', ...DOC_ITEMS])
 export const MANIFEST_NAME = 'manifest.json'
 export const SERVER_BINARY = 'dominux-server'
 
@@ -35,20 +36,24 @@ const proc_exe = async () => {
   return null
 }
 
-// A compiled install has no share/ tree at all, so a DOMINUX_ROOT that names one
-// (the systemd unit's, or the source wrapper's) must not shadow the embedded
-// assets: the wallpaper and the theme would resolve to paths that do not exist.
+// A compiled install materialises only docs beside the binary, not the theme or
+// wallpaper, so a DOMINUX_ROOT (the systemd unit's, or the source wrapper's)
+// must not shadow the embedded assets unless its share tree carries them.
+export const share_has_assets = async (root) =>
+  await is_directory(`${share_from_root(root)}/contrib/theme`)
+
 const resolve_source = async () => {
   const prefix = env('DOMINUX_ROOT')
-  if (prefix !== null && prefix !== '' && await is_directory(share_from_root(prefix))) {
+  if (prefix !== null && prefix !== '' && await share_has_assets(prefix)) {
     return { prefix, share: share_from_root(prefix) }
   }
   if (!is_compiled()) return { prefix: null, share: url_root() }
   const exe = await proc_exe()
   const root = exe === null ? null : dirname(dirname(exe))
-  const info = root === null ? null : await stat_of(share_from_root(root))
-  if (info === null || info instanceof Error) return { prefix: null, share: url_root() }
-  return { prefix: root, share: share_from_root(root) }
+  if (root !== null && await share_has_assets(root)) {
+    return { prefix: root, share: share_from_root(root) }
+  }
+  return { prefix: null, share: url_root() }
 }
 
 export const data_dir = (flags = {}) => flags.prefix ?? DATA_DIR
@@ -83,6 +88,7 @@ export const self_pid = async () => {
 
 const SOURCE = await resolve_source()
 
+export const BUNDLE_ROOT = url_root()
 export const SOURCE_SHARE = SOURCE.share
 export const SOURCE_PREFIX = SOURCE.prefix
 
@@ -114,8 +120,9 @@ export const installed_lib_dir = async () => {
 
 export const lib_dir = async () => {
   const installed = await installed_lib_dir()
-  if (installed !== null) return installed
-  return is_compiled() ? materialize_natives() : null
+  if (!is_compiled()) return installed
+  const target = installed ?? `${dirname(dirname(await exe_path()))}/lib`
+  return materialize_all(target)
 }
 
 export const module_names = (text) => {
@@ -127,22 +134,112 @@ export const module_names = (text) => {
   return [...names]
 }
 
-export const NATIVE_LIBS = Object.freeze([
-  { name: 'libdominux.so.1', aliases: ['libdominux.so'] },
-  { name: 'libdominux-wl.so.1', aliases: ['libdominux-wl.so'] },
+export const LEGACY_NATIVE_LIBS = Object.freeze([
+  Object.freeze({
+    name: 'libdominux.so.1',
+    aliases: Object.freeze(['libdominux.so']),
+    feature: 'shim',
+    linkage: 'static',
+    required: true,
+    symbols: Object.freeze(['dx_*']),
+    license: null,
+    sha256: null,
+  }),
+  Object.freeze({
+    name: 'libdominux-wl.so.1',
+    aliases: Object.freeze(['libdominux-wl.so']),
+    feature: 'wayland',
+    linkage: 'static',
+    required: false,
+    symbols: Object.freeze(['dxwl_*']),
+    license: null,
+    sha256: null,
+  }),
 ])
-export const SHIM_NAME = NATIVE_LIBS[0].name
-export const WAYLAND_LIB = NATIVE_LIBS[1].name
+
+export const alias_fallback = (name) => (name.endsWith('.so.1') ? [name.replace(/\.so\.1$/, '.so')] : [])
+
+const string_list = (value) =>
+  Array.isArray(value) ? value.filter((entry) => typeof entry === 'string' && entry !== '') : []
+
+const feature_of = (name) => {
+  if (name === 'libdominux.so.1' || name === 'libdominux.so') return 'shim'
+  const match = /^libdominux-([^.]+)\.so/.exec(name)
+  return match === null ? 'shim' : match[1]
+}
+
+const normalize_library = (entry) => {
+  if (entry === null || typeof entry !== 'object') return null
+  const name = typeof entry.name === 'string' ? entry.name.trim() : ''
+  if (name === '') return null
+  const aliases = string_list(entry.aliases)
+  const sha = typeof entry.sha256 === 'string' && /^[0-9a-fA-F]{64}$/.test(entry.sha256)
+    ? entry.sha256.toLowerCase()
+    : null
+  return Object.freeze({
+    name,
+    aliases: Object.freeze(aliases.length > 0 ? aliases : alias_fallback(name)),
+    feature: typeof entry.feature === 'string' && entry.feature !== '' ? entry.feature : feature_of(name),
+    linkage: typeof entry.linkage === 'string' ? entry.linkage : 'static',
+    required: entry.required !== false,
+    symbols: Object.freeze(string_list(entry.symbols)),
+    license: typeof entry.license === 'string' ? entry.license : null,
+    sha256: sha,
+  })
+}
+
+export const parse_libs_manifest = async (text) => {
+  const value = await Promise.resolve().then(() => JSON.parse(String(text))).catch(the_error)
+  if (value instanceof Error || value === null || typeof value !== 'object') return null
+  if (value.version !== undefined && value.version !== 1) return null
+  if (!Array.isArray(value.libraries)) return null
+  const libraries = value.libraries.map(normalize_library).filter((entry) => entry !== null)
+  return libraries.length === 0 ? null : Object.freeze(libraries)
+}
+
+export const libs_manifest_candidates = (share = SOURCE_SHARE) => {
+  if (share === null || share === undefined || share === '') return ['native/libs.manifest']
+  return [...new Set([`${share}/native/libs.manifest`, 'native/libs.manifest'])]
+}
+
+export const load_native_libs = async ({ share = SOURCE_SHARE, paths = null } = {}) => {
+  const candidates = Array.isArray(paths) ? paths : libs_manifest_candidates(share)
+  for (const path of candidates) {
+    const text = await readFile(path, { encoding: 'utf8' }).catch(the_null)
+    if (text === null) continue
+    const parsed = await parse_libs_manifest(text)
+    if (parsed !== null) return parsed
+  }
+  return LEGACY_NATIVE_LIBS
+}
+
+export const NATIVE_LIBS = Object.freeze(await load_native_libs())
+export const native_libraries = () => NATIVE_LIBS
+
+const name_of_feature = (feature, fallback) =>
+  NATIVE_LIBS.find((library) => library.feature === feature)?.name ?? fallback
+export const SHIM_NAME = name_of_feature('shim', 'libdominux.so.1')
+export const WAYLAND_LIB = name_of_feature('wayland', 'libdominux-wl.so.1')
+export const POPUP_LIB = name_of_feature('popup', 'libdominux-popup.so.1')
 
 const same_bytes = (left, right) => left.length === right.length && left.every((value, index) => value === right[index])
 const as_false = () => false
 const as_true = () => true
-const entry_of = (name) => NATIVE_LIBS.find((library) => library.name === name) ?? { name, aliases: [] }
+
+const entry_of = (name) =>
+  NATIVE_LIBS.find((library) => library.name === name || library.aliases.includes(name)) ??
+  { name, aliases: alias_fallback(name) }
+
+export const native_names = (name) => {
+  const entry = entry_of(name)
+  return [entry.name, ...(entry.aliases ?? [])].filter((value, index, all) => all.indexOf(value) === index)
+}
+
+export const native_candidates_in = (dir, name) =>
+  dir === null || dir === undefined ? [] : native_names(name).map((entry) => `${dir}/${entry}`)
 
 export const find_native_in = async (dir, name) => {
-  if (dir === null || dir === undefined) return null
-  for (const candidate of [entry_of(name).name, ...entry_of(name).aliases]) {
-    const path = `${dir}/${candidate}`
+  for (const path of native_candidates_in(dir, name)) {
     if (!((await stat_of(path)) instanceof Error)) return path
   }
   return null
@@ -153,30 +250,64 @@ export const find_native = async (name) => {
   return installed ?? find_native_in(`${SOURCE_SHARE}/native`, name)
 }
 
-const native_bytes = async (library) => {
-  for (const candidate of [library.name, ...library.aliases]) {
-    const bytes = await readFile(`${SOURCE_SHARE}/native/${candidate}`).catch(the_error)
-    if (!(bytes instanceof Error)) return bytes
+export const native_search_dirs = async () => {
+  const dirs = []
+  const installed = await installed_lib_dir()
+  if (installed !== null) dirs.push(installed)
+  const libs = await lib_dir()
+  if (libs !== null && !dirs.includes(libs)) dirs.push(libs)
+  return dirs
+}
+
+export const native_candidates = async (name, { dirs = null } = {}) => {
+  const search = Array.isArray(dirs) ? dirs : await native_search_dirs()
+  return search.flatMap((dir) => native_candidates_in(dir, name))
+}
+
+const native_source = async (library, share = SOURCE_SHARE) => {
+  for (const candidate of native_names(library.name)) {
+    const path = `${share}/native/${candidate}`
+    const bytes = await readFile(path).catch(the_error)
+    if (!(bytes instanceof Error)) return { path, bytes }
   }
   return null
 }
 
-const materialize_native = async (library, dir) => {
-  const bytes = await native_bytes(library)
-  if (bytes === null) return false
-  const target = `${dir}/${library.name}`
-  const current = await readFile(target).catch(the_error)
-  if (!(current instanceof Error) && same_bytes(current, bytes)) return true
-  await mkdir(dir).catch(the_error)
-  return writeFile(target, bytes).then(as_true, as_false)
+const matches_hash = async (path, expected) => {
+  if (expected === null || expected === undefined) return true
+  const actual = await sha256_file(path).catch(the_error)
+  return !(actual instanceof Error) && actual === String(expected).toLowerCase()
 }
 
-const materialize_natives = async () => {
+export const materialize_native = async (library, dir, { share = SOURCE_SHARE } = {}) => {
+  const source = await native_source(library, share)
+  if (source === null) return false
+  if (!await matches_hash(source.path, library.sha256)) return false
+  const target = `${dir}/${library.name}`
+  const current = await readFile(target).catch(the_error)
+  if (!(current instanceof Error)) {
+    if (library.sha256 !== null && library.sha256 !== undefined) {
+      if (await matches_hash(target, library.sha256)) return true
+    } else if (same_bytes(current, source.bytes)) return true
+  }
+  await mkdir(dir).catch(the_error)
+  return writeFile(target, source.bytes).then(as_true, as_false)
+}
+
+export const materialize_all = async (dir, { share = SOURCE_SHARE, libraries = NATIVE_LIBS } = {}) => {
+  let required_ok = true
+  for (const library of libraries) {
+    const ok = await materialize_native(library, dir, { share })
+    if (!ok && library.required !== false) required_ok = false
+  }
+  if (!required_ok) return null
+  return (await is_directory(dir)) ? dir : null
+}
+
+export const materialize_natives = async () => {
   const exe = await exe_path()
   const dir = `${dirname(dirname(exe))}/lib`
-  if (!await materialize_native(NATIVE_LIBS[0], dir)) return null
-  for (const library of NATIVE_LIBS.slice(1)) await materialize_native(library, dir)
-  return dir
+  return materialize_all(dir)
 }
 
 export const pid_alive = async (pid) => {
@@ -290,6 +421,25 @@ export const first_mismatch = async (root, manifest) => {
     const actual = await sha256_file(`${root}/${path}`).catch(the_error)
     if (actual instanceof Error) return { path, expected: sha256, actual: null, missing: true }
     if (actual !== String(sha256).toLowerCase()) return { path, expected: sha256, actual, missing: false }
+  }
+  return null
+}
+
+export const native_lib_mismatch = async (root) => {
+  const dir = `${root}/lib`
+  for (const library of NATIVE_LIBS) {
+    const path = await find_native_in(dir, library.name)
+    if (path === null) {
+      if (library.required !== false) {
+        return { path: `lib/${library.name}`, expected: library.sha256 ?? null, actual: null, missing: true }
+      }
+      continue
+    }
+    if (library.sha256 === null || library.sha256 === undefined) continue
+    const actual = await sha256_file(path).catch(the_error)
+    const relative = path.startsWith(`${root}/`) ? path.slice(root.length + 1) : `lib/${library.name}`
+    if (actual instanceof Error) return { path: relative, expected: library.sha256, actual: null, missing: true }
+    if (actual !== library.sha256.toLowerCase()) return { path: relative, expected: library.sha256, actual, missing: false }
   }
   return null
 }

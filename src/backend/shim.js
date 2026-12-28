@@ -1,9 +1,9 @@
 // shim — the only consumer of libdominux.so.1. Every wrapper is typed 1:1 with
 // the exported C surface; sizes and offsets are i64 so pointers stay exact.
 
-import { dlopen, pointer, isPointer, pointerHandle, readMemory, writeMemory } from 'rt:ffi'
-import { env } from 'rt:io'
-import { Command } from 'rt:process'
+import { pointer, isPointer, pointerHandle, readMemory, writeMemory } from 'rt:ffi'
+import { open_native } from './native.js'
+import { call_popup } from './popup.js'
 
 export const NULL = pointer(0)
 const MAX_CSTRING = 4096
@@ -22,6 +22,8 @@ const SYMBOLS = Object.freeze({
   fd_size: ['dx_fd_size', 'i64(i32)'],
   memfd_create: ['dx_memfd_create', 'i32(str, i64)'],
   dup: ['dx_dup', 'i32(i32)'],
+  dup3: ['dx_dup3', 'i32(i32, i32)'],
+  peer_cred: ['dx_peer_cred', 'i32(i32, ptr, ptr, ptr)'],
   shmfence_trigger: ['dx_shmfence_trigger', 'i32(ptr)'],
   shmfence_reset: ['dx_shmfence_reset', 'i32(ptr)'],
   shmfence_query: ['dx_shmfence_query', 'i32(ptr)'],
@@ -32,12 +34,17 @@ const SYMBOLS = Object.freeze({
   read: ['dx_read', 'i64(i32, ptr, i64)'],
   write: ['dx_write', 'i64(i32, ptr, i64)'],
   ioctl: ['dx_ioctl', 'i32(i32, i64, ptr)'],
+  ioctl_val: ['dx_ioctl_val', 'i32(i32, i64, i64)'],
   open_card: ['dx_open_card', 'i32(str)'],
   socket_unix: ['dx_socket_unix', 'i32()'],
   bind_unix: ['dx_bind_unix', 'i32(i32, str, i32)'],
+  socket_dgram_unix: ['dx_socket_dgram_unix', 'i32()'],
+  bind_dgram_unix: ['dx_bind_dgram_unix', 'i32(i32, str, i32)'],
+  send_dgram_unix: ['dx_send_dgram_unix', 'i64(i32, str, ptr, i64)'],
   connect_unix: ['dx_connect_unix', 'i32(str)'],
   socket_tcp: ['dx_socket_tcp', 'i32()'],
   bind_tcp: ['dx_bind_tcp', 'i32(i32, i32)'],
+  bind_tcp_host: ['dx_bind_tcp_host', 'i32(i32, str, i32)'],
   set_nodelay: ['dx_set_nodelay', 'i32(i32)'],
   peer_addr: ['dx_peer_addr', 'i32(i32, ptr, i64)'],
   listen: ['dx_listen', 'i32(i32, i32)'],
@@ -50,19 +57,12 @@ const SYMBOLS = Object.freeze({
   send_fds: ['dx_send_fds', 'i64(i32, ptr, i64, ptr, i32)'],
   poll: ['dx_poll', 'i32(ptr, i64, i32)'],
   getpid: ['dx_getpid', 'i32()'],
+  getuid: ['dx_getuid', 'i32()'],
+  kill: ['dx_kill', 'i32(i32, i32)'],
+  wait_status: ['dx_wait_status', 'i32(i32, ptr, ptr)'],
+  spawn_activated: ['dx_spawn_activated', 'i32(ptr, i32, ptr, i32, str, ptr, i32, ptr, ptr, ptr)'],
   errno: ['dx_errno', 'i32()'],
   strerror: ['dx_strerror', 'ptr(i32)'],
-  popup_open: ['dx_popup_open', 'i32(str, i32, i32, i32, i32)'],
-  popup_update: ['dx_popup_update', 'i32(str)'],
-  popup_move: ['dx_popup_move', 'i32(i32, i32, i32, i32)'],
-  popup_eval: ['dx_popup_eval', 'i32(str)'],
-  popup_prefetch: ['dx_popup_prefetch', 'i32(str, i32, i32)'],
-  popup_grab: ['dx_popup_grab', 'i32(i32)'],
-  popup_show: ['dx_popup_show', 'i32()'],
-  popup_close: ['dx_popup_close', 'i32()'],
-  popup_poll: ['dx_popup_poll', 'i32(ptr, i32)'],
-  popup_frame: ['dx_popup_frame', 'i32(ptr, i32, ptr)'],
-  popup_alive: ['dx_popup_alive', 'i32()'],
 })
 
 let loading = null
@@ -81,14 +81,6 @@ export const cstring = async (ptr) => {
   return new TextDecoder().decode(end < 0 ? bytes : bytes.subarray(0, end))
 }
 
-const bind = (lib, [key, [name, signature]]) =>
-  lib
-    .symbol(name, signature)
-    .catch((error) => {
-      throw new Error(`dominux shim: cannot resolve ${name}: ${error.message}`)
-    })
-    .then((symbol) => [key, symbol])
-
 const wrapper = (call) => ({
   alloc: (n) => call.alloc(to_i64(n)),
   free: (ptr) => call.free(ptr),
@@ -106,6 +98,8 @@ const wrapper = (call) => ({
   fd_size: async (fd) => as_number(await call.fd_size(fd)),
   memfd_create: (name, size) => call.memfd_create(name, to_i64(size)),
   dup: (fd) => call.dup(fd),
+  dup3: (oldfd, newfd) => call.dup3(oldfd, newfd),
+  peer_cred: (fd, pid_ptr, uid_ptr, gid_ptr) => call.peer_cred(fd, pid_ptr, uid_ptr, gid_ptr),
   shmfence_trigger: (ptr) => call.shmfence_trigger(ptr),
   shmfence_reset: (ptr) => call.shmfence_reset(ptr),
   shmfence_query: (ptr) => call.shmfence_query(ptr),
@@ -116,12 +110,17 @@ const wrapper = (call) => ({
   read: async (fd, ptr, n) => as_number(await call.read(fd, ptr, to_i64(n))),
   write: async (fd, ptr, n) => as_number(await call.write(fd, ptr, to_i64(n))),
   ioctl: (fd, request, ptr) => call.ioctl(fd, to_i64(request), ptr),
+  ioctl_val: (fd, request, value) => call.ioctl_val(fd, to_i64(request), to_i64(value)),
   open_card: (path) => call.open_card(path),
   socket_unix: () => call.socket_unix(),
   bind_unix: (fd, path, mode) => call.bind_unix(fd, path, mode),
+  socket_dgram_unix: () => call.socket_dgram_unix(),
+  bind_dgram_unix: (fd, path, mode) => call.bind_dgram_unix(fd, path, mode),
+  send_dgram_unix: async (fd, path, ptr, count) => as_number(await call.send_dgram_unix(fd, path, ptr, to_i64(count))),
   connect_unix: (path) => call.connect_unix(path),
   socket_tcp: () => call.socket_tcp(),
   bind_tcp: (fd, port) => call.bind_tcp(fd, port),
+  bind_tcp_host: (fd, host, port) => call.bind_tcp_host(fd, host, port),
   set_nodelay: (fd) => call.set_nodelay(fd),
   peer_addr: async (fd, ptr, len) => as_number(await call.peer_addr(fd, ptr, to_i64(len))),
   listen: (fd, backlog) => call.listen(fd, backlog),
@@ -136,69 +135,37 @@ const wrapper = (call) => ({
   errno: () => call.errno(),
   strerror: async (err) => cstring(await call.strerror(err)),
   getpid: () => call.getpid(),
-  popup_open: (document, x, y, width, height) => call.popup_open(document, x, y, width, height),
-  popup_update: (document) => call.popup_update(document),
-  popup_move: (x, y, width, height) => call.popup_move(x, y, width, height),
-  popup_eval: (script) => call.popup_eval(script),
-  popup_prefetch: (document, width, height) => call.popup_prefetch(document, width, height),
-  popup_grab: (enable) => call.popup_grab(enable ? 1 : 0),
-  popup_show: () => call.popup_show(),
-  popup_close: () => call.popup_close(),
-  popup_poll: (buffer, capacity) => call.popup_poll(buffer, capacity),
-  popup_frame: (buffer, capacity, meta) => call.popup_frame(buffer, capacity, meta),
-  popup_alive: () => call.popup_alive(),
+  getuid: () => call.getuid(),
+  kill: (pid, sig) => call.kill(pid, sig),
+  wait_status: (pid, code_ptr, signal_ptr) => call.wait_status(pid, code_ptr, signal_ptr),
+  spawn_activated: (argv_ptr, argc, env_ptr, envc, cwd, fds_ptr, fd_count, pid_ptr, out_ptr, err_ptr) =>
+    call.spawn_activated(argv_ptr, argc, env_ptr, envc, cwd, fds_ptr, fd_count, pid_ptr, out_ptr, err_ptr),
+  popup_open: (document, x, y, width, height) => popup_call('popup_open', [document, x, y, width, height]),
+  popup_update: (document) => popup_call('popup_update', [document]),
+  popup_move: (x, y, width, height) => popup_call('popup_move', [x, y, width, height]),
+  popup_eval: (script) => popup_call('popup_eval', [script]),
+  popup_prefetch: (document, width, height) => popup_call('popup_prefetch', [document, width, height]),
+  popup_grab: (enable) => popup_call('popup_grab', [enable]),
+  popup_show: () => popup_call('popup_show', []),
+  popup_close: () => popup_call('popup_close', []),
+  popup_poll: (buffer, capacity) => popup_call('popup_poll', [buffer, capacity]),
+  popup_frame: (buffer, capacity, meta) => popup_call('popup_frame', [buffer, capacity, meta]),
+  popup_alive: () => popup_call('popup_alive', []),
 })
 
-const LIBRARY_CANDIDATES = ['libdominux.so.1', 'native/libdominux.so.1', 'projects/dominux/native/libdominux.so.1']
 const LIBRARY_NAME = 'libdominux.so.1'
+const LIBRARY_ALIASES = Object.freeze(['libdominux.so'])
 
-const the_error = (error) => error
-
-const executable = async () => {
-  const result = await new Command('sh', {
-    args: ['-c', 'readlink -f /proc/$PPID/exe'],
-    stdout: { encoding: 'utf8' },
-  }).output().catch(the_error)
-  if (result instanceof Error || !result.success) return null
-  const path = String(result.stdout ?? '').trim()
-  return path === '' ? null : path
-}
-
-const installed_library = async () => {
-  const exe = await executable()
-  if (exe === null) return null
-  const root = exe.replace(/\/bin\/[^/]+$/, '')
-  return root === exe ? null : `${root}/lib/${LIBRARY_NAME}`
-}
-
-// A compiled install keeps the native libraries in its version tree, not next to
-// the cwd: let the CLI's resolver materialise them from the embedded assets and
-// hand back the directory, so `dominux bar` works from any directory.
-const resolved_library = async () => {
-  const layout = await import('../../tools/cli/layout.js').catch(the_error)
-  if (layout instanceof Error) return null
-  const dir = await layout.lib_dir().catch(the_error)
-  return typeof dir === 'string' && dir !== '' ? `${dir}/${LIBRARY_NAME}` : null
-}
-
-const open_library = async () => {
-  const installed = await installed_library()
-  const resolved = await resolved_library()
-  const candidates = [env('DOMINUX_SHIM'), installed, resolved, ...LIBRARY_CANDIDATES].filter(Boolean)
-  let failure = null
-  const remember = (error) => (failure = error, null)
-  for (const candidate of candidates) {
-    const library = await dlopen(candidate).catch(remember)
-    if (library !== null) return library
-  }
-  throw failure
-}
+const popup_call = call_popup
 
 const open_shim = async () => {
-  const lib = await open_library()
-  const entries = await Promise.all(Object.entries(SYMBOLS).map((entry) => bind(lib, entry)))
-  const call = Object.fromEntries(entries.map(([key, symbol]) => [key, (...args) => symbol.call(...args)]))
-  return { lib, ...wrapper(call), read_bytes, write_bytes, cstring }
+  const opened = await open_native(LIBRARY_NAME, {
+    env: 'DOMINUX_SHIM',
+    aliases: LIBRARY_ALIASES,
+    symbols: SYMBOLS,
+  })
+  if (opened instanceof Error) throw opened
+  return { lib: opened.lib, ...wrapper(opened.symbols), read_bytes, write_bytes, cstring }
 }
 
 export const load_shim = () => {

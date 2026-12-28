@@ -1,0 +1,14 @@
+[Unit]
+Description=StatusNotifierWatcher socket
+Before=dominux-sni.service
+
+[Socket]
+ListenStream=%t/dominux/sni/control
+SocketMode=0600
+DirectoryMode=0700
+RemoveOnStop=yes
+Accept=no
+PartOf=dominux.service
+
+[Install]
+WantedBy=dominux-session.target

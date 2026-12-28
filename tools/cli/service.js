@@ -1,10 +1,12 @@
 // service — render and manage the dominux systemd units.
 
 import { mkdir, writeFile, remove, env } from 'rt:io'
-import { service } from 'rt:service'
 import { run as spawn, run_inherit } from './exec.js'
 import { data_dir } from './layout.js'
 import { random_name } from './stage.js'
+import { run_exec } from '../../src/service/worker.js'
+import { render_main_service, render_update_service, render_update_timer } from '../service/install.js'
+import { run as subsystem_run } from './subsystem.js'
 
 const the_error = (error) => error
 
@@ -14,54 +16,12 @@ const MAIN = 'dominux.service'
 
 const root_of = (flags) => `${data_dir(flags)}/current`
 
-const main_spec = (root, scope) => ({
-  name: 'dominux',
-  scope,
-  description: 'dominux Vulkan X11 session',
-  exec: [`${root}/bin/dominux`, 'session', '--service'],
-  type: 'simple',
-  restart: 'on-failure',
-  restartSec: 6,
-  timeoutStopSec: 10,
-  after: [],
-  env: { DOMINUX_ROOT: root },
-  environmentFile: ['-%h/.config/dominux/env'],
-  wantedBy: 'default.target',
-})
-
-const update_spec = (root, scope) => ({
-  name: 'dominux-update',
-  scope,
-  description: 'dominux release update',
-  exec: [`${root}/bin/dominux`, 'update'],
-  type: 'oneshot',
-  restart: 'no',
-  after: ['network-online.target'],
-  wants: ['network-online.target'],
-  env: { DOMINUX_ROOT: root },
-  wantedBy: 'default.target',
-})
-
-const timer_unit = () => `[Unit]
-Description=dominux daily update check
-
-[Timer]
-OnCalendar=daily
-Persistent=true
-RandomizedDelaySec=6h
-Unit=dominux-update.service
-
-[Install]
-WantedBy=timers.target
-`
-
 const render = (flags) => {
   const root = root_of(flags)
-  const scope = flags.scope === 'system' ? 'system' : 'user'
   return new Map([
-    [MAIN, service(main_spec(root, scope)).unit()],
-    ['dominux-update.service', service(update_spec(root, scope)).unit()],
-    [TIMER, timer_unit()],
+    [MAIN, render_main_service({ root })],
+    ['dominux-update.service', render_update_service({ root })],
+    [TIMER, render_update_timer()],
   ])
 }
 
@@ -121,6 +81,10 @@ const install = async (flags) => {
     show(flags, systemctl(scope, ['daemon-reload']).join(' '))
     show(flags, systemctl(scope, ['enable', MAIN, TIMER]).join(' '))
     if (flags.now) show(flags, systemctl(scope, ['start', MAIN]).join(' '))
+    if (flags.subsystems === true || scope === 'system') {
+      const code = await subsystem_run(['install'], { ...flags, scope, install_root: root_of(flags) }).catch(the_error)
+      if (code instanceof Error || code !== 0) return 1
+    }
     return 0
   }
   await call(scope, ['daemon-reload'], flags)
@@ -130,6 +94,10 @@ const install = async (flags) => {
   }
   await call(scope, ['enable', MAIN, TIMER], flags)
   if (flags.now) await call(scope, ['start', MAIN], flags)
+  if (flags.subsystems === true || scope === 'system') {
+    const code = await subsystem_run(['install'], { ...flags, scope, install_root: root_of(flags) }).catch(the_error)
+    if (code instanceof Error || code !== 0) return 1
+  }
   return 0
 }
 
@@ -203,6 +171,7 @@ const VERBS = Object.freeze({
 
 export const run = async (argv, flags = {}) => {
   const verb = argv[0] ?? 'list'
+  if (verb === 'exec') return run_exec(argv.slice(1))
   const action = VERBS[verb]
   if (action === undefined) {
     console.error(`dominux: unknown service verb ${verb}`)

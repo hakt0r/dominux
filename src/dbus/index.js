@@ -1,4 +1,4 @@
-export { parse_address, percent_decode } from './address.js'
+export { parse_address, format_address, percent_decode, percent_encode } from './address.js'
 export {
   valid_signature,
   encode_body,

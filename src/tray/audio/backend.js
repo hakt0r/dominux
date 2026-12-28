@@ -1,155 +1,70 @@
-// backend — the flat `dxpw_*` ABI exported by libdominux.so.1. The library
-// owns the PipeWire thread loop and publishes one JSON snapshot per change;
-// JS never polls the daemon itself.
+// backend — selects the builtin audio service control socket when configured or
+// present on disk, otherwise the native PipeWire client.
 
-import { readMemory } from 'rt:ffi'
-import { load_shim } from '../../backend/shim.js'
+import { stat } from 'rt:io'
+import { create_native_backend } from './backend_pipewire.js'
+import { create_service_backend } from './backend_service.js'
+import {
+  configured_socket,
+  is_pipewire_mode,
+  is_service_mode,
+  service_mode,
+  service_socket_path,
+} from './service_env.js'
 
-const ERROR_BYTES = 512
-const MILLI = 1000
-const LEVEL_COUNT = 4
-const LEVEL_BYTES = LEVEL_COUNT * 4
-
-const SYMBOLS = Object.freeze([
-  ['open', 'dxpw_open', 'i32()'],
-  ['close', 'dxpw_close', 'void()'],
-  ['buffer', 'dxpw_buffer', 'ptr()'],
-  ['snapshot', 'dxpw_snapshot', 'i32()'],
-  ['reconcile', 'dxpw_reconcile', 'i32()'],
-  ['error', 'dxpw_error', 'ptr()'],
-  ['set_default', 'dxpw_set_default', 'i32(str,i32)'],
-  ['set_volume', 'dxpw_set_volume', 'i32(i32,i32)'],
-  ['set_mute', 'dxpw_set_mute', 'i32(i32,i32)'],
-  ['set_profile', 'dxpw_set_profile', 'i32(i32,i32)'],
-  ['set_port', 'dxpw_set_port', 'i32(i32,i32)'],
-  ['levels', 'dxpw_levels', 'i32(ptr,i32)'],
-])
+export { create_native_backend } from './backend_pipewire.js'
+export { create_service_backend } from './backend_service.js'
+export { service_socket_path } from './service_env.js'
 
 const the_error = (error) => error
-const as_empty = () => ''
-const noop = () => {}
+const the_false = () => false
+const nonempty = (value) => (typeof value === 'string' && value !== '' ? value : '')
 
-const parse_json = (bytes) => {
-  const text = new TextDecoder().decode(bytes)
-  try {
-    return JSON.parse(text)
-  } catch (error) {
-    const match = /position (\d+)/.exec(String(error?.message ?? ''))
-    const at = match === null ? 0 : Number(match[1])
-    console.error('dominux audio: snapshot parse failed', error?.message ?? error,
-      JSON.stringify(text.slice(Math.max(0, at - 120), at + 120)))
-    return null
-  }
+const socket_exists = async (path) => {
+  const info = await Promise.resolve().then(() => stat(path)).catch(the_error)
+  return !(info instanceof Error)
 }
 
-const bind_symbols = async (library) => {
-  const entries = await Promise.all(
-    SYMBOLS.map(async ([key, name, signature]) => [key, await library.symbol(name, signature)]),
-  )
-  return Object.fromEntries(entries.map(([key, symbol]) => [key, (...args) => symbol.call(...args)]))
+const named = (backend, name) => {
+  if (backend === null || typeof backend !== 'object' || typeof backend.name === 'string') return backend
+  return { ...backend, name }
 }
 
-const cstring = async (pointer) => {
-  const bytes = await readMemory(pointer, ERROR_BYTES)
-  const end = bytes.indexOf(0)
-  return new TextDecoder().decode(end < 0 ? bytes : bytes.subarray(0, end)).trim()
+const selected_socket = (options) => {
+  if (nonempty(options.socket)) return options.socket
+  return service_socket_path(options.env)
 }
 
-const to_levels = (bytes) => {
-  const values = new Float32Array(bytes.slice(0, LEVEL_BYTES).buffer)
-  return { sink: [values[0], values[1]], source: [values[2], values[3]] }
+export const select_backend = async (options = {}) => {
+  const mode = service_mode(options.env)
+  if (is_service_mode(mode)) return { name: 'audio', socket: selected_socket(options) }
+  if (is_pipewire_mode(mode)) return { name: 'pipewire', socket: '' }
+  const explicit = nonempty(options.socket) ? options.socket : configured_socket(options.env)
+  if (explicit !== '') return { name: 'audio', socket: explicit }
+  const path = service_socket_path(options.env)
+  if (path === '') return { name: 'pipewire', socket: '' }
+  const check = typeof options.exists === 'function' ? options.exists : socket_exists
+  const present = await Promise.resolve().then(() => check(path)).catch(the_false)
+  return present === true ? { name: 'audio', socket: path } : { name: 'pipewire', socket: '' }
 }
 
-export const create_native_backend = async () => {
-  const shim = await load_shim()
-  const call = await bind_symbols(shim.lib)
-  let live = false
-  let buffer = null
-  let scratch = null
-
-  const error_text = async () => {
-    const pointer = await call.error().catch(the_error)
-    if (pointer instanceof Error) return ''
-    return cstring(pointer).catch(as_empty)
+export const create_audio_backend = async (options = {}) => {
+  const selected = await select_backend(options).catch(the_error)
+  if (selected instanceof Error) return selected
+  if (selected.name === 'audio') {
+    const factory = typeof options.service === 'function' ? options.service : create_service_backend
+    const made = await Promise.resolve()
+      .then(() => factory({
+        env: options.env,
+        socket: selected.socket,
+        ...(options.service_options ?? {}),
+      }))
+      .catch(the_error)
+    return made instanceof Error ? made : named(made, 'audio')
   }
-
-  const detail = async () => {
-    const text = await error_text()
-    return text === '' ? '' : `: ${text}`
-  }
-
-  const open = async () => {
-    if (live) return null
-    const code = await call.open().catch(the_error)
-    if (code instanceof Error) return code
-    if (code < 0) return new Error(`audio: pipewire unavailable${await detail()}`)
-    buffer = await call.buffer()
-    live = true
-    return null
-  }
-
-  const poll = async () => {
-    const failure = await open()
-    if (failure !== null) return failure
-    const length = await call.snapshot().catch(the_error)
-    if (length instanceof Error) return length
-    if (length === 0) return null
-    if (length < 0) {
-      live = false
-      return new Error(`audio: snapshot failed${await detail()}`)
-    }
-    const bytes = await readMemory(buffer, length).catch(the_error)
-    return bytes instanceof Error ? bytes : parse_json(bytes)
-  }
-
-  const checked = async (promise, what) => {
-    const code = await promise.catch(the_error)
-    if (code instanceof Error) return code
-    return code < 0 ? new Error(`audio: ${what} failed${await detail()}`) : null
-  }
-
-  const reconcile = async () => {
-    if (!live) return null
-    return checked(call.reconcile(), 'reconcile')
-  }
-
-  const set_default = async (name, source) => checked(call.set_default(name, source ? 1 : 0), 'switch device')
-  const set_volume = async (id, linear) => checked(call.set_volume(id, Math.round(linear * MILLI)), 'set volume')
-  const set_mute = async (id, mute) => checked(call.set_mute(id, mute ? 1 : 0), 'set mute')
-  const set_profile = async (id, profile) => checked(call.set_profile(id, profile), 'set profile')
-  const set_port = async (id, index) => checked(call.set_port(id, index), 'set port')
-
-  const scratch_buffer = async () => {
-    if (scratch === null) scratch = shim.alloc(LEVEL_BYTES).catch(the_error)
-    const pointer = await scratch
-    if (!(pointer instanceof Error)) return pointer
-    scratch = null
-    return null
-  }
-
-  const readLevels = async () => {
-    if (!live) return null
-    const levels = await scratch_buffer()
-    if (levels === null) return null
-    const count = await call.levels(levels, LEVEL_COUNT).catch(the_error)
-    if (count instanceof Error || count !== LEVEL_COUNT) return null
-    const bytes = await readMemory(levels, LEVEL_BYTES).catch(the_error)
-    return bytes instanceof Error ? null : to_levels(bytes)
-  }
-
-  const release_scratch = async () => {
-    const pointer = scratch === null ? null : await scratch
-    scratch = null
-    if (pointer !== null && !(pointer instanceof Error)) await shim.free(pointer).catch(noop)
-  }
-
-  const close = async () => {
-    live = false
-    buffer = null
-    await release_scratch()
-    await call.close().catch(noop)
-    return null
-  }
-
-  return { open, poll, reconcile, close, readLevels, set_default, set_volume, set_mute, set_profile, set_port }
+  const factory = typeof options.pipewire === 'function' ? options.pipewire : create_native_backend
+  const made = await Promise.resolve()
+    .then(() => factory(options.pipewire_options ?? {}))
+    .catch(the_error)
+  return made instanceof Error ? made : named(made, 'pipewire')
 }

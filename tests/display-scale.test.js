@@ -37,7 +37,7 @@ const harness = ({ milli = 1000, wayland_error = false } = {}) => {
       clock += ms
     },
     change: (next) => {
-      file = scale(next)
+      file = typeof next === 'number' ? scale(next) : next
     },
   }
 }
@@ -100,4 +100,29 @@ test('missing xsettings support is not fatal either', async () => {
 test('current_scale defaults to 1x for a state that never saw a display file', () => {
   assert.equal(current_scale({}).milli, 1000)
   assert.equal(current_scale({ scale: scale(1250) }).milli, 1250)
+})
+
+test('a per-output scale change republishes even when the global milli is unchanged', async () => {
+  const h = harness()
+  await h.control.start()
+  h.change({ ...scale(1000), outputs: { 'DP-1': 1500 }, fallback: 1000 })
+  h.advance(5000)
+  const outcome = await h.control.tick()
+  assert.ok(outcome !== null, 'the file content changed')
+  assert.deepEqual(h.state.scale.outputs, { 'DP-1': 1500 })
+  assert.equal(h.state.scale.fallback, 1000)
+  assert.deepEqual(h.calls.wayland, [1000, 1000])
+  h.advance(5000)
+  assert.equal(await h.control.tick(), null, 'the same output map settles')
+})
+
+test('magnify keeps clients at 1x while displayScale keeps the configured outputs', async () => {
+  const h = harness()
+  h.state.view = { active: true }
+  h.change({ ...scale(1500), outputs: { 'DP-1': 2000 }, fallback: 1250 })
+  await h.control.start()
+  assert.equal(h.state.scale.milli, 1000, 'clients are told 1x in magnify')
+  assert.equal(h.state.scale.outputs, undefined)
+  assert.equal(h.state.displayScale.milli, 1500)
+  assert.deepEqual(h.state.displayScale.outputs, { 'DP-1': 2000 })
 })

@@ -4,7 +4,7 @@
 import { test, assert } from 'test:runner'
 import { create_state } from '../src/server/state.js'
 import { direct_scanout_eligible, software_cursor_visible } from '../src/backend/scanout.js'
-import { present_direct } from '../src/backend/direct.js'
+import { flush_direct_queue, present_direct } from '../src/backend/direct.js'
 import { change_property } from 'rt:x11/server/properties.js'
 
 const WIDTH = 16
@@ -269,6 +269,19 @@ await test('direct stays off while a composed frame owns the CRTC', async () => 
   state.backend.primeAwait = null
   state.backend.primeStaged = 1
   assert.equal(await present_direct(state, window, pixmap_for()), false, 'a prepared frame must flip first')
+})
+
+await test('a queued direct flip is dropped if the stack changed before it applies', async () => {
+  const state = state_for({ direct: null, directQueue: [], directPending: false, flipPending: false })
+  state.backend.primeAwait = null
+  state.backend.primeStaged = null
+  const window = fullscreen(state)
+  add_window(state, 0x400002, { height: 2 })
+  const pixmap = pixmap_for()
+  state.backend.directQueue.push({ entry: { retired: false }, window, pixmap, record: null })
+  await flush_direct_queue(state)
+  assert.equal(state.backend.direct, null, 'the occluded fullscreen window was not scanned out')
+  assert.equal(state.backend.lastDirectError, undefined, 'no KMS flip was attempted')
 })
 
 await test('an unmapped client is never scannable', () => {

@@ -168,6 +168,17 @@ await test('no selection owns nothing and calls no host command', async () => {
   assert.deepEqual(host.calls, [])
 })
 
+await test('pump calls dxwl_data_pump for queued non-blocking transfers', async () => {
+  const { bridge, host } = setup()
+  host.calls.length = 0
+  await bridge.pump()
+  assert.deepEqual(host.calls, [['data_pump']])
+  host.calls.length = 0
+  host.answer('data_pump', () => -1)
+  assert.equal(await bridge.pump(), -1, 'a host error is returned to the caller')
+  assert.deepEqual(host.calls, [['data_pump']])
+})
+
 await test('SELECTION makes the server the local owner and remembers the mimes', () => {
   const { state, selections, bridge } = setup()
   offer_and_select(bridge)
@@ -319,6 +330,64 @@ await test('a large Wayland answer is written with INCR chunks', async () => {
   delete_property(requestor, property)
   await bridge.sync()
   assert.equal(get_property(requestor, property).data.length, 0, 'zero-length terminator')
+  assert.equal(client.out.length, 1, 'one SelectionNotify for the whole transfer')
+})
+
+await test('DATA_OFFER events append mimes and DATA_OFFER_DONE completes the list', () => {
+  const { state, bridge } = setup()
+  bridge.handle({ type: EVENT_TYPES.DATA_OFFER, a: 11, b: 1, text: `${TEXT_UTF8}\n` })
+  bridge.handle({ type: EVENT_TYPES.DATA_OFFER, a: 11, b: 1, text: `image/png\n${TEXT_UTF8}\ntext/html` })
+  const collecting = bridge.offers.get(11)
+  assert.deepEqual(collecting.mimes, [TEXT_UTF8, 'image/png', 'text/html'], 'later offers append instead of overwriting')
+  assert.equal(collecting.done, false, 'the offer stays open until DONE')
+  bridge.handle({ type: EVENT_TYPES.DATA_OFFER_DONE, a: 11 })
+  assert.equal(bridge.offers.get(11).done, true)
+  bridge.handle({ type: EVENT_TYPES.SELECTION, a: 11 })
+  assert.deepEqual(bridge.state_of().waylandSelection.mimes, [TEXT_UTF8, 'image/png', 'text/html'])
+  const clipboard = state.atoms.intern('CLIPBOARD')
+  assert.ok(bridge.state_of().waylandSelection.mimes.includes('text/html'))
+  assert.ok(clipboard > 0)
+})
+
+await test('DATA_CANCELLED clears the offer and selection or the X data source', async () => {
+  const { state, selections, host, bridge } = setup()
+  offer_and_select(bridge, { offer: 7 })
+  bridge.handle({ type: EVENT_TYPES.DATA_CANCELLED, a: 7 })
+  assert.equal(bridge.offers.has(7), false, 'the cancelled offer is forgotten')
+  assert.equal(bridge.state_of().waylandSelection, null, 'the selection is gone')
+  assert.equal(selections.local.has(state.atoms.intern('CLIPBOARD')), false)
+
+  const owner = add_client(state, OWNER_CLIENT)
+  add_window(state, OWNER_WINDOW, OWNER_CLIENT)
+  host.answer('data_source', () => 9)
+  selections.owners.set(state.atoms.intern('CLIPBOARD'), { owner: OWNER_WINDOW, time: 1 })
+  await bridge.sync()
+  await finish_targets(state, selections, bridge, owner, ['UTF8_STRING', 'STRING'])
+  assert.equal(bridge.state_of().xSource.source, 9)
+  host.calls.length = 0
+  bridge.handle({ type: EVENT_TYPES.DATA_CANCELLED, a: 9 })
+  assert.equal(bridge.state_of().xSource, null, 'the host already dropped the source')
+  await bridge.sync()
+  assert.equal(host.calls.some(([name]) => name === 'data_source_destroy'), false)
+})
+
+await test('one tick pumps a bounded number of chunks, then finishes on the next', async () => {
+  const chunks = ['ab', 'cd', 'ef', 'gh', 'ij'].map((text) => encoder.encode(text))
+  const { state, selections, host, bridge } = setup(chunks)
+  const client = add_client(state, 6)
+  const requestor = add_window(state, 0x5100, 6)
+  host.answer('data_read', () => 42)
+  offer_and_select(bridge)
+  selections.installed.get(state.atoms.intern('CLIPBOARD'))(state, request_bytes(state, {
+    requestor: requestor.id, property: 'WL_PROP', target: 'UTF8_STRING',
+  }))
+  await settle()
+  await bridge.sync()
+  assert.equal(get_property(requestor, state.atoms.intern('WL_PROP')), null, 'the first tick is bounded')
+  assert.equal(client.out.length, 0)
+  await bridge.sync()
+  const property = get_property(requestor, state.atoms.intern('WL_PROP'))
+  assert.equal(decoder.decode(property.data), 'abcdefghij', 'the remaining chunks arrive next tick')
   assert.equal(client.out.length, 1, 'one SelectionNotify for the whole transfer')
 })
 

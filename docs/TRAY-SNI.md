@@ -1,142 +1,101 @@
 # TRAY-SNI — modern tray items over D-Bus
 
 Classic icons dock through XEmbed (`src/tray/dock.js`). Apps that link
-`libappindicator`/`libayatana` never touch XEmbed: they publish an
-`org.kde.StatusNotifierItem` object on the session bus and expect a
-`org.kde.StatusNotifierWatcher` to find them. This module is that watcher, plus
-the `com.canonical.dbusmenu` client that turns their menu into the tray kit's
-model.
+`libappindicator`/`libayatana` publish an `org.kde.StatusNotifierItem` object
+on the session bus and expect an `org.kde.StatusNotifierWatcher` to find them.
+`src/tray/sni/` is that watcher, the item cache and the
+`com.canonical.dbusmenu` client; the session worker is
+`src/subsystems/sni/`.
 
 ```
-  app ──RegisterStatusNotifierItem──▶ watcher ──GetAll──▶ item properties
+  app ──RegisterStatusNotifierItem──▶ watcher ──GetAll──▶ item properties/icons
                                       │  ▲
-                                      │  └──Activate / SecondaryActivate
-                                      └────GetLayout / Event ──▶ menu client
+                                      │  └──Activate / SecondaryActivate / Scroll
+                                      └────GetLayout / Event ──▶ menu model
 ```
 
 Everything talks to the injected `bus` (`src/dbus`, contract in `DBUS.md`); no
-socket, no clock, no service lookup lives here.
+socket, clock or service lookup lives here. The worker owns the bus names and
+the framed `$XDG_RUNTIME_DIR/dominux/sni/control` socket.
 
 ## Files
 
 | File | Responsibility |
 | --- | --- |
-| `src/tray/sni/icon.js` | `IconPixmap` (`a(iiay)`, network-order ARGB32) → straight RGBA, at most 22 px |
-| `src/tray/sni/menu.js` | `com.canonical.dbusmenu` layout → kit model, `Event` on selection |
-| `src/tray/sni/item.js` | one item's properties and click/menu methods |
-| `src/tray/sni/watcher.js` | owns the watcher name, registry of items, signals |
-| `src/tray/sni/index.js` | re-exports |
+| `src/tray/sni/props.js` | property parsing, tooltip and signal merge |
+| `src/tray/sni/icon.js` | `IconPixmap` (`a(iiay)`, network-order ARGB32) → straight RGBA, target-sized |
+| `src/tray/sni/item.js` | one item: base/overlay/attention/tooltip icons, compose, menu and clicks |
+| `src/tray/sni/menu.js` | dbusmenu client: recursive tree, icons, actions, revisions, layout updates |
+| `src/tray/sni/menu-tree.js` | pure `(ia{sv}av)` tree → kit model conversion |
+| `src/tray/sni/watcher.js` | watcher names, hosts, item registry, signals |
+| `src/subsystems/sni/index.js` | `sni` catalog worker, control socket, bar state pushes |
 
 ## Watcher
 
-```js
-import { create_watcher } from '../tray/sni/index.js'
-
-const watcher = create_watcher({ bus })
-await watcher.start()           // requests org.kde.StatusNotifierWatcher
-await watcher.pump()            // once per bar tick (delegates to bus.pump)
-watcher.items()                 // plain records, see below
-await watcher.menu_for(key)     // kit model or Error
-await watcher.activate(key, x, y)
-await watcher.secondary(key, x, y)
-await watcher.select(key, action)
-await watcher.stop()            // unsubscribes and releases the name
-```
-
-Served on `/StatusNotifierWatcher`:
+`create_watcher({ bus, icon_resolver, icon_target, milli, icon_theme })` serves
+both `org.kde.StatusNotifierWatcher` and the legacy
+`org.freedesktop.StatusNotifierWatcher` on `/StatusNotifierWatcher`:
 
 | Member | Reply |
 | --- | --- |
-| `RegisterStatusNotifierItem(s)` | — (key announced) |
-| `RegisterStatusNotifierHost(s)` | — |
+| `RegisterStatusNotifierItem(s)` | — (item registered) |
+| `RegisterStatusNotifierHost(s)` | — (host tracked; host signals emitted) |
 | `RegisteredStatusNotifierItems` | `as` of `service:path` keys |
 | `IsStatusNotifierHostRegistered` | `b` |
 | `ProtocolVersion` | `i` = 0 |
 
-`RegisterStatusNotifierItem` takes either a bus name (path
-`/StatusNotifierItem`) or an object path, which is resolved against the
-caller's unique name. A successful registration fetches
-`org.freedesktop.DBus.Properties.GetAll` from `org.kde.StatusNotifierItem`,
-falling back to `org.freedesktop.StatusNotifierItem`, then emits
-`StatusNotifierItemRegistered(s)` with the key. `NewIcon`, `NewTitle`,
-`NewStatus` and `NewToolTip` from that sender re-read the properties;
-`NameOwnerChanged` with an empty new owner removes every item of the service
-and emits `StatusNotifierItemUnregistered`.
+`RegisterStatusNotifierItem` accepts a bus name (`/StatusNotifierItem`) or an
+object path resolved against the caller's unique name. Registration fetches
+`Properties.GetAll` from `org.kde.StatusNotifierItem`, falling back to
+`org.freedesktop.StatusNotifierItem`, then emits
+`StatusNotifierItemRegistered(s)`. Item signals (`NewIcon`, `NewTitle`,
+`NewStatus`, `NewToolTip`, attention/overlay changes) re-read properties;
+`NameOwnerChanged` cleanup removes vanished items and hosts and emits the
+matching unregistered signals. Item ownership is resolved through
+`GetNameOwner` and signal rules use the unique owner.
 
-The watcher assumes the bus API in `DBUS.md` plus inbound method calls:
+The worker adds item commands (`icon_activate`, `icon_secondary`, `menu_open`,
+`menu_action`, `menu_about_to_show`, `summary`) and pushes state/icons over
+the framed IPC (`src/tray/ipc/`); see [`TRAY.md`](./TRAY.md).
 
-```js
-bus.on({ type: 'method_call', path, interface }, handler)   // handler: { sender, serial, member, body }
-bus.send({ type: 'method_return', destination, replySerial, signature, body })
-bus.send({ type: 'error', destination, replySerial, errorName, signature: 's', body: [reason] })
-```
+## Item record and icons
 
-Item signals are subscribed per service (rule `{ sender }`) so the daemon
-resolves well-known names; the tests drive the same rules directly.
+Item records carry `key` (`service:path`), `id`, `title`, `status`
+(`Active`/`Passive`/`NeedsAttention`), base `icon`/`glyph`, `overlay`/`attention`
+icons, tooltip (`title`, `description`, icon) and menu availability.
 
-## Item record
+Icons resolve in order:
 
-```js
-{ id, key, title, status, icon, glyph }
-```
-
-| Field | Meaning |
-| --- | --- |
-| `key` | `service:path`, the unique handle used by every watcher method |
-| `id` | the item's `Id` property, falling back to `key` |
-| `title` | `Title`, falling back to `Id`, then the service |
-| `status` | `Active` \| `Passive` \| `NeedsAttention` (unknown → `Passive`) |
-| `icon` | `{ width, height, rgba }` straight RGBA or `null` |
-| `glyph` | `󰐃` when there is no pixmap, otherwise `''` |
-
-`status` is raw; tone mapping (`Active` → good, `NeedsAttention` → warn, …) is
-the bar's decision. `IconName` is kept on the item but is never resolved: the
-bar paints the decoded pixmap or the glyph.
-
-## Icons
-
-`IconPixmap` is an array of `[width, height, bytes]`, each pixel a
-network-order ARGB32 word. `decode_pixmap` swaps to RGBA; `decode_icon` picks
-the pixmap whose long side is closest to 22 px, then, when every candidate is
-larger, box-filters the chosen one down to 22 px (premultiplied averaging, so
-transparent pixels do not drag colours towards black). No valid pixmap → `null`.
+1. `IconPixmap` arrays (network-order ARGB32) → straight RGBA, scaled to the
+   bar target (`target_size` from bar height and display `milli`);
+2. `IconName`/`OverlayIconName`/`AttentionIconName`/tooltip names through the
+   `src/icon/` theme resolver (`IconThemePath`, `IconThemePath` menu property,
+   XDG theme inheritance, symbolic tinting, LRU cache);
+3. base + attention + overlay composition (`src/icon/composite.js`);
+4. a Nerd Font glyph fallback when no icon decodes.
 
 ## Menus
 
-`menu_for(key)` returns the kit model from `provider.js`:
+`menu_for(key)` returns the kit model. `menu-tree.js` converts the recursive
+`(ia{sv}av)` layout: nested `children-display: submenu` nodes become kit
+submenus, separators become empty label rows, radio/toggle states map to
+`radio`/`toggle` with `checked`, disabled/dropped visibility are honoured,
+`icon-data` and `icon-name` (theme-resolved to data URIs) feed row icons, and
+shortcuts/mnemonics are preserved. Every clickable row encodes
+`menu:<id>` / `menu:<id>:opened` / `menu:<id>:closed` actions.
 
-* root children keep their order; a `children-display: 'submenu'` child
-  becomes a `section` titled with that node's label and its children become
-  rows (one level deep — deeper submenus stay plain rows);
-* `type: 'separator'` becomes a `label` row with an empty label;
-* `toggle-type: 'radio'` → `radio`, any other `toggle-type` → `toggle`, with
-  `toggle-state: 1` as `checked`;
-* `enabled: false` → `disabled`; `visible: false` → dropped;
-* `icon-name` → the row's `icon` glyph: a per-kind Nerd Font fallback
-  (action `󰅂`, toggle `󰄬`, radio `󰄯`) because icon themes are not resolved;
-* every clickable row's action is `menu:<itemId>`; `menu_for` may be used for
-  both left and right click.
-
-Opening a menu calls `AboutToShow(0)` once (it is skipped after the first
-refusal), then `GetLayout(0, -1, [])`. Selection sends
-
-```js
-Event(itemId, 'clicked', { signature: 'i', value: 0 }, (now() >>> 0))
-```
-
-on the item's `Menu` path and resolves `true` or the bus `Error`. Unknown
-actions and items are returned as `Error` values, never thrown.
+Opening a menu calls `AboutToShow(0)` once (per-node `AboutToShow` and
+`AboutToShowGroup` on demand), then `GetLayout`. It subscribes to
+`LayoutUpdated` and `ItemsPropertiesUpdated`, caches up to eight revisions,
+and sends `Event(id, 'clicked'|'opened'|'closed', ...)` back to the item's
+`Menu` path. Unknown actions/items return `Error` values, never throw.
 
 ## Wiring in the bar
 
-1. `const watcher = create_watcher({ bus })`, `await watcher.start()` once,
-   `await watcher.pump()` inside the tick (the same pump that services calls
-   and signals).
-2. Paint `watcher.items()` after the provider strip: `icon.rgba` when present,
-   else `glyph` in the bar font, tinted by `status`.
-3. Left click → `watcher.activate(key, x, y)` **or** `menu_for(key)` when the
-   item sets `ItemIsMenu`; right click → `watcher.menu_for(key)` through the
-   popup host; page actions come back as `menu:<id>` and go to
-   `watcher.select(key, action)`.
-4. The watcher is optional: with no bus, the bar keeps its providers and the
-   XEmbed dock exactly as they are.
+In a session the `sni` worker owns the watcher and bus names; the bar's service
+backend consumes `sni/control` and paints items after the provider strip on
+every panel (primary XEmbed dock only). Embedded fallback keeps the watcher in
+the primary bar process. The watcher fails cleanly (`name-taken`) when another
+owner already holds either watcher name, and an opt-in D-Bus activation file is
+installed with `dominux subsystem install --activation`. See [`TRAY.md`](./TRAY.md)
+for service mode, multi-output placement and tests.

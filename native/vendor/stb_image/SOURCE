@@ -1,0 +1,9 @@
+Name: stb_image
+Version: 2.34
+Upstream: https://github.com/nothings/stb
+Upstream file: stb_image.h
+Pinned commit: 21866938dc8288aec83f31bb02e655a0d3847cd7
+Source URL: https://raw.githubusercontent.com/nothings/stb/21866938dc8288aec83f31bb02e655a0d3847cd7/stb_image.h
+Source SHA-256: dfc2aadda6295f67f677587773f25e5bf8c8ad427ed0db7c518525c91e72e020
+License: MIT (alternatively Public Domain)
+Local changes: none (unmodified upstream header)

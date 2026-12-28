@@ -17,6 +17,10 @@ dominux install          install this tree into ~/.local
 dominux update           fetch, verify and install a release
 dominux verify           re-hash the installed tree against the manifest
 dominux service ...      systemd user units
+dominux subsystem ...    list, inspect or plan the session subsystems
+dominux audio ...        control the built-in sound server
+dominux seat ...         read the multiseat config and per-seat plan
+dominux mesh ...         control the mesh window proxy service
 dominux doctor           inspect the machine and the install
 dominux help [command]   general or per-command help
 dominux version
@@ -98,6 +102,8 @@ signature cannot be verified. The build side signs with
 dominux session --plan
 dominux session --session minimal
 dominux session --nested
+dominux session --wayland
+dominux session --dbus=builtin
 dominux session --attach :1 --session dominux --user alice
 ```
 
@@ -122,10 +128,17 @@ under `~/.config/dominux/sessions/`:
 ```
 
 Components (`wm`, `launcher`, `terminal`, `dbus`, `sound`, `portal`, `secrets`,
-`wallpaper`) are resolved as **inherit → system → bundle → missing**. Nested
-sessions inherit the host bus and sound server; `--inherit` forces that and
-`--bundle` prefers `share/dominux/contrib/bundle/<id>/`. `--plan` prints the result.
-See [`BUNDLES.md`](./BUNDLES.md).
+`wallpaper`) are resolved as **inherit → builtin → system → bundle → missing**;
+a disabled component is reported as `disabled`. The default full session uses
+the built-in `dbus` worker on `<runtime>/bus`; nested sessions inherit the host
+bus and sound server. `--inherit` forces inheritance, `--builtin` prefers a
+built-in worker, `--system` skips built-in workers, and `--bundle` prefers
+`share/dominux/contrib/bundle/<id>/`. `--dbus=builtin` selects the built-in
+session bus explicitly and `--dbus=external` skips it in favour of a host
+`dbus-daemon`; `"services": {"dbus": "off"}` disables it. The bus is non-fatal
+and becomes ready through `$NOTIFY_SOCKET`; a failed bus logs and degrades its
+dependents without ending the session or the X server. `--plan` prints the
+result. See [`BUNDLES.md`](./BUNDLES.md) and [`DBUS.md`](./DBUS.md).
 
 A profile with `"bar": true` also starts `dominux bar` on the session display.
 The generated i3 config has no `bar {}` block, so i3bar/i3status are not used;
@@ -135,7 +148,23 @@ the dominux bar is a dock window and i3 reserves its strut. `bare` sets
 Flags override the profile: `--session NAME`, `--wm NAME` (`none` to skip),
 `--apps a,b`, `--nested` (host X instead of DRM/KMS), `--headless`,
 `--refresh HZ`, `--service` (keep the server alive when a child exits),
-`--plan` and `--dry-run` (print the exact command line).
+`--wayland` (serve the waylandX socket and export `WAYLAND_DISPLAY` /
+`XDG_SESSION_TYPE=wayland` to apps; the same as `session.json{"wayland":true}`),
+`--dbus=builtin|external`, `--builtin` / `--system` / `--bundle` / `--inherit`,
+`--plan` and `--dry-run` (print the exact command line). `--wayland` runs
+only when `libdominux-wl.so.1` is present; otherwise the session stays X11.
+
+Seat and fast-switch flags feed the server through `tools/session/seat.js`:
+`--seat NAME`, `--cards LIST` (alias `--card`), `--outputs LIST` (alias
+`--output`), `--inputs LIST` (alias `--input`), `--vt N|none`,
+`--vt-mode handover|seat|none`, `--auth FILE` (alias `--auth-file`),
+`--auth-dir DIR`, `--display-file PATH`, `--lease`, `--lease-fd N`,
+`--lease-socket PATH`, `--no-auto-activate`/`--auto-activate`. `--own-server`
+marks the session as the server owner (the DM sets `DOMINUX_OWN_SERVER=1`): with
+an auth file it drops the default `-noauth`, and it cannot be combined with
+`--attach`. `--park` (and `--fast-switch`) keep a `handover`/`seat` server on its
+VT, display and cookies after logout so the same seat can resume it through
+logind or VT activation (see `dominux dm`).
 
 `--attach :N` (or `--existing`, which reads `$DISPLAY`) joins an X server
 someone else started — the display manager does this. The socket must already
@@ -298,11 +327,65 @@ dominux service log
 Units are written to `~/.config/systemd/user`:
 
 - `dominux.service` — `dominux session --service`, restart on failure.
+- `dominux-dbus.service` + `dominux-dbus.socket` — the built-in session bus, or
+  the opted-in `dominux-dbus-system.{service,socket}` pair for the system bus.
+- `dominux-audio.service` + `dominux-audio.socket` — the built-in sound server.
 - `dominux-update.service` + `dominux-update.timer` — a daily update check
   (`Persistent=true`, randomised by up to 6 h).
 
+The catalog-derived units are installed with the real prefix and `Type=notify`
+readiness; the session supervisor owns the session socket and keeps it across
+worker restarts. `dominux subsystem install --scope=system` installs
+`dominux-dbus-system.*` and `dominux-bluetooth.service` only when explicitly
+requested. See [`systemd/README.md`](../systemd/README.md).
+
 `--scope=system` writes to `/etc/systemd/system` through `sudo`;
 `--dry-run` prints the units and commands without writing.
+
+## Subsystems, audio, bluetooth, seat and mesh
+
+```sh
+dominux subsystem list|status [NAME…]|plan|start|stop|restart|log|install|doctor ...
+dominux audio status|devices|default|volume|mute|profile|port|move|load-module|unload-module|suspend|rescan
+dominux seat list|plan|status [SEAT]|config
+dominux mesh status|list|share WINDOW|open WINDOW --peer NAME|move WINDOW --to NAME|service
+```
+
+- `subsystem` owns the catalog lifecycle: `list` resolves each service's mode,
+  manager and scope; `status` reads the control socket, systemd, `services.json`
+  or the catalog; `plan` prints the dependency order. Mutations (`start`,
+  `stop`, `restart`, `enable`, `disable`), `log`, `install`, `uninstall` and
+  `doctor` follow the same names. `install`/`uninstall` accept `--scope=user|system`
+  and `--dry-run`; `--json` is accepted throughout.
+- `audio` talks to the built-in sound server's control socket
+  (`$XDG_RUNTIME_DIR/dominux/audio/control`, or `--socket PATH`): device/profile
+  changes, stream moves, null-sink modules (`load-module`/`unload-module`),
+  suspend/resume and `rescan`; flags select `--source`, `--stream`, `--name`,
+  `--index`, `--direction` and `--pause`. `dominux audio status` prints stats,
+  latency/RT/mlock, xruns and Bluetooth A2DP node counts.
+- Bluetooth has no separate CLI verb: lifecycle is
+  `dominux subsystem start|stop|status|install bluetooth` (the built-in
+  `bluetooth` worker is system scope, requires `dbus-system`, serves
+  `org.bluez`, and keeps its store in `/var/lib/dominux/bluetooth`). Optional
+  profiles stay off unless enabled: `DOMINUX_BT_HFP=1`, `DOMINUX_BT_OBEX=1`,
+  `DOMINUX_BT_PAN=1`; `DOMINUX_BT_ADAPTER=N` pins the controller and
+  `DOMINUX_BT_BUS_ADDRESS` / `DOMINUX_BT_BUS` override the bus. `doctor` reports
+  the `bluetooth-m6` and `bluetooth-audio` rows.
+- `seat` reads `/etc/dominux/seats.json` (`--config PATH`) and per-seat runtime
+  records under `/run/dominux/seats/` (`--run-dir DIR`): `list` merges config and
+  state, `plan` assigns displays/VTs/cards/connectors/inputs/leases, `status`
+  filters one seat with `--seat NAME` and `config` prints the parsed file. The
+  root DM coordinator spawns one worker per seat and hosts the shared-GPU lease
+  broker at `/run/dominux/seatd.sock`; there is no separate seat daemon.
+- `mesh` talks to the user-scope mesh agent over
+  `$XDG_RUNTIME_DIR/dominux/mesh/control` (`--socket PATH`) and manages
+  `~/.config/dominux/mesh.json` (0600, `--config PATH`). `service init --id NAME`
+  writes the config with `--listen HOST:PORT` (default `127.0.0.1:7444`),
+  `--bind HOST` (host bind override; IPv4/IPv6/hostname) and `--auth cookie|none`
+  (local X11 MIT-MAGIC-COOKIE policy). A non-loopback bind is explicit and
+  warns; it requires cookie auth, and wildcard binds warn separately. Start the
+  agent with `dominux subsystem start mesh`; `doctor` reports `mesh-policy`,
+  `x11-bind`, `seat-auth` and `legacy-deps`.
 
 DRM/KMS needs access to `/dev/dri/card0` (usually the `video`/`render` groups)
 and the seat. If the user manager runs outside the seat, use the embedded rig
@@ -332,17 +415,18 @@ Access control is enabled by default and `xhost` speaks the normal protocol.
 `-input` is how two sessions split one machine's keyboards/pointers. See
 [NETWORK.md](./NETWORK.md) for the security model.
 
-Two DRM devices make two independent seats today; each instance owns its own
-cursor, focus, display number and input set:
+Separate DRM devices make independent seats; each instance owns its own cursor,
+focus, display number and input set, and a shared card can be split with KMS
+leases through the DM coordinator (see `dominux seat` above):
 
 ```sh
 bin/dominux --server -- -card /dev/dri/card0 -input 'event3,event5' :0
 bin/dominux --server -- -card /dev/dri/card1 -input 'event4,event6' :1
 ```
 
-One card with several outputs is not a seat split yet; the backend scans out one
-CRTC. XInput2 masters exist (`xinput create-master`, `xinput attach`), but input
-still routes to the core pointer/keyboard pair.
+`dominux seat plan` reads `/etc/dominux/seats.json` and produces the per-seat
+card/output/input/VT/lease environment. XInput2 masters exist (`xinput
+create-master`, `xinput attach`), while core input still routes per server.
 
 ## Doctor
 
@@ -352,10 +436,24 @@ dominux doctor --json
 ```
 
 Checks: Linux; `/dev/dri/card0` readable; `video`/`render` membership; Vulkan
-loader and at least one ICD; `jsrex` and the native shim libraries; a writable
-`/tmp/.X11-unix`; the systemd user manager; install integrity (manifest plus
-the first mismatch); and the session config. Exit status is 0 only when every
-check passes.
+loader and at least one ICD; resolved libraries and `native-libs` (manifest
+presence/hash, optional libs degraded); `modules`; `third-party` notices;
+`optional-deps`; `vendor-rung` (vendored wayland+libffi static); `native-sizes`;
+`audio-service`, `audio-backend` (native engine, ALSA via `dlopen`, kernel sound,
+`/dev/snd`) and `audio-a2dp`; `bluetooth-m6` (catalog/scope, mgmt native lib,
+adapter count, bluez bus, vhci) and `bluetooth-audio`; `tray-services`
+(notify/sni catalog `0600` control sockets, bar XEmbed dock, icon/popup libs);
+`wayland-policy` and `wayland-host` (native lib, socket, vendored rung);
+`mesh-policy` (0600 config, weak peer tokens, control/state, bind/auth warnings)
+and `x11-bind` (loopback/network/wildcard, `-noauth`, Xauthority, xhost/access
+control); `seat-config` (per-seat display/VT/card/input isolation),
+`seat-devices` (sysfs/udev parser/netlink/`ID_SEAT`), `seat-leases` (lease socket
+and kernel DRM lease support), `seat-logind`, `seat-auth` (root/user cookie
+separation); `legacy-deps` (no libudev/Avahi required); `/tmp/.X11-unix`; the
+systemd user manager; the service rows (`service-manager`, `services`,
+`service-sockets`, `caps-devices`, `cgroups`, `unit-drift`); input devices;
+session components; install integrity (manifest plus the first mismatch); and
+the session config. Exit status is 0 only when every check passes.
 
 ## Launcher
 

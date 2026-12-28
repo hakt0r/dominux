@@ -45,8 +45,14 @@ const options_of = (raw) =>
 const FIELD_KINDS = Object.freeze(['input', 'secret', 'select'])
 const value_of = (raw) => (FIELD_KINDS.includes(raw.kind) ? text_of(raw.value) : optional_unit(raw.value))
 
-export const normalize_item = (raw = {}) =>
-  Object.freeze({
+const submenu_of = (raw) => {
+  if (!Array.isArray(raw) || raw.length === 0) return EMPTY_OPTIONS
+  return Object.freeze(raw.map((entry) =>
+    Array.isArray(entry) ? section('', entry) : section(entry?.title ?? '', entry?.items ?? [])))
+}
+
+export const normalize_item = (raw = {}) => {
+  const normalized = {
     kind: KINDS.includes(raw.kind) ? raw.kind : 'action',
     action: text_of(raw.action),
     name: text_of(raw.name),
@@ -60,7 +66,17 @@ export const normalize_item = (raw = {}) =>
     tone: tone_of(raw.tone),
     checked: optional_flag(raw.checked),
     disabled: raw.disabled === true,
-  })
+  }
+  const image = text_of(raw.image)
+  if (image !== '') normalized.image = image
+  const mnemonic = text_of(raw.mnemonic)
+  if (mnemonic !== '') normalized.mnemonic = mnemonic
+  const accessible = text_of(raw.accessible)
+  if (accessible !== '') normalized.accessible = accessible
+  const submenu = submenu_of(raw.submenu)
+  if (submenu.length > 0) normalized.submenu = submenu
+  return Object.freeze(normalized)
+}
 
 export const item = (raw) => normalize_item(raw)
 

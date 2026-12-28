@@ -10,6 +10,8 @@ export const DEFAULT_CONFIG = Object.freeze({
   width: 0,
   position: 'top',
   tray: true,
+  dock: true,
+  tray_mode: 'auto',
   dock_width: 96,
   notifications: true,
   sni: true,
@@ -44,6 +46,8 @@ const theme_of = (raw) => {
   return theme
 }
 
+const TRAY_MODES = Object.freeze(['auto', 'embedded', 'service'])
+
 export const normalize_config = (raw = {}, overrides = {}) => {
   const merged = { ...DEFAULT_CONFIG, ...(raw ?? {}), ...(overrides ?? {}) }
   return {
@@ -53,6 +57,8 @@ export const normalize_config = (raw = {}, overrides = {}) => {
     width: clamp(merged.width, ...LIMITS.width, DEFAULT_CONFIG.width),
     position: POSITIONS.includes(merged.position) ? merged.position : DEFAULT_CONFIG.position,
     tray: merged.tray !== false,
+    dock: merged.dock !== false,
+    tray_mode: TRAY_MODES.includes(merged.tray_mode) ? merged.tray_mode : DEFAULT_CONFIG.tray_mode,
     dock_width: clamp(merged.dock_width, ...LIMITS.dock_width, DEFAULT_CONFIG.dock_width),
     notifications: merged.notifications !== false,
     sni: merged.sni !== false,

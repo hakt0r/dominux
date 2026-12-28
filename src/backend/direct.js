@@ -144,6 +144,7 @@ const hand_off = (target, source, pixmap) => {
 const apply_direct_flip = async (target, entry, window, pixmap, record = null) => {
   const backend = target.backend
   if (entry.retired === true) return false
+  if (direct_scanout_eligible(target, window, pixmap) !== true) return false
   const flipped = await direct_flip(target, entry).catch(the_error)
   if (flipped !== true) return false
   trace('direct', () => ({ window: window.id, pixmap: pixmap.id, modifier: String(pixmap.modifier ?? 0n) }))
@@ -154,6 +155,7 @@ const apply_direct_flip = async (target, entry, window, pixmap, record = null) =
     fbId: entry.fbId, entry, window: window.id, windowRecord: window,
     pixmap: pixmap.id, pixmapRecord: pixmap, source, record,
   }
+  backend.primeStaged = null
   mark_direct_flip(backend, entry)
   if (backend.directLogged !== true) {
     backend.directLogged = true
@@ -208,12 +210,10 @@ export const flush_direct_queue = async (target) => {
   if (!Array.isArray(backend.directQueue)) backend.directQueue = []
   if (backend.directPending === true || backend.flipPending === true) return null
   if (backend.primeAwait !== null && backend.primeAwait !== undefined) return null
-  if (backend.primeStaged !== null && backend.primeStaged !== undefined) return null
   while (backend.directQueue.length > 0) {
     const queued = backend.directQueue.shift()
     if (!queued_alive(target, queued)) continue
-    await apply_direct_flip(target, queued.entry, queued.window, queued.pixmap, queued.record)
-    return null
+    if (await apply_direct_flip(target, queued.entry, queued.window, queued.pixmap, queued.record)) return null
   }
   return null
 }

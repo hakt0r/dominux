@@ -1,10 +1,11 @@
-// audio — the PipeWire provider. The native client owns the graph connection
-// and pushes one snapshot per change; this module only polls that snapshot and
-// turns it into a bar element and a menu.
+// audio — the PipeWire provider. The backend owns the graph connection (native
+// PipeWire or the builtin audio service control socket) and pushes one snapshot
+// per change; this module only polls that snapshot and turns it into a bar
+// element and a menu.
 
 import { create_provider } from '../provider.js'
 import { parse_action } from './actions.js'
-import { create_native_backend } from './backend.js'
+import { create_audio_backend } from './backend.js'
 import { audio_menu } from './menu.js'
 import { next_expansion } from './nav.js'
 import { perform } from './perform.js'
@@ -18,16 +19,24 @@ const ICON = '󰕾'
 const CLOSES = Object.freeze(['sink', 'source', 'profile', 'port'])
 
 const the_error = (error) => error
+const name_of = (backend) => (typeof backend?.name === 'string' && backend.name !== '' ? backend.name : 'pipewire')
 
-export const create_audio = ({ backend = null, interval = AUDIO_INTERVAL } = {}) => {
+export const create_audio = ({
+  backend = null,
+  interval = AUDIO_INTERVAL,
+  backend_factory = create_audio_backend,
+  ...backend_options
+} = {}) => {
   let state = empty_state()
   let failure = ''
   let action_failure = ''
   let client = backend
+  let backend_name = name_of(backend)
+  let offline = false
   let reconciled = null
   let blocked = 0
   let expanded = ''
-  let levels = null
+  let levels = undefined
 
   const shown = () => action_failure || failure
 
@@ -38,27 +47,32 @@ export const create_audio = ({ backend = null, interval = AUDIO_INTERVAL } = {})
   }
 
   const adopt_levels = (value) => {
-    levels = value
+    levels = value === null || value === undefined ? undefined : value
   }
 
   const ensure = async (now) => {
     if (client !== null) return client
     if (now < blocked) return null
-    const made = await create_native_backend().catch(the_error)
-    if (made instanceof Error) {
-      failure = made.message
+    const made = await Promise.resolve().then(() => backend_factory(backend_options)).catch(the_error)
+    if (made instanceof Error || made === null || made === undefined) {
+      failure = made instanceof Error ? made.message : 'audio: backend unavailable'
+      offline = true
       blocked = now + RETRY_MS
       return null
     }
     client = made
+    backend_name = name_of(made)
     return client
   }
 
   const adopt = (raw) => {
-    if (raw instanceof Error) failure = raw.message
-    else if (raw !== null) {
+    if (raw instanceof Error) {
+      failure = raw.message
+      offline = true
+    } else if (raw !== null && raw !== undefined) {
       state = normalize_state(raw)
       failure = ''
+      offline = false
     }
   }
 
@@ -67,7 +81,7 @@ export const create_audio = ({ backend = null, interval = AUDIO_INTERVAL } = {})
     if (live === null) return
     if (reconciled === null || now - reconciled >= RECONCILE_MS) {
       reconciled = now
-      await live.reconcile().catch(the_error)
+      if (typeof live.reconcile === 'function') await live.reconcile().catch(the_error)
     }
     adopt(await live.poll().catch(the_error))
     adopt_levels(await read_levels())
@@ -77,26 +91,27 @@ export const create_audio = ({ backend = null, interval = AUDIO_INTERVAL } = {})
     const next = next_expansion(expanded, action)
     if (next !== null) {
       expanded = next
-      return
+      return true
     }
     const parsed = parse_action(action)
     if (parsed === null) {
       action_failure = `unknown action: ${action}`
-      return
+      return false
     }
     const live = await ensure(Date.now())
-    if (live === null) return
+    if (live === null) return false
     const result = await perform(parsed, state, live).catch(the_error)
     if (result instanceof Error) {
       action_failure = result.message
-      return
+      return false
     }
     state = result.state
     if (CLOSES.includes(parsed.kind)) expanded = ''
-    action_failure = result.error === null ? '' : result.error.message
+    action_failure = result.error === null || result.error === undefined ? '' : result.error.message
+    return result.error === null || result.error === undefined
   }
 
-  return create_provider({
+  const provider = create_provider({
     id: 'audio',
     title: TITLE,
     icon: ICON,
@@ -104,9 +119,16 @@ export const create_audio = ({ backend = null, interval = AUDIO_INTERVAL } = {})
     update: load,
     element: () => {
       read_levels().then(adopt_levels, the_error)
-      return audio_element(state, shown(), levels)
+      return audio_element(state, shown(), levels, offline)
     },
-    menu: () => audio_menu(state, { failure: shown(), expanded }),
+    menu: () => audio_menu(state, { failure: shown(), expanded, backend: backend_name }),
     act,
+  })
+
+  return Object.freeze({
+    ...provider,
+    async act(action, fields = null) {
+      return await act(String(action), fields) === true
+    },
   })
 }

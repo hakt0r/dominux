@@ -25,24 +25,48 @@ terminal, browser, video, games and the bundled bar/launcher/tray/notifier.
   [`docs/DAILY-RUN.md`](./docs/DAILY-RUN.md).
 - Session profiles and systemd display manager; native Wayland clients; bar,
   launcher, notifications, tray and XSETTINGS.
+- Built-in service model: catalog, resolver, supervisor, socket activation,
+  systemd unit rendering, control/health and doctor rows (`dominux subsystem`),
+  with built-in catalog workers for `dbus` (session and opt-in system bus),
+  `audio`, `bluetooth`, `notify`, `sni` and `mesh`, plus the `dbus-system`
+  opt-in system bus.
+- Built-in sound server (`audio` worker + `libdominux-audio.so.1`): PulseAudio
+  native and PipeWire native subsets, ALSA PCM via `dlopen`, mixing/resampling,
+  cards/profiles/ports, hotplug, null modules, control socket/CLI and A2DP
+  nodes — see [`docs/AUDIO.md`](./docs/AUDIO.md).
+- Bluetooth stack (`bluetooth` worker + `libdominux-bt.so.1`): kernel mgmt/HCI
+  control, adapters, discovery, pairing/agents, classic HID and BLE HOGP/GATT,
+  A2DP/AVRCP/SBC, optional HFP/OBEX/PAN, and BlueZ-compatible `org.bluez` D-Bus
+  — checklists in [`docs/BLUETOOTH.md`](./docs/BLUETOOTH.md).
+- Tray split into isolated `notify` and `sni` services with framed control
+  sockets, full SNI/dbusmenu, icon decoding/theme pipeline
+  (`libdominux-icon.so.1`), offscreen popup host (`libdominux-popup.so.1`),
+  multi-output panels and full XEmbed dock — see [`docs/TRAY.md`](./docs/TRAY.md).
+- Wayland host (`waylandX`): `xdg-shell`, outputs, dmabuf, subsurfaces/popups,
+  data device + primary selection + DnD, touch/gestures/constraints/text-input,
+  activation/icons/idle, capture/screencopy (gated), layer-shell (gated) with
+  vendored static `libwayland-server` 1.26 + `libffi` 3.4.6 — see
+  [`docs/WAYLAND.md`](./docs/WAYLAND.md).
+- Multiseat/multiuser/mesh: XInput2 master pairs, seat config/plan/state,
+  per-seat DM workers with separate cookies/displays/VTs, sysfs+netlink+udev
+  discovery (no libudev), logind device fds, shared-GPU DRM leases through the
+  DM coordinator, parked fast-switch servers, and the rootless mesh proxy agent
+  (loopback-default bind policy, HMAC tokens, own mDNS, no Avahi).
 
 ## Open
 
 - **Composite**: real backing storage and redirection for `RedirectWindow` and
   `NameWindowPixmap` (external compositors and window-capture tools).
 - **Xv** (`PutImage` / `ShmPutImage`) for legacy video outputs.
-- **XI2 touch and gesture events** (TouchBegin/Update/End, pinch/swipe) and
-  pointer barriers (`XFixes` barriers + `XIBarrierReleasePointer`).
+- **XI2 touch event delivery** (TouchBegin/Update/End, ownership/raw) — pointer
+  barriers (`XFixes` barriers + `XIBarrierReleasePointer`) are implemented.
 - **Runtime layout switching** through `XKB GetKbdByName` (`setxkbmap`); the
   startup layout and `SetMap`/`SetCompatMap` uploads already work.
-- **RANDR hotplug through udev** for output discovery beyond DRM hotplug events
-  (the current path is event-driven with an 80 ms debounce, one 350 ms retry
-  and a 5 s fallback), and output property/mode mutation requests.
-- **Multi-seat / per-master routing**: the device tree is real, but input still
-  targets the core pointer/keyboard pair.
-- **Wayland** drag-and-drop and primary-selection protocols.
-- **GPU process isolation** (protocol parsing in its own isolate) and live
-  migration of a seat between instances.
+- **RANDR hotplug discovery beyond DRM events** (udev/sysfs) and output
+  property/mode mutation requests.
+- **GPU/process isolation** (protocol parsing in its own isolate) and the
+  end-to-end migration endpoint/socket handoff (snapshot, wire, plan and restore
+  modules exist; see [`docs/MIGRATION.md`](./docs/MIGRATION.md)).
 
 ## Non-goals
 

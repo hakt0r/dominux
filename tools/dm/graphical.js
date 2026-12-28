@@ -2,7 +2,7 @@
 // greeter, attaches the chosen session to that display, and returns to the
 // greeter when the session ends.
 
-import { readFile, readDir, remove } from 'rt:io'
+import { env, readFile, readDir, remove } from 'rt:io'
 import { Command } from 'rt:process'
 import { onSignal, SIG } from 'rt:os'
 import { effect } from 'rt:signals'
@@ -14,17 +14,17 @@ import { kill_quietly } from '../session/children.js'
 import { DEFAULT_SESSION } from '../session/profile.js'
 import { wait_for } from '../session/wait.js'
 import { display_of, login_account, parse_action, select_mode } from './actions.js'
-import { cookie_path, create_cookie, give_cookie } from './cookie.js'
+import { cookie_path, create_cookie, create_login_cookies, give_cookie, remove_login_cookies } from './cookie.js'
 import { command_prefix, run as tui_greeter, session_environment } from './greeter.js'
 import { read_state } from './manager.js'
+import { seat_descriptor } from './seat.js'
 import { find_user } from './users.js'
+import { DEFAULT_CONFIG_PATH, load_config } from '../../src/seat/config.js'
 
-const DISPLAY_FILE = '/run/dominux/display.json'
 const CARDS = '/dev/dri'
 const PAM_SERVICE = 'dominux'
 const SERVER_WAIT_MS = 15000
 const SETTLE_MS = 2000
-const SERVER_LOG = '/run/dominux/dm-server.log'
 
 const the_error = (error) => error
 const the_null = () => null
@@ -89,28 +89,28 @@ const watch = (live) => {
   }
 }
 
-const server_options = (state, cookie) => ({
+const server_options = (state, cookie, seat) => ({
   noauth: false,
   nested: false,
   headless: false,
   refresh: state.refresh ?? null,
-  serverArgs: ['+noauth', '-auth', cookie, '-logfile', SERVER_LOG, ...(state.serverArgs ?? [])],
+  serverArgs: ['+noauth', '-auth', cookie, '-logfile', seat.log, ...(state.serverArgs ?? [])],
 })
 
-const server_env = (libraries) => ({
-  DOMINUX_DISPLAY: DISPLAY_FILE,
+const server_env = (libraries, seat) => ({
+  DOMINUX_DISPLAY: seat.displayFile,
   ...(libraries === null ? {} : { LD_LIBRARY_PATH: libraries, DOMINUX_SHIM: `${libraries}/${SHIM_NAME}` }),
 })
 
-const start_server = async ({ display, cookie, state, live }) => {
+const start_server = async ({ display, cookie, state, live, seat }) => {
   if (await busy(display)) return new Error(`dominux: :${display} is already in use`)
   await clear_stale(display)
-  const argv = await server_command(display, server_options(state, cookie)).catch(the_error)
+  const argv = await server_command(display, server_options(state, cookie, seat)).catch(the_error)
   if (argv instanceof Error) return argv
   const libraries = await lib_dir()
   const child = await Promise.resolve().then(() => new Command(argv[0], {
     args: argv.slice(1),
-    env: server_env(libraries),
+    env: server_env(libraries, seat),
     stdin: 'inherit',
     stdout: 'inherit',
     stderr: 'inherit',
@@ -129,19 +129,21 @@ const stop_server = async ({ server }) => {
   if (!settled) kill_quietly(server, 'SIGKILL')
 }
 
-const greeter_env = (display, cookie) => ({
+const greeter_env = (display, cookie, seat) => ({
   DISPLAY: `:${display}`,
   XAUTHORITY: cookie,
-  XDG_SEAT: 'seat0',
-  XDG_VTNR: '1',
+  XDG_SEAT: seat.id,
+  DOMINUX_VT_MODE: seat.vtMode,
+  DOMINUX_DISPLAY: seat.displayFile,
+  ...(seat.vt === null ? {} : { XDG_VTNR: String(seat.vt) }),
   DOMINUX_PAM_SERVICE: PAM_SERVICE,
 })
 
-const ask = async ({ prefix, display, cookie, live }) => {
+const ask = async ({ prefix, display, cookie, live, seat }) => {
   const argv = [...prefix, 'greeter', '--display', `:${display}`, '--auth', cookie]
   const child = await Promise.resolve().then(() => new Command(argv[0], {
     args: argv.slice(1),
-    env: greeter_env(display, cookie),
+    env: greeter_env(display, cookie, seat),
     stdin: 'inherit',
     stdout: 'piped',
     stderr: 'inherit',
@@ -170,16 +172,18 @@ const resolve_account = async (action) => {
   }
 }
 
-const session_argv = (prefix, display, profile, user) =>
-  [...prefix, 'session', '--attach', `:${display}`, '--session', profile, '--user', user]
+export const session_argv = (prefix, display, profile, user, seat = null) => [
+  ...prefix, 'session', '--attach', `:${display}`, '--session', profile, '--user', user,
+  ...(seat === null ? [] : ['--seat', seat.id]),
+]
 
-const run_session = async ({ prefix, display, cookie, profile, user, live }) => {
-  const argv = session_argv(prefix, display, profile, user.name)
+const run_session = async ({ prefix, display, cookie, profile, user, live, seat }) => {
+  const argv = session_argv(prefix, display, profile, user.name, seat)
   const child = await Promise.resolve().then(() => new Command(argv[0], {
     args: argv.slice(1),
     uid: user.uid,
     gid: user.gid,
-    env: { ...session_environment(user, display, cookie), DOMINUX_DISPLAY: DISPLAY_FILE },
+    env: { ...session_environment(user, display, cookie, seat), DOMINUX_DISPLAY: seat.displayFile },
     stdin: 'inherit',
     stdout: 'inherit',
     stderr: 'inherit',
@@ -193,10 +197,10 @@ const run_session = async ({ prefix, display, cookie, profile, user, live }) => 
 const system_command = (action) =>
   action === 'console' ? ['isolate', 'multi-user.target'] : [action]
 
-const loop = async ({ io, display, cookie, profile, live }) => {
+const loop = async ({ io, display, cookie, profile, live, seat }) => {
   const prefix = await io.prefix()
   while (!live.stopped) {
-    const action = await io.ask({ prefix, display, cookie, live })
+    const action = await io.ask({ prefix, display, cookie, live, seat })
     if (live.stopped) return 0
     if (action === null || action.action === 'unavailable') return null
     if (action.action !== 'login') return { systemctl: system_command(action.action) }
@@ -205,12 +209,12 @@ const loop = async ({ io, display, cookie, profile, live }) => {
       console.error(`dominux: ${user.message}`)
       continue
     }
-    const given = await io.give({ path: cookie, uid: user.uid, gid: user.gid })
+    const given = await io.give({ path: cookie, uid: user.uid, gid: user.gid, seat: seat.id })
     if (given instanceof Error) {
       console.error(`dominux: ${given.message}`)
       continue
     }
-    const result = await io.run_session({ prefix, display, cookie, profile, user, live })
+    const result = await io.run_session({ prefix, display, cookie, profile, user, live, seat })
     if (live.stopped) return 0
     if (result instanceof Error) console.error(`dominux: session: ${result.message}`)
     else if (result.code !== 0) console.error(`dominux: session exited (${result.code ?? result.signal ?? 'unknown'})`)
@@ -224,6 +228,8 @@ const DEFAULTS = Object.freeze({
   read_state,
   mode: mode_for,
   cookie: create_cookie,
+  login_cookies: ({ seat, user }) => create_login_cookies({ display: seat.display, authDir: seat.authDir, uid: user.uid, gid: user.gid }),
+  cleanup_cookies: ({ cookies }) => remove_login_cookies(cookies),
   watch,
   start_server,
   stop_server,
@@ -237,8 +243,29 @@ const DEFAULTS = Object.freeze({
   prefix: command_prefix,
 })
 
-const graphical = async (io, flags, { display, cookie, state, profile, live }) => {
-  const server = await io.start_server({ display, cookie, state, live })
+export const session_launch = ({ prefix, seat, profile, user, cookie }) => ({
+  argv: session_argv(prefix, seat.display, profile, user.name, seat),
+  env: { ...session_environment(user, seat.display, cookie, seat), DOMINUX_DISPLAY: seat.displayFile },
+})
+
+export const fresh_login_cycle = async ({ io, seat, state, profile, live, prefix, action }) => {
+  const user = await io.account(action)
+  if (user instanceof Error) return user
+  const cookies = await io.login_cookies({ seat, user })
+  if (cookies instanceof Error) return cookies
+  const server = await io.start_server({ display: seat.display, cookie: cookies.root, state, live, seat })
+  if (server instanceof Error) {
+    await io.cleanup_cookies({ cookies })
+    return server
+  }
+  const result = await io.run_session({ prefix, display: seat.display, cookie: cookies.user, profile, user, live, seat })
+  await io.stop_server({ server, live })
+  await io.cleanup_cookies({ cookies })
+  return result
+}
+
+const graphical = async (io, flags, { display, cookie, state, profile, live, seat }) => {
+  const server = await io.start_server({ display, cookie, state, live, seat })
   if (live.stopped) {
     await io.stop_server({ server, live })
     return 0
@@ -247,7 +274,7 @@ const graphical = async (io, flags, { display, cookie, state, profile, live }) =
     console.error(server.message)
     return io.tui(flags)
   }
-  const outcome = await io.loop({ io, display, cookie, profile, live }).catch(the_error)
+  const outcome = await io.loop({ io, display, cookie, profile, live, seat }).catch(the_error)
   await io.stop_server({ server, live })
   if (outcome instanceof Error) {
     console.error(`dominux: display manager: ${outcome.message}`)
@@ -261,8 +288,33 @@ const graphical = async (io, flags, { display, cookie, state, profile, live }) =
   return outcome
 }
 
+const seat_config_of = async (io) => {
+  const loader = io.read_seats ?? (() => load_config(DEFAULT_CONFIG_PATH))
+  const loaded = await Promise.resolve().then(loader).catch(the_error)
+  return loaded instanceof Error || !loaded?.ok ? null : loaded
+}
+
+const wants_coordinator = async (flags, io) => {
+  if (flags.coordinator === true) return true
+  if (flags.seat !== undefined || flags.fresh === true) return false
+  const loaded = await seat_config_of(io)
+  if (loaded === null) return false
+  if (loaded.defaulted === false) return true
+  const seats = Object.values(loaded.config.seats).filter((seat) => seat.dm !== false)
+  return seats.length > 1 || seats.some((seat) => seat.cards.some((card) => card.shared === true))
+}
+
 export const run = async (flags = {}, overrides = {}) => {
   const io = { ...DEFAULTS, ...overrides }
+  if (flags.fresh === true) {
+    const worker = await import('./worker.js')
+    return worker.run_fresh_seat(flags, io)
+  }
+  if (await wants_coordinator(flags, io)) {
+    const coordinator = await import('./coordinator.js')
+    const loaded = await seat_config_of(io)
+    return coordinator.run_coordinator(flags, { ...io, ...(loaded === null ? {} : { loaded }) })
+  }
   const state = await io.read_state(flags)
   if (flags.list === true) return io.tui(flags)
   if (await io.mode(flags, state) !== 'graphical') {
@@ -277,17 +329,19 @@ export const run = async (flags = {}, overrides = {}) => {
     console.error(`dominux: bad display: ${flags.display ?? state.display}`)
     return io.tui(flags)
   }
-  const profile = String(flags.session ?? state.session ?? DEFAULT_SESSION)
+  const seat = seat_descriptor({ flags: { ...flags, display }, state, env: { XDG_VTNR: env('XDG_VTNR') } })
+  const profile = seat.profile || String(flags.session ?? state.session ?? DEFAULT_SESSION)
   if (flags.dryRun === true) {
-    const planned = cookie_path(display)
-    const argv = await server_command(display, server_options(state, planned)).catch(the_error)
+    const planned = cookie_path(display, seat.authDir, { stem: 'root' })
+    const argv = await server_command(display, server_options(state, planned, seat)).catch(the_error)
+    console.log(`seat:     ${seat.id} (vt ${seat.vt ?? 'none'}, ${seat.vtMode})`)
     console.log(`display:  :${display}`)
     console.log(`server:   ${argv instanceof Error ? '(unavailable)' : argv.join(' ')}`)
     console.log(`greeter:  ${[...await io.prefix(), 'greeter', '--display', `:${display}`, '--auth', planned].join(' ')}`)
-    console.log(`session:  ${[...await io.prefix(), 'session', '--attach', `:${display}`, '--session', profile].join(' ')}`)
+    console.log(`session:  ${[...await io.prefix(), 'session', '--attach', `:${display}`, '--session', profile, '--seat', seat.id].join(' ')}`)
     return 0
   }
-  const cookie = await io.cookie({ display })
+  const cookie = await io.cookie({ display, seat: seat.id, root: seat.authDir, stem: 'root' })
   if (cookie instanceof Error) {
     console.error(`dominux: ${cookie.message}`)
     return io.tui(flags)
@@ -295,7 +349,7 @@ export const run = async (flags = {}, overrides = {}) => {
   const live = { stopped: false, children: new Set() }
   const unwatch = io.watch(live)
   try {
-    return await graphical(io, flags, { display, cookie, state, profile, live })
+    return await graphical(io, flags, { display, cookie, state, profile, live, seat })
   } finally {
     if (typeof unwatch === 'function') unwatch()
   }

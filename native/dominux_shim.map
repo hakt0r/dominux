@@ -1,0 +1,18 @@
+{
+    global:
+        dx_*;
+        dxpw_open;
+        dxpw_close;
+        dxpw_buffer;
+        dxpw_snapshot;
+        dxpw_reconcile;
+        dxpw_error;
+        dxpw_set_default;
+        dxpw_set_volume;
+        dxpw_set_mute;
+        dxpw_set_profile;
+        dxpw_set_port;
+        dxpw_levels;
+    local:
+        *;
+};

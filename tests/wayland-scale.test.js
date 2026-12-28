@@ -75,10 +75,10 @@ await test('session_scale derives the scale from the screen when nothing is conf
   assert.equal(session_scale({}), 120, '96 dpi is the default')
 })
 
-await test('session_scale clamps to 120..360', () => {
-  assert.equal(session_scale({ scale: { milli: 500 } }), 120)
+await test('session_scale clamps to 60..360 so downscale works', () => {
+  assert.equal(session_scale({ scale: { milli: 500 } }), 60)
   assert.equal(session_scale({ scale: { milli: 5000 } }), 360)
-  assert.equal(session_scale({ config: { dpi: 48 } }), 120)
+  assert.equal(session_scale({ config: { dpi: 48 } }), 60)
   assert.equal(session_scale({ config: { dpi: 400 } }), 360)
 })
 
@@ -135,4 +135,36 @@ await test('a throwing output host is swallowed', async () => {
   const state = { scale: { milli: 1500 }, screen, waylandSurfaces: surfaces_of(1), waylandCommands: commands }
   assert.equal(await apply_wayland_scale(state), 1)
   assert.equal(outputs.length, 1, 'it was attempted once')
+})
+
+await test('per-output scale config drives per-head outputs and surface preferred scale', async () => {
+  const calls = []
+  const record = (name) => async (...args) => {
+    calls.push([name, ...args])
+    return 0
+  }
+  const commands = {
+    output_meta: record('output_meta'), output_add: record('output_add'),
+    output_logical: record('output_logical'), output_remove: record('output_remove'),
+    output_enter: record('output_enter'), output_leave: record('output_leave'),
+    surface_scale: record('surface_scale'),
+  }
+  const heads = [
+    { name: 'eDP-1', outputId: 1, primary: true, active: true, x: 0, y: 0, width: 1920, height: 1080,
+      mmWidth: 300, mmHeight: 190, mode: { hdisplay: 1920, vdisplay: 1080, vrefresh: 60 } },
+    { name: 'DP-1', outputId: 2, active: true, x: 1920, y: 0, width: 1920, height: 1080,
+      mmWidth: 300, mmHeight: 190, mode: { hdisplay: 1920, vdisplay: 1080, vrefresh: 60 } },
+  ]
+  const surface = { id: 1, x: 2000, y: 10, width: 500, height: 300, mapped: true }
+  const state = {
+    backend: { heads },
+    scale: { milli: 1000, outputs: { 'DP-1': 1500 }, fallback: 1000 },
+    waylandSurfaces: new Map([[1, surface]]),
+    waylandCommands: commands,
+  }
+  assert.equal(await apply_wayland_scale(state), 1)
+  assert.deepEqual(calls.filter(([name]) => name === 'surface_scale'), [['surface_scale', 1, 180]])
+  assert.deepEqual(calls.filter(([name]) => name === 'output_enter'), [['output_enter', 1, 2]])
+  const adds = calls.filter(([name]) => name === 'output_add').map(([, ...args]) => args)
+  assert.deepEqual(adds.map((args) => [args[0], args[6]]), [[0, 1], [2, 2]])
 })

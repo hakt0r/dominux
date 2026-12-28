@@ -503,6 +503,26 @@ test('a toast is placed on its panel output, not on the root', async () => {
   assert.equal(opened.y, display.y + TOAST_GAP)
 })
 
+test('set_display re-anchors and rescales the toast on another output', async () => {
+  const first = { x: 0, y: 0, width: 1000, height: 800 }
+  const second = { x: 1920, y: 0, width: 1680, height: 1050 }
+  const { bus, service, popup } = fixture({ display: first })
+  await service.start()
+  await send_notify(bus, { summary: 'One', expire_timeout: 5000 })
+  await service.pump(1000)
+  const opened = popup.opens[0]
+  assert.equal(opened.x, 1000 - TOAST_WIDTH - 12)
+  const geometry = service.set_display(second, 2000)
+  assert.deepEqual(geometry, { x: 1920, y: 0, width: 1680, height: 1050, milli: 2000 })
+  await service.pump(1000)
+  const moved = opened.moves.at(-1)
+  assert.equal(moved.x, 1920 + Math.round((1680 / 2 - 320 - 12) * 2))
+  assert.equal(moved.y, 24)
+  assert.equal(moved.width, Math.round(320 * 2))
+  service.set_display(first, 1000)
+  assert.equal(service.geometry().milli, 1000)
+})
+
 test('the toast document is not rewritten as the clock advances', async () => {
   const { bus, service, popup, state } = fixture()
   await service.start()

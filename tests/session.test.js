@@ -10,8 +10,11 @@ import { MODES, COMPONENTS, component_env, package_manager, packages_for, resolv
 import { bar_argv, launcher_command, terminal_command, wm_command } from '../tools/session/plan.js'
 import { wallpaper_command } from '../tools/session/wallpaper.js'
 import { session_runtime, session_socket } from '../tools/session/runtime.js'
-import { describe_status, pump, shell_command, spawn_shell, supervise } from '../tools/session/children.js'
+import { describe_status, pump, shell_command, spawn_shell } from '../tools/session/children.js'
 import { ensure_wallpaper, wallpaper_file } from '../tools/session/assets.js'
+import { normalize } from '../src/service/definition.js'
+import { build_plan } from '../src/service/plan.js'
+import { create_supervisor, result_code } from '../src/service/supervisor.js'
 
 const keys = (rows) => rows.map((row) => row.key)
 const context = (overrides = {}) => ({ binaries: new Set(), bundle: {}, sockets: new Set(), env: {}, nested: false, ...overrides })
@@ -139,6 +142,9 @@ await test('normalize_profile dedupes components and keeps apps as strings', () 
   assert.deepEqual(profile.components, ['wm', 'terminal'])
   assert.deepEqual(profile.apps, ['xterm', '3'])
   assert.equal(profile.name, 'minimal')
+  assert.deepEqual(profile.services, {})
+  const chosen = normalize_profile({ services: { dbus: 'builtin', audio: false, bad: 3 } }, 'minimal')
+  assert.deepEqual(chosen.services, { dbus: 'builtin', audio: 'off' })
 })
 
 await test('a nested session inherits the host bus and sound server', () => {
@@ -238,17 +244,37 @@ await test('a session gets its own runtime directory per profile and display', (
   assert.equal(session_socket('/state/runtime/dominux-7'), '/state/runtime/dominux-7/i3/ipc-socket')
 })
 
+const supervisor_plan = (definitions, argv) => {
+  const units = definitions.map((raw, index) => {
+    const normalized = normalize(raw)
+    assert.equal(normalized.ok, true)
+    return { name: normalized.definition.name, definition: normalized.definition, argv: argv[index] }
+  })
+  const plan = build_plan(units, { known: definitions })
+  assert.equal(plan.ok, true)
+  return plan
+}
+
+const supervisor_roots = (label) => {
+  const base = `/tmp/dominux-${label}-${Date.now()}-${Math.floor(Math.random() * 1000)}`
+  return { base, roots: { scope: 'session', runtime: `${base}/run`, state: `${base}/state`, log: `${base}/log` } }
+}
+
 await test('a dying session daemon is restarted instead of ending the session', async () => {
-  const env = { set: {}, unset: [] }
-  const server = spawn_shell('sleep 0.3; exit 3', env)
-  const daemon = spawn_shell('exit 7', env)
-  const sound = { id: 'sound', child: daemon, fatal: false, respawn: () => spawn_shell('sleep 5', env), attempts: 0 }
-  const code = await supervise([
-    { id: 'server', child: server, fatal: true, respawn: null, attempts: 0 },
-    sound,
-  ], false)
-  assert.equal(code, 3, 'the fatal server status decides the session code')
-  assert.ok(sound.attempts >= 1, 'the daemon went through the restart path')
+  const { base, roots } = supervisor_roots('restart')
+  try {
+    const plan = supervisor_plan([
+      { name: 'server', scope: 'session', kind: 'session', exec: { binary: '/bin/sh', args: ['-c', 'sleep 0.4; exit 3'] }, ready: 'immediate' },
+      { name: 'sound', scope: 'session', kind: 'daemon', exec: { binary: '/bin/sh', args: ['-c', 'exit 7'] }, ready: 'immediate', backoff: { initialMs: 30, factor: 1, maxMs: 30 }, startLimit: { count: 2, intervalSec: 10 } },
+    ], [['/bin/sh', '-c', 'sleep 0.4; exit 3'], ['/bin/sh', '-c', 'exit 7']])
+    const supervisor = create_supervisor(plan, { roots, session_id: 'test', sweep: false })
+    const result = await supervisor.run()
+    assert.equal(result_code(result, false), 3, 'the fatal server status decides the session code')
+    const sound = supervisor.records().sound
+    assert.ok(sound.restarts >= 1, 'the daemon went through the restart path')
+  } finally {
+    await remove(base, { recursive: true })
+  }
 })
 
 await test('a child exit reports its code and signal name', () => {
@@ -257,18 +283,21 @@ await test('a child exit reports its code and signal name', () => {
 })
 
 await test('a child that ignores SIGTERM is killed so teardown stays bounded', async () => {
-  const env = { set: {}, unset: [] }
-  const stubborn = spawn_shell('trap "" TERM; while :; do sleep 1; done', env)
-  const server = spawn_shell('true', env)
-  const started = Date.now()
-  const code = await supervise([
-    { id: 'server', child: server, fatal: true, respawn: null, attempts: 0 },
-    { id: 'stubborn', child: stubborn, fatal: false, respawn: null, attempts: 0 },
-  ], false)
-  assert.equal(code, 0, 'the fatal server status still decides the session code')
-  assert.ok(Date.now() - started < 5000, 'teardown escalates to SIGKILL instead of waiting out TimeoutStopSec')
-  const status = await stubborn.status
-  assert.equal(status.signal, 'SIGKILL', 'the child that ignored SIGTERM is killed')
+  const { base, roots } = supervisor_roots('stubborn')
+  try {
+    const plan = supervisor_plan([
+      { name: 'server', scope: 'session', kind: 'session', exec: { binary: '/bin/sh', args: ['-c', 'sleep 0.2'] }, ready: 'immediate' },
+      { name: 'stubborn', scope: 'session', kind: 'daemon', exec: { binary: '/bin/sh', args: ['-c', 'trap "" TERM; while :; do sleep 1; done'] }, ready: 'immediate', stopTimeoutSec: 0.4 },
+    ], [['/bin/sh', '-c', 'sleep 0.2'], ['/bin/sh', '-c', 'trap "" TERM; while :; do sleep 1; done']])
+    const started = Date.now()
+    const supervisor = create_supervisor(plan, { roots, session_id: 'test', sweep: false })
+    const result = await supervisor.run()
+    assert.equal(result_code(result, false), 0, 'the fatal server status still decides the session code')
+    assert.ok(Date.now() - started < 5000, 'teardown escalates to SIGKILL instead of waiting out TimeoutStopSec')
+    assert.equal(supervisor.records().stubborn.exitSignal, 'SIGKILL', 'the child that ignores SIGTERM is killed')
+  } finally {
+    await remove(base, { recursive: true })
+  }
 })
 
 const flaky_stream = () => {

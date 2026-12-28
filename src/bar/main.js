@@ -23,7 +23,7 @@ const socket_of = (display) => {
 
 const parse = (argv) => {
   const options = {}
-  const flags = { probe: false, dumpConfig: false, dumpLayout: false, noSupervise: false, config: null }
+  const flags = { probe: false, dumpConfig: false, dumpLayout: false, noSupervise: false, secondary: false, config: null }
   const put = (key, value) => {
     if (value === undefined) return
     const parsed = Number(value)
@@ -36,6 +36,7 @@ const parse = (argv) => {
     else if (arg === '--dump-config') flags.dumpConfig = true
     else if (arg === '--dump-layout') flags.dumpLayout = true
     else if (arg === '--no-supervise') flags.noSupervise = true
+    else if (arg === '--secondary') flags.secondary = true
     else if (arg === '--config') { flags.config = value; index += 1 }
     else if (arg === '--display' || arg === '-d') { options.display = value; index += 1 }
     else if (arg === '--socket') { options.socket = value; index += 1 }
@@ -49,8 +50,10 @@ const parse = (argv) => {
     else if (arg === '--dock-width') { put('dock_width', value); index += 1 }
     else if (arg === '--applets') options.applets = true
     else if (arg === '--no-tray') options.tray = false
+    else if (arg === '--no-dock') options.dock = false
     else if (arg === '--no-sni') options.sni = false
     else if (arg === '--no-notify') options.notifications = false
+    else if (arg.startsWith('--tray=')) options.tray_mode = arg.slice('--tray='.length)
     else if (arg.startsWith(':')) options.display = arg
   }
   return { options, flags }
@@ -67,12 +70,12 @@ const select_output = (outputs, name, root) => {
   return outputs[0] ?? root
 }
 
-const run_panel = ({ socket, config, output, milli, applets, parent_pid = 0, dump_layout = false }) =>
+const run_panel = ({ socket, config, output, milli, applets, parent_pid = 0, dump_layout = false, primary = true }) =>
   create_panel({
     socket,
     config,
     output,
-    primary: output === null ? true : output.primary,
+    primary,
     milli,
     applets,
     parent_pid,
@@ -97,32 +100,33 @@ export const run = async (argv = []) => {
   const socket = resolve_socket(options)
   const applets = options.applets === true
   const parent_pid = Number(options.parentPid) || 0
+  const primary = !flags.secondary
   const single = config.width > 0 || options.output !== undefined || flags.noSupervise || flags.dumpLayout
   const randr = await open_randr(socket)
   if (randr instanceof Error) {
-    return run_panel({ socket, config, output: null, milli, applets, parent_pid, dump_layout: flags.dumpLayout })
+    return run_panel({ socket, config, output: null, milli, applets, parent_pid, dump_layout: flags.dumpLayout, primary })
   }
   const outputs = await read_randr_outputs(randr).catch(the_error)
   const root = fallback_output(randr.screen)
   if (outputs instanceof Error) {
     await close_randr(randr)
     console.error(`dominux bar: randr unavailable: ${outputs.message}`)
-    return run_panel({ socket, config, output: null, milli, applets, parent_pid, dump_layout: flags.dumpLayout })
+    return run_panel({ socket, config, output: null, milli, applets, parent_pid, dump_layout: flags.dumpLayout, primary })
   }
   if (single) {
     await close_randr(randr)
     const output = select_output(outputs, options.output, root)
-    return run_panel({ socket, config, output, milli, applets, parent_pid, dump_layout: flags.dumpLayout })
+    return run_panel({ socket, config, output, milli, applets, parent_pid, dump_layout: flags.dumpLayout, primary })
   }
   if (outputs.length <= 1) {
     await close_randr(randr)
-    return run_panel({ socket, config, output: outputs[0] ?? null, milli, applets, parent_pid })
+    return run_panel({ socket, config, output: outputs[0] ?? null, milli, applets, parent_pid, primary })
   }
   const command = await self_argv()
   if (command === null) {
     console.error('dominux bar: cannot re-exec the panel command; running one panel')
     await close_randr(randr)
-    return run_panel({ socket, config, output: outputs[0], milli, applets, parent_pid })
+    return run_panel({ socket, config, output: outputs[0], milli, applets, parent_pid, primary })
   }
   await close_randr(randr)
   return supervise({ socket, outputs, command })

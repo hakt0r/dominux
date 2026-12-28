@@ -36,13 +36,19 @@ const ESCAPES = Object.freeze({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&q
 
 export const escape_html = (value) => String(value ?? '').replace(/[&<>"']/g, (character) => ESCAPES[character])
 
-const attributes = (pairs) =>
-  Object.entries(pairs)
+const attributes = (pairs) => {
+  const parts = Object.entries(pairs)
     .filter(([, value]) => value !== null && value !== undefined && value !== false)
     .map(([name, value]) => (value === true ? name : `${name}="${escape_html(value)}"`))
-    .join(' ')
+  return parts.length === 0 ? '' : ` ${parts.join(' ')}`
+}
 
-const icon_html = (glyph) => (glyph === '' ? '' : `<span class="ico">${escape_html(glyph)}</span>`)
+const icon_html = (glyph, image = '') => {
+  if (image !== '' && image !== undefined && image !== null) {
+    return `<img class="ico img" src="${escape_html(image)}" alt="">`
+  }
+  return glyph === '' ? '' : `<span class="ico">${escape_html(glyph)}</span>`
+}
 
 const text_html = (label, detail) => {
   const lines = [`<span class="lb">${escape_html(label)}</span>`]
@@ -90,29 +96,45 @@ const control_html = (entry) => {
 const field_html = (entry) =>
   `<label class="field"><span class="fl">${escape_html(entry.label)}</span>${control_html(entry)}${entry.detail === '' ? '' : `<span class="fd">${escape_html(entry.detail)}</span>`}</label>`
 
-const item_html = (entry) => {
-  if (FIELD_KINDS.includes(entry.kind)) return field_html(entry)
+const row_html = (entry) => {
   const classes = ['row', `kind-${entry.kind}`, `tone-${entry.tone}`]
   if (entry.checked === true) classes.push('is-on')
   if (entry.disabled) classes.push('is-off')
+  const has_submenu = Array.isArray(entry.submenu) && entry.submenu.length > 0
+  if (has_submenu) classes.push('has-submenu')
+  const action = has_submenu && String(entry.action ?? '').startsWith('menu:')
+    ? `menu-open:${String(entry.action).slice('menu:'.length)}`
+    : entry.action
   const inner = [
-    icon_html(entry.icon),
+    icon_html(entry.icon, entry.image),
     text_html(entry.label, entry.detail),
     meter_html(entry),
     trailing_html(entry),
     marker_html(entry),
     more_html(entry),
+    has_submenu ? '<span class="arrow" aria-hidden="true">▸</span>' : '',
   ].join('')
-  if (entry.kind === 'label' || entry.kind === 'meter' || entry.action === '') {
-    return `<div class="${classes.join(' ')}"${entry.action === '' ? '' : ` data-action="${escape_html(entry.action)}"`}>${inner}</div>`
-  }
-  if (entry.more !== '') {
-    return `<div class="${classes.join(' ')}" role="button" tabindex="0" data-action="${escape_html(entry.action)}">${inner}</div>`
-  }
-  return `<button type="button" class="${classes.join(' ')}" data-action="${escape_html(entry.action)}"${attributes({
+  const common = {
     disabled: entry.disabled,
     'aria-checked': entry.checked,
-  })}>${inner}</button>`
+    'aria-label': entry.accessible,
+    'data-submenu': has_submenu ? 'true' : undefined,
+  }
+  if (entry.kind === 'label' || entry.kind === 'meter' || action === '') {
+    return `<div class="${classes.join(' ')}"${action === '' ? '' : ` data-action="${escape_html(action)}"`}${attributes(common)}>${inner}</div>`
+  }
+  if (entry.more !== '') {
+    return `<div class="${classes.join(' ')}" role="button" tabindex="0" data-action="${escape_html(action)}"${attributes(common)}>${inner}</div>`
+  }
+  return `<button type="button" class="${classes.join(' ')}" data-action="${escape_html(action)}"${attributes(common)}>${inner}</button>`
+}
+
+const item_html = (entry) => {
+  if (FIELD_KINDS.includes(entry.kind)) return field_html(entry)
+  const row = row_html(entry)
+  if (!Array.isArray(entry.submenu) || entry.submenu.length === 0) return row
+  const nested = entry.submenu.map(section_html).join('')
+  return `<div class="submenu-item">${row}<div class="submenu" role="group">${nested}</div></div>`
 }
 
 const section_html = (entry) => {
@@ -161,9 +183,14 @@ button.row{cursor:pointer}
 button.row:hover:not(.is-off),button.row.hover:not(.is-off),button.row:focus-visible{background:rgba(255,255,255,.06);outline:none}
 button.row:focus-visible{box-shadow:inset 0 0 0 1px var(--accent)}
 .row.is-off{opacity:.45}
-.ico{width:16px;text-align:center;color:var(--dim);font-size:14px;line-height:1}
+.ico{width:16px;text-align:center;color:var(--dim);font-size:14px;line-height:1;flex:none}
+.ico.img{object-fit:contain;height:16px;display:inline-block}
 .tone-accent .ico{color:var(--accent)}.tone-good .ico{color:var(--good)}.tone-warn .ico{color:var(--warn)}
 .tone-bad .ico{color:var(--bad)}.tone-violet .ico{color:var(--violet)}
+.submenu-item{display:flex;flex-direction:column}
+.submenu{display:flex;flex-direction:column;gap:2px;margin:0 0 4px 10px;padding-left:10px;border-left:1px solid var(--border)}
+.submenu section{padding:0}
+.arrow{flex:none;color:var(--dim);font-size:11px;margin-left:2px}
 .txt{display:flex;flex-direction:column;min-width:0;flex:1}
 .lb{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .dt{color:var(--dim);font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -238,6 +265,56 @@ window.__dominux_scroll = (delta) => {
   const main = document.querySelector('main')
   if (main !== null) main.scrollTop += delta / ratio()
   send({ type: 'scroll', top: main === null ? -1 : Math.round(main.scrollTop), max: main === null ? -1 : Math.round(main.scrollHeight - main.clientHeight) })
+}
+const rows = () => [...document.querySelectorAll('[data-action]')].filter((row) => !row.disabled)
+const move_hover = (step) => {
+  const list = rows()
+  if (list.length === 0) return
+  const current = document.querySelector('.row.hover')
+  const at = list.indexOf(current)
+  const next = at < 0 ? (step > 0 ? 0 : list.length - 1) : (at + step + list.length) % list.length
+  hover(list[next])
+  if (typeof list[next].focus === 'function') list[next].focus({ preventScroll: true })
+  if (typeof list[next].scrollIntoView === 'function') list[next].scrollIntoView({ block: 'nearest' })
+}
+const hovered_action = () => {
+  const row = document.querySelector('.row.hover') || document.activeElement
+  return row === null || typeof row.closest !== 'function' ? null : row.closest('[data-action]')
+}
+window.__dominux_key = (message) => {
+  const keyval = Number(message && message.keyval) || 0
+  const state = Number(message && message.state) || 0
+  if (keyval === 0xff1b) { send({ type: 'dismiss' }); return true }
+  if (keyval === 0xff0d || keyval === 0xff8d) {
+    const button = hovered_action()
+    if (button !== null) { activate(button); return true }
+    return false
+  }
+  if (keyval === 0xff52) { move_hover(-1); return true }
+  if (keyval === 0xff54) { move_hover(1); return true }
+  if (keyval === 0xff09) { move_hover((state & 1) !== 0 ? -1 : 1); return true }
+  if (keyval === 0xff53) {
+    const row = document.querySelector('.row.hover')
+    if (row !== null && row.dataset && row.dataset.submenu) { activate(row); return true }
+    return false
+  }
+  if (keyval === 0xff51) {
+    const row = document.querySelector('.row.hover')
+    const action = row === null || !row.dataset ? '' : String(row.dataset.action || '')
+    if (action.startsWith('menu-open:')) {
+      send({ type: 'action', action: 'menu-close:' + action.slice('menu-open:'.length), fields: {} })
+      return true
+    }
+    return false
+  }
+  const text = String((message && message.text) || '')
+  const input = document.activeElement
+  if (text !== '' && input !== null && typeof input.value === 'string') {
+    input.value += text
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    return true
+  }
+  return false
 }
 const report = () => {
   const scale = ratio()

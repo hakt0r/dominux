@@ -30,6 +30,22 @@ const MODIFIER_NAMES_XKB = Object.freeze({
 const symbol_text = (value) => `0x${(value >>> 0).toString(16)}`
 const model_of = (state) => state.xkb?.model ?? state.keymapModel ?? builtin_model()
 
+export const repeat_info_of = (keyboard = {}) => {
+  const delay = Math.max(0, Math.round(Number(keyboard.repeatDelay ?? 0) || 0))
+  const interval = Math.max(0, Number(keyboard.repeatInterval ?? 0) || 0)
+  const rate = interval > 0 ? Math.max(1, Math.round(1000 / interval)) : 0
+  return { delay, interval, rate }
+}
+
+export const modifier_state_of = (keyboard = {}) => ({
+  depressed: ((keyboard.shift ? 0x01 : 0) | (keyboard.control ? 0x04 : 0) |
+    (keyboard.mod1 ? 0x08 : 0) | (keyboard.mod2 ? 0x10 : 0) | (keyboard.mod3 ? 0x20 : 0) |
+    (keyboard.mod4 ? 0x40 : 0) | (keyboard.mod5 ? 0x80 : 0)) >>> 0,
+  latched: (keyboard.latchedMods ?? 0) & 0xff,
+  locked: (keyboard.lockedMods ?? 0) & 0xff,
+  group: (keyboard.group ?? 0) & 0xff,
+})
+
 const mod_expr = (model, realMods, vmods) => {
   const names = []
   for (let bit = 0; bit < 8; bit++) if ((realMods & (1 << bit)) !== 0) names.push(MOD_NAMES[bit])

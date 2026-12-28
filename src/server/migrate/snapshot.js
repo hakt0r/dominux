@@ -55,9 +55,7 @@ const grab_of = (grab) => (grab === null || grab === undefined ? null : {
   client: client_id(grab.client),
 })
 
-const capture_grabs = (grabs) => ({
-  keys: (grabs?.keys ?? []).map(grab_of),
-  buttons: (grabs?.buttons ?? []).map(grab_of),
+const capture_active_grabs = (grabs) => ({
   key: grab_of(grabs?.key),
   button: grab_of(grabs?.button),
   keyboard: grab_of(grabs?.keyboard),
@@ -67,23 +65,93 @@ const capture_grabs = (grabs) => ({
   lastKeyboardTime: grabs?.lastKeyboardTime ?? 0,
   lastPointerTime: grabs?.lastPointerTime ?? 0,
   pendingCount: (grabs?.pending ?? []).length,
+  keyboardFrozen: grabs?.keyboardFrozen === true,
+  keyboardFrozenBy: client_id(grabs?.keyboardFrozenBy),
+  keyboardPendingCount: (grabs?.keyboardPending ?? []).length,
 })
 
-const capture_input = (input) => ({
-  pointer: clone_plain(input?.pointer ?? {}),
-  keyboard: clone_plain(input?.keyboard ?? {}),
-  keysDown: [...(input?.keysDown ?? [])],
-  devices: clone_plain(input?.devices ?? []),
-  grabs: capture_grabs(input?.grabs),
+const capture_grabs = (grabs, passive) => ({
+  keys: (passive?.keys ?? grabs?.keys ?? []).map(grab_of),
+  buttons: (passive?.buttons ?? grabs?.buttons ?? []).map(grab_of),
+  ...capture_active_grabs(grabs),
 })
+
+const capture_keyboard = (keyboard) => {
+  const out = {}
+  for (const [key, value] of Object.entries(keyboard ?? {})) {
+    if (key === 'keysDown') out.keysDown = [...(value ?? [])]
+    else if (key === 'repeatTimers' || key === 'xkb') continue
+    else out[key] = clone_plain(value)
+  }
+  if (out.keysDown === undefined) out.keysDown = []
+  return out
+}
+
+const capture_cursor = (cursor) => ({
+  resourceId: cursor?.resourceId,
+  image: clone_plain(cursor?.image),
+  pixels: clone_plain(cursor?.pixels),
+  mask: clone_plain(cursor?.mask),
+  hotspot: clone_plain(cursor?.hotspot),
+  visible: cursor?.visible,
+  serial: cursor?.serial,
+  hidden: cursor?.hidden,
+  lastBox: clone_plain(cursor?.lastBox ?? null),
+  xi: clone_plain(cursor?.xi ?? null),
+})
+
+const capture_barrier_releases = (barriers) =>
+  barriers instanceof Map ? [...barriers].map(([key, value]) => [key, clone_plain(value)]) : []
+
+const capture_master = (master) => ({
+  pointerId: master.pointerId,
+  keyboardId: master.keyboardId,
+  name: master.name ?? '',
+  enabled: master.enabled !== false,
+  pointer: clone_plain(master.pointer ?? {}),
+  keyboard: capture_keyboard(master.keyboard),
+  grabs: capture_active_grabs(master.grabs),
+  cursor: capture_cursor(master.cursor),
+  barrierReleases: capture_barrier_releases(master.barrierReleases),
+  mru: master.mru ?? 0,
+})
+
+const capture_cursor_images = (input) =>
+  input?.cursorImages instanceof Map
+    ? [...input.cursorImages].map(([key, value]) => [key, clone_plain(value)])
+    : []
+
+const capture_input = (input) => {
+  const passive = input?.passive ?? { keys: input?.grabs?.keys ?? [], buttons: input?.grabs?.buttons ?? [] }
+  const masters = input?.masters instanceof Map ? [...input.masters.values()] : null
+  const core = masters === null ? null : input.masters.get(input.core?.pointer ?? 2) ?? masters[0] ?? null
+  const legacy = {
+    pointer: clone_plain(input?.pointer ?? {}),
+    keyboard: capture_keyboard(input?.keyboard),
+    keysDown: [...(input?.keysDown ?? [])],
+    devices: clone_plain(input?.devices ?? []),
+    grabs: capture_grabs(core?.grabs ?? input?.grabs, passive),
+  }
+  if (masters === null) return legacy
+  return {
+    version: 2,
+    core: clone_plain(input.core),
+    masters: masters.map(capture_master),
+    passive: { keys: (passive.keys ?? []).map(grab_of), buttons: (passive.buttons ?? []).map(grab_of) },
+    devices: clone_plain(input.devices ?? []),
+    nextDeviceId: input.nextDeviceId ?? 6,
+    cursorImages: capture_cursor_images(input),
+    ...legacy,
+  }
+}
 
 const capture_atoms = (atoms) => {
   const count = atoms?.count ?? 0
   return { count, names: Array.from({ length: count }, (_, index) => atoms.name(index + 1)) }
 }
 
-const MAP_KEYS = ['randrCrtcs', 'clientPointer', 'keymap', 'cursorNames', 'xfixesSelections']
-const SET_KEYS = ['installedColormaps', 'pointerBarriers']
+const MAP_KEYS = ['randrCrtcs', 'clientPointer', 'keymap', 'cursorNames', 'xfixesSelections', 'pointerBarriers']
+const SET_KEYS = ['installedColormaps']
 const PLAIN_KEYS = [
   'randrPrimary', 'randrSelection', 'xiCursor', 'xiPassiveGrab', 'keymapPer',
   'pointerMap', 'modifierMap', 'screenSaver', 'screenSaverForced', 'closeDownMode',

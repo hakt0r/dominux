@@ -163,11 +163,11 @@ const sink_title = (sink) => {
   return `${name} · ${sink.percent}%${muted}`
 }
 
-export const audio_element = (state, failure = '', levels = undefined) => {
+export const audio_element = (state, failure = '', levels = undefined, offline = false) => {
   const sink = default_sink(state)
   const graphic = levels === undefined ? state.levels ?? null : normalize_levels(levels)
-  const level = sink === null ? null : sink.percent / HIGH_PERCENT
-  if (sink === null) {
+  const level = sink === null || offline ? null : sink.percent / HIGH_PERCENT
+  if (sink === null || offline) {
     return { text: `${MUTED_GLYPH} --`, tone: 'dim', title: failure || 'No audio device', level, levels: graphic }
   }
   const glyph = sink.mute ? MUTED_GLYPH : SINK_GLYPH

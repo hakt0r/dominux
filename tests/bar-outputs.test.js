@@ -220,7 +220,7 @@ await test('only the primary panel is spawned with the tray roles', () => {
   assert.deepEqual(panel_args(command, { ...monitor, primary: false }), [
     'jsrex', 'run', 'dominux.js', 'bar', '--display', ':0',
     '--output', 'HDMI-1', '--no-supervise',
-    '--no-tray', '--no-sni', '--no-notify', '--applets',
+    '--no-dock', '--secondary', '--applets',
   ])
 })
 

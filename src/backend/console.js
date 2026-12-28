@@ -321,7 +321,7 @@ export const activated_console = async (shim, ioctl, opened, vt, paths, opener, 
   return { fd: reopened.fd, vt, original }
 }
 
-export const start = async (shim, ioctl, fd, vt) => {
+export const start = async (shim, ioctl, fd, vt, options = {}) => {
   const current = await active_vt(shim, fd)
   const saved = await pointer_ioctl(shim, fd, IOCTL.VT_GETMODE, VT_MODE_SIZE).catch(the_error)
   const previous = saved instanceof Error ? null : saved
@@ -332,7 +332,7 @@ export const start = async (shim, ioctl, fd, vt) => {
     return { vt, previous, process: false }
   }
   try {
-    await claim(shim, ioctl, fd, vt, current)
+    await claim(shim, ioctl, fd, vt, current, options.activate !== false)
   } catch (error) {
     await restore_mode(shim, fd, previous).catch(noop)
     throw error
@@ -340,8 +340,8 @@ export const start = async (shim, ioctl, fd, vt) => {
   return { vt, previous, process: true }
 }
 
-const claim = async (shim, ioctl, fd, vt, current) => {
-  if (current !== 0 && current !== vt) await activate(shim, ioctl, fd, vt)
+const claim = async (shim, ioctl, fd, vt, current, activate_vt) => {
+  if (activate_vt && current !== 0 && current !== vt) await activate(shim, ioctl, fd, vt)
   return scalar_ioctl(shim, ioctl, fd, IOCTL.KDSETMODE, KD.GRAPHICS)
 }
 

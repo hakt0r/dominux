@@ -69,9 +69,14 @@ const unmap_slot = async (state, slot) => {
 }
 
 const map_export = async (state, slot, exported, geometry) => {
-  if (slot.buffer === exported && slot.mapping !== null) return slot.mapping
-  await unmap_slot(state, slot)
   const size = geometry.stride * geometry.height
+  const held = slot.mapping !== null && slot.buffer !== null &&
+    slot.buffer.fd === exported.fd && slot.mapping.size === size
+  if (held) {
+    slot.buffer = exported
+    return slot.mapping
+  }
+  await unmap_slot(state, slot)
   const pointer = await state.shim.mmap(size, PROT_READ, MAP_SHARED, exported.fd, 0).catch(the_error)
   if (pointer instanceof Error) return pointer
   if (pointer === null) return new Error('the exported buffer could not be mapped')
@@ -103,7 +108,7 @@ const send_bands = async (state, bytes, geometry) => {
 }
 
 const present_frame = async (state) => {
-  const exported = await state.surface.export(state.pending).catch(the_error)
+  const exported = await Promise.resolve().then(() => state.surface.export(state.pending)).catch(the_error)
   if (exported instanceof Error) return exported
   if (exported === null || exported === undefined) return new Error('the surface produced no exported buffer')
   const geometry = geometry_of(exported)
@@ -115,7 +120,7 @@ const present_frame = async (state) => {
   if (bytes instanceof Error) return bytes
   const sent = await send_bands(state, bytes, geometry)
   if (sent instanceof Error) return sent
-  const settled = await state.connection.roundtrip(get_input_focus()).catch(the_error)
+  const settled = await Promise.resolve().then(() => state.connection.roundtrip(get_input_focus())).catch(the_error)
   return settled instanceof Error ? settled : true
 }
 
@@ -149,7 +154,7 @@ const presenter_of = (state) => {
 }
 
 export const create_putimage_presenter = async ({
-  connection, window, depth = 24, surface, ring = 2,
+  connection, window, depth = 24, surface, ring = 2, gc,
 }) => {
   const shim = connection.shim ?? null
   if (shim === null) return new Error('the connection has no native shim')
@@ -159,7 +164,7 @@ export const create_putimage_presenter = async ({
     depth,
     surface,
     shim,
-    gc: connection.id_base | GC_OFFSET,
+    gc: gc ?? (connection.id_base | GC_OFFSET),
     ring: Math.max(1, Math.floor(ring)),
     request_room: request_room(connection),
     slots: [],

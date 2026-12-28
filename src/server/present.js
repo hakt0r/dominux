@@ -378,7 +378,13 @@ export const notify_msc = (state, window, record) => {
     return null
   }
   const target = resolve_target(state, record, 0)
-  return enqueue(state, target.ust, () => {
+  // The pump releases entries a present_lead early so a client frame can be
+  // copied and flipped for the target vblank. A notification has nothing to
+  // compose, so its entry carries that lead as an offset and fires on the
+  // target vblank itself; reporting it early hands the client a future MSC it
+  // then misses with its next present.
+  const lead = present_lead(period_of(state))
+  return enqueue(state, target.ust + lead, () => {
     notify_complete(state, window, record.serial, target.ust, target.msc,
       PRESENT_COMPLETE_KIND.NotifyMSC, PRESENT_COMPLETE_MODE.Copy)
     return null
@@ -550,10 +556,10 @@ const complete_present = async (state, record, mode, target) => {
 const drain_flips = async (state) => {
   const queue = pending_flips(state)
   if (queue.length === 0) return null
-  if (state.backend?.directPending === true) return null
+  if (state.backend?.directPending === true || state.backend?.flipPending === true) return null
   const remaining = []
   for (const entry of queue) {
-    if (state.backend?.directPending === true || entry.record.directDone === true) {
+    if (state.backend?.directPending === true || state.backend?.flipPending === true || entry.record.directDone === true) {
       remaining.push(entry)
       continue
     }
@@ -564,12 +570,19 @@ const drain_flips = async (state) => {
   return null
 }
 
+const direct_waiting = (state, record) => {
+  const backend = state.backend
+  if (backend?.directPending === true) return true
+  if (backend?.flipPending !== true) return false
+  return !(backend.direct?.pixmap === record.pixmap && backend.direct?.window === record.window)
+}
+
 const deliver = async (state, record, ready, target) => {
   const painted = await ready
   if (painted === MISSING) return settle_missing(state, record)
   const mode = painted === PRESENT_COMPLETE_MODE.Flip ? PRESENT_COMPLETE_MODE.Flip : PRESENT_COMPLETE_MODE.Copy
   if (record.direct === true && mode === PRESENT_COMPLETE_MODE.Flip) {
-    if (state.backend?.directPending === true) {
+    if (direct_waiting(state, record)) {
       pending_flips(state).push({ record, mode, target })
       install_pump(state)
       return null

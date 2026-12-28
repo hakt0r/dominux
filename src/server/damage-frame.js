@@ -119,20 +119,61 @@ const pointer_at = (state) => {
   return pointer === undefined || pointer === null ? null : { x: Math.round(pointer.x), y: Math.round(pointer.y) }
 }
 
-const cursor_box = (state, point) => {
-  const cursor = state.cursor ?? {}
+const cursor_pairs = (state) => {
+  const masters = state.input?.masters
+  if (masters instanceof Map && masters.size > 0) return [...masters.values()]
+  return [null]
+}
+
+const cursor_view_of = (state, pair) => {
+  const core_id = state.input?.core?.pointer ?? 2
+  if (pair === null || pair === undefined || pair.pointerId === core_id) {
+    return {
+      id: core_id,
+      core: true,
+      image: state.cursorImage,
+      meta: state.cursor ?? {},
+      pointer: state.input?.pointer,
+      visible: state.cursorHidden !== true && state.cursorVisible !== false,
+      lastBox: state.input?.masters?.get(core_id)?.cursor?.lastBox ?? null,
+      set_last: (box) => {
+        if (state.input?.masters instanceof Map) state.input.masters.get(core_id).cursor.lastBox = box
+        state.backend.cursorBox = box
+      },
+    }
+  }
+  const cursor = pair.cursor ?? {}
+  return {
+    id: pair.pointerId,
+    core: false,
+    image: cursor.imageHandle,
+    meta: cursor.image ?? {},
+    pointer: pair.pointer,
+    visible: state.cursorHidden !== true && cursor.visible !== false,
+    lastBox: cursor.lastBox ?? null,
+    set_last: (box) => { cursor.lastBox = box },
+  }
+}
+
+const cursor_box = (view) => {
+  const point = { x: Math.round(view.pointer?.x ?? 0), y: Math.round(view.pointer?.y ?? 0) }
   return rect(
-    point.x - (cursor.hotspotX ?? 0),
-    point.y - (cursor.hotspotY ?? 0),
-    state.cursorImage?.width ?? cursor.width ?? 0,
-    state.cursorImage?.height ?? cursor.height ?? 0,
+    point.x - (view.meta.hotspotX ?? 0),
+    point.y - (view.meta.hotspotY ?? 0),
+    view.image?.width ?? view.meta.width ?? 0,
+    view.image?.height ?? view.meta.height ?? 0,
   )
 }
 
-const cursor_drawn = (state, backend) => {
-  const image = state.cursorImage
-  return image !== null && image !== undefined && image.width > 0 && image.height > 0 &&
-    state.cursorVisible !== false && backend.cursorInHardware !== true && backend.cursorProxied !== true
+const cursor_drawn = (state, backend, view) => {
+  if (view.image === null || view.image === undefined || !(view.image.width > 0) || !(view.image.height > 0)) return false
+  if (view.visible !== true) return false
+  if (backend.cursorProxied === true) return false
+  if (backend.cursorInHardware === true) {
+    const owner = backend.cursorOwner ?? state.input?.core?.pointer ?? 2
+    if (view.id === owner) return false
+  }
+  return true
 }
 
 // The erase rectangle must be the box the compositor painted last frame, not one
@@ -140,18 +181,25 @@ const cursor_drawn = (state, backend) => {
 // have changed since. Chasing only pointer motion left the old sprite on screen.
 const cursor_boxes = (state) => {
   const backend = state.backend
-  const point = pointer_at(state)
-  if (point === null) return []
-  backend.cursorAt = point
-  const drawn = backend.cursorBox ?? null
-  if (cursor_drawn(state, backend) !== true) {
-    backend.cursorBox = null
-    return drawn === null ? [] : [drawn]
+  const core_point = pointer_at(state)
+  if (core_point !== null) backend.cursorAt = core_point
+  const boxes = []
+  for (const pair of cursor_pairs(state)) {
+    const view = cursor_view_of(state, pair)
+    if (view.pointer === null || view.pointer === undefined) continue
+    const drawn = view.lastBox ?? null
+    if (cursor_drawn(state, backend, view) !== true) {
+      view.set_last(null)
+      if (drawn !== null) boxes.push(drawn)
+      continue
+    }
+    const current = cursor_box(view)
+    if (drawn !== null && same_box(drawn, current)) continue
+    view.set_last(current)
+    if (drawn === null) boxes.push(current)
+    else boxes.push(drawn, current)
   }
-  const current = cursor_box(state, point)
-  if (drawn !== null && same_box(drawn, current)) return []
-  backend.cursorBox = current
-  return drawn === null ? [current] : [drawn, current]
+  return boxes
 }
 
 const clamped_box = (state, box) => {

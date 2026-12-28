@@ -3,7 +3,7 @@
 // panel draws the strip only, so exactly one process can hold those names.
 
 import { exit, onSignal, SIG } from 'rt:os'
-import { env, stat } from 'rt:io'
+import { env, readFile, stat } from 'rt:io'
 import { frame_interval_ms } from './config.js'
 import { create_bar } from './index.js'
 import { create_shader_surface } from './gpu.js'
@@ -19,7 +19,14 @@ import { create_bt } from '../tray/bt/index.js'
 import { create_energy } from '../tray/energy/index.js'
 import { create_net } from '../tray/net/index.js'
 import { create_registry } from '../tray/registry.js'
+import { create_menu_proxy } from '../tray/menu-proxy.js'
+import { button_action, root_point } from '../tray/sni/input.js'
 import { create_watcher } from '../tray/sni/index.js'
+import { create_tray_backend } from '../tray/backend.js'
+import { target_size } from '../icon/scale.js'
+import { create_theme_resolver } from '../icon/theme.js'
+import { resolve_roles } from './roles.js'
+import { backend_icons_of, create_backend_watcher, tray_mode_of } from './tray.js'
 import { connect as connect_bus } from '../dbus/index.js'
 import { create_notifications } from '../notify/index.js'
 import { connect_i3 } from './i3.js'
@@ -79,8 +86,17 @@ const providers_of = (strip, notifications) => {
 
 const STATUS_TONES = Object.freeze({ Active: 'text', NeedsAttention: 'warn', Passive: 'dim' })
 const ICON_GLYPH = '󰐃'
-const RIGHT_BUTTON = 3
-const MIDDLE_BUTTON = 2
+
+const tooltip_of = (raw) => {
+  if (typeof raw === 'string') return raw
+  if (raw !== null && raw !== undefined && typeof raw === 'object') {
+    return [raw.title, raw.description]
+      .filter((part) => part !== undefined && part !== null && String(part) !== '')
+      .map(String)
+      .join(' · ')
+  }
+  return ''
+}
 
 const icons_of = (items) =>
   items.map((item) => ({
@@ -88,17 +104,11 @@ const icons_of = (items) =>
     icon: item.icon ?? null,
     glyph: item.glyph ?? ICON_GLYPH,
     tone: STATUS_TONES[item.status] ?? 'text',
+    title: item.title ?? '',
+    tooltip: tooltip_of(item.tooltip),
+    attention: item.attention ?? null,
+    overlay: item.overlay ?? null,
   }))
-
-const menu_proxy = ({ registry, sni_menus, watcher_of }) => ({
-  menu: (id) => registry.menu(id) ?? sni_menus.get(String(id)) ?? null,
-  act: async (id, action, fields = null) => {
-    if (registry.has(id)) return registry.act(id, action, fields)
-    sni_menus.delete(String(id))
-    const watcher = watcher_of()
-    return watcher === null ? false : watcher.select(id, action)
-  },
-})
 
 const bus_or_error = async (dock, notifications, sni) => {
   if (!notifications && !(dock && sni)) return new Error('no D-Bus roles are enabled')
@@ -120,7 +130,8 @@ const connect = async (socket) => {
 
 const open_dock = async ({ surface, config, bar }) => {
   if (!config.tray || config.dock_width <= 0) return null
-  const rect = bar.dock_rect() ?? { x: 0, width: config.dock_width }
+  const rect = bar.dock_rect()
+  if (rect === null || rect.width <= 0) return null
   const dock = await create_dock({
     channel: surface.channel,
     id_base: surface.id_base,
@@ -129,10 +140,12 @@ const open_dock = async ({ surface, config, bar }) => {
     screen: surface.screen,
     x: rect.x,
     y: 0,
-    width: config.dock_width,
+    width: rect.width,
     height: surface.height,
     background: pixel_of(config.theme.panel ?? DEFAULT_BACKGROUND),
     visual: surface.visual,
+    depth: surface.depth,
+    argb_visual: Number(env('DOMINUX_TRAY_VISUAL')) || 0,
   }).catch(the_error)
   if (!(dock instanceof Error)) return dock
   console.error(`dominux bar: system tray unavailable: ${dock.message}`)
@@ -190,15 +203,32 @@ export const create_panel = async ({
     ? { x: 0, y: 0, width: surface.screen_width, height: surface.screen_height }
     : { x: output.x, y: output.y, width: output.width, height: output.height }
   const strip = config.tray || applets
-  const owns_dock = primary && config.tray
-  const owns_notifications = primary && config.notifications
-  const owns_watcher = primary && config.tray && config.sni
+  const roles = resolve_roles({ primary, config, roles: env('DOMINUX_BAR_ROLES') })
+  const tray_mode = strip ? tray_mode_of({ config, env }) : 'embedded'
+  const service_mode = tray_mode === 'service'
+  const owns_dock = roles.dock
+  const owns_notifications = !service_mode && roles.notifications
+  const owns_watcher = !service_mode && roles.watcher
   const sni_menus = new Map()
   let watcher = null
+  let tray_source = null
+  let tray_backend = null
   let host = null
-  const bus = await bus_or_error(owns_dock, owns_notifications, config.sni)
-  const online = !(bus instanceof Error)
-  if (!online && (owns_dock || owns_notifications)) console.error(`dominux bar: dbus unavailable: ${bus.message}`)
+  const icon_size = target_size({ height: surface.height, milli })
+  const icon_theme = env('DOMINUX_ICON_THEME') || 'hicolor'
+  const icon_color = config.theme.text ?? '#e7e7f2'
+  const icon_resolver = create_theme_resolver({
+    readFile,
+    stat,
+    env,
+    target: icon_size,
+    scale: milli / 1000,
+    theme: icon_theme,
+    color: icon_color,
+  })
+  const bus = service_mode ? null : await bus_or_error(owns_dock, owns_notifications, owns_watcher)
+  const online = bus !== null && !(bus instanceof Error)
+  if (!service_mode && !online && (owns_dock || owns_notifications)) console.error(`dominux bar: dbus unavailable: ${bus.message}`)
   const notifications = online && owns_notifications
     ? create_notifications({
       bus,
@@ -207,33 +237,91 @@ export const create_panel = async ({
       display: rect,
       milli,
       busy: () => host !== null && host.open_id !== null,
+      icons: icon_resolver,
+      read_file: readFile,
+      stat,
+      env,
+      icon_target: icon_size,
+      icon_theme,
+      icon_color,
     })
     : null
   const registry = strip ? create_registry(providers_of(strip, notifications)) : null
-  const centres = () => notifications !== null && notifications.centre_open === true
+  if (service_mode && strip) {
+    tray_backend = create_tray_backend({
+      mode: 'service',
+      env: (key) => env(key),
+      output: rect,
+      panel: { height: surface.height, edge: config.position, theme: config.theme },
+      scaleMilli: milli,
+      theme: config.theme,
+      iconSize: icon_size,
+      sni_path: env('DOMINUX_SNI_CONTROL'),
+      notify_path: env('DOMINUX_NOTIFY_CONTROL'),
+    })
+    tray_source = create_backend_watcher(tray_backend)
+  }
+  const centres = () => notifications !== null
+    ? notifications.centre_open === true
+    : tray_backend !== null && tray_backend.notify_state().centreOpen === true
+  const hide_centre = async () => {
+    if (notifications !== null && typeof notifications.hide_centre === 'function') await notifications.hide_centre()
+    else if (tray_backend !== null) await tray_backend.command({ type: 'centre_hide' }).catch(the_error)
+  }
   const open_element = async (id, x, window_y) => {
+    const point = root_point({ surface_x: surface.x, surface_y: surface.y, x, y: window_y })
     if (id === 'notify') {
       if (host !== null && host.open_id !== null) await host.close()
+      if (tray_backend !== null) {
+        await tray_backend.command({ type: 'notify_click', rootX: point.root_x, rootY: point.root_y, output: rect })
+        return
+      }
       if (notifications !== null && typeof notifications.toggle_centre === 'function') {
         await notifications.toggle_centre()
       }
       return
     }
-    if (centres() && typeof notifications.hide_centre === 'function') await notifications.hide_centre()
-    return toggle_element(host, id, x, window_y)
+    if (centres()) await hide_centre()
+    return toggle_element(host, id, point.root_x, window_y)
+  }
+  const record_of = (key) => {
+    if (tray_source === null) return null
+    if (typeof tray_source.record === 'function') return tray_source.record(key)
+    return tray_source.items().find((entry) => entry.key === key) ?? null
   }
   const open_icon = async (key, x, window_y, button) => {
-    if (watcher === null) return
-    const screen_y = surface.y + window_y
-    if (button === RIGHT_BUTTON) {
-      const model = await watcher.menu_for(key).catch(the_error)
-      if (model instanceof Error || model === null) return
+    if (tray_source === null) return
+    const point = root_point({ surface_x: surface.x, surface_y: surface.y, x, y: window_y })
+    const record = record_of(key)
+    const action = button_action({
+      button,
+      item_is_menu: record?.item_is_menu === true || record?.itemIsMenu === true,
+      menu_available: (record?.menu_available ?? record?.menuAvailable) !== false,
+    })
+    if (action === null) return
+    if (action.kind === 'menu') {
+      const model = await tray_source.menu_for(key).catch(the_error)
+      if (model instanceof Error || model === null) {
+        await tray_source.context(key, point.root_x, point.root_y).catch(the_error)
+        return
+      }
       sni_menus.set(String(key), model)
-      if (host !== null) await host.open(key, x, window_y)
+      if (host !== null) await host.open(key, point.root_x, window_y)
       return
     }
-    if (button === MIDDLE_BUTTON) await watcher.secondary(key, x, screen_y).catch(the_error)
-    else await watcher.activate(key, x, screen_y).catch(the_error)
+    if (action.kind === 'context') {
+      await tray_source.context(key, point.root_x, point.root_y).catch(the_error)
+      return
+    }
+    if (action.kind === 'secondary') {
+      await tray_source.secondary(key, point.root_x, point.root_y).catch(the_error)
+      return
+    }
+    if (action.kind === 'scroll') {
+      await tray_source.scroll(key, action.delta, action.orientation).catch(the_error)
+      return
+    }
+    await tray_source.activate(key, point.root_x, point.root_y).catch(the_error)
   }
   const bar = await create_bar({
     width: surface.width,
@@ -248,26 +336,43 @@ export const create_panel = async ({
     on_element: open_element,
     on_icon: open_icon,
   })
+  const sync_service = () => {
+    const snapshot = tray_backend.state()
+    bar.set_icons(backend_icons_of(snapshot.items, (hash) => tray_backend.icon(hash)))
+    bar.set_notify(tray_backend.notify_state().summary === null ? null : snapshot.notify)
+  }
   if (dump_layout) {
     console.log(JSON.stringify(bar.layout()))
     await host?.close()
+    await tray_backend?.close().catch(the_error)
     await surface.close()
     return 0
   }
   if (online && owns_watcher) {
-    watcher = create_watcher({ bus })
+    watcher = create_watcher({
+      bus,
+      icon_target: icon_size,
+      icon_resolver,
+      milli,
+      icon_theme,
+      icon_color,
+    })
+    tray_source = watcher
     await watcher.start().catch(the_error)
   }
   if (registry !== null) {
     host = create_host({
-      registry: menu_proxy({ registry, sni_menus, watcher_of: () => watcher }),
+      registry: create_menu_proxy({ registry, sni_menus, watcher_of: () => tray_source }),
       theme: config.theme,
       popup,
       anchor: {
         width: surface.width,
         height: surface.height,
+        x: surface.x,
         y: rect.y,
+        outputWidth: rect.width,
         outputHeight: rect.height,
+        output: rect,
         position: config.position,
       },
       screen: { width: rect.x + rect.width, height: rect.height },
@@ -302,10 +407,19 @@ export const create_panel = async ({
     warm: (id) => Promise.resolve(host.warm(id)).catch(the_error),
   })
 
+  if (tray_backend !== null) {
+    await tray_backend.poll().catch(the_error)
+    sync_service()
+  }
   await bar.update()
   const dock = owns_dock ? await open_dock({ surface, config, bar }) : null
+  if (tray_backend !== null) tray_backend.set_context({ dockRect: bar.dock_rect() })
   while (stop.value === 0 && interrupt.value === 0) {
     const now = Date.now()
+    if (tray_backend !== null) {
+      await tray_backend.poll().catch(the_error)
+      sync_service()
+    }
     // A SIGKILLed supervisor cannot stop its children; the pid is the lease.
     if (parent_pid > 0 && now - last_parent >= 1000) {
       last_parent = now
@@ -316,8 +430,8 @@ export const create_panel = async ({
         break
       }
     }
+    if (watcher !== null) bar.set_icons(icons_of(watcher.items()))
     if (now - last_sensors >= SENSOR_MS && !sensors_busy) {
-      if (watcher !== null) bar.set_icons(icons_of(watcher.items()))
       // Sensors and the tray registry talk to sysfs and D-Bus; awaiting them
       // here would stall the frame clock for the duration of the slowest read.
       sensors_busy = true
@@ -358,13 +472,11 @@ export const create_panel = async ({
           notify: bar.layout().notify, left_end: bar.layout().left_end,
         })
         if (host !== null && hit?.kind !== 'provider' && hit?.kind !== 'sni') await host.close()
-        if (centres() && hit?.id !== 'notify' && typeof notifications.hide_centre === 'function') {
-          await notifications.hide_centre()
-        }
+        if (centres() && hit?.id !== 'notify') await hide_centre()
       }
       if (dock !== null) await dock.handle(event)
     }
-    if (online) await bus.pump().catch(the_error)
+    if (online) await bus.pump({ timeout: 2 }).catch(the_error)
     if (notifications !== null) await notifications.pump(now).catch(the_error)
     if (notifications !== null && typeof notifications.summary === 'function') {
       const summary = await Promise.resolve().then(() => notifications.summary()).catch(the_error)
@@ -374,7 +486,9 @@ export const create_panel = async ({
       const message = await host.poll()
       if (message !== null) trace('page', { ...message, host_seq: host.seq, handle: host.has_handle })
     }
-    bar.set_active(centres() ? 'notify' : host?.open_id ?? '')
+    const active = centres() ? 'notify' : host?.open_id ?? ''
+    bar.set_active(active)
+    if (dock !== null) await dock.set_active(active !== '')
     if (dock !== null) await dock.place(bar.dock_rect())
     const ready = frame_ms === 0 || last_present === 0 || now - last_present >= frame_ms
     const throttled = !ready
@@ -394,6 +508,7 @@ export const create_panel = async ({
   if (i3 !== null) i3.close()
   if (watcher !== null) await watcher.stop().catch(the_error)
   if (notifications !== null) await notifications.stop().catch(the_error)
+  if (tray_backend !== null) await tray_backend.close().catch(the_error)
   if (host !== null) await host.close()
   if (online) await bus.close().catch(the_error)
   if (dock !== null) await dock.release()

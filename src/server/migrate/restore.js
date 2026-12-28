@@ -3,7 +3,15 @@
 
 import { create_atoms } from 'rt:x11/server/protocol/atoms.js'
 import { add_damage } from 'rt:x11/server/damage.js'
+import { create_grabs, create_passive } from 'rt:x11/server/grabs.js'
 import { create_state as default_create_state } from '../state.js'
+import {
+  bind_state_aliases,
+  create_cursor_record,
+  create_keyboard,
+  create_master_pair,
+  create_pointer,
+} from '../input/state.js'
 import { clone_plain, restore_record } from './record.js'
 import { upload_pixels } from './pixels.js'
 import { build_plan, format_report, LOST } from './plan.js'
@@ -16,7 +24,7 @@ const bytes_of = (value) => (value instanceof Uint8Array ? new Uint8Array(value)
 const validate = (snapshot) => {
   if (snapshot === null || typeof snapshot !== 'object') return new Error('restore: snapshot is not an object')
   if (snapshot.format !== SNAPSHOT_FORMAT) return new Error('restore: not a dominux seat snapshot')
-  if (snapshot.version !== SNAPSHOT_VERSION) {
+  if (snapshot.version !== SNAPSHOT_VERSION && snapshot.version !== 2) {
     return new Error(`restore: unsupported snapshot version ${snapshot.version}`)
   }
   if (!Array.isArray(snapshot.clients) || !Array.isArray(snapshot.resources)) {
@@ -100,31 +108,190 @@ const restore_grab = (data, clients) => {
 const grab_list = (grabs, clients, key) =>
   (grabs?.[key] ?? []).map((grab) => restore_grab(grab, clients)).filter((grab) => grab !== null)
 
-const restore_grabs = (captured, clients) => ({
-  keys: grab_list(captured, clients, 'keys'),
-  buttons: grab_list(captured, clients, 'buttons'),
-  key: restore_grab(captured?.key, clients),
-  button: restore_grab(captured?.button, clients),
-  keyboard: restore_grab(captured?.keyboard, clients),
-  pointer: restore_grab(captured?.pointer, clients),
-  frozen: captured?.frozen === true,
-  frozenBy: clients.get(captured?.frozenBy) ?? null,
-  pending: [],
-  lastKeyboardTime: captured?.lastKeyboardTime ?? 0,
-  lastPointerTime: captured?.lastPointerTime ?? 0,
-})
+const restore_passive = (captured, clients) => {
+  const passive = create_passive()
+  const source = captured?.passive ?? captured?.grabs ?? captured ?? {}
+  passive.keys = grab_list(source, clients, 'keys')
+  passive.buttons = grab_list(source, clients, 'buttons')
+  return passive
+}
+
+const restore_active_grabs = (captured, clients, passive) => {
+  const active = create_grabs(passive)
+  if (captured === null || captured === undefined) return active
+  active.key = restore_grab(captured.key, clients)
+  active.button = restore_grab(captured.button, clients)
+  active.keyboard = restore_grab(captured.keyboard, clients)
+  active.pointer = restore_grab(captured.pointer, clients)
+  active.frozen = captured.frozen === true
+  active.frozenBy = clients.get(captured.frozenBy) ?? null
+  active.pending = []
+  active.keyboardFrozen = captured.keyboardFrozen === true
+  active.keyboardFrozenBy = clients.get(captured.keyboardFrozenBy) ?? null
+  active.keyboardPending = []
+  active.lastKeyboardTime = captured.lastKeyboardTime ?? 0
+  active.lastPointerTime = captured.lastPointerTime ?? 0
+  return active
+}
+
+const restore_keyboard = (captured, fallback_keys_down = null) => {
+  const keyboard = create_keyboard()
+  if (captured === null || captured === undefined || typeof captured !== 'object') {
+    if (fallback_keys_down !== null) keyboard.keysDown = new Set(clone_plain(fallback_keys_down))
+    return keyboard
+  }
+  const { keysDown, repeatTimers, modifiers, xkb, ...rest } = captured
+  if (modifiers !== undefined && modifiers !== null && typeof modifiers === 'object') {
+    Object.assign(keyboard.modifiers, clone_plain(modifiers))
+  }
+  for (const [key, value] of Object.entries(rest)) {
+    if (key === 'keysDown' || key === 'repeatTimers' || key === 'modifiers' || key === 'xkb') continue
+    keyboard[key] = clone_plain(value)
+  }
+  keyboard.keysDown = new Set(clone_plain(keysDown ?? fallback_keys_down ?? []))
+  keyboard.repeatTimers = new Map()
+  keyboard.xkb = xkb ?? null
+  return keyboard
+}
+
+const restore_pointer = (captured, screen) => {
+  const base = create_pointer(screen)
+  if (captured === null || captured === undefined || typeof captured !== 'object') return base
+  return { ...base, ...clone_plain(captured) }
+}
+
+const restore_cursor = (captured) => {
+  const cursor = create_cursor_record()
+  if (captured === null || captured === undefined || typeof captured !== 'object') return cursor
+  for (const field of ['resourceId', 'image', 'pixels', 'mask', 'hotspot', 'visible', 'serial', 'hidden', 'lastBox', 'xi']) {
+    if (captured[field] !== undefined) cursor[field] = clone_plain(captured[field])
+  }
+  return cursor
+}
+
+const restore_barrier_releases = (captured) => {
+  const map = new Map()
+  if (captured instanceof Map) {
+    for (const [key, value] of captured) map.set(key, clone_plain(value))
+    return map
+  }
+  if (Array.isArray(captured)) {
+    for (const entry of captured) {
+      if (Array.isArray(entry) && entry.length === 2) map.set(entry[0], clone_plain(entry[1]))
+    }
+    return map
+  }
+  if (captured !== null && captured !== undefined && typeof captured === 'object') {
+    for (const [key, value] of Object.entries(captured)) map.set(key, clone_plain(value))
+  }
+  return map
+}
+
+const restore_cursor_images = (captured) => {
+  const raw = captured?.cursorImages
+  if (raw instanceof Map) return new Map([...raw].map(([key, value]) => [key, clone_plain(value)]))
+  if (Array.isArray(raw)) {
+    return new Map(raw
+      .filter((entry) => Array.isArray(entry) && entry.length === 2)
+      .map(([key, value]) => [key, clone_plain(value)]))
+  }
+  if (raw !== null && raw !== undefined && typeof raw === 'object') {
+    return new Map(Object.entries(raw).map(([key, value]) => [key, clone_plain(value)]))
+  }
+  return new Map()
+}
+
+const masters_from_snapshot = (captured) => {
+  const raw = captured?.masters
+  if (raw === undefined || raw === null) return null
+  if (raw instanceof Map) return new Map([...raw].map(([id, master]) => [Number(id), master]))
+  if (Array.isArray(raw)) {
+    if (raw.every((entry) => Array.isArray(entry) && entry.length === 2)) {
+      return new Map(raw.map(([id, master]) => [Number(id), master]))
+    }
+    return new Map(raw.map((master) => [Number(master?.pointerId), master]))
+  }
+  if (typeof raw === 'object') {
+    if (Array.isArray(raw.entries)) return masters_from_snapshot({ masters: raw.entries })
+    return new Map(Object.entries(raw).map(([id, master]) => [Number(id), master]))
+  }
+  return null
+}
+
+const build_master = (fields, data, context) => {
+  const { clients, screen, passive, fallback_keys_down } = context
+  const master = create_master_pair({
+    pointerId: fields.pointerId,
+    keyboardId: fields.keyboardId,
+    name: fields.name ?? data?.name,
+    enabled: fields.enabled ?? data?.enabled,
+  }, screen, passive)
+  if (data !== null && data !== undefined && typeof data === 'object') {
+    master.pointer = restore_pointer(data.pointer, screen)
+    master.keyboard = restore_keyboard(data.keyboard, fallback_keys_down)
+    master.grabs = restore_active_grabs(data.grabs, clients, passive)
+    master.cursor = restore_cursor(data.cursor)
+    master.barrierReleases = restore_barrier_releases(data.barrierReleases)
+    master.mru = data.mru ?? 0
+    if (data.name !== undefined) master.name = data.name
+    if (data.enabled !== undefined) master.enabled = data.enabled !== false
+  } else if (fallback_keys_down !== null) {
+    master.keyboard = restore_keyboard(null, fallback_keys_down)
+  }
+  return master
+}
 
 const restore_input = (state, captured, clients) => {
-  state.input = {
-    ...state.input,
-    pointer: clone_plain(captured?.pointer ?? {}),
-    keyboard: clone_plain(captured?.keyboard ?? {}),
-    keysDown: new Set(captured?.keysDown ?? []),
-    devices: clone_plain(captured?.devices ?? []),
-    grabs: restore_grabs(captured?.grabs, clients),
-    evdev: [],
-    repeatTimers: new Map(),
+  const input = state.input
+  const passive = restore_passive(captured, clients)
+  const master_data = masters_from_snapshot(captured)
+  const masters = new Map()
+  const keys_down = Array.isArray(captured?.keysDown) ? captured.keysDown : null
+  if (master_data !== null) {
+    for (const [id, data] of master_data) {
+      const pointerId = Number(data?.pointerId ?? id ?? 2)
+      const keyboardId = Number(data?.keyboardId ?? pointerId + 1)
+      const master = build_master(
+        { pointerId, keyboardId, name: data?.name, enabled: data?.enabled },
+        data,
+        { clients, screen: state.screen, passive, fallback_keys_down: pointerId === 2 ? keys_down : null },
+      )
+      masters.set(pointerId, master)
+    }
   }
+  if (!masters.has(2)) {
+    const legacy = master_data === null ? captured : null
+    const data = legacy === null ? null : {
+      pointer: legacy.pointer,
+      keyboard: legacy.keyboard,
+      grabs: legacy.grabs,
+      pointerId: 2,
+      keyboardId: 3,
+      name: 'Virtual core',
+      enabled: true,
+    }
+    const core = build_master(
+      { pointerId: 2, keyboardId: 3, name: 'Virtual core', enabled: true },
+      data,
+      { clients, screen: state.screen, passive, fallback_keys_down: keys_down },
+    )
+    masters.set(2, core)
+  }
+  const devices = clone_plain(captured?.devices ?? input.devices ?? [])
+  const next_device_id = captured?.nextDeviceId ?? Math.max(
+    input.nextDeviceId ?? 6,
+    ...devices.map((device) => Number(device?.id ?? 0) + 1),
+  )
+  input.masters = masters
+  input.core = { pointer: 2, keyboard: 3 }
+  input.passive = passive
+  input.devices = devices
+  input.nextDeviceId = next_device_id
+  input.evdev = []
+  input.scrollValues = new Map()
+  input.cursorImages = restore_cursor_images(captured)
+  bind_state_aliases(state)
+  return state
 }
 
 const restore_extension_state = (state, captured) => {

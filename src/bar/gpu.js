@@ -375,7 +375,7 @@ const build_surface = async ({ width, height, palette }) => {
 }
 
 export const create_shader_surface = async (options) => {
-  if (!shader_available()) return new Error('navigator.gpu is not installed; the runtime needs the gpu feature')
+  if (!shader_available()) return new Error('navigator.gpu is not installed; the runtime needs the rt:gpu module')
   const surface = await build_surface(options).catch(the_error)
   if (surface instanceof Error) return surface
   if (surface === null) return new Error('wgpu unavailable (no Vulkan adapter)')

@@ -16,7 +16,7 @@ const PAUSE_SLICE_MS = 250
 const SPAWN_STAGGER_MS = 400
 const SELF_EXE = '/proc/self/exe'
 
-const SECONDARY_FLAGS = Object.freeze(['--no-tray', '--no-sni', '--no-notify', '--applets'])
+const SECONDARY_FLAGS = Object.freeze(['--no-dock', '--secondary', '--applets'])
 
 const the_error = (error) => error
 const the_null = () => null

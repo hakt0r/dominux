@@ -1,72 +1,68 @@
 # TRAY-NET — the network element
 
-`src/tray/net/` is the network provider for the tray. It owns the `net` element
-and its menu; it never touches X11 or the webview.
+`src/tray/net/` is the NetworkManager tray provider. It talks directly to
+`org.freedesktop.NetworkManager` over the system D-Bus (`src/dbus`); it never
+shells out to `nmcli` and never touches X11 or the webview.
 
 ```js
 import { create_net } from './net/index.js'
 
-const net = create_net({ runner, interval: 6000 })
+const net = create_net({ bus, connect_bus, interval = 30_000, debounce_ms = 150 })
 ```
 
-`runner(argv)` takes an argv array and resolves to `{ code, stdout, stderr }`.
-The default is `system_runner` (`commands.js`), which runs `nmcli` through
-`rt:process`'s `Command` and turns a spawn failure into `{ code: null }`.
-Pass a fake runner in tests.
+`bus`/`connect_bus`, clock, pump and timeouts are injection seams; tests drive
+a fake bus.
 
 ## Files
 
 | File | Responsibility |
 | --- | --- |
-| `parse.js` | terse `nmcli -t` records (`devices`, `wifi`, `IP4.ADDRESS`) |
-| `status.js` | the normalized status record, bar element and tones |
-| `commands.js` | argv builders and the real `system_runner` |
-| `index.js` | `create_net`, reads, actions and menu construction |
+| `backend.js` | NetworkManager D-Bus constants and method calls (`ActivateConnection`, `AddAndActivateConnection2`, `Update`, `Delete`, `RequestScan`, property sets) |
+| `read.js` | `GetAll` snapshot of manager, devices, access points, active connections, IP configs and settings |
+| `signals.js` | `PropertiesChanged`/device/AP/active/connection subscriptions mapped to targeted state updates |
+| `security.js` · `types.js` · `address.js` | SSID bytes, WPA/WEP/WPA3/Enterprise/OWE labels, type/state/band maps, IP formatting |
+| `status.js` · `model.js` | normalized status records, visible AP dedupe, signal glyph/tone, menu primitives |
+| `menu.js` · `dialogs.js` | main menu, network/saved/wired/context views, connect/edit/details dialogs |
+| `settings.js` | `a{sa{sv}}` profile builders/patchers and UUID generation |
+| `actions.js` | action routing into the backend (connect, save, forget, autoconnect, rescan, airplane/Wi-Fi) |
+| `index.js` | `create_net`: bus connect/reconnect, snapshot load, debounced refresh, activation timeout, menu/element/act |
 
-## Backend
+## Behavior
 
-NetworkManager via `nmcli -t`. One device read per refresh; the Wi-Fi list is
-read only when a Wi-Fi device exists, and the IPv4 address only when a device is
-connected. A read in flight is never joined by a second one — the provider
-returns the pending promise instead of polling again.
+- A snapshot reads the manager, device, wireless, AP, active-connection,
+  settings and IP-config objects; updates arrive through D-Bus signals and are
+  debounced into a status refresh. Access points are deduped by SSID (active
+  then strongest) and sorted active/known/first.
+- Connecting to a secured AP opens an inline secret dialog; saving uses
+  `AddAndActivateConnection2` with `volatile` persist (or `disk` when saved)
+  and falls back to `AddAndActivateConnection` on older NetworkManager.
+  Activation is tracked and times out after 30 s, deactivating the stuck
+  connection.
+- Airplane mode is inferred from Wi-Fi off plus WWAN unsupported/off; toggling
+  it updates `WirelessEnabled`/`WwanEnabled`.
+- Wi-Fi, Wi-Fi profiles, wired connections and VPNs appear in separate
+  sections; each network has a context menu (connect/disconnect/forget,
+  autoconnect, edit, details).
 
-Terse output separates fields with `:` and escapes a literal colon inside a
-value as `\:`; `split_terse` unescapes while scanning, so an SSID such as
-`Home:Net` survives intact.
+## Bar element
 
-If `nmcli` exits non-zero (or is absent) the provider still renders: the element
-is a dim `net --` and the menu says NetworkManager is not running. An available
-backend with no uplink is a warn `net --`.
-
-## Element
-
-ASCII only, because the bar uses a bitmap font.
-
-| State | Text | Tone |
-| --- | --- | --- |
-| Wi-Fi connected | `wifi <signal>` | good |
-| Wired connected | `eth` | good |
-| No uplink | `net --` | warn |
-| NM missing | `net --` | dim |
+ASCII/glyph element states: Wi-Fi connected (signal glyph, good/warn/bad by
+strength), wired (`󰈀`), VPN (`󰦝`), no uplink (`󰖪`, warn), NetworkManager missing
+(`󰖪`, dim). The tooltip names the active link, SSID/interface and IP.
 
 ## Actions
 
-| Action | Command |
-| --- | --- |
-| `radio:on` / `radio:off` | `nmcli radio wifi on\|off` |
-| `wifi:<ssid>` | `nmcli device wifi connect <ssid>` |
-| `rescan` | `nmcli device wifi rescan` |
-| `device:<iface>:up` | `nmcli device connect <iface>` |
-| `device:<iface>:down` | `nmcli device disconnect <iface>` |
-| `disconnect` | `nmcli device disconnect <active iface>` |
-
-A secured network never launches `nmcli` from `wifi:<ssid>`: without a key it
-would block on an interactive prompt, so the menu reports `password required
-for <ssid>` instead. Every action re-reads status and any command failure
-becomes a `kind: 'label'`, `tone: 'bad'` row rather than a throw.
+`net:airplane:on|off`, `wifi:on|off`, `wifi:rescan`,
+`wifi:connect:<ssid>`, `wifi:activate:<uuid>`, `wifi:disconnect`,
+`wifi:profile:<uuid>`, `wifi:forget:<uuid>`,
+`wifi:autoconnect:<uuid>:on|off`, `wifi:edit:<uuid>`,
+`wifi:save:<uuid>`/`:new` with dialog fields, `net:expand:networks|saved`,
+`net:context:<ssid>`, `nav:back`. Failures render a bad label row; unknown ids
+are ignored.
 
 ## Tests
 
-`tests/tray-net.test.js` drives the provider through a fake runner: escaped
-colons, wired, missing NM, no uplink, malformed lines, the element, the menu
-shape, exact action argv and error rows. No real `nmcli` is executed.
+`tests/tray-net*.test.js` drives the provider over a fake NetworkManager bus:
+snapshot reads, SSID/security/band decoding, signal updates, device/wired/VPN
+states, dialogs and exact method calls. No daemon or command runs in
+`jsrex test`.

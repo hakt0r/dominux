@@ -1,0 +1,28 @@
+[Unit]
+Description=StatusNotifierWatcher
+After=dominux-sni.socket dominux-dbus.service
+Requires=dominux-sni.socket
+Wants=dominux-dbus.service
+PartOf=dominux.service
+StartLimitIntervalSec=10s
+StartLimitBurst=5
+
+[Service]
+Type=simple
+ExecStart=%h/.local/share/dominux/current/bin/dominux service exec sni
+Restart=on-failure
+RestartSec=1s
+TimeoutStopSec=5s
+KillSignal=SIGTERM
+Environment="DOMINUX_SERVICE=sni"
+Environment="DOMINUX_SCOPE=session"
+Environment="DOMINUX_RUNTIME_DIR=%t/dominux"
+Environment="DOMINUX_SERVICE_STATE_DIR=%S/dominux/sni"
+Environment="DOMINUX_MANAGED_BY=systemd"
+Slice=dominux.slice
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=dominux-sni
+
+[Install]
+WantedBy=dominux-session.target

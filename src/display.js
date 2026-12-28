@@ -45,9 +45,60 @@ export const parse_scale = (text) => {
   return clamp_milli(number > 10 ? number : number * 1000)
 }
 
-export const scale_of = (milli, at = Date.now()) => {
+const optional_milli = (value) => {
+  if (value !== null && typeof value === 'object' && !Array.isArray(value)) return optional_milli(value.milli)
+  const raw = String(value ?? '').trim()
+  if (raw === '') return null
+  if (raw.endsWith('%')) return parse_scale(raw)
+  const number = Number(raw)
+  if (!Number.isFinite(number) || number <= 0) return null
+  return clamp_milli(number > 10 ? number : number * 1000)
+}
+
+const output_entry = (key, value) => {
+  const milli = optional_milli(value)
+  if (milli === null || typeof key !== 'string' || key.trim() === '') return null
+  return [key.trim(), milli]
+}
+
+export const parse_output_scales = (raw) => {
+  const entries = Array.isArray(raw)
+    ? raw.map((item) => (item !== null && typeof item === 'object'
+      ? output_entry(String(item.name ?? item.id ?? ''), item.milli ?? item)
+      : null))
+    : raw !== null && typeof raw === 'object'
+      ? Object.entries(raw).map(([key, value]) => output_entry(key, value))
+      : []
+  const kept = entries.filter((entry) => entry !== null)
+  return kept.length === 0 ? null : Object.freeze(Object.fromEntries(kept))
+}
+
+export const scale_of = (milli, at = Date.now(), options = {}) => {
+  if (at !== null && typeof at === 'object') {
+    options = at
+    at = Date.now()
+  }
   const kept = clamp_milli(milli)
-  return Object.freeze({ milli: kept, dpi: dpi_from_milli(kept), at })
+  const outputs = parse_output_scales(options.outputs)
+  const fallback = optional_milli(options.fallback)
+  const record = { milli: kept, dpi: dpi_from_milli(kept), at }
+  if (outputs !== null) record.outputs = outputs
+  if (fallback !== null) record.fallback = fallback
+  return Object.freeze(record)
+}
+
+export const milli_for_output = (scale, key, fallback = DEFAULT_MILLI) => {
+  const outputs = scale?.outputs ?? null
+  const keys = Array.isArray(key) ? key : [key]
+  for (const candidate of keys) {
+    if (candidate === null || candidate === undefined) continue
+    const value = outputs?.[String(candidate)]
+    if (value !== undefined) return clamp_milli(value)
+  }
+  if (Number.isFinite(Number(scale?.fallback)) && Number(scale.fallback) > 0) {
+    return clamp_milli(scale.fallback)
+  }
+  return clamp_milli(scale?.milli ?? fallback)
 }
 
 const parse_json = (text) => {
@@ -62,7 +113,10 @@ export const parse_display = (text, fallback = DEFAULT_MILLI) => {
   const raw = parse_json(text)
   if (raw === null || typeof raw !== 'object') return scale_of(fallback, 0)
   const milli = Number(raw.milli)
-  return scale_of(Number.isFinite(milli) && milli > 0 ? milli : milli_from_dpi(raw.dpi), Number(raw.at) || 0)
+  const base = Number.isFinite(milli) && milli > 0 ? milli : milli_from_dpi(raw.dpi)
+  const outputs = raw.outputs ?? raw.perOutput ?? raw.outputScales
+  const output_fallback = raw.fallback ?? raw.outputFallback
+  return scale_of(base, Number(raw.at) || 0, { outputs, fallback: output_fallback })
 }
 
 export const read_display = async (path, { read = readFile, fallback = DEFAULT_MILLI } = {}) => {
@@ -71,7 +125,10 @@ export const read_display = async (path, { read = readFile, fallback = DEFAULT_M
 }
 
 export const write_display = async (path, scale, { write = writeFile, make = mkdir, move = rename } = {}) => {
-  const record = scale_of(scale.milli ?? scale, scale.at ?? Date.now())
+  const record = scale_of(scale.milli ?? scale, scale.at ?? Date.now(), {
+    outputs: scale.outputs,
+    fallback: scale.fallback,
+  })
   const body = `${JSON.stringify(record)}\n`
   await make(dirname(path)).catch(the_null)
   const temp = `${path}.tmp`

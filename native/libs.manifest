@@ -1,0 +1,66 @@
+{
+  "version": 1,
+  "libraries": [
+    {
+      "name": "libdominux.so.1",
+      "aliases": ["libdominux.so"],
+      "feature": "shim",
+      "linkage": "static",
+      "required": true,
+      "symbols": ["dx_*"],
+      "license": "MIT",
+      "sha256": null
+    },
+    {
+      "name": "libdominux-wl.so.1",
+      "aliases": ["libdominux-wl.so"],
+      "feature": "wayland",
+      "linkage": "static",
+      "required": false,
+      "symbols": ["dxwl_*"],
+      "license": "MIT",
+      "vendor": ["wayland", "libffi"],
+      "sha256": null
+    },
+    {
+      "name": "libdominux-popup.so.1",
+      "aliases": ["libdominux-popup.so"],
+      "feature": "popup",
+      "linkage": "static",
+      "required": false,
+      "symbols": ["dx_popup_*"],
+      "license": "MIT",
+      "sha256": null
+    },
+    {
+      "name": "libdominux-audio.so.1",
+      "aliases": ["libdominux-audio.so"],
+      "feature": "audio",
+      "linkage": "static",
+      "required": false,
+      "symbols": ["dxa_*"],
+      "license": "MIT",
+      "sha256": null
+    },
+    {
+      "name": "libdominux-bt.so.1",
+      "aliases": ["libdominux-bt.so"],
+      "feature": "bt",
+      "linkage": "static",
+      "required": false,
+      "symbols": ["dxbt_*"],
+      "license": "MIT",
+      "sha256": null
+    },
+    {
+      "name": "libdominux-icon.so.1",
+      "aliases": ["libdominux-icon.so"],
+      "feature": "icon",
+      "linkage": "static",
+      "required": false,
+      "symbols": ["dxicon_*"],
+      "license": "MIT",
+      "sha256": null
+    }
+  ]
+}

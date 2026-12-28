@@ -9,17 +9,35 @@ time; nothing is downloaded and nothing is vendored unless a drop-in is present.
 | Mode | Meaning |
 | --- | --- |
 | `inherit` | Nested session: use the host's `DBUS_SESSION_BUS_ADDRESS`, `PIPEWIRE_REMOTE`, `PULSE_SERVER` or runtime socket. No daemon is spawned. |
+| `builtin` | A catalog built-in worker (`dbus`, `audio`, `bluetooth`, `sni`, `notify`, `mesh` as `dominux service exec <name>`), managed by the session supervisor. |
 | `system` | A binary on `PATH`. The session uses the host package. |
 | `bundle` | A drop-in at `share/dominux/contrib/bundle/<component>/<binary>`. |
+| `disabled` | The profile or `services.json` disabled the service; dependents degrade. |
 | `missing` | `dominux session --plan` reports it; the session continues without it. |
 
-`--inherit` forces the first mode for daemons, `--bundle` prefers the third.
+`--inherit` forces the first mode for daemons, `--builtin` prefers the built-in
+worker, `--system` skips built-in workers, and `--bundle` prefers the third.
 A nested session (`--nested`) inherits automatically, which is the point: inside
 a host X session the bus, sound server, portals and keyring already exist.
 
+The default full session selects the built-in `dbus` worker. `--dbus=builtin`
+selects it explicitly; `--dbus=external` skips it and resolves
+`system` (`dbus-daemon`) then `bundle`, else `missing`. A profile can set the
+same choice with `"services": {"dbus": "external"}` or `"off"`. `dbus-system` is
+opt-in and never replaces a live host `/run/dbus/system_bus_socket`.
+
+The `sni` and `notify` catalog workers are also built in (session scope), with
+`$XDG_RUNTIME_DIR/dominux/{sni,notify}/control` sockets. The built-in sound
+server (`audio` worker) exists and is selected with
+`"services": {"audio": "builtin"}` or `--builtin` plus that service choice;
+while `SYSTEM_UNTIL_BUILTIN_LANDS` is in `tools/session/services.js`, the
+default session still prefers a host `pipewire`/`wireplumber` pair (then
+`pulseaudio`) for `sound`.
+
 ## What is shipped
 
-Only text, a few kilobytes:
+The bundle drop-ins and generated session assets are only text, a few kilobytes
+(dominux itself also ships its native feature libraries and built-in workers):
 
 | Asset | Path |
 | --- | --- |
@@ -51,8 +69,8 @@ yours to edit:
 | `wm` | `i3`, then `openbox`, `fluxbox`, `twm` | i3 is a small system package and releases often |
 | `launcher` | `rofi`, `bemenu`, `fuzzel`, `dmenu` | one binary, distro packaging is reliable |
 | `terminal` | `st`, `alacritty`, `kitty`, `foot`, `wezterm`, then `xterm`/`urxvt` | “lightweight” differs per user; the theme follows the binary |
-| `dbus` | `dbus-daemon` | must match the host's libdbus and policy |
-| `sound` | `pipewire` (+ `wireplumber`, `pipewire-pulse`), else `pulseaudio` | the ABI is the session bus; vendoring it is unsafe |
+| `dbus` | built-in `dbus` worker, else `dbus-daemon` | the default session uses the MIT built-in broker; `--dbus=external` uses the host `dbus-daemon` |
+| `sound` | `pipewire` (+ `wireplumber`, `pipewire-pulse`), else `pulseaudio`; built-in `audio` worker opt-in | the ABI is the session bus; the built-in worker is `libdominux-audio.so.1` with host ALSA via `dlopen` |
 | `portal` | `xdg-desktop-portal` | activated on the session bus; needs a backend package |
 | `secrets` | `gnome-keyring-daemon`, `kwalletd5/6` | a secret service is a PAM and bus integration |
 | `wallpaper` | `feh`, `xwallpaper`, `hsetroot`, `nitrogen`, `display`, `xsetroot` | the file is generated; only the setter is needed |
@@ -81,6 +99,8 @@ dominux session                        # the default dominux+i3 profile
 dominux session --session minimal      # i3 + terminal only
 dominux session --nested               # in a host X session, inherit services
 dominux session --inherit              # force inheritance
+dominux session --dbus=builtin         # explicit built-in session bus
+dominux session --dbus=external        # host dbus-daemon, skip built-in
 ```
 
 Profiles are listed by `dominux session --session-list` and by the launcher's
@@ -165,13 +185,18 @@ them read-only and non-blocking, so the process must be allowed to read them.
   or the session must be started from a real seat session.
 - **`dominux.service`** is a *user* unit and runs the session as the invoking
   user; the same group/ACL rule applies.
+- **Logind device fds.** The server's `src/seat/logind-bus.js` client asks
+  logind for `TakeDevice` (after `TakeControl`) when `XDG_SESSION_ID` or
+  `DOMINUX_LOGIND_PID` identifies a logind session, receives the device fd via
+  `SCM_RIGHTS` in `src/dbus`, and follows `PauseDevice`/`ResumeDevice` with
+  release/resume. Without a session id it opens `/dev/input/event*` directly
+  and needs the group or ACL above. `DOMINUX_DISABLE_LOGIND=1` forces the
+  direct path.
 
 Without readable devices the session still starts and XTEST/synthetic events
 work, but the physical keyboard and pointer do not. The server prints the exact
-`usermod` command at startup. Opening the device through logind's `TakeDevice`
-D-Bus call would avoid root and group membership, but it needs a D-Bus/polkit
-dependency and is not implemented; the group and seat paths above are the
-supported ones.
+`usermod` command at startup. The doctor prints the `input-devices` and
+`seat-logind` rows so the active device path is visible.
 
 ## Air-gapped or minimal images
 

@@ -55,8 +55,8 @@ const glyph_of = (record) => {
 
 const primary_of = (record) => (record.actions.length === 0 ? '' : record.actions[0].label)
 
-const card_of = (record, at) =>
-  item({
+const card_of = (record, at) => {
+  const row = {
     action: `notify:open:${record.id}`,
     more: `notify:context:${record.id}`,
     icon: glyph_of(record),
@@ -64,7 +64,11 @@ const card_of = (record, at) =>
     detail: `${app_of(record)} · ${age_of(record.created, at)}`,
     trailing: primary_of(record),
     tone: record.tone,
-  })
+  }
+  const uri = String(record.icon?.data_uri ?? '')
+  if (uri !== '') row.image = uri
+  return item(row)
+}
 
 const empty_row = () =>
   item({ kind: 'label', action: '', label: 'No notifications', detail: 'all caught up', tone: 'dim' })

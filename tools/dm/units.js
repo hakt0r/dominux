@@ -15,15 +15,15 @@ export const KNOWN_DMS = Object.freeze([
 
 const UNIT_PATTERN = /^[A-Za-z0-9@_.-]+\.service$/
 
-export const render_dm_unit = (root) => `[Unit]
+export const render_dm_unit = (root, { tty = 'tty1' } = {}) => `[Unit]
 Description=dominux display manager
 After=systemd-user-sessions.service
-Conflicts=getty@tty1.service
+Conflicts=getty@${tty}.service
 
 [Service]
 Type=simple
 ExecStart=${exec_line([`${root}/bin/dominux`, 'dm', 'greeter'])}
-TTYPath=/dev/tty1
+TTYPath=/dev/${tty}
 TTYReset=yes
 TTYVHangup=yes
 StandardInput=tty

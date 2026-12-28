@@ -3,6 +3,7 @@
 
 import { layout_bounds } from './layout.js'
 import { apply_view } from 'rt:x11/server/view.js'
+import { masters_of } from 'rt:x11/server/input/masters.js'
 import { carry_damage } from '../server/damage-frame.js'
 import { active_heads, head_origin, primary_head, update_output_records } from './head-model.js'
 
@@ -19,14 +20,22 @@ export const resize_input_devices = (state, width, height) => {
   return null
 }
 
-export const clamp_pointer = (state) => {
-  const pointer = state.input?.pointer
+const clamp_one = (pointer, width, height) => {
   if (pointer === undefined || pointer === null) return null
-  const width = Math.max(1, state.screen.width)
-  const height = Math.max(1, state.screen.height)
   pointer.x = Math.max(0, Math.min(pointer.x, width - 1))
   pointer.y = Math.max(0, Math.min(pointer.y, height - 1))
   return null
+}
+
+export const clamp_pointer = (state) => {
+  const width = Math.max(1, state.screen.width)
+  const height = Math.max(1, state.screen.height)
+  const masters = masters_of(state)
+  if (masters instanceof Map && masters.size > 0) {
+    for (const pair of masters.values()) clamp_one(pair.pointer, width, height)
+    return null
+  }
+  return clamp_one(state.input?.pointer, width, height)
 }
 
 export const refresh_view = (state) => {

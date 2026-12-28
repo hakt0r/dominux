@@ -1,0 +1,3 @@
+[Unit]
+Description=dominux session services
+Wants=dominux-dbus.socket dominux-audio.socket dominux-notify.socket dominux-sni.socket

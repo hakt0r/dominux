@@ -18,6 +18,7 @@ export const BUILTIN = Object.freeze({
     components: ['wm', 'launcher', 'terminal', 'dbus', 'sound', 'portal', 'secrets', 'wallpaper'],
     apps: [],
     env: {},
+    services: {},
   },
   minimal: {
     name: 'minimal',
@@ -29,6 +30,7 @@ export const BUILTIN = Object.freeze({
     components: ['wm', 'terminal', 'wallpaper'],
     apps: [],
     env: {},
+    services: {},
   },
   bare: {
     name: 'bare',
@@ -40,10 +42,21 @@ export const BUILTIN = Object.freeze({
     components: ['wallpaper'],
     apps: [],
     env: {},
+    services: {},
   },
 })
 
 export const profile_names = () => Object.keys(BUILTIN)
+
+const normalize_services = (value) => {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return {}
+  const out = {}
+  for (const [key, raw] of Object.entries(value)) {
+    if (typeof raw === 'string' && raw !== '') out[key] = raw
+    else if (raw === false) out[key] = 'off'
+  }
+  return out
+}
 
 export const normalize_profile = (value, name = DEFAULT_SESSION) => {
   const base = { ...(BUILTIN[name] ?? BUILTIN[DEFAULT_SESSION]), ...(value ?? {}) }
@@ -59,6 +72,7 @@ export const normalize_profile = (value, name = DEFAULT_SESSION) => {
     components: [...new Set(components)],
     apps,
     env: typeof base.env === 'object' && base.env !== null ? { ...base.env } : {},
+    services: normalize_services(base.services),
   }
 }
 

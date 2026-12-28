@@ -7,8 +7,10 @@
 
 export const MODES = Object.freeze({
   INHERIT: 'inherit',
+  BUILTIN: 'builtin',
   SYSTEM: 'system',
   BUNDLE: 'bundle',
+  DISABLED: 'disabled',
   MISSING: 'missing',
 })
 
@@ -69,6 +71,7 @@ export const COMPONENTS = Object.freeze({
   dbus: target('dbus', 'session bus', {
     kind: 'daemon',
     inherit: 'nested',
+    builtin: true,
     binaries: ['dbus-daemon'],
     inheritEnv: ['DBUS_SESSION_BUS_ADDRESS'],
     sockets: ['bus'],
@@ -126,14 +129,29 @@ const located = (component, context) => {
   return bundled(component, context)
 }
 
+const choice_of = (component, context) => {
+  const raw = context.services?.[component.id] ?? context[component.id] ?? null
+  if (raw === false || raw === 'off' || raw === 'disabled') return 'off'
+  if (raw === 'external') return 'system'
+  return typeof raw === 'string' && raw !== '' ? raw : null
+}
+
+const disabled_entry = (component) => ({ id: component.id, component, mode: MODES.DISABLED, binary: null })
+const builtin_entry = (component) => ({ id: component.id, component, mode: MODES.BUILTIN, binary: null })
+
 export const resolve = (component, context = {}) => {
-  if (context.prefer === 'inherit' && component.inherit !== 'never') {
+  const choice = choice_of(component, context)
+  if (choice === 'off' || context.prefer === 'off' || context.prefer === 'disabled') return disabled_entry(component)
+  const prefer = context.prefer ?? null
+  const exact = choice !== null && choice !== 'inherit' ? choice : (prefer !== null && prefer !== 'inherit' ? prefer : null)
+  if ((choice === 'inherit' || prefer === 'inherit') && component.inherit !== 'never') {
     return { id: component.id, component, mode: MODES.INHERIT, binary: null }
   }
-  if (context.prefer !== 'bundle' && inherited(component, context)) {
+  if (exact === null && inherited(component, context)) {
     return { id: component.id, component, mode: MODES.INHERIT, binary: null }
   }
-  const bundled_entry = context.prefer === 'bundle' ? bundled(component, context) : null
+  if (component.builtin === true && (exact === 'builtin' || exact === null)) return builtin_entry(component)
+  const bundled_entry = exact === 'bundle' ? bundled(component, context) : null
   const found = bundled_entry ?? located(component, context)
   return found === null
     ? { id: component.id, component, mode: MODES.MISSING, binary: null }
@@ -148,7 +166,7 @@ export const by_id = (resolved) => Object.fromEntries(resolved.map((entry) => [e
 export const component_env = (resolved, runtime) => {
   const env = {}
   const modes = Object.fromEntries(resolved.map((entry) => [entry.id, entry]))
-  if (modes.dbus?.mode === MODES.SYSTEM || modes.dbus?.mode === MODES.BUNDLE) {
+  if (modes.dbus?.mode === MODES.SYSTEM || modes.dbus?.mode === MODES.BUNDLE || modes.dbus?.mode === MODES.BUILTIN) {
     env.DBUS_SESSION_BUS_ADDRESS = `unix:path=${runtime}/bus`
   }
   if (modes.sound?.mode === MODES.SYSTEM || modes.sound?.mode === MODES.BUNDLE) {

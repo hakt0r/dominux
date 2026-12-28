@@ -27,7 +27,13 @@ const SERVER_FLAG = '--server'
 
 const as_null = () => null
 const XKB_ENV = ['XKB_DEFAULT_RULES', 'XKB_DEFAULT_MODEL', 'XKB_DEFAULT_LAYOUT', 'XKB_DEFAULT_VARIANT', 'XKB_DEFAULT_OPTIONS']
+const SEAT_ENV = [
+  'DOMINUX_SEAT', 'XDG_SEAT', 'DOMINUX_SEAT_CARDS', 'DOMINUX_SEAT_OUTPUTS', 'DOMINUX_SEAT_INPUTS',
+  'DOMINUX_SEAT_AUTH_DIR', 'DOMINUX_VT', 'XDG_VTNR', 'DOMINUX_VT_MODE', 'DOMINUX_VT_ACTIVATE',
+  'DOMINUX_DISPLAY', 'DOMINUX_LEASE_FD', 'DOMINUX_LEASE_SOCKET', 'DOMINUX_SEAT_LEASE',
+]
 const xkb_environment = () => Object.fromEntries(XKB_ENV.map((name) => [name, env(name)]))
+const seat_environment = () => Object.fromEntries(SEAT_ENV.map((name) => [name, env(name)]))
 
 const install_xkb = async (state, config, log) => {
   const keyboard = await load_default_keyboard_file()
@@ -130,20 +136,28 @@ const load_auth = async (config, log) => {
 }
 
 const banner = (log, config) => {
-  log.info('dominux', presentation(), { display: config.display, card: config.card, seat: config.seat })
+  log.info('dominux', presentation(), {
+    display: config.display,
+    card: config.card,
+    cards: config.cards,
+    seat: config.seat,
+    vt: config.vt,
+    vtMode: config.vtMode,
+    leaseFd: config.leaseFd,
+  })
 }
 
 export async function main(argv) {
   const requested = config_path(without_marker(argv))
   const fileConfig = await read_json(requested ?? '/etc/dominux.json')
-  const config = merge_config(fileConfig, without_marker(argv))
+  const config = merge_config(fileConfig, without_marker(argv), seat_environment())
 
   if (config.version === true) {
     console.log(presentation())
     return
   }
   if (config.help === true) {
-    console.log('dominux [flags] [:display]\n  -auth FILE  -noauth  -seat NAME  -card PATH  -output NAME\n  -listen TRANSPORT  -nolisten TRANSPORT  -port N  -input LIST\n  -xkb-rules NAME  -xkb-model NAME  -xkb-layout NAME  -xkb-variant NAME  -xkb-options LIST\n  -headless  -nosplash  -displayfd N  -logfile PATH  -logverbose LEVEL  -config FILE')
+    console.log('dominux [flags] [:display]\n  -auth FILE  -noauth  -seat NAME  -card PATH  -cards LIST  -output NAME  -outputs LIST\n  -input LIST  -vt N  -vt-mode handover|seat|none  -no-auto-activate  -lease-fd N\n  -listen TRANSPORT  -nolisten TRANSPORT  -port N\n  -xkb-rules NAME  -xkb-model NAME  -xkb-layout NAME  -xkb-variant NAME  -xkb-options LIST\n  -headless  -nosplash  -displayfd N  -logfile PATH  -logverbose LEVEL  -config FILE')
     return
   }
 
@@ -169,7 +183,7 @@ export async function main(argv) {
   state.screen.height = display.height
   state.screen.mmWidth = display.mmWidth
   state.screen.mmHeight = display.mmHeight
-  state.scale = await read_display(display_path())
+  state.scale = await read_display(config.displayFile ?? display_path())
   apply_view(state, display)
 
   const scale_control = create_scale_control({ state })

@@ -272,16 +272,25 @@ const read_connectors = async (fd, shim) => {
   return { resources, encoders, connectors }
 }
 
-export const open_drm = async (card_path) => {
-  const shim = await load_shim()
-  const fd = await shim.open_card(card_path)
+export const open_drm = async (card_path, options = {}) => {
+  const shim = options.shim ?? await load_shim()
+  const supplied = Number.isInteger(options.fd) && options.fd >= 0 ? options.fd : null
+  const fd = supplied !== null ? supplied : await shim.open_card(card_path)
   if (fd < 0) throw await error_for(shim, `open ${card_path}`)
   await shim.set_nonblock(fd)
-  await set_client_cap(fd, DRM_CLIENT_CAP_UNIVERSAL_PLANES, 1)
-  await set_client_cap(fd, DRM_CLIENT_CAP_ATOMIC, 1)
+  const set_cap = options.lease === true || supplied !== null ? try_client_cap : set_client_cap
+  await set_cap(fd, DRM_CLIENT_CAP_UNIVERSAL_PLANES, 1)
+  await set_cap(fd, DRM_CLIENT_CAP_ATOMIC, 1)
   await try_client_cap(fd, DRM_CLIENT_CAP_CURSOR_PLANE_HOTSPOT, 1)
   const { resources, encoders, connectors } = await read_connectors(fd, shim)
-  return { fd, card: card_path, resources, encoders, connectors }
+  return {
+    fd,
+    card: card_path,
+    resources,
+    encoders,
+    connectors,
+    leased: options.lease === true || supplied !== null,
+  }
 }
 
 export const refresh_drm = async (drm) => {

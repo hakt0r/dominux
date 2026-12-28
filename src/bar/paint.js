@@ -1,4 +1,5 @@
 import { GLYPH_HEIGHT } from '../backend/font8x8.js'
+import { status_metrics } from '../tray/metrics.js'
 import { text_width } from './bitmap.js'
 import { icon_box } from './icons.js'
 import { gauge_center, gauge_centers, gauge_zone } from './geometry.js'
@@ -88,13 +89,20 @@ export const bar_layout = ({ width, height, model = {}, scale = 1, tray = true, 
   }
   const providers_left = cursor
   const band_right = elements.length === 0 ? providers_left : Math.max(pad, providers_left - pad)
-  const dock = tray && dock_width > 0
+  const dock_box = tray && dock_width > 0
     ? { x: Math.max(0, band_right - Math.round(dock_width)), width: Math.max(0, Math.min(Math.round(dock_width), band_right)) }
     : { x: band_right, width: 0 }
+  const metrics = status_metrics({ height, dockWidth: dock_box.width })
+  const dock = {
+    ...dock_box,
+    slot_size: metrics.dock_slot,
+    gap: metrics.dock_gap,
+    capacity: dock_box.width > 0 ? metrics.dock_capacity : 0,
+  }
   cursor = dock.width > 0 ? dock.x - pad : band_right
   const icons = tray ? (model.icons ?? []) : []
-  const icon_size = Math.max(12, height - 8)
-  const icon_gap = Math.max(3, Math.round(icon_size * 0.3))
+  const icon_size = metrics.icon_size
+  const icon_gap = metrics.icon_gap
   const icon_width = icons.length === 0 ? 0 : icons.length * icon_size + (icons.length - 1) * icon_gap
   const sni_x = Math.max(pad, cursor - icon_width)
   const sni = {
@@ -262,6 +270,11 @@ const emit_icons = (draws, atlas, sni, icons, palette, baseline) => {
     const entry = icons[index]
     if (entry === undefined) continue
     if (entry.icon === null || entry.icon === undefined) {
+      const overlay = entry.overlay ?? entry.attention ?? null
+      if (overlay !== null && overlay !== undefined) {
+        push_icon(draws, { x: slot.x, y: sni.y }, overlay, slot.size)
+        continue
+      }
       const glyph = String(entry.glyph ?? '')
       const color = palette[entry.tone] ?? palette.text
       const glyph_width = atlas.width_of(glyph)
@@ -360,18 +373,32 @@ const tooltip_box = (atlas, layout, slot, text, width, height) => {
   return { x, y: Math.max(0, Math.round((height - box_height) / 2)), width: box_width, height: box_height }
 }
 
-const emit_tooltip = (draws, atlas, layout, model, palette, height, width) => {
+const tooltip_of = (layout, model) => {
   const index = model.hover_gauge
-  if (!Number.isInteger(index) || index < 0 || index >= layout.gauge_slots.length) return
-  const slot = layout.gauge_slots[index]
-  const text = String(slot.title ?? '')
-  if (text === '') return
-  const box = tooltip_box(atlas, layout, slot, text, width, height)
+  if (Number.isInteger(index) && index >= 0 && index < layout.gauge_slots.length) {
+    const slot = layout.gauge_slots[index]
+    const text = String(slot.title ?? '')
+    if (text !== '') return { slot, text }
+  }
+  const key = String(model.hover_icon ?? '')
+  if (key === '') return null
+  const slot = layout.sni.slots.find((entry) => entry.key === key) ?? null
+  if (slot === null) return null
+  const icon = (model.icons ?? []).find((entry) => String(entry.key ?? '') === key) ?? null
+  if (icon === null) return null
+  const text = String(icon.tooltip ?? '')
+  return text === '' ? null : { slot, text }
+}
+
+const emit_tooltip = (draws, atlas, layout, model, palette, height, width) => {
+  const found = tooltip_of(layout, model)
+  if (found === null) return
+  const box = tooltip_box(atlas, layout, found.slot, found.text, width, height)
   const fill = pack(mix(palette.panel, palette.text, TOOLTIP_FILL))
   const baseline = box.y + Math.round((box.height - layout.line_height) * TOOLTIP_INSET) + atlas.ascent
   const limit = box.x + box.width - layout.pad
   push_rect(draws, box.x, box.y, box.width, box.height, fill, draws.overlay_rects)
-  push_text(draws, atlas, text, box.x + layout.pad, baseline, pack(palette.text), limit, draws.overlay_glyphs)
+  push_text(draws, atlas, found.text, box.x + layout.pad, baseline, pack(palette.text), limit, draws.overlay_glyphs)
 }
 
 export const create_draws = () => ({ glyphs: [], rects: [], icons: [], rings: [], overlay_rects: [], overlay_glyphs: [] })

@@ -1,0 +1,6 @@
+{
+    global:
+        dx_popup_*;
+    local:
+        *;
+};

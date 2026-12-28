@@ -1,0 +1,14 @@
+[Unit]
+Description=dominux session bus socket
+Before=dominux-dbus.service
+
+[Socket]
+ListenStream=%t/dominux/bus
+SocketMode=0600
+DirectoryMode=0700
+RemoveOnStop=yes
+Accept=no
+PartOf=dominux.service
+
+[Install]
+WantedBy=dominux-session.target

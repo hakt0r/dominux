@@ -588,6 +588,38 @@ if (shim !== null) {
     is_complete(done.bytes, 0, major(state, 'PRESENT'), eid, window.id, 89, 0, 0)
   })
 
+  await test('a direct present queued behind an in-flight flip waits for its own flip', async () => {
+    const { state, client } = open()
+    const window = add_window(state, client, client.base | 0x2a0, 2, 2)
+    const pixmap = client.base | 0x2a1
+    const eid = client.base | 0x2a2
+    state.resources.set(pixmap, { type: 'pixmap', id: pixmap, owner: client.id, width: 2, height: 2, depth: 24 })
+    await select_input(state, client, eid, window.id, MASK_COMPLETE)
+    let captured = null
+    state.backend.flipPending = true
+    state.backend.presentDirect = async (target, win, pmp, record) => {
+      captured = record
+      return true
+    }
+    send_present(state, client, present_body(window.id, pixmap, 62, 0))
+    await settle()
+    await pump(state)
+    assert.ok(captured !== null, 'the direct present was queued')
+    assert.equal(take_output(client), null, 'it does not complete while the earlier flip is pending')
+    assert.equal(state.presentFlips.length, 1, 'the direct completion waits for its own flip')
+    state.backend.flipPending = false
+    state.backend.direct = { pixmap, window: window.id, record: captured }
+    state.backend.directPending = true
+    await pump(state)
+    assert.equal(take_output(client), null, 'it waits for the kernel flip that carries it')
+    state.directFlipDone(state, captured, 88, 88000)
+    await settle()
+    const done = take_output(client)
+    assert.ok(done !== null, 'the direct flip completes the present')
+    is_complete(done.bytes, 0, major(state, 'PRESENT'), eid, window.id, 62, 0, 1)
+    assert.equal(complete_at(done.bytes, 0).msc, 88, 'the completion names the direct flip')
+  })
+
   await test('a direct present completes on the flip event that carried it', async () => {
     const { state, client } = open()
     const window = add_window(state, client, client.base | 0x290, 2, 2)

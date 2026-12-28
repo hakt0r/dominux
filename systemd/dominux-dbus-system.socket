@@ -1,0 +1,13 @@
+[Unit]
+Description=dominux system bus socket
+Before=dominux-dbus-system.service
+
+[Socket]
+ListenStream=/run/dbus/system_bus_socket
+SocketMode=0666
+DirectoryMode=0700
+RemoveOnStop=yes
+Accept=no
+
+[Install]
+WantedBy=sockets.target

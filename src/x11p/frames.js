@@ -17,7 +17,7 @@ const the_error = (error) => error
 
 const request_device = async () => {
   if (typeof navigator === 'undefined' || navigator.gpu === undefined) {
-    return new Error('navigator.gpu is not installed; the runtime needs the gpu feature')
+    return new Error('navigator.gpu is not installed; the runtime needs the rt:gpu module')
   }
   const adapter = await navigator.gpu.requestAdapter().catch(the_error)
   if (adapter instanceof Error) return adapter

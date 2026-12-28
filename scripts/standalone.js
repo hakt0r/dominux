@@ -5,10 +5,16 @@
 // modules no static import reaches, so these imports are the reachability
 // manifest for both halves.
 
+// The runtime always loads rt:web (crypto.subtle shares its digest op), but
+// the compiler allowlists modules it finds named in the bundled sources.
 import { args } from 'rt:os'
 
 import '../src/version.js'
+import '../src/service/worker.js'
+import '../tools/cli/subsystem.js'
+import '../tools/cli/mesh.js'
 import '../tools/cli/args.js'
+import '../tools/cli/audio.js'
 import '../tools/cli/bar.js'
 import '../tools/cli/bundle.js'
 import '../tools/cli/display.js'
@@ -20,6 +26,7 @@ import '../tools/cli/launcher.js'
 import '../tools/cli/layout.js'
 import '../tools/cli/manifest.js'
 import '../tools/cli/paths.js'
+import '../tools/cli/seat.js'
 import '../tools/cli/service.js'
 import '../tools/cli/session.js'
 import '../tools/cli/update.js'

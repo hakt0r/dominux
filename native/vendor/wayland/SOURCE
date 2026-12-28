@@ -1,0 +1,9 @@
+Name: wayland
+Version: 1.26.0
+Upstream: https://gitlab.freedesktop.org/wayland/wayland
+Pinned tag: 1.26.0
+Pinned commit: 87cc8a8728a923fc57938faa81ba0e74f34ecdc7
+Source archive: https://gitlab.freedesktop.org/wayland/wayland/-/archive/1.26.0/wayland-1.26.0.tar.gz
+Source SHA-256: 56b3a985cbfe17a926e3bcf037e4d374f44eaa33f3a4b364549dddf0d324cebc
+License: MIT (Expat)
+Local changes: none to upstream sources; config.h and include/wayland-version.h are generated build headers, include/wayland-server-protocol.h and src/wayland-protocol.c are unmodified wayland-scanner 1.26.0 output from protocol/wayland.xml

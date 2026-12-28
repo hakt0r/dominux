@@ -78,14 +78,26 @@ const latest_of = (raw) => {
 export const notify_of = (elements = [], summary = null) => {
   const found = elements.find((element) => String(element.id ?? '') === 'notify') ?? null
   if (found === null && summary === null) return null
-  const element = element_of(found ?? {})
   const report = summary ?? {}
+  const count = count_of(report.count ?? found?.badge)
+  const unread = count_of(report.unread ?? found?.badge)
+  const latest = latest_of(report.latest)
+  const derived_tone = latest?.tone === 'bad' ? 'bad' : unread > 0 ? 'warn' : 'text'
+  const element = found === null
+    ? {
+      ...element_of({}),
+      tone: derived_tone,
+      title: 'Notifications',
+      badge: count,
+      pulse: count > 0 || unread > 0,
+    }
+    : element_of(found)
   return {
     ...element,
-    count: count_of(report.count ?? element.badge),
-    unread: count_of(report.unread ?? element.badge),
+    count,
+    unread,
     seq: report.seq ?? null,
-    latest: latest_of(report.latest),
+    latest,
   }
 }
 
@@ -103,16 +115,30 @@ const provider_elements = (list) =>
     .sort((left, right) => provider_rank(left.element) - provider_rank(right.element) || left.index - right.index)
     .map(({ element }) => element_of(element))
 
+const tooltip_text = (raw) => {
+  if (typeof raw === 'string') return raw
+  if (raw !== null && raw !== undefined && typeof raw === 'object') {
+    return [raw.title, raw.description].filter((part) => part !== undefined && part !== null && String(part) !== '').map(String).join(' · ')
+  }
+  return ''
+}
+
+const STATUS_TONES = Object.freeze({ Active: 'text', NeedsAttention: 'warn', Passive: 'dim' })
+
 export const normalize_icon = (entry) => ({
   key: String(entry.key ?? ''),
   icon: entry.icon ?? null,
   glyph: String(entry.glyph ?? ''),
-  tone: String(entry.tone ?? 'text'),
+  tone: String(entry.tone ?? STATUS_TONES[entry.status] ?? 'text'),
+  title: String(entry.title ?? ''),
+  tooltip: tooltip_text(entry.tooltip),
+  attention: entry.attention ?? null,
+  overlay: entry.overlay ?? null,
 })
 
 export const bar_model = ({
   sensors = {}, now = new Date(), title = '', workspaces = [], elements = [], icons = [],
-  theme = {}, active_menu = '', hover_gauge = null, notify_summary = null,
+  theme = {}, active_menu = '', hover_gauge = null, hover_icon = '', notify_summary = null,
 } = {}) => {
   const palette = palette_of(theme)
   const list = Array.isArray(elements) ? elements : []
@@ -133,6 +159,7 @@ export const bar_model = ({
     icons: icons.map(normalize_icon),
     active_menu: String(active_menu ?? ''),
     hover_gauge: Number.isInteger(hover_gauge) ? hover_gauge : null,
+    hover_icon: String(hover_icon ?? ''),
     gauges: gauges_of(sensors, palette),
     series: series_of(sensors),
     clock: clock_text(now),

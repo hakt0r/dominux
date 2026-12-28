@@ -61,8 +61,20 @@ export const toast_position = (display = {}, width = TOAST_WIDTH, index = 0) => 
   })
 }
 
+const monogram_of = (notification) => {
+  const name = String(notification.app_name ?? '').trim()
+  return name === '' ? '' : Array.from(name)[0].toUpperCase()
+}
+
+const header_icon = (notification) => {
+  const uri = String(notification.icon?.data_uri ?? '')
+  if (uri !== '') return `<img class="app-ico" src="${escape_html(uri)}" alt="">`
+  const mono = monogram_of(notification)
+  return mono === '' ? '' : `<span class="app-ico mono" aria-hidden="true">${escape_html(mono)}</span>`
+}
+
 const header_html = (notification) =>
-  `<header><span class="app">${escape_html(notification.app_name)}</span><button type="button" class="close" data-action="${DISMISS_ACTION}" aria-label="Dismiss">✕</button></header>`
+  `<header>${header_icon(notification)}<span class="app">${escape_html(notification.app_name)}</span><button type="button" class="close" data-action="${DISMISS_ACTION}" aria-label="Dismiss">✕</button></header>`
 
 const summary_html = (notification) =>
   notification.summary === '' ? '' : `<h1>${escape_html(notification.summary)}</h1>`
@@ -118,6 +130,8 @@ body{font-family:var(--font);font-size:12.5px;line-height:1.35;color:var(--text)
 @keyframes rise{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:none}}
 @media (prefers-reduced-motion:reduce){.toast{animation:none}}
 header{display:flex;align-items:center;gap:8px;height:${TOAST_HEADER}px}
+.app-ico{flex:none;width:16px;height:16px;border-radius:3px;object-fit:contain;display:inline-flex;align-items:center;justify-content:center}
+.app-ico.mono{background:rgba(255,255,255,.08);color:var(--dim);font-size:10px;font-weight:700}
 .app{flex:1;min-width:0;font-size:10.5px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .close{width:20px;height:20px;border:0;border-radius:5px;background:transparent;color:var(--dim);font-size:11px;cursor:pointer}
 .close:hover{background:rgba(255,255,255,.07);color:var(--text)}

@@ -1,13 +1,26 @@
 // config — flags job: Xorg-style options, one JSON file, no environment magic.
 
+import { VT_MODES } from './seat/model.js'
+import { validate_bind_host } from './mesh/bind.js'
+
 const DEFAULTS = Object.freeze({
   display: 0,
   card: null,
+  cards: null,
   renderNode: '/dev/dri/renderD128',
   seat: 'seat0',
   authFile: '/root/.Xauthority',
+  authDir: null,
+  displayFile: null,
+  vt: null,
+  vtMode: 'handover',
+  autoActivate: true,
+  leaseFd: null,
+  leaseSocket: null,
+  leaseRequested: false,
   noauth: false,
   listen: ['unix'],
+  listenHost: null,
   tcpPort: null,
   input: null,
   allowHeadless: false,
@@ -18,6 +31,7 @@ const DEFAULTS = Object.freeze({
   height: null,
   refresh: null,
   output: null,
+  outputs: null,
   mode: null,
   logLevel: 'info',
   logFile: null,
@@ -40,13 +54,25 @@ const VALUE_FLAGS = new Map([
   ['-logverbose', 'logLevel'],
   ['-config', 'config'],
   ['-output', 'output'],
+  ['-outputs', 'outputs'],
   ['-mode', 'mode'],
   ['-card', 'card'],
+  ['-cards', 'cards'],
+  ['-vt', 'vt'],
+  ['-vt-mode', 'vtMode'],
+  ['-lease-fd', 'leaseFd'],
+  ['-lease-socket', 'leaseSocket'],
+  ['-display-file', 'displayFile'],
+  ['-auth-dir', 'authDir'],
   ['-refresh', 'refresh'],
   ['-render-node', 'renderNode'],
   ['-scanout', 'scanout'],
   ['-port', 'tcpPort'],
+  ['-listen-host', 'listenHost'],
+  ['-bind-host', 'listenHost'],
+  ['-tcp-host', 'listenHost'],
   ['-input', 'input'],
+  ['-inputs', 'inputs'],
   ['-xkb-rules', 'xkbRules'],
   ['-xkb-model', 'xkbModel'],
   ['-xkb-layout', 'xkbLayout'],
@@ -64,6 +90,9 @@ const BOOL_FLAGS = new Map([
   ['-verbose', ['verbose', true]],
   ['-nosplash', ['splash', false]],
   ['+splash', ['splash', true]],
+  ['-no-auto-activate', ['autoActivate', false]],
+  ['-auto-activate', ['autoActivate', true]],
+  ['-lease', ['leaseRequested', true]],
   ['-version', ['version', true]],
   ['-help', ['help', true]],
 ])
@@ -172,6 +201,82 @@ const input_filter = (value) => {
   return entries.map((entry) => String(entry).trim()).filter(Boolean)
 }
 
+const list_or_null = (value) => {
+  const list = input_filter(value)
+  return list === null || list.length === 0 ? null : list
+}
+
+const optional_int = (value, minimum, name) => {
+  if (value === undefined || value === null || value === '') return null
+  const number = typeof value === 'number' ? value : Number(String(value).trim())
+  if (!Number.isInteger(number) || number < minimum) throw new Error(`dominux: bad value for ${name}: ${value}`)
+  return number
+}
+
+const vt_mode_of = (value) => {
+  if (value === undefined || value === null || value === '') return 'handover'
+  const mode = String(value).trim()
+  if (!VT_MODES.includes(mode)) throw new Error(`dominux: unknown vt mode: ${mode}`)
+  return mode
+}
+
+const bool_of = (value, fallback) => {
+  if (value === undefined || value === null) return fallback
+  if (typeof value === 'boolean') return value
+  const text = String(value).trim().toLowerCase()
+  if (['1', 'true', 'yes', 'on'].includes(text)) return true
+  if (['0', 'false', 'no', 'off'].includes(text)) return false
+  return fallback
+}
+
+const text_or_null = (value) => (typeof value === 'string' && value.trim() !== '' ? value.trim() : null)
+
+export const seat_env_hints = (environment = {}) => {
+  const read = (key) => {
+    const value = environment?.[key]
+    return typeof value === 'string' && value.trim() !== '' ? value.trim() : null
+  }
+  const auto = read('DOMINUX_VT_ACTIVATE')
+  const lease = read('DOMINUX_LEASE_FD')
+  let leaseFd = null
+  if (lease !== null) {
+    const number = Number(lease)
+    leaseFd = Number.isInteger(number) && number >= 0 ? number : null
+  }
+  return {
+    seat: read('DOMINUX_SEAT') ?? read('XDG_SEAT'),
+    cards: list_or_null(read('DOMINUX_SEAT_CARDS')),
+    outputs: list_or_null(read('DOMINUX_SEAT_OUTPUTS')),
+    inputs: list_or_null(read('DOMINUX_SEAT_INPUTS')),
+    vt: read('DOMINUX_VT') ?? read('XDG_VTNR'),
+    vtMode: read('DOMINUX_VT_MODE'),
+    autoActivate: auto === null ? null : bool_of(auto, true),
+    displayFile: read('DOMINUX_DISPLAY'),
+    authDir: read('DOMINUX_SEAT_AUTH_DIR'),
+    leaseFd,
+    leaseSocket: read('DOMINUX_LEASE_SOCKET'),
+    leaseRequested: ['1', 'true', 'yes'].includes((read('DOMINUX_SEAT_LEASE') ?? '').toLowerCase()),
+  }
+}
+
+const apply_seat_hints = (merged, fileConfig, flags, environment) => {
+  const hints = seat_env_hints(environment)
+  const chosen = (key) => flags[key] !== undefined || fileConfig?.[key] !== undefined
+  if (!chosen('seat') && hints.seat !== null) merged.seat = hints.seat
+  if (!chosen('cards') && hints.cards !== null) merged.cards = hints.cards
+  if (!chosen('outputs') && hints.outputs !== null) merged.outputs = hints.outputs
+  if (!chosen('input') && !chosen('inputs') && hints.inputs !== null) merged.input = hints.inputs
+  if (!chosen('vt') && hints.vt !== null) merged.vt = hints.vt
+  if (!chosen('vtMode') && hints.vtMode !== null) merged.vtMode = hints.vtMode
+  if (!chosen('autoActivate') && hints.autoActivate !== null) merged.autoActivate = hints.autoActivate
+  if (!chosen('displayFile') && hints.displayFile !== null) merged.displayFile = hints.displayFile
+  if (!chosen('authDir') && hints.authDir !== null) merged.authDir = hints.authDir
+  if (!chosen('leaseFd') && hints.leaseFd !== null) merged.leaseFd = hints.leaseFd
+  if (!chosen('leaseSocket') && hints.leaseSocket !== null) merged.leaseSocket = hints.leaseSocket
+  if (!chosen('leaseRequested') && hints.leaseRequested === true) merged.leaseRequested = true
+  return merged
+}
+
 /**
  * Merge the JSON config, the defaults and the command line, in that order.
  * Parsing is pure; reading the file is the caller's job.
@@ -240,18 +345,38 @@ export const resolve_xkb = (config = {}, env = {}, keyboardText = '') => {
   }
 }
 
-export const merge_config = (fileConfig, argv) => {
+export const merge_config = (fileConfig, argv, environment = {}) => {
   const { options, rest } = consume_pairs(argv)
   const { listenOps, ...flags } = options
-  const merged = { ...DEFAULTS, ...(fileConfig ?? {}), ...flags }
-  merge_xkb(merged, fileConfig, flags)
-  merged.listen = apply_listen_ops(base_listen((fileConfig ?? {}).listen ?? DEFAULTS.listen), listenOps)
+  const source = fileConfig ?? {}
+  const merged = { ...DEFAULTS, ...source, ...flags }
+  merge_xkb(merged, source, flags)
+  apply_seat_hints(merged, source, flags, environment)
+  merged.listen = apply_listen_ops(base_listen(source.listen ?? DEFAULTS.listen), listenOps)
+  if (flags.input === undefined && flags.inputs !== undefined) merged.input = flags.inputs
+  else if (source.input === undefined && source.inputs !== undefined && flags.inputs === undefined) merged.input = source.inputs
   merged.input = input_filter(merged.input)
+  merged.cards = list_or_null(merged.cards)
+  merged.outputs = list_or_null(merged.outputs)
+  merged.vt = optional_int(merged.vt, 1, '-vt')
+  merged.vtMode = vt_mode_of(merged.vtMode)
+  merged.autoActivate = bool_of(merged.autoActivate, true)
+  merged.leaseFd = optional_int(merged.leaseFd, 0, '-lease-fd')
+  merged.leaseRequested = bool_of(merged.leaseRequested, false)
+  merged.displayFile = text_or_null(merged.displayFile)
+  merged.authDir = text_or_null(merged.authDir)
+  merged.leaseSocket = text_or_null(merged.leaseSocket)
   if (merged.displayfd !== null) merged.displayfd = parse_number(merged.displayfd, '-displayfd')
   if (merged.width !== null) merged.width = parse_number(merged.width, 'width')
   if (merged.height !== null) merged.height = parse_number(merged.height, 'height')
   if (merged.refresh !== null) merged.refresh = parse_number(merged.refresh, '-refresh')
   if (merged.tcpPort !== null) merged.tcpPort = parse_number(merged.tcpPort, '-port')
+  merged.listenHost = text_or_null(merged.listenHost)
+  if (merged.listenHost !== null) {
+    const checked = validate_bind_host(merged.listenHost)
+    if (!checked.ok) throw new Error(`dominux: bad value for -listen-host: ${merged.listenHost}`)
+    merged.listenHost = checked.host
+  }
   if (rest.length > 0) merged.extraArgs = rest
   return merged
 }

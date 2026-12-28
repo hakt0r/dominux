@@ -219,34 +219,72 @@ export const create_control = ({
   }
 }
 
+const explicit_vt_of = (options) => (Number.isInteger(options.vt) && options.vt > 0 ? options.vt : 0)
+
+const passive = (options, master = false) => {
+  const lease = options.lease === true
+  const release_master = async () => {
+    if (!master || lease || !Number.isInteger(options.drm_fd)) return null
+    const drop = options.drop_master ?? (() => drop_master(options.drm_fd))
+    await Promise.resolve().then(drop).catch(the_error)
+    return null
+  }
+  return {
+    active: () => true,
+    tick: async () => true,
+    stop: release_master,
+    wait_ms: () => 0,
+    release_requested: () => false,
+    acquire_requested: () => false,
+  }
+}
+
 export const open_vt = async (options = {}) => {
   const log = options.log ?? console_log
-  const paths = options.paths ?? CONSOLE_PATHS
+  const mode = options.vtMode ?? 'handover'
+  const explicit_vt = explicit_vt_of(options)
+  if (mode === 'none') return passive(options, false)
+  if (mode === 'seat' && (options.consoleOwner !== true || explicit_vt === 0)) return passive(options, true)
+  const activate = options.activate !== false && mode === 'handover'
+  const base_paths = options.paths ?? CONSOLE_PATHS
+  const paths = explicit_vt > 0 ? [`/dev/tty${explicit_vt}`, ...base_paths] : base_paths
   const shim = await Promise.resolve().then(() => options.shim ?? load_shim()).catch(the_error)
-  if (shim instanceof Error) return warn(log, `dominux: ${shim.message}; continuing without VT control`)
+  if (shim instanceof Error) {
+    if (explicit_vt > 0 && mode === 'seat') return passive(options, true)
+    return warn(log, `dominux: ${shim.message}; continuing without VT control`)
+  }
   const probe_console = options.probe ?? probe_vt
   const opener = options.open_console ?? ((wanted) => open_tty(wanted, shim, probe_console))
   const opened = await Promise.resolve().then(() => opener(paths)).catch(the_error)
-  if (!is_opened(opened)) return watcher(options, log, 0, NO_CONSOLE)
+  if (!is_opened(opened)) {
+    if (mode === 'seat') return passive(options, true)
+    return watcher(options, log, explicit_vt, NO_CONSOLE)
+  }
   const ioctl = await Promise.resolve().then(() => options.ioctl ?? load_ioctl()).catch(the_error)
   if (ioctl instanceof Error) {
     await shim.close(opened.fd).catch(noop)
-    return watcher(options, log, opened.active ?? 0, `dominux: ${ioctl.message}; continuing without VT control`)
+    if (mode === 'seat') return passive(options, true)
+    return watcher(options, log, explicit_vt || opened.active || 0, `dominux: ${ioctl.message}; continuing without VT control`)
   }
   const signal = 'signal' in options ? options.signal : await watch_signal().catch(the_error)
   if (signal instanceof Error) {
     await shim.close(opened.fd).catch(noop)
-    return watcher(options, log, opened.active ?? 0, `dominux: ${signal.message}; continuing without VT control`)
+    if (mode === 'seat') return passive(options, true)
+    return watcher(options, log, explicit_vt || opened.active || 0, `dominux: ${signal.message}; continuing without VT control`)
   }
-  const located = await locate(shim, ioctl, opened, paths, opener).catch(the_error)
+  const located = explicit_vt > 0
+    ? { fd: opened.fd, vt: explicit_vt }
+    : await locate(shim, ioctl, opened, paths, opener).catch(the_error)
   if (!is_opened(located)) {
     unwatch(signal)
-    return watcher(options, log, opened.active ?? 0, LOST_CONSOLE)
+    if (mode === 'seat') return passive(options, true)
+    return watcher(options, log, explicit_vt || opened.active || 0, LOST_CONSOLE)
   }
-  const started = await start(shim, ioctl, located.fd, located.vt).catch(the_error)
+  const started = await start(shim, ioctl, located.fd, located.vt, { activate }).catch(the_error)
   if (started instanceof Error) {
     await shim.close(located.fd).catch(noop)
     unwatch(signal)
+    if (mode === 'seat') return passive(options, true)
     return watcher(options, log, located.vt, `dominux: ${started.message}; continuing without VT control`)
   }
   const process = started.process === true
@@ -254,10 +292,10 @@ export const open_vt = async (options = {}) => {
   log(`dominux: VT console ${opened.path}; VT ${started.vt}; VT_PROCESS ${process ? 'set' : 'not set'}`)
   const reader = options.read_active_vt ?? options.active_vt ?? read_active_vt
   return create_control({
-    io: console_io(shim, ioctl, options.drm_fd, located.fd, started.previous),
+    io: console_io(shim, ioctl, options, located.fd, started.previous),
     signal: process ? signal : null,
     vt: started.vt,
-    active_vt: process ? null : reader,
+    active_vt: process || mode === 'seat' ? null : reader,
     watch_ms: options.watch_ms ?? WATCH_MS,
     on_acquired: options.on_acquired ?? null,
     on_released: options.on_released ?? null,
@@ -298,8 +336,8 @@ const master_io = (options, reader) => ({
   release_vt: async () => null,
   restore_mode: async () => null,
   current_vt: () => reader(),
-  set_master: () => (options.set_master ?? (() => set_master(options.drm_fd)))(),
-  drop_master: () => (options.drop_master ?? (() => drop_master(options.drm_fd)))(),
+  set_master: options.lease === true ? async () => null : () => (options.set_master ?? (() => set_master(options.drm_fd)))(),
+  drop_master: options.lease === true ? async () => null : () => (options.drop_master ?? (() => drop_master(options.drm_fd)))(),
   close: async () => null,
 })
 
@@ -311,12 +349,12 @@ const unwatch = (signal) => {
 
 const watch_signal = async () => onSignal(RELEASE_SIGNAL)
 
-const console_io = (shim, ioctl, drm_fd, fd, previous) => ({
+const console_io = (shim, ioctl, options, fd, previous) => ({
   kd_mode: (mode) => scalar_ioctl(shim, ioctl, fd, IOCTL.KDSETMODE, mode),
   release_vt: (value) => scalar_ioctl(shim, ioctl, fd, IOCTL.VT_RELDISP, value),
   restore_mode: () => restore_mode(shim, fd, previous),
   current_vt: () => active_vt(shim, fd),
-  set_master: () => set_master(drm_fd),
-  drop_master: () => drop_master(drm_fd),
+  set_master: options.lease === true ? async () => null : () => (options.set_master ?? (() => set_master(options.drm_fd)))(),
+  drop_master: options.lease === true ? async () => null : () => (options.drop_master ?? (() => drop_master(options.drm_fd)))(),
   close: () => shim.close(fd),
 })

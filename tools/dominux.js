@@ -1,6 +1,6 @@
 // dominux — the launcher, installer and session control surface.
 
-import { args } from 'rt:os'
+import { args, exit } from 'rt:os'
 import { parse } from './cli/args.js'
 import { help_for } from './cli/help.js'
 import { VERSION, HOMEPAGE_URL, is_tty } from './cli/paths.js'
@@ -10,7 +10,11 @@ const COMMANDS = Object.freeze({
   install: './cli/install.js',
   update: './cli/update.js',
   service: './cli/service.js',
+  subsystem: './cli/subsystem.js',
   session: './cli/session.js',
+  mesh: './cli/mesh.js',
+  seat: './cli/seat.js',
+  audio: './cli/audio.js',
   bar: './cli/bar.js',
   display: './cli/display.js',
   launcher: './cli/launcher.js',
@@ -29,6 +33,9 @@ usage: dominux [command] [flags]
 
   (no command)   the launcher TUI (a plain summary off a terminal)
   session        start the server, the window manager and the session apps
+  mesh           control the mesh window proxy service
+  seat           read the multiseat configuration and per-seat plan
+  audio          control the builtin audio server over its socket
   bar            run the shader-style status strip on the X display
   display        show or set the live UI scale
   launcher       search applications, commands, files and ssh hosts (--print QUERY, --reindex)
@@ -39,6 +46,7 @@ usage: dominux [command] [flags]
   update         check for, verify and install a newer release
   verify         check the installed files against the manifest
   service        install/enable/start/stop the systemd units
+  subsystem      list, inspect or plan the session subsystems
   doctor         inspect the machine and the install
   version        print the version
   help [command] this text, or one command's usage
@@ -102,4 +110,4 @@ export const main = async () => {
 }
 
 const code = await main()
-if (code !== 0) throw `dominux: exit ${code}`
+if (code !== 0) exit(code)

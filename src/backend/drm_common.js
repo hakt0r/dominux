@@ -44,6 +44,10 @@ export const IOCTL = Object.freeze({
   WAIT_VBLANK: drm_iowr(0x3a, S.WAIT_VBLANK.size),
   GET_CAP: drm_iowr(0x0c, S.GET_CAP.size),
   RMFB: drm_iowr(0xaf, 4),
+  CREATE_LEASE: drm_iowr(0xc6, 24),
+  LIST_LESSEES: drm_iowr(0xc7, 16),
+  GET_LEASE: drm_iowr(0xc8, 16),
+  REVOKE_LEASE: drm_iowr(0xc9, 4),
   GEM_CLOSE: ioc(1, IOC.DRM_TYPE, 0x09, 8),
   SET_CLIENT_CAP: ioc(1, IOC.DRM_TYPE, 0x0d, 16),
 })

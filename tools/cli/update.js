@@ -3,15 +3,16 @@
 import { mkdir, chmod, readFile, writeFile, remove, rename, env, stat, readDir } from 'rt:io'
 import { VERSION, CACHE_DIR, STATE_DIR, is_tty, terminal_size } from './paths.js'
 import { create_progress } from '../tui/progress.js'
-import { sha256, sha256_file, read_latest } from './manifest.js'
+import { MANUAL_UPDATE_HINT, read_latest, sha256_file } from './manifest.js'
 import { run as spawn, run_trimmed, has } from './exec.js'
 import {
   current_link,
   copy_path,
   data_dir,
-  first_mismatch,
+  find_native_in,
   flag_set,
   instantiate,
+  NATIVE_LIBS,
   pid_alive,
   read_lock,
   read_manifest_at,
@@ -24,6 +25,45 @@ import {
 
 const the_error = (error) => error
 const the_null = () => null
+
+export { MANUAL_UPDATE_HINT, sha256_file }
+
+const with_update_hint = (message) => {
+  const text = String(message ?? '')
+  return /op_web_digest/i.test(text) && !text.includes(MANUAL_UPDATE_HINT) ? `${text}; ${MANUAL_UPDATE_HINT}` : text
+}
+
+const mismatch_or_error = async (path, expected, actual_of) => {
+  const actual = await actual_of()
+  if (actual instanceof Error) {
+    if (actual.manual_update === true) throw actual
+    return { path, expected, actual: null, missing: true }
+  }
+  return actual === String(expected).toLowerCase() ? null : { path, expected, actual, missing: false }
+}
+
+const first_mismatch = async (root, manifest) => {
+  for (const file of manifest?.files ?? []) {
+    const mismatch = await mismatch_or_error(file.path, file.sha256, () => sha256_file(`${root}/${file.path}`))
+    if (mismatch !== null) return mismatch
+  }
+  return null
+}
+
+const native_lib_mismatch = async (root) => {
+  for (const library of NATIVE_LIBS) {
+    const path = await find_native_in(`${root}/lib`, library.name)
+    if (path === null) {
+      if (library.required !== false) return { path: `lib/${library.name}`, expected: library.sha256 ?? null, actual: null, missing: true }
+      continue
+    }
+    if (library.sha256 === null || library.sha256 === undefined) continue
+    const relative = path.startsWith(`${root}/`) ? path.slice(root.length + 1) : `lib/${library.name}`
+    const mismatch = await mismatch_or_error(relative, library.sha256, () => sha256_file(path))
+    if (mismatch !== null) return mismatch
+  }
+  return null
+}
 
 const parts = (version) => String(version ?? '').split(/[^0-9]+/).filter(Boolean).map(Number)
 
@@ -174,8 +214,11 @@ const verify_sums = async (stage) => {
   for (const line of text.split('\n')) {
     const match = /^([0-9a-f]{64})\s+\*?(.+)$/.exec(line.trim())
     if (match === null) continue
-    const actual = await sha256_file(`${stage}/${match[2]}`).catch(the_error)
-    if (actual instanceof Error) return { path: match[2], expected: match[1], actual: null }
+    const actual = await sha256_file(`${stage}/${match[2]}`)
+    if (actual instanceof Error) {
+      if (actual.manual_update === true) throw actual
+      return { path: match[2], expected: match[1], actual: null }
+    }
     if (actual !== match[1]) return { path: match[2], expected: match[1], actual }
   }
   return false
@@ -213,7 +256,7 @@ const verify_stage = async (stage, version) => {
   if (sums === false) return null
   const manifest = await read_manifest_at(root)
   if (manifest === null) return { path: 'share/dominux/manifest.json', missing: true }
-  return first_mismatch(root, manifest)
+  return (await first_mismatch(root, manifest)) ?? await native_lib_mismatch(root)
 }
 
 const move = async (from, to) => {
@@ -318,14 +361,19 @@ const perform = async (argv, flags) => {
   })
   if (bytes instanceof Error) throw bytes
   progress.done(bytes.length)
-  const actual = await sha256(bytes)
-  if (expected !== null && expected.toLowerCase() !== actual) {
-    throw new Error(`sha256 mismatch: expected ${expected}, got ${actual}`)
-  }
   const name = artifact_name(url)
   await mkdir(CACHE_DIR)
   const archive = `${CACHE_DIR}/${name}`
   await writeFile(archive, bytes)
+  const actual = await sha256_file(archive)
+  if (actual instanceof Error) {
+    await remove(archive).catch(the_error)
+    throw actual
+  }
+  if (expected !== null && expected.toLowerCase() !== actual) {
+    await remove(archive).catch(the_error)
+    throw new Error(`sha256 mismatch: expected ${expected}, got ${actual}`)
+  }
   await verify_signature(latest, archive)
 
   const stage = `${CACHE_DIR}/stage-${await self_pid()}`
@@ -377,7 +425,13 @@ export const verify = async (argv, flags = {}) => {
     console.error(`dominux: manifest is not valid JSON: ${manifest.message}`)
     return 1
   }
-  const mismatch = await first_mismatch(root, manifest)
+  const mismatch = await Promise.resolve()
+    .then(async () => (await first_mismatch(root, manifest)) ?? await native_lib_mismatch(root))
+    .catch(the_error)
+  if (mismatch instanceof Error) {
+    console.error(`dominux: verify failed: ${with_update_hint(mismatch.message)}`)
+    return 1
+  }
   if (flags.json) {
     console.log(JSON.stringify({ root, checked: (manifest.files ?? []).length, mismatch }, null, 2))
     return mismatch === null ? 0 : 1
@@ -403,8 +457,9 @@ export const run = async (argv, flags = {}) => {
   }
   const code = await perform(argv, flags).catch(the_error)
   if (code instanceof Error) {
-    if (flags.json) console.log(JSON.stringify({ error: code.message }))
-    else console.error(`dominux: update failed: ${code.message}`)
+    const message = with_update_hint(code.message)
+    if (flags.json) console.log(JSON.stringify({ error: message }))
+    else console.error(`dominux: update failed: ${message}`)
     return 1
   }
   return code

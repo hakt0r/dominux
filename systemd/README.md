@@ -7,9 +7,24 @@ units with the real install prefix and writes them under
 | unit | scope | purpose |
 | --- | --- | --- |
 | `dominux.service` | user | runs `dominux session --service`; restarts on failure |
+| `dominux-session.target` | user | wants the session subsystem sockets (`dominus-dbus.socket`, `dominux-audio.socket`, …) |
+| `dominux-dbus.service` + `.socket` | user | built-in session bus (`dominux service exec dbus`), `Type=notify`, fd-activated |
+| `dominux-audio.service` + `.socket` | user | built-in sound server (`dominux service exec audio`), `Type=notify` |
+| `dominux-dbus-system.service` + `.socket` | system (opt-in) | built-in system bus at `/run/dbus/system_bus_socket`, root-only, `Type=notify` |
+| `dominux-bluetooth.service` | system (opt-in) | built-in Bluetooth stack (`dominux service exec bluetooth`), requires `dbus-system` |
 | `dominux-update.service` | user | one-shot `dominux update` |
 | `dominux-update.timer` | user | daily trigger with a 6h randomized delay |
 | `dominux-dm.service` | system (rendered) | runs `dominux dm greeter` on `/dev/tty1` |
+
+These files are rendered from the service catalog by `tools/service/render.js`, so
+the unit type, `NotifyAccess`, sockets, modes, environment, cgroup limits and
+dependencies follow the catalog definitions. Session-scope templates using
+`%i` for instance names (`dominux-dbus@.service`, `dominux-audio@.socket`, …)
+are produced with `options.template: true`. `dbus-system` is never enabled by
+default and a live host `/run/dbus/system_bus_socket` always resolves to
+`inherit`; `dominux subsystem install --scope=system` writes the opt-in system
+units. Restarting the bus worker keeps the manager-owned listener, so the
+session and X server survive and clients reconnect with backoff.
 
 `dominux-dm.service` is a **system** unit rendered by `dominux dm install` and
 written to `/etc/systemd/system`. It runs the greeter on `/dev/tty1` and is

@@ -88,7 +88,11 @@ const icons_key = (key, icons) => {
     mixed = mix_text(mixed, icon.key)
     mixed = mix_text(mixed, icon.glyph)
     mixed = mix_text(mixed, icon.tone)
+    mixed = mix_text(mixed, icon.tooltip ?? '')
+    mixed = mix_text(mixed, icon.title ?? '')
     mixed = mix(mixed, icon_mark(icon.icon))
+    mixed = mix(mixed, icon_mark(icon.attention))
+    mixed = mix(mixed, icon_mark(icon.overlay))
   }
   return mixed
 }
@@ -106,6 +110,7 @@ export const model_key = (model = {}) => {
   key = mix_text(key, model.day)
   key = mix_text(key, model.active_menu)
   key = mix(key, Number.isInteger(model.hover_gauge) ? model.hover_gauge : NO_GAUGE)
+  key = mix_text(key, model.hover_icon ?? '')
   key = segments_key(key, model.left ?? EMPTY)
   key = workspaces_key(key, model.workspaces ?? EMPTY)
   key = elements_key(key, model.elements ?? EMPTY)

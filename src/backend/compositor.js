@@ -14,6 +14,7 @@ import { fill, image as paint_image, renderer_of, to_color } from '../server/ren
 import { hash_export_rect } from './vk/hash.js'
 import { window_opaque } from './scanout.js'
 import { compose_and_present_heads } from './head-present.js'
+import { resolve_master } from 'rt:x11/server/input/masters.js'
 
 const INPUT_ONLY = 2
 const MAX_CLIP_RECTS = 8
@@ -209,24 +210,62 @@ const draw_content = (state, destination, window, box, visible) => {
     physicalBox, opaque ? 'src' : 'over', { clip: physicalClip, opaque })
 }
 
-export const cursor_in_backend = (state) =>
-  state.backend?.cursorInHardware === true || state.backend?.cursorProxied === true
+const cursor_pairs = (state) => {
+  const masters = state.input?.masters
+  if (masters instanceof Map && masters.size > 0) return [...masters.values()]
+  return [null]
+}
+
+const cursor_view_of = (state, pair) => {
+  const core_id = state.input?.core?.pointer ?? 2
+  if (pair === null || pair === undefined || pair.pointerId === core_id) {
+    return {
+      id: core_id,
+      image: state.cursorImage,
+      meta: state.cursor ?? {},
+      mask: state.cursorMask,
+      pointer: state.input?.pointer ?? { x: 0, y: 0 },
+      visible: state.cursorHidden !== true && state.cursorVisible !== false,
+    }
+  }
+  const cursor = pair.cursor ?? {}
+  return {
+    id: pair.pointerId,
+    image: cursor.imageHandle,
+    meta: cursor.image ?? {},
+    mask: cursor.mask,
+    pointer: pair.pointer ?? { x: 0, y: 0 },
+    visible: state.cursorHidden !== true && cursor.visible !== false,
+  }
+}
+
+export const cursor_in_backend = (state, pair = null) => {
+  if (state.backend?.cursorProxied === true) return true
+  if (state.backend?.cursorInHardware !== true) return false
+  if (pair === null || pair === undefined) return true
+  const resolved = typeof pair === 'object' ? pair : resolve_master(state, pair)
+  if (resolved === null || resolved === undefined) return false
+  const owner = state.backend?.cursorOwner ?? state.input?.core?.pointer ?? 2
+  return cursor_view_of(state, resolved).id === owner
+}
 
 const draw_cursor = (state, destination, clip) => {
-  if (cursor_in_backend(state)) return
-  const cursor = state.cursorImage
-  if (cursor === null || cursor === undefined || state.cursorVisible === false) return
-  const pointer = state.input?.pointer ?? { x: 0, y: 0 }
-  const width = cursor.width ?? state.cursor?.width ?? 0
-  const height = cursor.height ?? state.cursor?.height ?? 0
-  if (!(width > 0) || !(height > 0)) return
-  const x = Math.round(pointer.x) - (state.cursor?.hotspotX ?? 0)
-  const y = Math.round(pointer.y) - (state.cursor?.hotspotY ?? 0)
+  if (state.backend?.cursorProxied === true) return
   const physicalClip = to_physical(state, clip)
-  const opts = state.cursorMask === null || state.cursorMask === undefined
-    ? { clip: physicalClip }
-    : { clip: physicalClip, mask: state.cursorMask, maskSrc: { x: 0, y: 0, width, height } }
-  paint_image(state, destination, cursor, { x: 0, y: 0, width, height }, { x, y, width, height }, 'over', opts)
+  for (const pair of cursor_pairs(state)) {
+    if (cursor_in_backend(state, pair)) continue
+    const view = cursor_view_of(state, pair)
+    if (view.image === null || view.image === undefined || view.visible !== true) continue
+    const width = view.image.width ?? view.meta.width ?? 0
+    const height = view.image.height ?? view.meta.height ?? 0
+    if (!(width > 0) || !(height > 0)) continue
+    const x = Math.round(view.pointer.x) - (view.meta.hotspotX ?? 0)
+    const y = Math.round(view.pointer.y) - (view.meta.hotspotY ?? 0)
+    const opts = view.mask === null || view.mask === undefined
+      ? { clip: physicalClip }
+      : { clip: physicalClip, mask: view.mask, maskSrc: { x: 0, y: 0, width, height } }
+    paint_image(state, destination, view.image, { x: 0, y: 0, width, height }, { x, y, width, height }, 'over', opts)
+  }
 }
 
 const drop_splash = (state) => {

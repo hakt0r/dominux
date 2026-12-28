@@ -1,20 +1,74 @@
 CC ?= cc
-CFLAGS ?= -O2 -fPIC -shared -Wall -Wextra -Werror
-WL_CFLAGS ?= -std=c99 -O2 -fPIC -Wall -Wextra -Werror -I.
+AR ?= ar
+STRIP ?= strip
+CFLAGS ?= -O2 -fPIC -fvisibility=hidden -ffunction-sections -fdata-sections \
+	-fno-ident -ffile-prefix-map=$(CURDIR)=. -fdebug-prefix-map=$(CURDIR)=. \
+	-Wall -Wextra -Werror
+WL_CFLAGS ?= -std=c99 -O2 -fPIC -fvisibility=hidden -ffunction-sections -fdata-sections \
+	-fno-ident -ffile-prefix-map=$(CURDIR)=. -fdebug-prefix-map=$(CURDIR)=. \
+	-Wall -Wextra -Werror -I. -Ivendor/wayland/include -Ivendor/libffi/include
+WAYLAND_VENDOR_CFLAGS = -std=c99 -D_GNU_SOURCE -O2 -fPIC -fvisibility=hidden \
+	-ffunction-sections -fdata-sections -fno-ident -ffile-prefix-map=$(CURDIR)=. \
+	-fdebug-prefix-map=$(CURDIR)=. -Wno-unused-parameter -Wno-missing-prototypes
+POPUP_CFLAGS ?= $(CFLAGS)
+AUDIO_CFLAGS ?= $(CFLAGS) -std=c11 -I.
+BT_CFLAGS ?= $(CFLAGS) -std=c11 -I.
+ICON_CFLAGS ?= $(CFLAGS) -std=c11 -I.
+
+BUILD ?= build
+ARFLAGS := rcsD
+comma := ,
+FEATURES ?= wayland popup audio bt icon
+FEATURES := $(subst $(comma), ,$(FEATURES))
 
 LIB = libdominux.so
 SONAME = libdominux.so.1
 
-PW_OBJECTS = pw.o pw_load.o pw_registry.o pw_params.o pw_action.o pw_json.o pw_levels.o
-PW_CFLAGS := $(shell pkg-config --cflags libpipewire-0.3 2>/dev/null)
-PW_LIBS := $(shell pkg-config --libs libpipewire-0.3 2>/dev/null)
-PW_BASE := $(filter-out -shared,$(CFLAGS)) -pthread
-
 WL_LIB = libdominux-wl.so
 WL_SONAME = libdominux-wl.so.1
-WL_OBJECTS = wayland.o protocol/wl_bind.o protocol/xdg-shell-protocol.o \
-	protocol/fractional-scale-v1-protocol.o protocol/linux-dmabuf-unstable-v1-protocol.o \
-	protocol/viewporter-protocol.o protocol/xdg-decoration-unstable-v1-protocol.o
+
+POPUP_LIB = libdominux-popup.so
+POPUP_SONAME = libdominux-popup.so.1
+
+AUDIO_LIB = libdominux-audio.so
+AUDIO_SONAME = libdominux-audio.so.1
+
+BT_LIB = libdominux-bt.so
+BT_SONAME = libdominux-bt.so.1
+
+ICON_LIB = libdominux-icon.so
+ICON_SONAME = libdominux-icon.so.1
+
+LDFLAGS_COMMON = -shared -Wl,--as-needed -Wl,-z,relro,-z,now -Wl,-z,defs \
+	-Wl,--exclude-libs,ALL -Wl,--gc-sections -Wl,--build-id=sha1
+
+PW_PC := $(shell pkg-config --exists libpipewire-0.3 2>/dev/null && echo yes)
+PW_CFLAGS := $(shell pkg-config --cflags libpipewire-0.3 2>/dev/null)
+ifneq ($(strip $(PW_PC)),)
+PW_OBJECTS = $(BUILD)/pw.o $(BUILD)/pw_load.o $(BUILD)/pw_registry.o \
+	$(BUILD)/pw_params.o $(BUILD)/pw_action.o $(BUILD)/pw_json.o \
+	$(BUILD)/pw_levels.o
+PW_LINK = -pthread -ldl
+endif
+
+WAYLAND_MODULES = activation buffers commands constraints core data dmabuf \
+	decoration icon idle input input_extra input_method input_panel interfaces \
+	output presentation seat shm start subsurface surface syncobj text_input \
+	toplevel xdg xdg_output
+WAYLAND_WL_SOURCES = wayland-util wayland-server wayland-shm event-loop \
+	connection wayland-os wayland-protocol
+WAYLAND_WL_OBJECTS = $(addprefix $(BUILD)/vendor/wayland/,$(addsuffix .o,$(WAYLAND_WL_SOURCES)))
+WAYLAND_FFI_SOURCES = prep_cif types raw_api java_raw_api closures tramp x86/ffi64 \
+	x86/ffiw64
+WAYLAND_FFI_OBJECTS = $(addprefix $(BUILD)/vendor/libffi/,$(addsuffix .o,$(WAYLAND_FFI_SOURCES))) \
+	$(BUILD)/vendor/libffi/x86/unix64.o $(BUILD)/vendor/libffi/x86/win64.o
+
+WL_OBJECTS = $(addprefix $(BUILD)/wayland/,$(addsuffix .o,$(WAYLAND_MODULES))) \
+	$(BUILD)/protocol/xdg-shell-protocol.o \
+	$(BUILD)/protocol/fractional-scale-v1-protocol.o \
+	$(BUILD)/protocol/linux-dmabuf-unstable-v1-protocol.o \
+	$(BUILD)/protocol/viewporter-protocol.o \
+	$(BUILD)/protocol/xdg-decoration-unstable-v1-protocol.o
 
 LIBDRM_CFLAGS := $(shell pkg-config --cflags libdrm 2>/dev/null)
 ifeq ($(strip $(LIBDRM_CFLAGS)),)
@@ -23,84 +77,200 @@ endif
 
 WAYLAND_SCANNER := $(shell command -v wayland-scanner 2>/dev/null)
 
-POPUP_CFLAGS := $(shell pkg-config --cflags gtk+-3.0 webkit2gtk-4.1 2>/dev/null)
-POPUP_LIBS := $(shell pkg-config --libs gtk+-3.0 webkit2gtk-4.1 2>/dev/null)
-ifeq ($(strip $(POPUP_LIBS)),)
-POPUP_DEFS := -DDX_NO_WEBKIT
-POPUP_CFLAGS :=
-POPUP_LIBS :=
+POPUP_PC := $(shell pkg-config --exists gtk+-3.0 webkit2gtk-4.1 2>/dev/null && echo yes)
+POPUP_PKG_CFLAGS := $(shell pkg-config --cflags gtk+-3.0 webkit2gtk-4.1 2>/dev/null)
+POPUP_PKG_LIBS := $(shell pkg-config --libs gtk+-3.0 webkit2gtk-4.1 2>/dev/null)
+POPUP_OBJECTS = $(BUILD)/popup.o
+
+AUDIO_OBJECTS = $(BUILD)/audio/audio.o $(BUILD)/audio/audio_device.o \
+	$(BUILD)/audio/audio_engine.o $(BUILD)/audio/audio_stream.o \
+	$(BUILD)/audio/audio_worker.o $(BUILD)/audio/audio_alsa.o \
+	$(BUILD)/audio/audio_pcm.o $(BUILD)/audio/audio_load.o \
+	$(BUILD)/audio/audio_mix.o $(BUILD)/audio/audio_convert.o \
+	$(BUILD)/audio/audio_ring.o $(BUILD)/audio/audio_json.o \
+	$(BUILD)/audio/audio_none.o
+
+BT_OBJECTS = $(BUILD)/bt/bt.o $(BUILD)/bt/mgmt.o $(BUILD)/bt/sock.o \
+	$(BUILD)/bt/hidp.o $(BUILD)/bt/uhid.o
+
+ICON_OBJECTS = $(BUILD)/icon/icon.o
+
+ALL_LIBS = $(LIB) $(SONAME)
+ifneq ($(strip $(filter wayland,$(FEATURES))),)
+ALL_LIBS += $(WL_LIB) $(WL_SONAME)
+endif
+ifeq ($(POPUP_PC),yes)
+ifneq ($(strip $(filter popup,$(FEATURES))),)
+ALL_LIBS += $(POPUP_LIB) $(POPUP_SONAME)
+endif
+endif
+ifneq ($(strip $(filter audio,$(FEATURES))),)
+ALL_LIBS += $(AUDIO_LIB) $(AUDIO_SONAME)
+endif
+ifneq ($(strip $(filter bt,$(FEATURES))),)
+ALL_LIBS += $(BT_LIB) $(BT_SONAME)
+endif
+ifneq ($(strip $(filter icon,$(FEATURES))),)
+ALL_LIBS += $(ICON_LIB) $(ICON_SONAME)
 endif
 
-.PHONY: all layout clean
+.PHONY: all layout clean check-exports check-needed size-report vendor-verify
 
-ifneq ($(strip $(PW_LIBS)),)
-PW_DEPS = $(PW_OBJECTS)
-PW_LINK = $(PW_OBJECTS) -pthread -ldl
-endif
+all: $(ALL_LIBS)
 
-all: $(LIB) $(SONAME) $(WL_LIB) $(WL_SONAME)
+$(BUILD):
+	mkdir -p $(BUILD)
 
-$(LIB): dominux_shim.c dominux_shim.h $(PW_DEPS)
-	$(CC) $(CFLAGS) $(POPUP_DEFS) $(POPUP_CFLAGS) -o $@ dominux_shim.c $(PW_LINK) $(POPUP_LIBS)
+$(BUILD)/protocol:
+	mkdir -p $(BUILD)/protocol
+
+$(BUILD)/wayland:
+	mkdir -p $(BUILD)/wayland
+
+$(BUILD)/vendor/wayland:
+	mkdir -p $(BUILD)/vendor/wayland
+
+$(BUILD)/vendor/libffi: $(BUILD)/vendor
+	mkdir -p $(BUILD)/vendor/libffi
+
+$(BUILD)/vendor/libffi/x86: $(BUILD)/vendor/libffi
+	mkdir -p $(BUILD)/vendor/libffi/x86
+
+$(BUILD)/vendor:
+	mkdir -p $(BUILD)/vendor
+
+$(BUILD)/dominux_shim.o: dominux_shim.c dominux_shim.h dominux_export.h | $(BUILD)
+	$(CC) $(CFLAGS) -I. -c -o $@ dominux_shim.c
+
+$(PW_OBJECTS): $(BUILD)/%.o: %.c pw.h dominux_export.h | $(BUILD)
+	$(CC) $(CFLAGS) $(PW_CFLAGS) -pthread -c -o $@ $<
+
+$(LIB): $(BUILD)/dominux_shim.o $(PW_OBJECTS) $(CURDIR)/dominux_shim.map
+	$(CC) $(LDFLAGS_COMMON) -Wl,-soname,$(SONAME) \
+		-Wl,--version-script=$(CURDIR)/dominux_shim.map \
+		-o $@ $(filter %.o,$^) $(PW_LINK)
+	if [ -n "$(STRIP)" ]; then $(STRIP) --strip-unneeded $@; fi
 
 $(SONAME): $(LIB)
 	ln -sf $(LIB) $@
 
-$(WL_LIB): $(WL_OBJECTS)
-	$(CC) -shared -o $@ $(WL_OBJECTS) -ldl
+$(BUILD)/audio: | $(BUILD)
+	mkdir -p $(BUILD)/audio
+
+$(BUILD)/audio/%.o: audio/%.c audio/audio.h audio/audio_internal.h audio/audio_alsa.h dominux_export.h | $(BUILD)/audio
+	$(CC) $(AUDIO_CFLAGS) -c -o $@ $<
+
+$(AUDIO_LIB): $(AUDIO_OBJECTS) $(CURDIR)/audio/audio.map
+	$(CC) $(LDFLAGS_COMMON) -Wl,-soname,$(AUDIO_SONAME) \
+		-Wl,--version-script=$(CURDIR)/audio/audio.map \
+		-o $@ $(filter %.o,$^) -pthread -ldl
+	if [ -n "$(STRIP)" ]; then $(STRIP) --strip-unneeded $@; fi
+
+$(AUDIO_SONAME): $(AUDIO_LIB)
+	ln -sf $(AUDIO_LIB) $@
+
+$(BUILD)/bt: | $(BUILD)
+	mkdir -p $(BUILD)/bt
+
+$(BUILD)/bt/%.o: bt/%.c bt/bt.h bt/bt_abi.h bt/bt_internal.h dominux_export.h | $(BUILD)/bt
+	$(CC) $(BT_CFLAGS) -c -o $@ $<
+
+$(BT_LIB): $(BT_OBJECTS) $(CURDIR)/bt/bt.map
+	$(CC) $(LDFLAGS_COMMON) -Wl,-soname,$(BT_SONAME) \
+		-Wl,--version-script=$(CURDIR)/bt/bt.map \
+		-o $@ $(filter %.o,$^)
+	if [ -n "$(STRIP)" ]; then $(STRIP) --strip-unneeded $@; fi
+
+$(BT_SONAME): $(BT_LIB)
+	ln -sf $(BT_LIB) $@
+
+$(BUILD)/icon: | $(BUILD)
+	mkdir -p $(BUILD)/icon
+
+$(BUILD)/icon/%.o: icon/%.c icon/icon.h dominux_export.h | $(BUILD)/icon
+	$(CC) $(ICON_CFLAGS) -c -o $@ $<
+
+$(ICON_LIB): $(ICON_OBJECTS) $(CURDIR)/icon/icon.map
+	$(CC) $(LDFLAGS_COMMON) -Wl,-soname,$(ICON_SONAME) \
+		-Wl,--version-script=$(CURDIR)/icon/icon.map \
+		-o $@ $(filter %.o,$^) -lm
+	if [ -n "$(STRIP)" ]; then $(STRIP) --strip-unneeded $@; fi
+
+$(ICON_SONAME): $(ICON_LIB)
+	ln -sf $(ICON_LIB) $@
+
+$(BUILD)/wayland/%.o: wayland/%.c wayland/internal.h wayland.h \
+	protocol/xdg-shell-server-protocol.h \
+	protocol/fractional-scale-v1-server-protocol.h \
+	protocol/linux-dmabuf-unstable-v1-server-protocol.h \
+	protocol/viewporter-server-protocol.h \
+	protocol/xdg-decoration-unstable-v1-server-protocol.h | $(BUILD)/wayland
+	$(CC) $(WL_CFLAGS) -c -o $@ $<
+
+$(BUILD)/vendor/wayland/%.o: vendor/wayland/src/%.c | $(BUILD)/vendor/wayland
+	$(CC) $(WAYLAND_VENDOR_CFLAGS) -Ivendor/wayland/include -Ivendor/wayland/src \
+		-Ivendor/wayland -Ivendor/libffi/include -c -o $@ $<
+
+$(BUILD)/vendor/libffi/%.o: vendor/libffi/src/%.c | $(BUILD)/vendor/libffi/x86
+	$(CC) $(WAYLAND_VENDOR_CFLAGS) -Ivendor/libffi/include -Ivendor/libffi/src \
+		-Ivendor/libffi/src/x86 -c -o $@ $<
+
+$(BUILD)/vendor/libffi/x86/%.o: vendor/libffi/src/x86/%.S | $(BUILD)/vendor/libffi/x86
+	$(CC) $(WAYLAND_VENDOR_CFLAGS) -Ivendor/libffi/include -Ivendor/libffi/src/x86 \
+		-c -o $@ $<
+
+$(BUILD)/libwayland-server.a: $(WAYLAND_WL_OBJECTS)
+	$(AR) $(ARFLAGS) $@ $(filter %.o,$^)
+
+$(BUILD)/libffi.a: $(WAYLAND_FFI_OBJECTS)
+	$(AR) $(ARFLAGS) $@ $(filter %.o,$^)
+
+
+$(BUILD)/protocol/fractional-scale-v1-protocol.o: protocol/fractional-scale-v1-protocol.c | $(BUILD)/protocol
+	$(CC) $(WL_CFLAGS) -c -o $@ $<
+
+$(BUILD)/protocol/linux-dmabuf-unstable-v1-protocol.o: protocol/linux-dmabuf-unstable-v1-protocol.c | $(BUILD)/protocol
+	$(CC) $(WL_CFLAGS) -c -o $@ $<
+
+$(BUILD)/protocol/viewporter-protocol.o: protocol/viewporter-protocol.c | $(BUILD)/protocol
+	$(CC) $(WL_CFLAGS) -c -o $@ $<
+
+$(BUILD)/protocol/xdg-decoration-unstable-v1-protocol.o: protocol/xdg-decoration-unstable-v1-protocol.c | $(BUILD)/protocol
+	$(CC) $(WL_CFLAGS) -c -o $@ $<
+
+$(BUILD)/protocol/xdg-shell-protocol.o: protocol/xdg-shell-protocol.c | $(BUILD)/protocol
+	$(CC) $(WL_CFLAGS) -c -o $@ $<
+
+$(WL_LIB): $(WL_OBJECTS) $(BUILD)/libwayland-server.a $(BUILD)/libffi.a \
+	$(CURDIR)/wayland.map
+	$(CC) $(LDFLAGS_COMMON) -Wl,-soname,$(WL_SONAME) \
+		-Wl,--version-script=$(CURDIR)/wayland.map \
+		-o $@ $(WL_OBJECTS) $(BUILD)/libwayland-server.a $(BUILD)/libffi.a -lm -pthread
+	if [ -n "$(STRIP)" ]; then $(STRIP) --strip-unneeded $@; fi
 
 $(WL_SONAME): $(WL_LIB)
 	ln -sf $(WL_LIB) $@
 
-pw.o: pw.c pw.h
-	$(CC) $(PW_BASE) $(PW_CFLAGS) -c -o $@ pw.c
+ifeq ($(POPUP_PC),yes)
+$(BUILD)/popup.o: popup/popup.c popup/popup.h dominux_export.h | $(BUILD)
+	$(CC) $(POPUP_CFLAGS) $(POPUP_PKG_CFLAGS) -I. -c -o $@ popup/popup.c
 
-pw_load.o: pw_load.c pw.h
-	$(CC) $(PW_BASE) $(PW_CFLAGS) -c -o $@ pw_load.c
+$(POPUP_LIB): $(POPUP_OBJECTS) $(CURDIR)/popup/popup.map
+	$(CC) $(LDFLAGS_COMMON) -Wl,-soname,$(POPUP_SONAME) \
+		-Wl,--version-script=$(CURDIR)/popup/popup.map \
+		-o $@ $(filter %.o,$^) $(POPUP_PKG_LIBS) -lX11 -pthread
+	if [ -n "$(STRIP)" ]; then $(STRIP) --strip-unneeded $@; fi
 
-pw_registry.o: pw_registry.c pw.h
-	$(CC) $(PW_BASE) $(PW_CFLAGS) -c -o $@ pw_registry.c
+$(POPUP_SONAME): $(POPUP_LIB)
+	ln -sf $(POPUP_LIB) $@
+else
+$(POPUP_LIB):
+	@echo "popup: skipped (gtk+-3.0 webkit2gtk-4.1 not found)" >&2
+	@false
+endif
 
-pw_params.o: pw_params.c pw.h
-	$(CC) $(PW_BASE) $(PW_CFLAGS) -c -o $@ pw_params.c
-
-pw_action.o: pw_action.c pw.h
-	$(CC) $(PW_BASE) $(PW_CFLAGS) -c -o $@ pw_action.c
-
-pw_json.o: pw_json.c pw.h
-	$(CC) $(PW_BASE) $(PW_CFLAGS) -c -o $@ pw_json.c
-
-pw_levels.o: pw_levels.c pw.h
-	$(CC) $(PW_BASE) $(PW_CFLAGS) -c -o $@ pw_levels.c
-
-wayland.o: wayland.c wayland.h protocol/wl_bind.h protocol/xdg-shell-server-protocol.h \
-	protocol/fractional-scale-v1-server-protocol.h protocol/linux-dmabuf-unstable-v1-server-protocol.h \
-	protocol/viewporter-server-protocol.h protocol/xdg-decoration-unstable-v1-server-protocol.h
-	$(CC) $(WL_CFLAGS) -c -o $@ wayland.c
-
-protocol/wl_bind.o: protocol/wl_bind.c protocol/wl_bind.h
-	$(CC) $(WL_CFLAGS) -c -o $@ protocol/wl_bind.c
-
-protocol/fractional-scale-v1-protocol.o: protocol/fractional-scale-v1-protocol.c
-	$(CC) $(WL_CFLAGS) -Dwl_surface_interface=dxwl_iface_surface -c -o $@ $<
-
-protocol/linux-dmabuf-unstable-v1-protocol.o: protocol/linux-dmabuf-unstable-v1-protocol.c
-	$(CC) $(WL_CFLAGS) -Dwl_surface_interface=dxwl_iface_surface \
-		-Dwl_buffer_interface=dxwl_iface_buffer -c -o $@ $<
-
-protocol/viewporter-protocol.o: protocol/viewporter-protocol.c
-	$(CC) $(WL_CFLAGS) -Dwl_surface_interface=dxwl_iface_surface -c -o $@ $<
-
-protocol/xdg-decoration-unstable-v1-protocol.o: protocol/xdg-decoration-unstable-v1-protocol.c
-	$(CC) $(WL_CFLAGS) -Dwl_surface_interface=dxwl_iface_surface -c -o $@ $<
-
-protocol/xdg-shell-protocol.o: protocol/xdg-shell-protocol.c
-	$(CC) $(WL_CFLAGS) \
-		-Dwl_surface_interface=dxwl_iface_surface \
-		-Dwl_seat_interface=dxwl_iface_seat \
-		-Dwl_output_interface=dxwl_iface_output \
-		-Dwl_resource_post_event=dxwl_dyn_post_event \
-		-c -o $@ protocol/xdg-shell-protocol.c
+$(BUILD)/%.a: $(BUILD)/%.o
+	$(AR) rcsD $@ $(filter %.o,$^)
 
 ifneq ($(strip $(WAYLAND_SCANNER)),)
 protocol/xdg-shell-protocol.c: protocol/xdg-shell.xml
@@ -126,9 +296,24 @@ protocol/xdg-decoration-unstable-v1-protocol.c protocol/xdg-decoration-unstable-
 	$(WAYLAND_SCANNER) server-header $< protocol/xdg-decoration-unstable-v1-server-protocol.h
 endif
 
+check-exports check-needed: all
+	sh $(CURDIR)/../scripts/audit-native.sh
+
+size-report: all
+	sh $(CURDIR)/../scripts/size-budget.sh
+
+vendor-verify:
+	sh $(CURDIR)/../scripts/vendor.sh --verify --offline
+
 layout:
 	$(CC) -O2 -Wall -Wextra -Werror $(LIBDRM_CFLAGS) -o layout.bin layout.c
 	./layout.bin
+	$(CC) -O2 -Wall -Wextra -Werror -I. -o bt_layout.bin bt/layout_bt.c
+	./bt_layout.bin
 
 clean:
-	rm -f $(LIB) $(SONAME) $(WL_LIB) $(WL_SONAME) $(PW_OBJECTS) $(WL_OBJECTS) layout.bin
+	rm -rf $(BUILD)
+	rm -f $(LIB) $(SONAME) $(WL_LIB) $(WL_SONAME) $(POPUP_LIB) $(POPUP_SONAME) \
+		$(AUDIO_LIB) $(AUDIO_SONAME) $(BT_LIB) $(BT_SONAME) \
+			$(ICON_LIB) $(ICON_SONAME) layout.bin bt_layout.bin
+	rm -f *.o protocol/*.o

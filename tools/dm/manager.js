@@ -176,7 +176,7 @@ const execute_plan = async (flags, plan, detachWhenNeeded = false) => {
   return true
 }
 
-const write_unit = (flags) => write_system(flags, dm_paths(flags).unit, render_dm_unit(root_of(flags)))
+const write_unit = (flags) => write_system(flags, dm_paths(flags).unit, render_dm_unit(root_of(flags), { tty: flags.tty ?? 'tty1' }))
 
 const write_pam = async (flags) => {
   const text = await read_pam_service()

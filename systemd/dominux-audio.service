@@ -1,0 +1,33 @@
+[Unit]
+Description=dominux sound server (PulseAudio/PipeWire compatible)
+After=dominux-audio.socket dominux-dbus.service
+Requires=dominux-audio.socket
+Wants=dominux-dbus.service
+PartOf=dominux.service
+StartLimitIntervalSec=10s
+StartLimitBurst=5
+
+[Service]
+Type=notify
+NotifyAccess=main
+ExecStart=%h/.local/share/dominux/current/bin/dominux service exec audio
+Restart=on-failure
+RestartSec=1s
+TimeoutStopSec=5s
+KillSignal=SIGTERM
+Environment="DOMINUX_SERVICE=audio"
+Environment="DOMINUX_SCOPE=session"
+Environment="DOMINUX_RUNTIME_DIR=%t/dominux"
+Environment="DOMINUX_SERVICE_STATE_DIR=%S/dominux/audio"
+Environment="PULSE_RUNTIME_PATH=%t/dominux/pulse"
+Environment="PIPEWIRE_RUNTIME_DIR=%t/dominux"
+Environment="DOMINUX_MANAGED_BY=systemd"
+Slice=dominux.slice
+MemoryHigh=512M
+TasksMax=256
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=dominux-audio
+
+[Install]
+WantedBy=dominux-session.target

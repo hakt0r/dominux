@@ -11,7 +11,7 @@ import {
   woken_of,
 } from '../src/server/loop.js'
 import { create_state } from '../src/server/state.js'
-import { create_client } from '../src/server/connection.js'
+import { create_client, close_client } from '../src/server/connection.js'
 
 const POLLIN = 1
 const POLLOUT = 4
@@ -170,4 +170,37 @@ await test('reaping a closed client closes its socket and descriptor queues', as
   await reap(state, shim, log)
   assert.deepEqual(closed.sort((a, b) => a - b), [9, 31, 32], 'socket, reply fds and claimed fds close')
   assert.equal(state.clients.includes(client), false, 'the client is removed')
+})
+
+const pixmap_client = (state) => {
+  const freed = []
+  const released = []
+  state.backend = { headless: true, renderer: { free_image: (image) => freed.push(image) } }
+  const client = create_client(state, 9, 'test')
+  const id = client.base | 0x100
+  const image = { width: 2, height: 2 }
+  state.resources.set(id, {
+    type: 'pixmap', id, owner: client.id, width: 2, height: 2, depth: 24,
+    image, imageWidth: 2, imageHeight: 2, release: () => released.push(id),
+  })
+  return { client, id, image, freed, released }
+}
+
+await test('reaping a closed client frees its pixmap image and release hook', async () => {
+  const state = create_state({ width: 64, height: 64 })
+  const { client, id, image, freed, released } = pixmap_client(state)
+  client.closed = true
+  await reap(state, { close: async () => 0 }, { debug: () => {}, warn: () => {} })
+  assert.deepEqual(freed, [image], 'the cached pixmap image is released to the renderer')
+  assert.deepEqual(released, [id], 'the pixmap release hook still runs')
+  assert.equal(state.resources.has(id), false, 'the pixmap resource is removed')
+})
+
+await test('closing a client through the connection frees its pixmap image', async () => {
+  const state = create_state({ width: 64, height: 64 })
+  const { client, id, image, freed, released } = pixmap_client(state)
+  close_client(state, client, () => {})
+  assert.deepEqual(freed, [image], 'the shutdown close path releases the pixmap image')
+  assert.deepEqual(released, [id], 'the pixmap release hook still runs')
+  assert.equal(state.resources.has(id), false, 'the pixmap resource is removed')
 })

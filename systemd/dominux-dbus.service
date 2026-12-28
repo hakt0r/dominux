@@ -1,0 +1,28 @@
+[Unit]
+Description=dominux session bus
+After=dominux-dbus.socket
+Requires=dominux-dbus.socket
+PartOf=dominux.service
+StartLimitIntervalSec=10s
+StartLimitBurst=5
+
+[Service]
+Type=notify
+NotifyAccess=main
+ExecStart=%h/.local/share/dominux/current/bin/dominux service exec dbus
+Restart=on-failure
+RestartSec=1s
+TimeoutStopSec=5s
+KillSignal=SIGTERM
+Environment="DOMINUX_SERVICE=dbus"
+Environment="DOMINUX_SCOPE=session"
+Environment="DOMINUX_RUNTIME_DIR=%t/dominux"
+Environment="DOMINUX_SERVICE_STATE_DIR=%S/dominux/dbus"
+Environment="DOMINUX_MANAGED_BY=systemd"
+Slice=dominux.slice
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=dominux-dbus
+
+[Install]
+WantedBy=dominux-session.target

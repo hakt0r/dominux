@@ -9,7 +9,7 @@ import { mark } from './timing.js'
 
 const DISMISS = '__dismiss'
 const MAX_HEIGHT_FRACTION = 0.75
-const POPUP_WIDTH = 340
+const DEFAULT_WIDTH = 340
 const FIELD_KINDS = Object.freeze(['input', 'secret', 'select'])
 
 const the_error = (error) => error
@@ -39,27 +39,64 @@ export const menu_height = (model, milli = 1000) => {
   )
 }
 
+const output_rect_of = (anchor, screen) => {
+  const raw = anchor?.output
+  if (raw !== null && raw !== undefined && typeof raw === 'object' && Number(raw.width) > 0) {
+    return Object.freeze({
+      x: Math.round(Number(raw.x) || 0),
+      y: Math.round(Number(raw.y) || 0),
+      width: Math.round(Number(raw.width) || 0),
+      height: Math.round(Number(raw.height) || Number(anchor.outputHeight) || 0),
+    })
+  }
+  const width = Number(anchor?.outputWidth ?? anchor?.width)
+  const has_width = Number.isFinite(width) && width > 0
+  if (Number.isFinite(Number(anchor?.x))) {
+    return Object.freeze({
+      x: Math.round(Number(anchor.x)),
+      y: Math.round(Number(anchor?.y) || 0),
+      width: has_width ? Math.round(width) : 0,
+      height: Math.round(Number(anchor?.outputHeight) || Number(screen?.height) || 0),
+    })
+  }
+  const right = Number(screen?.width) || 0
+  if (right > 0) {
+    return Object.freeze({
+      x: has_width ? Math.round(right - width) : 0,
+      y: Math.round(Number(anchor?.y) || 0),
+      width: has_width ? Math.round(width) : Math.round(right),
+      height: Math.round(Number(anchor?.outputHeight) || Number(screen?.height) || 0),
+    })
+  }
+  if (!has_width) return null
+  return Object.freeze({
+    x: 0,
+    y: Math.round(Number(anchor?.y) || 0),
+    width: Math.round(width),
+    height: Math.round(Number(anchor?.outputHeight) || Number(screen?.height) || 0),
+  })
+}
+
+const logical_width_of = (model) => {
+  const width = Number(model?.width)
+  return Number.isFinite(width) && width > 0 ? width : DEFAULT_WIDTH
+}
+
 export const create_host = ({ registry, theme = {}, popup = create_popup(), anchor = { height: 24 }, milli = 1000, screen = null }) => {
   const state = {
     id: null, x: 0, y: 0, width: 0, height: 0, handle: null,
-    seq: 0, pending: null, warm: null, key: null, generation: 0, opening: null,
+    seq: 0, pending: null, warm: null, key: null, generation: 0, opening: null, refreshing: false,
   }
   let chain = Promise.resolve()
   const metrics = menu_metrics(milli)
-  // `screen.width` is the right edge of the panel's output, so a menu is
-  // right-aligned to that display; `anchor.y` is the output's origin and
-  // `anchor.outputHeight` lets a bottom panel open its menus above itself.
-  const screen_width = Number(screen?.width) || Number(anchor.width) || 0
-  const screen_limit = Number(screen?.height) > 0 ? Math.round(Number(screen.height) * MAX_HEIGHT_FRACTION) : Infinity
-  const origin_y = Number(anchor.y) || 0
-  const output_height = Number(anchor.outputHeight) || 0
+  const output = output_rect_of(anchor, screen)
+  const screen_width = Number(screen?.width) || 0
+  const screen_height = Number(screen?.height) > 0 ? Number(screen.height) : Number(output?.height) || 0
+  const screen_limit = screen_height > 0 ? Math.round(screen_height * MAX_HEIGHT_FRACTION) : Infinity
+  const origin_y = Number(output?.y ?? anchor?.y) || 0
+  const output_height = Number(output?.height ?? anchor?.outputHeight) || 0
   const position = anchor.position === 'bottom' ? 'bottom' : 'top'
   const fit_height = (height) => Math.max(1, Math.min(Math.round(height), screen_limit))
-  const right_of = (width) => (screen_width > 0 ? Math.max(0, Math.round(screen_width - width)) : 0)
-  // One window, one height: the page paints a menu of its own size and leaves
-  // the rest transparent, so switching menus never resizes a mapped window and
-  // never blanks it while the next snapshot renders. A click below the menu is
-  // a click outside it and dismisses.
   const window_height = () => (Number.isFinite(screen_limit) ? screen_limit : null)
 
   const serialize = (task) => {
@@ -92,8 +129,14 @@ export const create_host = ({ registry, theme = {}, popup = create_popup(), anch
   }
 
   const clamp_x = (x, width) => {
-    const left = Math.max(0, Math.round(Number(x) || 0))
-    return screen_width > 0 ? right_of(width) : left
+    const anchor_x = Math.round(Number(x) || 0)
+    if (output === null || !(output.width > 0)) {
+      const right = screen_width > 0 ? Math.max(0, Math.round(screen_width - width)) : null
+      return right === null ? Math.max(0, anchor_x) : Math.max(0, Math.min(anchor_x, right))
+    }
+    const low = output.x
+    const high = Math.max(low, output.x + output.width - Math.round(width))
+    return Math.max(low, Math.min(anchor_x, high))
   }
 
   const top_of = (y, height) => {
@@ -175,7 +218,8 @@ export const create_host = ({ registry, theme = {}, popup = create_popup(), anch
       await close_now(begin())
       return null
     }
-    const document = document_of(model, POPUP_WIDTH)
+    const width = logical_width_of(model)
+    const document = document_of(model, width)
     const written = await state.handle.update(document).catch(the_false)
     if (stale(token)) return null
     if (!written) return null
@@ -205,8 +249,9 @@ export const create_host = ({ registry, theme = {}, popup = create_popup(), anch
       return null
     }
     const refresh = refresh_of(id)
-    const document = document_of(model, POPUP_WIDTH)
-    const width = Math.round(POPUP_WIDTH * metrics.ratio)
+    const logical_width = logical_width_of(model)
+    const document = document_of(model, logical_width)
+    const width = Math.round(logical_width * metrics.ratio)
     const height = window_height() ?? fit_height(menu_height(model, milli))
     const left = clamp_x(x, width)
     const top = top_of(y, height)
@@ -268,6 +313,19 @@ export const create_host = ({ registry, theme = {}, popup = create_popup(), anch
     return state.id
   }
 
+  const key_now = async (message) => {
+    const handle = state.handle
+    if (handle === null || typeof handle.eval !== 'function') return null
+    const payload = {
+      keyval: Math.trunc(Number(message.keyval) || 0),
+      state: Math.trunc(Number(message.state) || 0),
+      text: String(message.text ?? ''),
+    }
+    const script = `window.__dominux_key && window.__dominux_key(${JSON.stringify(payload)})`
+    const written = await handle.eval(script).catch(the_false)
+    return written === false ? null : state.id
+  }
+
   const dispatch = (message) => {
     switch (message.type) {
       case 'action':
@@ -276,15 +334,36 @@ export const create_host = ({ registry, theme = {}, popup = create_popup(), anch
         return serialize(() => (stale_message(message) ? null : close_now(begin())))
       case 'size':
         return serialize(() => resize_now(message))
+      case 'key':
+        return serialize(() => (stale_message(message) ? null : key_now(message)))
       default:
         return null
     }
+  }
+
+  const refresh_live = () => {
+    if (state.id === null || state.handle === null || state.refreshing) return
+    if (typeof registry.refresh_one !== 'function') return
+    if (typeof registry.needs_refresh === 'function') {
+      const needed = registry.needs_refresh(state.id)
+      if (needed === false || needed instanceof Error) return
+    }
+    const id = state.id
+    const token = state.generation
+    state.refreshing = true
+    Promise.resolve()
+      .then(() => registry.refresh_one(id))
+      .catch(noop)
+      .then(() => serialize(() => refresh_changed(id, token)))
+      .catch(noop)
+      .then(() => { state.refreshing = false })
   }
 
   const poll = async () => {
     const handle = state.handle
     if (handle === null) return null
     const message = await handle.poll().catch(the_error)
+    refresh_live()
     if (message === null || message instanceof Error) return null
     await Promise.resolve(dispatch(message)).catch(the_error)
     return message
@@ -298,14 +377,15 @@ export const create_host = ({ registry, theme = {}, popup = create_popup(), anch
     if (state.handle !== null || state.opening !== null) return false
     const model = id === null ? null : registry.menu(id)
     if (id !== null && model === null) return false
-    const width = Math.round(POPUP_WIDTH * metrics.ratio)
+    const logical_width = model === null ? DEFAULT_WIDTH : logical_width_of(model)
+    const width = Math.round(logical_width * metrics.ratio)
     const height = window_height() ?? fit_height(model === null ? 200 : menu_height(model, milli))
     const key = model === null ? null : menu_key(model)
     const warm_state = state.warm
     if (warm_state !== null && warm_state.id === id && warm_state.key === key &&
         warm_state.width === width && warm_state.height === height) return the_true()
     const empty = '<!doctype html><html><body></body></html>'
-    const document = model === null ? empty : menu_document(model, theme, 0, POPUP_WIDTH)
+    const document = model === null ? empty : menu_document(model, theme, 0, logical_width)
     const done = await prefetch(document, width, height)
     if (id !== null && done) state.warm = { id, key, document, width, height }
     return done

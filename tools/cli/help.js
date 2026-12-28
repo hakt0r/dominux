@@ -23,15 +23,103 @@ flags:
   --wm NAME       override the profile window manager ("none" to skip)
   --apps a,b      override the profile apps
   --inherit       use the host session for dbus, sound, portals and secrets
+  --builtin       prefer built-in catalog workers
+  --system        use host binaries instead of built-in workers
   --bundle        prefer share/dominux/contrib/bundle/<id>/ drop-ins
+  --dbus=MODE     builtin (default, session bus) or external (host dbus-daemon)
+  --wayland       serve the waylandX socket and export WAYLAND_DISPLAY
   --nested        run on the host X display instead of DRM/KMS
   --headless      no output device (software scanout)
   --refresh HZ    pin the frame rate
   --service       keep the server alive when a child exits
+  --own-server    session owns its server (requires --auth with the DM env)
+  --seat NAME     seat id (default $DOMINUX_SEAT / $XDG_SEAT / seat0)
+  --cards LIST    comma-separated /dev/dri/cardN paths for this seat
+  --outputs LIST  connectors assigned to this seat
+  --inputs LIST   comma-separated eventN, device names or paths
+  --vt N|none     VT number or none
+  --vt-mode MODE  handover (default), seat or none
+  --auth FILE     Xauthority for the seat server (aliases --auth-file)
+  --auth-dir DIR  per-seat DM auth directory
+  --display-file PATH  per-seat display scale/state file
+  --lease         request a KMS lease from the DM broker
+  --lease-fd N    use an inherited DRM lease fd
+  --lease-socket PATH  lease broker socket (default /run/dominux/seatd.sock)
+  --no-auto-activate / --auto-activate  control VT activation
+  --park          keep the server on its VT for fast user switching
   --plan          print the resolved component plan
   --dry-run       print the exact command line and exit
+  --stop          stop running session locks (optional --display N)
 
 log: ~/.local/state/dominux/dominux.log`,
+  mesh: `dominux mesh status|list|share|open|move|unshare|service [flags]
+
+control the local mesh service over $XDG_RUNTIME_DIR/dominux/mesh/control and
+manage ~/.config/dominux/mesh.json. Config is stored 0600; listen defaults to
+loopback 127.0.0.1:7444. A non-loopback bind is allowed explicitly and warns;
+prefer WireGuard/Tailscale over wildcard.
+
+verbs:
+  status                       service, listener and peer summary
+  list                         local windows, shares, peers and open views
+  share WINDOW [--peers A,B]   make a local window available to peers
+  unshare WINDOW               stop accepting new subscribers
+  open WINDOW --peer NAME      create a proxy view from a peer
+  move WINDOW --to NAME        retarget an open view to another peer
+  service [status|init|show]   inspect or initialize mesh.json
+
+flags:
+  --json           machine-readable output
+  --socket PATH    control socket path
+  --config PATH    mesh config path
+  --peer NAME      peer for open
+  --peers A,B      peers for share (default: all configured peers)
+  --to NAME        target peer for move
+  --id NAME        host id for service init
+  --listen ADDR    listen address for service init (default 127.0.0.1:7444)
+  --bind HOST      bind host for service init (IPv4/IPv6, overrides listen host)
+  --auth MODE      X11 MIT-MAGIC-COOKIE policy: cookie (default) or none
+  --force          overwrite an existing config on service init
+
+service lifecycle: dominux subsystem start mesh`,
+  seat: `dominux seat list|plan|status|config [flags]
+
+  list                    configured seats with their runtime state
+  plan                    per-seat display/VT/session/server plan
+  status [SEAT]           runtime state from /run/dominux/seats/<seat>.json
+  config                  read /etc/dominux/seats.json
+
+flags:
+  --json                  machine-readable output
+  --config PATH           seat config path (default /etc/dominux/seats.json)
+  --run-dir DIR           runtime root for seat state (default /run/dominux)
+  --state-dir DIR         state root for session paths (default /var/lib/dominux)
+  --lock-dir DIR          X lock directory for the plan probe (default /tmp)
+  --seat SEAT             filter status to one seat`,
+  audio: `dominux audio status|devices|default|volume|mute|profile|port|move|load-module|unload-module [flags]
+
+  status                                  service status, stats and counts
+  devices                                 list devices, profiles and active ports
+  default [NAME]                          show or set the default sink/source
+  volume [PERCENT]                        set volume on the default sink/source
+  mute on|off                             mute or unmute the default sink/source
+  profile DEVICE PROFILE                  set a card profile by index or name
+  port DEVICE PORT [input|output]         select a card port
+  move STREAM DEVICE [playback|record]    move a stream to a device
+  load-module NAME [ARGS...]              load module-null-sink or module-null-source
+  unload-module INDEX                     unload a null module
+  suspend KIND ID|NAME on|off             suspend or resume a sink/source
+  rescan                                  rescan devices (hotplug)
+
+flags:
+  --json            machine-readable output
+  --socket PATH     control socket path override
+  --source          target/source side for default, volume, mute
+  --stream          target stream for volume, mute
+  --name NAME       target endpoint or stream media name
+  --index N         target endpoint or stream index
+  --direction D     playback or record stream direction
+  --pause           suspend instead of resume`,
   bar: `dominux bar [flags]
 
 run the status strip: a shader-style dock window on the X display. It shows
@@ -122,12 +210,33 @@ flags:
   --now                 start after install/enable
   --dry-run             print what would run
 
+internal: dominux service exec <worker> runs one builtin subsystem worker
+
 units: dominux.service, dominux-update.service, dominux-update.timer`,
+  subsystem: `dominux subsystem <verb> [flags]
+
+verbs: list, status [name…], plan, start, stop, restart, enable, disable, log,
+       install, uninstall, doctor
+
+flags:
+  --json    machine-readable output
+  --scope=user|system  unit scope for install/uninstall (default user)
+  --dry-run print install/systemctl commands without running them
+
+list shows every catalog entry with its resolved mode, enabled state, active
+state, manager and scope. status reports unit records, falling back from the
+control socket to systemd, services.json and the catalog. plan prints the
+ordered start plan (deps, mode, manager, sockets). doctor runs the service,
+socket, capability, cgroup and unit-drift checks.`,
   doctor: `dominux doctor [flags]
 
-probe the machine: Linux, /dev/dri, video/render groups, the Vulkan loader and
-ICDs, the jsrex/shim libraries, /tmp/.X11-unix, the systemd user manager, the
-session components, the install manifest and the session config.
+probe the machine: Linux, /dev/dri, video/render groups, Vulkan loader/ICDs,
+native libs, modules, notices, sizes and the vendored rung; audio service,
+backend/ALSA/kernel sound and devices; bluetooth mgmt/adapters/audio; tray
+notify/sni services; wayland host/socket; mesh config/control/state and policy;
+X11 TCP bind/xhost/Xauthority; seat config/isolation/devices/leases/logind/auth;
+service manager, sockets, caps, cgroups, unit drift; input devices; /tmp/.X11-unix;
+systemd user manager, session components, install manifest and session config.
 
 flags: --json    machine-readable output
 
