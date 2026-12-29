@@ -274,7 +274,7 @@ export const create_panel = async (
     if (watcher !== null) bar.set_icons(icons_of(watcher.items()))
     if (now - last_sensors >= SENSOR_MS && !sensors_busy) {
       sensors_busy = true
-      last_sensors = now
+      last_sensors = now - (now % SENSOR_MS)
       bar.update().then(done_sensors, done_sensors)
     }
     if (i3 === null && now >= next_i3) {
@@ -347,7 +347,7 @@ export const create_panel = async (
       }
       last_present = Date.now()
     }
-    const wait = pacing_ms(throttled, frame_ms, now - last_present)
+    const wait = pacing_ms(throttled, frame_ms, Date.now() - last_present)
     if (wait > 0) await surface.wait(wait)
   }
   if (i3 !== null) i3.close()

@@ -13,7 +13,7 @@ import { the_error } from '../async.js'
 const EMPTY_SENSORS = Object.freeze({ user: 'user', host: 'dominux' }),
   EMPTY_ICONS = Object.freeze([]),
   EMPTY_GAUGES = Object.freeze([])
-const SAMPLE_SECONDS = 1 / 30, GAUGE_EASE_MS = 110
+const SAMPLE_SECONDS = 1 / 30, GAUGE_EASE_MS = 110, GAUGE_SETTLE = 0.01
 
 const report_error = (error) => {
   console.error('dominux bar: click handler failed: ' + String(error && error.stack || error))
@@ -24,6 +24,8 @@ const eased_gauges = (shown, target, alpha) =>
     const previous = shown[index]?.value ?? gauge.value
     return { ...gauge, value: previous + (gauge.value - previous) * alpha }
   })
+const gauges_differ = (shown, target, epsilon = 0) =>
+  target.some((gauge, index) => Math.abs((shown[index]?.value ?? gauge.value) - gauge.value) > epsilon)
 const same_icon = (left, right) =>
   left.key === String(right.key ?? '') && left.icon === (right.icon ?? null) &&
   left.glyph === String(right.glyph ?? '') && left.tone === String(right.tone ?? 'text') &&
@@ -69,13 +71,32 @@ export const create_bar = async (
   let notify_element = initial_elements.find((element) => String(element.id ?? '') === 'notify') ?? null
   let model = bar_model({ sensors: EMPTY_SENSORS, now: new Date(clock()), title, theme, elements: initial_elements })
   let revision = model_key(model), active_menu = '', hover_gauge = null, hover_icon = '', last_sample = -Infinity
-  let shown_gauges = EMPTY_GAUGES, shown_at = 0, layout_revision = -1, layout_cache = null
+  let shown_gauges = EMPTY_GAUGES, shown_at = null, layout_revision = -1, layout_cache = null
   const adopt = (next) => {
     const key = model_key(next)
     if (key === revision) return false
     model = next
     revision = key
     return true
+  }
+  const step_gauges = (time) => {
+    const target = model.gauges ?? EMPTY_GAUGES
+    if (shown_at === null) {
+      shown_gauges = target
+    } else if (gauges_differ(shown_gauges, target, GAUGE_SETTLE)) {
+      const delta = Math.min(0.25, Math.max(0, time - shown_at))
+      const alpha = 1 - Math.exp(-delta * 1000 / GAUGE_EASE_MS)
+      const next = eased_gauges(shown_gauges, target, alpha)
+      shown_gauges = gauges_differ(next, target, GAUGE_SETTLE) ? next : target
+    } else {
+      shown_gauges = target
+    }
+    shown_at = time
+  }
+  const expire_marquee = (layout, time) => {
+    if (marquee === null) return
+    const x = layout.title_left + Math.max(0, time - marquee.start) * MARQUEE_SPEED * engine.scale
+    if (x >= layout.title_right) marquee = null
   }
   const sampled = () => ({ ...model, history })
   const layout_of = () => {
@@ -199,16 +220,9 @@ export const create_bar = async (
         history.push(model.series ?? [])
         last_sample = time
       }
-      const target = model.gauges ?? EMPTY_GAUGES,
-        delta = shown_at === 0 ? 1 : Math.min(0.25, Math.max(0, time - shown_at))
-      const alpha = 1 - Math.exp(-delta * 1000 / GAUGE_EASE_MS)
-      shown_at = time
-      shown_gauges = eased_gauges(shown_gauges, target, alpha)
       const layout = layout_of()
-      if (
-        marquee !== null &&
-        layout.title_left + Math.max(0, time - marquee.start) * MARQUEE_SPEED * engine.scale >= layout.title_right
-      ) marquee = null
+      expire_marquee(layout, time)
+      step_gauges(time)
       const draws = bar_draws({
         width: engine.width,
         height: engine.height,

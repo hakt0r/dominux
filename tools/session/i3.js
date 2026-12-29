@@ -42,9 +42,10 @@ const FIXED_BINDINGS = [
   'bindsym $mod+a focus parent',
   'bindsym $mod+Shift+c reload',
 ]
+const launcher_binding = (launcher) => (launcher.endsWith(' launcher') ? `${launcher} toggle` : launcher)
 const keybindings = (terminal, launcher) => [
   `bindsym $mod+Return exec ${terminal}`,
-  `bindsym $mod+d exec ${launcher}`,
+  `bindsym $mod+d exec ${launcher_binding(launcher)}`,
   ...FIXED_BINDINGS,
   ...focus_bindings(),
   ...media_bindings(),

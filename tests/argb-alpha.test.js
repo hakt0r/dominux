@@ -9,8 +9,9 @@ import { drawable_image } from '../src/server/drawables.js'
 import { renderer_of } from '../src/server/render_ops.js'
 import { get_owner } from 'rt:x11/server/selections.js'
 import { compose } from '../src/backend/compositor.js'
+import { picture_format } from 'rt:x11/server/pictures.js'
 import { CORE, CW } from 'rt:x11/server/protocol/opcodes.js'
-import { i16, request, setup_request, u16, u32 } from './wire.js'
+import { i16, named_body, request, send, setup_request, u16, u32 } from './wire.js'
 
 const WIDTH = 8
 const HEIGHT = 4
@@ -135,6 +136,47 @@ await test('PutImage keeps alpha for depth 32 and forces it opaque for depth 24'
   create_window(xrgb.state, xrgb.client, 0)
   put(xrgb.state, xrgb.client, 0x7f112233)
   assert.deepEqual([...uploaded(xrgb.state).bytes.subarray(0, 4)], [0x33, 0x22, 0x11, 0xff], 'depth 24 stays opaque')
+})
+
+const read_window = async (state, id, width, height) => {
+  const renderer = renderer_of(state)
+  await renderer.flush({ wait: true })
+  return renderer.readback(drawable_image(state, state.resources.get(id)), { x: 0, y: 0, width, height })
+}
+
+await test('depth-32 fills keep zero alpha while depth-24 fills stay opaque', async () => {
+  const argb = open()
+  create_window(argb.state, argb.client, ARGB_VISUAL)
+  draw(argb.state, argb.client, request(CORE.ChangeWindowAttributes, 0, [
+    ...u32(WINDOW), ...u32(CW.BackPixel), ...u32(0),
+  ]))
+  const argb_pixels = await read_window(argb.state, WINDOW, 1, 1)
+  assert.deepEqual([...argb_pixels.subarray(0, 4)], [0, 0, 0, 0], 'the depth-32 zero pixel is transparent')
+
+  const xrgb = open()
+  create_window(xrgb.state, xrgb.client, 0)
+  draw(xrgb.state, xrgb.client, request(CORE.ChangeWindowAttributes, 0, [
+    ...u32(WINDOW), ...u32(CW.BackPixel), ...u32(0),
+  ]))
+  const xrgb_pixels = await read_window(xrgb.state, WINDOW, 1, 1)
+  assert.deepEqual([...xrgb_pixels.subarray(0, 4)], [0, 0, 0, 0xff], 'the depth-24 zero pixel stays opaque')
+})
+
+await test('XRender FillRectangles with zero alpha leaves the destination untouched', async () => {
+  const { state, client } = open()
+  create_window(state, client, ARGB_VISUAL)
+  const render = send(state, client, request(CORE.QueryExtension, 0, named_body('RENDER'))).bytes[9]
+  const picture = 0x210010
+  draw(state, client, request(render, 4, [...u32(picture), ...u32(WINDOW), ...u32(picture_format(32).id), ...u32(0)]))
+  const fill_rect = (op, rgb, alpha) => draw(state, client, request(render, 26, [
+    op, 0, 0, 0, ...u32(picture),
+    ...u16(rgb[0]), ...u16(rgb[1]), ...u16(rgb[2]), ...u16(alpha),
+    ...u16(0), ...u16(0), ...u16(1), ...u16(1),
+  ]))
+  fill_rect(3, [0xffff, 0xffff, 0xffff], 0xffff)
+  fill_rect(3, [0, 0, 0], 0)
+  const pixels = await read_window(state, WINDOW, 1, 1)
+  assert.deepEqual([...pixels.subarray(0, 4)], [0xff, 0xff, 0xff, 0xff], 'the transparent fill is a no-op')
 })
 
 await test('a depth-32 pixmap keeps alpha and a depth-24 pixmap does not', () => {

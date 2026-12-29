@@ -42,6 +42,18 @@ import {
 } from './present-helpers.js'
 
 if (shim !== null) {
+  await test('QueryVersion caps Present at 1.3 and QueryCapabilities omits Syncobj', async () => {
+    const { state, client } = open()
+    const extension = major(state, 'PRESENT')
+    const version = await deliver(state, client, request(extension, PRESENT.QueryVersion, [...u32(1), ...u32(4)]))
+    assert.equal(version.bytes[0], 1, 'QueryVersion replies')
+    assert.equal(view(version.bytes).getUint32(8, true), 1, 'major')
+    assert.equal(view(version.bytes).getUint32(12, true), 3, 'minor')
+    const caps = await deliver(state, client, request(extension, PRESENT.QueryCapabilities, u32(0)))
+    assert.equal(caps.bytes[0], 1, 'QueryCapabilities replies')
+    assert.equal(view(caps.bytes).getUint32(8, true), 3, 'Async | Fence only')
+  })
+
   await test('PresentPixmap copies the pixmap and emits Complete then Idle', async () => {
     const { state, client } = open()
     const window = add_window(state, client, client.base | 0x100, 4, 4)

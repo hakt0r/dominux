@@ -21,31 +21,43 @@ export const fence_done = async (fence) => {
   return fence_query(fence)
 }
 const timeout_ms = (timeout_us) => Math.max(1, Math.ceil(timeout_us / 1000))
+const BLOCKS = new WeakMap()
+const block_of = (shim, name, size) => {
+  let cache = BLOCKS.get(shim)
+  if (cache === undefined) {
+    cache = {}
+    BLOCKS.set(shim, cache)
+  }
+  if (cache[name] === undefined) {
+    cache[name] = Promise.resolve().then(() => shim.alloc(size)).catch(the_null).then((block) => {
+      if (block == null) cache[name] = undefined
+      return block
+    })
+  }
+  return cache[name]
+}
 const read_exported_fd = async (shim, block) => {
   const bytes = await Promise.resolve(shim.read_bytes(block, EXPORT_BYTES)).catch(the_null)
   if (bytes == null || bytes instanceof Error) return -1
   return new DataView(bytes.buffer, bytes.byteOffset, EXPORT_BYTES).getInt32(EXPORT_FD_AT, true)
 }
 const export_sync_file = async (shim, fd, flags = DMA_BUF_SYNC_READ) => {
-  const block = await Promise.resolve(shim.alloc(EXPORT_BYTES)).catch(the_null)
+  const block = await block_of(shim, 'export', EXPORT_BYTES)
   if (block == null) return -1
   const args = new Uint8Array(EXPORT_BYTES)
   new DataView(args.buffer).setUint32(EXPORT_FLAGS_AT, flags, true)
   await Promise.resolve(shim.write_bytes(block, args)).catch(the_error)
   const result = await Promise.resolve(shim.ioctl(fd, EXPORT_SYNC_FILE, block)).catch(the_error)
-  const exported = result instanceof Error || result < 0 ? -1 : await read_exported_fd(shim, block)
-  await Promise.resolve(shim.free(block)).catch(the_error)
-  return exported
+  return result instanceof Error || result < 0 ? -1 : await read_exported_fd(shim, block)
 }
 const poll_sync_file = async (shim, fd, milliseconds) => {
-  const block = await Promise.resolve(shim.alloc(POLLFD_BYTES)).catch(the_null)
+  const block = await block_of(shim, 'poll', POLLFD_BYTES)
   if (block == null) return false
   const bytes = new Uint8Array(POLLFD_BYTES), view = new DataView(bytes.buffer)
   view.setInt32(0, fd, true)
   view.setInt16(4, POLLIN, true)
   await Promise.resolve(shim.write_bytes(block, bytes)).catch(the_error)
   const ready = await Promise.resolve(shim.poll(block, 1, milliseconds)).catch(the_error)
-  await Promise.resolve(shim.free(block)).catch(the_error)
   return !(ready instanceof Error) && ready > 0
 }
 export const wait_sync_file = async (shim, buffer_fd, timeout_us) => {

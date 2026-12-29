@@ -2,6 +2,7 @@ import { NULL } from '../shim.js'
 import { check, entry, read_u64 } from './abi.js'
 import { create_objects } from './pipeline.js'
 import { create_image, free_image, settle_images } from './images.js'
+import { free_buffer } from './buffer.js'
 import { flush_renderer, readback_image, settle } from './submit.js'
 import { create_shader_module } from './spv.js'
 import * as SPIRV from './spirv.js'
@@ -24,6 +25,7 @@ const SCRATCH = Object.freeze({
   writes: () => WRITE_DESCRIPTOR_SET.size * 2,
   handles: () => 16,
   offsets: () => 16,
+  mappedRange: () => 40,
   out: () => 8,
   passBegin: () => RENDER_PASS_BEGIN.size,
   begin: () => V.COMMAND_BUFFER_BEGIN.size,
@@ -170,6 +172,10 @@ const destroy_renderer = async (renderer) => {
   const idle = await entry(ctx, 'vkDeviceWaitIdle', 'i32(i64)')
   check(await idle(ctx.device), 'vkDeviceWaitIdle')
   await settle_images(renderer)
+  if (renderer.readbackStaging != null) {
+    await free_buffer(renderer, renderer.readbackStaging)
+    renderer.readbackStaging = null
+  }
   renderer.pendingFrees.clear()
   for (const image of [...renderer.images]) await free_image(renderer, image)
   renderer.images.clear()

@@ -259,14 +259,14 @@ export const create_supervisor = (plan, options = {}) => {
     on_attached: () => schedule_poll(),
   })
   const stop_all = async () => {
+    stop_poll_loop()
+    await manager_runtime.stop()
+    if (dbus_probe !== null) await Promise.resolve().then(() => dbus_probe.close()).catch(the_error)
     for (const name of [...order].reverse()) {
       const entry = entries.get(name)
       if (entry !== undefined) await stop_entry(entry)
     }
-    await manager_runtime.stop()
     await control_runtime.stop()
-    if (dbus_probe !== null) await Promise.resolve().then(() => dbus_probe.close()).catch(the_error)
-    stop_poll_loop()
     if (sweep) await Promise.resolve().then(() => cgroup_sweep('SIGKILL')).catch(the_error)
     return end_result ?? { stopped: true, reason: 'stop', unit: null, status: null }
   }

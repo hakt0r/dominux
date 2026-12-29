@@ -123,3 +123,31 @@ test('closing removes the request, the heartbeat and any half-written file', asy
   await control.close()
   assert.deepEqual(fake.calls.removed.sort(), [BEAT, PATH, TEMP].sort())
 })
+
+test('waiting on the control channel wakes on a file change and disposes the watch', async () => {
+  const fake = fake_io({})
+  const listeners = new Set()
+  let disposed = 0
+  const watch = () => ({
+    subscribe(fn) {
+      listeners.add(fn)
+      return () => listeners.delete(fn)
+    },
+    dispose() {
+      disposed += 1
+    },
+  })
+  const control = await open_control(PATH, { ...fake.io, watch })
+  const pending = control.wait(5000)
+  await Promise.resolve()
+  assert.equal(listeners.size, 1, 'the watch is armed once on the first wait')
+  fake.store.set(PATH, '2 toggle\n')
+  for (const fn of [...listeners]) fn()
+  assert.equal(await pending, true, 'a change resolves the wait immediately')
+  assert.equal(await control.read(), 'toggle')
+  const idle = await control.wait(1)
+  assert.equal(idle, false, 'a quiet channel times out without spinning')
+  await control.close()
+  assert.equal(disposed, 1, 'closing disposes the native file watch')
+  assert.equal(listeners.size, 0)
+})

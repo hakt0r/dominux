@@ -1,6 +1,6 @@
 import { key_event } from './keys.js'
 import { noop, the_null } from '../async.js'
-const VISIBLE_POLL_MS = 1, VISIBLE_WAIT_MS = 8, HIDDEN_POLL_MS = 8, VIEW_ROW_LIMIT = 48
+const VISIBLE_POLL_MS = 1, VISIBLE_WAIT_MS = 8, HIDDEN_WAIT_MS = 500, VIEW_ROW_LIMIT = 48
 const RESCAN_MS = 5 * 60 * 1000, RESCALE_MS = 500
 
 export const run_warm = async (
@@ -24,7 +24,7 @@ export const run_warm = async (
 ) => {
   let current = command, shown = false, open = true, scanned = now(), rescaled = 0, refreshing = false, dirty = false
   const paint = (options) => surface.present(painter.paint(current.view({ row_limit: VIEW_ROW_LIMIT })), options)
-  const pause = (ms) => (typeof surface.wait === 'function' ? surface.wait(ms) : sleep(ms))
+  const idle = (ms) => (typeof control.wait === 'function' ? control.wait(ms) : sleep(ms))
   const adopt = (next) => {
     if (next === null) return
     current = next
@@ -136,8 +136,10 @@ export const run_warm = async (
       await paint()
     }
     if ((shown ? await keys() : 0) > 0) continue
-    const blocking = typeof surface.wait === 'function'
-    await pause(shown ? (blocking ? VISIBLE_WAIT_MS : VISIBLE_POLL_MS) : HIDDEN_POLL_MS)
+    const changed = shown
+      ? await (typeof surface.wait === 'function' ? surface.wait(VISIBLE_WAIT_MS) : sleep(VISIBLE_POLL_MS))
+      : await idle(HIDDEN_WAIT_MS)
+    if (changed === true) continue
     if (rebuild !== null && !shown && now() - rescaled > RESCALE_MS) {
       rescaled = now()
       await swap()

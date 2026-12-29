@@ -9,6 +9,11 @@ const MAX_FDS = 16
 const POLL_EVENTS = 8
 const POLLIN = 1
 const POLLOUT = 4
+const POLLERR = 8
+const POLLHUP = 16
+const POLLNVAL = 32
+const POLL_CLOSED = POLLERR | POLLHUP | POLLNVAL
+const EAGAIN = 11
 const SEND_DEADLINE_MS = 5000
 const CLOSED = 'dbus: the bus closed the connection'
 export const concat_bytes = (parts) => {
@@ -42,6 +47,10 @@ const connect_error = async (shim, path) => {
   const errno = await shim.errno().catch(as_minus_one)
   const reason = errno < 0 ? 'connect failed' : await shim.strerror(errno).catch(handler_for(`errno ${errno}`))
   return new Error(`dbus: connect ${path} failed: ${reason}`)
+}
+const send_error = async (shim, errno) => {
+  const reason = errno < 0 ? `errno ${errno}` : await shim.strerror(errno).catch(handler_for(`errno ${errno}`))
+  return Object.assign(new Error(`dbus: send failed: ${reason}`), { errno })
 }
 export const open_socket = async (address, options = {}) => {
   const endpoint = typeof address === 'string' ? parse_address(address) : address
@@ -98,14 +107,19 @@ const create_socket = (shim, fd, pointers, options = {}) => {
     view.setInt32(0, fd, true)
     view.setInt16(4, events, true)
     await writeMemory(poll_ptr, bytes)
-    return (await shim.poll(poll_ptr, 1, 0).catch(as_zero)) > 0
+    if (Number(await shim.poll(poll_ptr, 1, 0).catch(as_zero)) <= 0) return { ready: false, closed: false }
+    const out = await readMemory(poll_ptr, POLL_EVENTS)
+    const revents = new DataView(out.buffer, out.byteOffset, POLL_EVENTS).getInt16(6, true)
+    return { ready: (revents & events) !== 0, closed: (revents & POLL_CLOSED) !== 0 }
   }
   const wait_writable = async (deadline) => {
     while (Date.now() < deadline) {
-      if (await poll(POLLOUT)) return true
+      const writable = await poll(POLLOUT)
+      if (writable.closed) return 'closed'
+      if (writable.ready) return 'writable'
       await sleep_ms(1)
     }
-    return false
+    return 'timeout'
   }
   const write_fds = async (fds) => {
     const raw = new Uint8Array(FD_BYTES).fill(0xff)
@@ -123,7 +137,11 @@ const create_socket = (shim, fd, pointers, options = {}) => {
       if (count instanceof Error) return count
       if (count === 0) return new Error(CLOSED)
       if (count < 0) {
-        if (!await wait_writable(deadline)) return new Error('dbus: send timed out')
+        const errno = await shim.errno().catch(as_minus_one)
+        if (errno !== EAGAIN) return await send_error(shim, errno)
+        const waited = await wait_writable(deadline)
+        if (waited === 'closed') return new Error(CLOSED)
+        if (waited !== 'writable') return new Error('dbus: send timed out')
         continue
       }
       written += count
@@ -163,7 +181,10 @@ const create_socket = (shim, fd, pointers, options = {}) => {
     return got
   }
   const pump_readable = async () => {
-    if (disposed || ended || !await poll(POLLIN)) return false
+    if (disposed || ended) return false
+    const readable = await poll(POLLIN)
+    if (readable.closed && !readable.ready) ended = true
+    if (!readable.ready) return false
     let read_any = false
     for (;;) {
       const got = await recv_one()
@@ -175,7 +196,11 @@ const create_socket = (shim, fd, pointers, options = {}) => {
       if (got < 0) break
       buffer = concat_bytes([buffer, await readMemory(recv_ptr, got)])
       read_any = true
-      if (!await poll(POLLIN)) break
+      const more = await poll(POLLIN)
+      if (!more.ready) {
+        if (more.closed) ended = true
+        break
+      }
     }
     return read_any
   }

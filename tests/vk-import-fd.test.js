@@ -231,7 +231,25 @@ if (shim === null) {
     }
   })
 
-  await test('a dmabuf whose rowPitch differs from the stride is rejected and destroyed', async () => {
+  await test('a dmabuf whose driver reports no rowPitch keeps the requested layout', async () => {
+  const source_fd = await shim.memfd_create('dominux-import-zero-pitch', 4096)
+  assert.ok(source_fd >= 0, 'test creates a source descriptor')
+  const seen = {}
+  const surface = fake_surface(shim, { close_import: true, seen, row_pitch: 0 })
+  try {
+    const imported = await import_dmabuf(surface, source_fd, 1920, 1080, 7680, DRM_XRGB8888, 0n, 0n, {
+      usage: SCANOUT_USAGE,
+      tiling: IMAGE_TILING_DRM_MODIFIER,
+      checkStride: true,
+    }).catch(the_error)
+    assert.equal(imported instanceof Error, false, 'a driver that reports no pitch is trusted for the explicit layout')
+    assert.equal(seen.layout_queried, true, 'vkGetImageSubresourceLayout was still queried')
+  } finally {
+    await shim.close(source_fd)
+  }
+})
+
+await test('a dmabuf whose rowPitch differs from the stride is rejected and destroyed', async () => {
     const source_fd = await shim.memfd_create('dominux-import-pitch', 4096)
     assert.ok(source_fd >= 0, 'test creates a source descriptor')
     const seen = {}

@@ -55,7 +55,8 @@ const watch_harness = () => {
   }
   const control = create_control({
     io,
-    signal: null,
+    release_signal: null,
+    acquire_signal: null,
     vt: 1,
     retry_ms: 0,
     watch_ms: 0,

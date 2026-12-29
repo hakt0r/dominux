@@ -79,7 +79,7 @@ await test('handover explicit VT skips VT_OPENQRY and VT_ACTIVATE when activatio
     vt: 5,
     vtMode: 'handover',
     activate: false,
-    signal: null,
+    signals: null,
     ioctl: fake_ioctl,
     open_console: async (paths) => {
       opened_paths.push(...paths)

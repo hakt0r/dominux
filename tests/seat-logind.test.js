@@ -67,6 +67,11 @@ await test('manager call builders produce login1 method shapes and reject bad ar
 await test('session method builders target the session path and validate arguments', () => {
   assert.equal(seat_path('seat1'), `${SEAT_PATH_PREFIX}seat1`)
   assert.equal(session_path('c2'), `${SESSION_PATH_PREFIX}c2`)
+  assert.equal(session_path('598'), `${SESSION_PATH_PREFIX}_3598`)
+  assert.equal(session_path({ id: '598' }), `${SESSION_PATH_PREFIX}_3598`)
+  assert.equal(session_path({ id: 'c2', path: SESSION_PATH }), SESSION_PATH)
+  assert.equal(take_device_call({ id: 'c2', path: SESSION_PATH }, 13, 64).request.path, SESSION_PATH)
+  assert.equal(take_control_call({ id: 'c2', path: SESSION_PATH }).request.path, SESSION_PATH)
   assert.equal(seat_path(SEAT_PATH), SEAT_PATH)
   const control = take_control_call('c2')
   assert.equal(control.request.path, SESSION_PATH)

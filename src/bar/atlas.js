@@ -1,69 +1,60 @@
-export const ATLAS_CELL = 32, ATLAS_COLUMNS = 16
-const CELL_BYTES = 32 * 32, ASCENT = 26, INITIAL = 32
-const EMPTY = Object.freeze({ width: 0, height: 0, left: 0, top: 0, advance: 0, cell: 0 })
-const next_pow2 = (value) => {
-  let size = INITIAL
-  while (size < value) size *= 2
-  return size
-}
-const placements = (atlas) => {
-  const size = atlas.size, cell = atlas.count, columns = ATLAS_COLUMNS, rows = Math.max(1, Math.ceil(size / columns))
-  atlas.size = Math.max(size, next_pow2((cell + 1) * CELL_BYTES))
-  return { cell, columns, rows }
-}
-const glyph_of = (atlas, entry) => {
-  const { cell } = placements(atlas)
-  atlas.words.set(entry.coverage, cell * CELL_BYTES)
-  atlas.count += 1
-  return Object.freeze({
-    width: entry.width,
-    height: entry.height,
-    left: entry.left,
-    top: entry.top,
-    advance: entry.advance,
-    cell,
-  })
-}
+export const ATLAS_CELL = 64, ATLAS_COLUMNS = 32
+const ATLAS_ROWS = 32, ATLAS_CELLS = ATLAS_COLUMNS * ATLAS_ROWS
+const ATLAS_WIDTH = ATLAS_COLUMNS * ATLAS_CELL, ATLAS_HEIGHT = ATLAS_ROWS * ATLAS_CELL
+const ASCENT = 26, LINE_HEIGHT = ASCENT + 6
+const FITS = (ink) => ink.width <= ATLAS_CELL && ink.height <= ATLAS_CELL
 export const atlas_dimensions = Object.freeze({
-  width: 32 * 32,
-  columns: ATLAS_COLUMNS,
   cell: ATLAS_CELL,
-  bytes: 256 * 1024,
+  columns: ATLAS_COLUMNS,
+  width: ATLAS_WIDTH,
+  height: ATLAS_HEIGHT,
+  bytes: ATLAS_WIDTH * ATLAS_HEIGHT,
 })
-export const create_atlas = (text) => {
-  const words = new Uint8Array(atlas_dimensions.bytes),
-    glyphs = new Map(),
-    atlas = { words, size: atlas_dimensions.bytes, count: 0, version: 0 }
-  const width_of = (value) => text.width(value)
-  return {
-    ascent: text.ascent ?? ASCENT,
-    line_height: text.line_height ?? (ASCENT + 6),
-    width_of,
-    glyph(character) {
-      if (glyphs.has(character)) return glyphs.get(character)
-      const ink = text.ink(character)
-      if (
-        ink === undefined || ink === null || ink.width <= 0 || ink.height <= 0 || ink.width > ATLAS_CELL ||
-        ink.height > ATLAS_CELL
-      ) {
-        glyphs.set(character, EMPTY)
-        return EMPTY
+const place = (coverage, ink, origin_x, origin_y, width) => {
+  if (!FITS(ink) || ink.coverage.length === 0) return
+  for (let row = 0; row < ink.height; row++) {
+    const from = row * ink.width
+    coverage.set(ink.coverage.subarray(from, from + ink.width), (origin_y + row) * width + origin_x)
+  }
+}
+export const create_atlas = (source) => {
+  const coverage = new Uint8Array(atlas_dimensions.bytes), words = new Uint32Array(coverage.buffer)
+  const cells = new Map(), fallback_advance = source.fallback_advance ?? 0
+  let reserved = 0, version = 0
+  const remember = (character) => {
+    const ink = source.ink(character), slot = reserved % ATLAS_CELLS
+    reserved += 1
+    if (ink !== null && ink !== undefined && FITS(ink)) {
+      const origin_x = (slot % ATLAS_COLUMNS) * ATLAS_CELL
+      const origin_y = Math.floor(slot / ATLAS_COLUMNS) * ATLAS_CELL
+      place(coverage, ink, origin_x, origin_y, ATLAS_WIDTH)
+      version += 1
+    }
+    const record = ink === null || ink === undefined
+      ? { cell: slot, left: 0, top: 0, width: 0, height: 0, advance: fallback_advance }
+      : {
+        cell: slot,
+        left: ink.left,
+        top: ink.top,
+        width: FITS(ink) ? ink.width : 0,
+        height: FITS(ink) ? ink.height : 0,
+        advance: ink.advance,
       }
-      const glyph = glyph_of(atlas, ink)
-      glyphs.set(character, glyph)
-      return glyph
-    },
-    get words() {
-      return atlas.words
-    },
-    get size() {
-      return atlas.size
-    },
+    cells.set(character, record)
+    return record
+  }
+  return {
+    cell: ATLAS_CELL,
+    columns: ATLAS_COLUMNS,
+    width: ATLAS_WIDTH,
+    coverage,
+    words,
+    ascent: source.ascent ?? ASCENT,
+    line_height: source.line_height ?? LINE_HEIGHT,
+    width_of: (text) => source.width(text),
+    glyph: (character) => cells.get(character) ?? remember(character),
     get version() {
-      return atlas.version
-    },
-    get count() {
-      return atlas.count
+      return version
     },
   }
 }

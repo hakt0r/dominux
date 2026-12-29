@@ -1,7 +1,9 @@
 import {
   drawable_destroy,
   drawable_image,
+  expose_area,
   mark_painted,
+  notify_exposed,
   notify_mapped,
   scene_changed,
   window_background,
@@ -82,7 +84,16 @@ const render = {
 export const create_hooks = (overrides = {}) => ({
   create_input,
   own_selections: own_compositor_selection,
-  drawables: { drawable_destroy, drawable_image, mark_painted, notify_mapped, scene_changed, window_background },
+  drawables: {
+    drawable_destroy,
+    drawable_image,
+    expose_area,
+    mark_painted,
+    notify_exposed,
+    notify_mapped,
+    scene_changed,
+    window_background,
+  },
   render,
   input: {
     add_master,

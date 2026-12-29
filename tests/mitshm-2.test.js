@@ -150,8 +150,8 @@ await test('ShmGetImage packs XYBITMAP rows on a 32-bit stride', async () => {
   assert.equal(reply_field(reply.bytes, 4, 4), 0, 'the bits travel through the segment')
   assert.deepEqual(
     [...(await read_segment(shim, shmid, 128, 8))],
-    [0x80, 0, 0, 0, 0, 0, 0, 0],
-    'bit 0x80 is the leftmost pixel and every row is padded to four bytes',
+    [0x01, 0, 0, 0, 0, 0, 0, 0],
+    'bit 0x01 is the leftmost pixel and every row is padded to four bytes',
   )
   await shim.shm_free(shmid)
 })
@@ -314,7 +314,7 @@ await test('ShmPutImage accepts an XYBitmap format for a depth-1 pixmap', async 
   const shmid = await shim.shm_new(4096)
   const shmseg = client.base | 0x1e5
   const drawable = client.base | 0x1e6
-  await write_segment(shim, shmid, 0, new Uint8Array([0x80, 0, 0, 0]))
+  await write_segment(shim, shmid, 0, new Uint8Array([0x01, 0, 0, 0]))
   await deliver(state, client, packet(state, MIT_SHM.Attach, attach_body(shmseg, shmid)))
   add_drawable(state, client, drawable, 2, 1, 1)
   assert.equal(

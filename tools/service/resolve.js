@@ -15,6 +15,7 @@ const CHOICES = new Set(['inherit', 'builtin', 'system', 'bundle', 'off'])
 const PREFERENCES = new Set(['inherit', 'builtin', 'system', 'bundle'])
 const basename = (path) => String(path ?? '').split('/').pop()
 const binary_valid = (value) => typeof value === 'string' && value !== '' && !value.startsWith('<')
+const system_or_bundle = (mode) => mode === MODES.SYSTEM || mode === MODES.BUNDLE
 const component_of = (definition) => (definition.component === null ? null : COMPONENTS[definition.component] ?? null)
 const choice_of = (definition, context) => {
   const raw = (context.services ?? context.overrides)?.[definition.name]
@@ -107,7 +108,7 @@ const EXTERNAL_ARGS = {
   ],
   'dbus-system:dbus-daemon': () => ['--system', '--nofork', '--address', 'unix:path=/run/dbus/system_bus_socket'],
   'audio:pulseaudio': () => ['--daemonize=no', '--exit-idle-time=-1', '--log-target=stderr'],
-  'secrets:gnome-keyring-daemon': () => ['--replace', '--components=secrets', '--daemonize'],
+  'secrets:gnome-keyring-daemon': () => ['--replace', '--components=secrets', '--foreground'],
 }
 const external_args = (definition, binary, context) => {
   const name = basename(binary)
@@ -193,15 +194,29 @@ const result_of = (definition, values) => ({
 })
 const disabled_result = (definition, reason) => result_of(definition, { mode: MODES.DISABLED, enabled: false, reason })
 const builtin_result = (definition, manager, exec) => result_of(definition, { mode: MODES.BUILTIN, manager, exec })
-const selected_result = (definition, selected, context) =>
-  result_of(definition, {
+const external_audio_definition = (definition, selected) => {
+  if (definition.name !== 'audio' || !system_or_bundle(selected.mode)) return definition
+  const binary = basename(selected.binary)
+  if (binary === 'pipewire') {
+    return {
+      ...definition,
+      ready: 'path:pipewire-0',
+      health: definition.health === null ? null : { ...definition.health, path: 'pipewire-0' },
+    }
+  }
+  return binary === 'pulseaudio' ? { ...definition, ready: 'path:pulse/native' } : definition
+}
+const selected_result = (definition, selected, context) => {
+  const resolved = external_audio_definition(definition, selected)
+  return result_of(resolved, {
     mode: selected.mode,
     binary: selected.binary,
     exec: selected.exec,
     host: selected.host,
-    manager: manager_of(definition, selected.mode, context),
+    manager: manager_of(resolved, selected.mode, context),
     reason: selected.reason,
   })
+}
 const invalid_result = (raw, normalized) => ({
   ok: false,
   name: raw?.name ?? null,
@@ -249,7 +264,6 @@ const HELPERS = [
   { name: 'audio-session', description: 'PipeWire session manager', binary: 'wireplumber' },
   { name: 'audio-pulse', description: 'PipeWire PulseAudio bridge', binary: 'pipewire-pulse' },
 ]
-const system_or_bundle = (mode) => mode === MODES.SYSTEM || mode === MODES.BUNDLE
 export const helper_definitions = (definition, resolution, context) => {
   if (definition.name !== 'audio' || !system_or_bundle(resolution.mode)) return []
   if (basename(resolution.binary) !== 'pipewire') return []

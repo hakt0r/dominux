@@ -163,3 +163,61 @@ await test('a crash loop sets the start-limit state and emits UnitFailed with th
   await supervisor.stop()
   await flush_microtasks()
 })
+
+await test('the supervisor closes the D-Bus manager before stopping entries including dbus', async () => {
+  const definitions = [
+    normalize({ name: 'dbus', scope: 'session', exec: { binary: 'true' }, ready: 'immediate' }).definition,
+    normalize({
+      name: 'worker',
+      scope: 'session',
+      exec: { binary: 'true' },
+      ready: 'immediate',
+      after: ['dbus'],
+    }).definition,
+  ]
+  const plan = build_plan(definitions, { known: definitions })
+  assert.equal(plan.ok, true)
+  const fake = fake_bus()
+  const order = []
+  const original_emit = fake.bus.emit
+  fake.bus.emit = (fields) => {
+    order.push(`emit:${fields.member}`)
+    return original_emit(fields)
+  }
+  const original_release = fake.bus.release_name
+  fake.bus.release_name = (name) => {
+    order.push('manager-release')
+    return original_release(name)
+  }
+  const supervisor = create_supervisor(plan, {
+    roots: ROOTS,
+    session_id: 'mgr',
+    control: false,
+    sweep: false,
+    ensure_dir: async () => {},
+    rotate_log: false,
+    write_state: async () => {},
+    spawn: async (unit) => {
+      const child = fake_child(unit.name === 'dbus' ? 450 : 451)
+      if (unit.name === 'dbus') {
+        const original = child.kill
+        child.kill = (signal) => {
+          order.push('dbus-kill')
+          return original(signal)
+        }
+      }
+      return child
+    },
+    manager: { bus: fake.bus },
+  })
+  await supervisor.start()
+  await settle()
+  order.length = 0
+  await supervisor.stop()
+  const released = order.indexOf('manager-release')
+  const killed = order.indexOf('dbus-kill')
+  assert.ok(released >= 0, JSON.stringify(order))
+  assert.ok(killed >= 0, JSON.stringify(order))
+  assert.ok(released < killed, JSON.stringify(order))
+  assert.ok(!order.slice(released + 1).some((item) => item.startsWith('emit:')), JSON.stringify(order))
+})

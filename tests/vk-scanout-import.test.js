@@ -135,6 +135,31 @@ const fake_surface = (shim, calls, rowPitch) => ({
           return undefined
         }
       }
+      if (name === 'vkGetMemoryFdPropertiesKHR') {
+        return async (_device, _type, _fd, out) => {
+          await shim.write_bytes(out, bytes_of(V.MEMORY_FD_PROPERTIES.size, (view) => {
+            view.setUint32(V.MEMORY_FD_PROPERTIES.bits, 1, true)
+          }))
+          return 0
+        }
+      }
+      if (name === 'vkGetImageMemoryRequirements') {
+        return async (_device, _image, out) => {
+          await shim.write_bytes(out, bytes_of(V.MEMORY_REQUIREMENTS.size, (view) => {
+            view.setBigUint64(V.MEMORY_REQUIREMENTS.bytes, 4096n, true)
+            view.setBigUint64(V.MEMORY_REQUIREMENTS.alignment, 8n, true)
+            view.setUint32(V.MEMORY_REQUIREMENTS.bits, 1, true)
+          }))
+          return undefined
+        }
+      }
+      if (name === 'vkAllocateMemory') {
+        return async (_device, _info, _alloc, out) => {
+          await shim.write_bytes(out, u64_bytes(0x222))
+          return 0
+        }
+      }
+      if (name === 'vkBindImageMemory') return async () => 0
       return async () => undefined
     },
   },

@@ -95,7 +95,8 @@ export const IOCTL = Object.freeze({
   KDSETMODE: 0x4b3a,
 })
 export const KD = Object.freeze({ TEXT: 0x00, GRAPHICS: 0x01 }), VT = Object.freeze({ AUTO: 0, PROCESS: 1, ACKACQ: 2 })
-export const RELEASE_SWITCH = 1, VT_MODE_SIZE = 8, VT_STAT_SIZE = 6, RELEASE_SIGNAL = SIG.SIGRTMIN
+export const RELEASE_SWITCH = 1, VT_MODE_SIZE = 8, VT_STAT_SIZE = 6, RELEASE_SIGNAL = SIG.SIGRTMIN,
+  ACQUIRE_SIGNAL = RELEASE_SIGNAL + 1
 const O_RDWR = 2, O_NOCTTY = 0x100, INT_SIZE = 4, LIBC_CANDIDATES = ['libc.so.6', 'libc.so']
 const probe = new Uint16Array([1])
 export const NATIVE_LITTLE_ENDIAN = new Uint8Array(probe.buffer)[0] === 1
@@ -127,7 +128,8 @@ export const decode_vt_stat = (bytes) => {
     v_state: view.getUint16(4, NATIVE_LITTLE_ENDIAN),
   }
 }
-const process_mode = () => encode_vt_mode({ mode: VT.PROCESS, relsig: RELEASE_SIGNAL, acqsig: RELEASE_SIGNAL })
+const process_mode = () =>
+  encode_vt_mode({ mode: VT.PROCESS, relsig: RELEASE_SIGNAL, acqsig: ACQUIRE_SIGNAL })
 const is_opened = (opened) =>
   opened != null && !(opened instanceof Error) &&
   Number.isInteger(opened.fd) && opened.fd >= 0

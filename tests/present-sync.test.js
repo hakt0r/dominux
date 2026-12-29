@@ -14,7 +14,8 @@ import { install_extensions } from '../src/server/extensions.js'
 import { create_client, receive, take_output } from '../src/server/connection.js'
 import { select_input } from '../src/server/present.js'
 import { wait_renderer } from '../src/backend/display.js'
-import { settle_ready } from '../src/backend/vk/submit.js'
+import { prime_wait } from '../src/backend/render-wait.js'
+import { settle_ready, settle_within } from '../src/backend/vk/submit.js'
 import { PRESENT } from 'rt:x11/server/protocol/present.js'
 import { ERROR } from 'rt:x11/server/protocol/opcodes.js'
 import { i16, request, setup_request, u32 } from './wire.js'
@@ -312,4 +313,49 @@ await test('settle_ready skips a renderer with no submission in flight', async (
   const renderer = fence_renderer(0)
   renderer.pending = false
   assert.equal(await settle_ready(renderer), true)
+})
+
+const timed_renderer = (wait_status) => ({
+  pending: true,
+  pendingBuffers: [],
+  ops: [],
+  scratch: { fences: {} },
+  serial: Promise.resolve(),
+  fence: 9n,
+  ctx: {
+    device: 1n,
+    instance: null,
+    loader: {
+      resolve: async (_instance, name) =>
+        name === 'vkGetFenceStatus'
+          ? async () => 1
+          : name === 'vkWaitForFences'
+          ? async () => wait_status
+          : async () => 0,
+    },
+  },
+})
+
+await test('settle_within defers when the bounded fence wait times out', async () => {
+  const renderer = timed_renderer(2)
+  assert.equal(await settle_within(renderer, 1000n), false, 'VK_TIMEOUT keeps the frame pending')
+  assert.equal(renderer.pending, true, 'the submission is not reaped')
+})
+
+await test('settle_within reaps a fence that signals inside its budget', async () => {
+  const renderer = timed_renderer(0)
+  assert.equal(await settle_within(renderer, 1000n), true, 'the fence signalled')
+  assert.equal(renderer.pending, false, 'the submission is reaped')
+})
+
+await test('prime_wait waits for the render fence instead of deferring a frame', async () => {
+  const renderer = timed_renderer(0)
+  assert.equal(await prime_wait(renderer), true, 'the frame is ready in this tick')
+  assert.equal(renderer.pending, false, 'the render fence was joined')
+})
+
+await test('prime_wait still defers a frame whose render fence times out', async () => {
+  const renderer = timed_renderer(2)
+  assert.equal(await prime_wait(renderer), false, 'the frame stays deferred')
+  assert.equal(renderer.pending, true, 'the submission remains pending')
 })

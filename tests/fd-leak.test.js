@@ -94,6 +94,31 @@ const pixmap_body = (pixmap, drawable, size, width, height, stride) => [
 
 const fence_body = (drawable, fence) => [...u32(drawable), ...u32(fence), 0, 0, 0, 0]
 
+const pixmap_from_buffers_body = (pixmap, drawable, count, modifier = 0n) => [
+  ...u32(pixmap),
+  ...u32(drawable),
+  count,
+  0,
+  0,
+  0,
+  ...u16(2),
+  ...u16(2),
+  ...u32(8),
+  ...u32(0),
+  ...u32(0),
+  ...u32(0),
+  ...u32(0),
+  ...u32(0),
+  ...u32(0),
+  ...u32(0),
+  24,
+  32,
+  0,
+  0,
+  ...u32(Number(modifier & 0xffffffffn)),
+  ...u32(Number((modifier >> 32n) & 0xffffffffn)),
+]
+
 const attach_fd_body = (shmseg) => [...u32(shmseg), 0, 0, 0, 0]
 const create_segment_body = (shmseg, size) => [...u32(shmseg), ...u32(size), 0, 0, 0, 0]
 
@@ -179,6 +204,22 @@ await test('DRI3 releases an imported pixmap fd when fd_size disagrees with the 
   free_resource(state, pixmap)
   await tick()
   assert.deepEqual(shim.closed, [42], 'the owned descriptor closes despite the size mismatch')
+})
+
+await test('DRI3 PixmapFromBuffers rejects a multi-plane count and closes every fd', async () => {
+  const shim = fake_shim()
+  const { state, client } = open({
+    dri3_load: () => Promise.resolve(shim),
+    shm_load: () => Promise.resolve(shim),
+  })
+  const drawable = drawable_body(state, client, client.base | 0x140)
+  const pixmap = client.base | 0x141
+  const body = pixmap_from_buffers_body(pixmap, drawable, 2)
+  const output = await deliver(state, client, packet(state, 'DRI3', DRI3.PixmapFromBuffers, body), [44, 45])
+  is_error(output, ERROR.Value)
+  assert.equal(state.resources.has(pixmap), false, 'no pixmap is imported')
+  await tick()
+  assert.deepEqual(shim.closed, [44, 45], 'every descriptor is closed')
 })
 
 await test('DRI3 releases an imported pixmap fd through the shared shim when the DRI3 loader is null', async () => {

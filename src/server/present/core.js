@@ -67,7 +67,7 @@ const retire_source = (state, source) => {
   if (source == null || source.record === null) return null
   const backend = state.backend, pending = heads_flipping(backend) === true || backend?.directPending === true
   retired(state).push({ source, wait: pending ? 2 : 1, until: Date.now() + EXPIRY_MS })
-  install_flip_hooks(state)
+  install_pump(state)
   return null
 }
 const release_flipped = (state) => {
@@ -250,7 +250,7 @@ const deliver = async (state, record, ready, target) => {
   }
   if (flip_driven(state) !== true) return complete_present(state, record, mode, target)
   awaiting(state).push({ record, mode, since: Date.now() })
-  install_flip_hooks(state)
+  install_pump(state)
   return null
 }
 const fence_ready = (state, id) => {

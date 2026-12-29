@@ -5,7 +5,7 @@ import { WORKER_NAMES, WORKERS } from '../src/subsystems/index.js'
 import { COMPONENTS, packages_for } from '../tools/session/components.js'
 import { BUILTIN } from '../tools/session/profile.js'
 
-const standalone_path = new URL('../scripts/standalone.js', import.meta.url).pathname
+const dispatch_path = new URL('../tools/cli/dispatch.js', import.meta.url).pathname
 
 const read_text = async (path) => {
   const { readFile } = await import('rt:io')
@@ -39,10 +39,10 @@ await test('every builtin exec key exists in the static WORKERS map', () => {
   assert.deepEqual(WORKER_NAMES, ['dbus', 'audio', 'bluetooth', 'notify', 'sni', 'mesh'])
 })
 
-await test('standalone statically reaches the worker and subsystem CLI', async () => {
-  const text = await read_text(standalone_path)
-  assert.ok(text.includes("import '../src/service/worker.js'"))
-  assert.ok(text.includes("import '../tools/cli/subsystem.js'"))
+await test('the CLI loader table keeps the worker and subsystem CLI reachable', async () => {
+  const text = await read_text(dispatch_path)
+  assert.ok(text.includes("() => import('./service.js')"))
+  assert.ok(text.includes("() => import('./subsystem.js')"))
 })
 
 await test('catalog records carry the specified control sockets, capabilities and readiness', () => {

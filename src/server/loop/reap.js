@@ -5,7 +5,7 @@ import { notify_destroy } from 'rt:x11/server/events.js'
 import { release_client_grabs } from 'rt:x11/server/grabs.js'
 import { noop } from '../../async.js'
 import { release_client_id } from '../connection.js'
-import { drawable_destroy, scene_changed } from '../drawables.js'
+import { drawable_destroy, expose_area, scene_changed } from '../drawables.js'
 import { sync_pointer_cursor } from '../input.js'
 import { master_pairs } from '../input/state.js'
 import { close_fds } from './io.js'
@@ -21,6 +21,7 @@ export const destroy_window = (state, window, silent = false) => {
   drawable_destroy(state, window)
   free_resource(state, window.id)
   mark_damage(state, state.screen.root, box.x, box.y, box.width, box.height)
+  expose_area(state, box)
   scene_changed(state)
 }
 const free_client = (state, client) => {

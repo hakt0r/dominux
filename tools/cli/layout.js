@@ -198,7 +198,7 @@ export const find_native_in = async (dir, name) => {
 }
 export const find_native = async (name) =>
   (await find_native_in(await installed_lib_dir(), name)) ?? find_native_in(`${SOURCE_SHARE}/native`, name)
-const native_search_dirs = async () => {
+export const native_search_dirs = async () => {
   const dirs = [], installed = await installed_lib_dir()
   if (installed !== null) dirs.push(installed)
   const libs = await lib_dir()

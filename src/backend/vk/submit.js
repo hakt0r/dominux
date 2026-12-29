@@ -10,22 +10,23 @@ import {
   USAGE_TRANSFER_DST,
 } from './consts.js'
 import { write_buffer_image_copy, write_image_copy } from './transfer.js'
-import { create_buffer, free_buffer, read_buffer } from './buffer.js'
+import { create_buffer, free_buffer, invalidate_buffer, read_buffer } from './buffer.js'
 import { record_group, record_upload, transition } from './frame.js'
 import { ensure_pipeline } from './record.js'
 import { create_descriptor_pool } from './pipeline.js'
 import { free_image, settle_images } from './images.js'
-const FENCE_TIMEOUT = 5000000000n, VK_SUCCESS = 0, VK_NOT_READY = 1
+const FENCE_TIMEOUT = 5000000000n, VK_SUCCESS = 0, VK_NOT_READY = 1, VK_TIMEOUT = 2
 const write_handle = async (renderer, scratch, value) => {
   const bytes = new Uint8Array(8)
   new DataView(bytes.buffer).setBigUint64(0, BigInt(value), true)
   await renderer.shim.write_bytes(scratch, bytes)
 }
-const wait_fence = async (renderer) => {
+const wait_fence_for = async (renderer, timeout) => {
   const ctx = renderer.ctx
   const wait = await entry(ctx, 'vkWaitForFences', 'i32(i64, i32, ptr, i32, i64)')
-  check(await wait(ctx.device, 1, renderer.scratch.fences, 1, FENCE_TIMEOUT), 'vkWaitForFences')
+  return wait(ctx.device, 1, renderer.scratch.fences, 1, timeout)
 }
+const wait_fence = async (renderer) => check(await wait_fence_for(renderer, FENCE_TIMEOUT), 'vkWaitForFences')
 const fence_status = async (renderer) => {
   const ctx = renderer.ctx
   const status = await entry(ctx, 'vkGetFenceStatus', 'i32(i64, i64)')
@@ -90,12 +91,23 @@ const submit = async (renderer, wait) => {
   check(await queueSubmit(ctx.queue, 1, renderer.scratch.submit, renderer.fence), 'vkQueueSubmit')
   if (wait) await wait_fence(renderer)
 }
+const reap = async (renderer) => {
+  for (const buffer of renderer.pendingBuffers ?? []) await free_buffer(renderer, buffer)
+  renderer.pendingBuffers = []
+  renderer.pending = false
+  return true
+}
 export const settle = async (renderer) => {
   if (!renderer.pending) return
   await wait_fence(renderer)
-  for (const buffer of renderer.pendingBuffers) await free_buffer(renderer, buffer)
-  renderer.pendingBuffers = []
-  renderer.pending = false
+  await reap(renderer)
+}
+export const settle_within = async (renderer, timeout) => {
+  if (!renderer.pending) return true
+  const status = await wait_fence_for(renderer, timeout)
+  if (status === VK_TIMEOUT) return false
+  check(status, 'vkWaitForFences')
+  return reap(renderer)
 }
 export const settle_ready = async (renderer) => {
   if (!renderer.pending) return true
@@ -105,10 +117,7 @@ export const settle_ready = async (renderer) => {
     await settle(renderer)
     return true
   }
-  for (const buffer of renderer.pendingBuffers) await free_buffer(renderer, buffer)
-  renderer.pendingBuffers = []
-  renderer.pending = false
-  return true
+  return reap(renderer)
 }
 const begin = async (renderer) => {
   const ctx = renderer.ctx
@@ -207,13 +216,19 @@ const record_runs = async (renderer, cmd, ops, cleanup) => {
     await record_group(renderer, cmd, target, run, cleanup)
   }
 }
+const readback_staging = async (renderer, size) => {
+  const cached = renderer.readbackStaging
+  if (cached != null && cached.size >= size) return cached
+  if (cached != null) await free_buffer(renderer, cached)
+  const buffer = await create_buffer(renderer, size, USAGE_TRANSFER_DST, { cached: true })
+  renderer.readbackStaging = buffer
+  return buffer
+}
 export const readback_image = async (renderer, image, area) => {
   await flush_renderer(renderer)
   const ctx = renderer.ctx, width = area?.width ?? image.width, height = area?.height ?? image.height, x = area?.x ?? 0
-  const y = area?.y ?? 0, rowPitch = width * 4
-  const buffer = await create_buffer(renderer, rowPitch * height, USAGE_TRANSFER_DST)
-  const idle = await entry(ctx, 'vkDeviceWaitIdle', 'i32(i64)')
-  check(await idle(ctx.device), 'vkDeviceWaitIdle')
+  const y = area?.y ?? 0, rowPitch = width * 4, bytes = rowPitch * height
+  const buffer = await readback_staging(renderer, bytes)
   const previous = image.layout ?? LAYOUT_UNDEFINED
   const restore = previous === LAYOUT_UNDEFINED ? LAYOUT_COLOR_ATTACHMENT_OPTIMAL : previous
   await begin(renderer)
@@ -231,9 +246,8 @@ export const readback_image = async (renderer, image, area) => {
   await transition(renderer, renderer.commandBuffer, image, restore)
   await end(renderer)
   await submit(renderer, true)
-  const bytes = await read_buffer(buffer, rowPitch * height), out = new Uint8Array(rowPitch * height)
-  out.set(bytes.subarray(0, rowPitch * height))
-  await free_buffer(renderer, buffer)
+  await invalidate_buffer(renderer, buffer)
+  const pixels = await read_buffer(buffer, bytes)
   image.layout = restore
-  return out
+  return pixels
 }

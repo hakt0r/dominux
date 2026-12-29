@@ -4,7 +4,7 @@ import { IMAGE_TILING_DRM_MODIFIER, import_dmabuf } from '../backend/vkimage.js'
 import { DRM_FORMAT_ARGB8888, DRM_FORMAT_XRGB8888 } from '../backend/drm.js'
 import { mark_damage } from 'rt:x11/server/damage.js'
 import { deliver_masked } from 'rt:x11/server/events.js'
-import { is_viewable } from 'rt:x11/server/windows.js'
+import { absolute_position, is_viewable } from 'rt:x11/server/windows.js'
 import { fill, image as paint_image, renderer_of } from './render_ops.js'
 import { detach, detach_pixmap } from './present-source.js'
 import { the_error } from '../async.js'
@@ -35,6 +35,7 @@ const remember = (record, image) => {
   record.imageWidth = record.width
   record.imageHeight = record.height
   record.importing = false
+  record.importError = null
   IMAGES.set(record, image)
   return image
 }
@@ -56,7 +57,6 @@ export const drawable_image = (state, record) => {
   if (current !== null) {
     preserve(renderer, current, image)
     release(renderer, record, current)
-    notify_exposed(state, record)
   }
   return remember(record, image)
 }
@@ -78,7 +78,11 @@ const import_pixmap_image = async (state, pixmap) => {
       DMABUF_IMPORT,
     ),
   ).catch(the_error)
-  return imported instanceof Error ? null : imported
+  if (imported instanceof Error) {
+    pixmap.importError = imported.message
+    return null
+  }
+  return imported
 }
 export const image_for_pixmap = async (state, pixmap) => {
   const renderer = renderer_of(state)
@@ -191,12 +195,19 @@ const covered_by_child = (state, record) =>
     const right = child.x + child.width + child.borderWidth * 2, bottom = child.y + child.height + child.borderWidth * 2
     return child.x <= 0 && child.y <= 0 && right >= record.width && bottom >= record.height
   })
-export const window_background = (state, record) => {
+const background_resized = (record) =>
+  (record.backgroundWidth !== undefined && record.backgroundWidth !== record.width) ||
+  (record.backgroundHeight !== undefined && record.backgroundHeight !== record.height)
+
+export const window_background = (state, record, force = false) => {
   if (renderer_of(state) === null || record == null || record.type !== 'window') return
   if (!(record.width > 0) || !(record.height > 0)) return
-  const reparented = moved_parent(record)
+  const reparented = moved_parent(record), resized = background_resized(record)
   record.backgroundParent = record.parent
-  if (record.painted === true && record.id !== state.screen.root) return
+  record.backgroundWidth = record.width
+  record.backgroundHeight = record.height
+  const repaintable = force || resized
+  if (record.painted === true && record.id !== state.screen.root && !repaintable) return
   if (record.attributes.backgroundNone === true || covered_by_child(state, record)) return
   const image = drawable_image(state, record)
   if (image === null) return
@@ -204,8 +215,8 @@ export const window_background = (state, record) => {
   record.backgroundSource = pixmap
   if (!reparented || record.id === state.screen.root) {
     const area = { x: 0, y: 0, width: record.width, height: record.height }
-    fill(state, image, area, record.attributes.backgroundPixel, 'src')
-    if (pixmap !== null) tile_pixmap(state, image, pixmap, area)
+    fill(state, record, area, record.attributes.backgroundPixel, 'src')
+    if (pixmap !== null) tile_pixmap(state, record, pixmap, area)
   }
   record.painted = true
   mark_window_damage(state, record, 0, 0, record.width, record.height)
@@ -215,6 +226,10 @@ const intersection = (rect, cut) => {
   const top = Math.max(rect.y, cut.y), right = Math.min(rect.x + rect.width, cut.x + cut.width)
   const bottom = Math.min(rect.y + rect.height, cut.y + cut.height)
   return right > left && bottom > top ? { left, top, right, bottom } : null
+}
+const intersect_rect = (left, right) => {
+  const hit = intersection(left, right)
+  return hit === null ? null : { x: hit.left, y: hit.top, width: hit.right - hit.left, height: hit.bottom - hit.top }
 }
 const subtract = (rect, cut) => {
   const hit = intersection(rect, cut)
@@ -226,24 +241,92 @@ const subtract = (rect, cut) => {
     { x: hit.right, y: hit.top, width: rect.x + rect.width - hit.right, height: hit.bottom - hit.top },
   ].filter((part) => part.width > 0 && part.height > 0)
 }
-const child_box = (child) => ({
-  x: child.x,
-  y: child.y,
-  width: child.width + child.borderWidth * 2,
-  height: child.height + child.borderWidth * 2,
+const outer_box = (state, window) => {
+  const origin = absolute_position(state, window)
+  const border = window.borderWidth ?? 0
+  return {
+    x: origin.x - border, y: origin.y - border,
+    width: window.width + border * 2, height: window.height + border * 2,
+  }
+}
+const child_boxes = (state, record) => record.children.flatMap((id) => {
+  const child = state.resources.get(id)
+  return child != null && child.mapped === true ? [outer_box(state, child)] : []
 })
-const visible_regions = (state, record) =>
-  record.children.reduce((rects, id) => {
-    const child = state.resources.get(id)
-    return child != null && child.mapped === true ? rects.flatMap((rect) => subtract(rect, child_box(child))) : rects
-  }, [{ x: 0, y: 0, width: record.width, height: record.height }])
-const notify_exposed = (state, record) => {
+const subtree_boxes = (state, window, boxes) => {
+  if (window == null || window.mapped !== true) return boxes
+  if (window.class !== 2) boxes.push(outer_box(state, window))
+  for (const child of window.children) subtree_boxes(state, state.resources.get(child), boxes)
+  return boxes
+}
+const above_boxes = (state, record) => {
+  const boxes = []
+  let current = record
+  while (current != null && current.parent !== 0) {
+    const parent = state.resources.get(current.parent)
+    if (parent == null) break
+    const index = parent.children.indexOf(current.id)
+    for (let at = index + 1; at < parent.children.length; at++) {
+      subtree_boxes(state, state.resources.get(parent.children[at]), boxes)
+    }
+    current = parent
+  }
+  return boxes
+}
+const ancestor_clips = (state, record) => {
+  const clips = []
+  let current = state.resources.get(record.parent)
+  while (current != null && current.type === 'window') {
+    const origin = absolute_position(state, current)
+    clips.push({ x: origin.x, y: origin.y, width: current.width, height: current.height })
+    if (current.parent === 0) break
+    current = state.resources.get(current.parent)
+  }
+  return clips
+}
+const visible_regions = (state, record, localBox = null) => {
+  const origin = absolute_position(state, record)
+  const full = { x: 0, y: 0, width: record.width, height: record.height }
+  const box = localBox == null ? full : intersect_rect(localBox, full)
+  if (box === null) return []
+  let rects = [{ x: origin.x + box.x, y: origin.y + box.y, width: box.width, height: box.height }]
+  for (const clip of ancestor_clips(state, record)) {
+    rects = rects.map((part) => intersect_rect(part, clip)).filter((part) => part !== null)
+    if (rects.length === 0) return []
+  }
+  for (const cut of [...child_boxes(state, record), ...above_boxes(state, record)]) {
+    rects = rects.flatMap((part) => subtract(part, cut))
+  }
+  return rects
+    .map((part) => ({ x: part.x - origin.x, y: part.y - origin.y, width: part.width, height: part.height }))
+    .filter((part) => part.width > 0 && part.height > 0)
+}
+export const notify_exposed = (state, record, localBox = null) => {
   if (record == null || record.type !== 'window') return 0
   if (!is_viewable(state, record)) return 0
-  return visible_regions(state, record).reduce((count, box) =>
+  return visible_regions(state, record, localBox).reduce((count, box) =>
     count +
     deliver_masked(state, record, EVENT_MASK.Exposure, (client, seq) =>
       expose_event(seq, { window: record.id, ...box, count: 0 }, client.little)), 0)
+}
+export const expose_area = (state, box, skip = null) => {
+  if (box == null || !(box.width > 0) || !(box.height > 0)) return 0
+  let count = 0
+  const visit = (window) => {
+    if (window == null || window.id === skip || window.mapped !== true) return
+    if (window.class !== 2) {
+      const origin = absolute_position(state, window)
+      const hit = intersect_rect({ x: origin.x, y: origin.y, width: window.width, height: window.height }, box)
+      if (hit !== null) {
+        count += notify_exposed(state, window, {
+          x: hit.x - origin.x, y: hit.y - origin.y, width: hit.width, height: hit.height,
+        })
+      }
+    }
+    for (const child of window.children) visit(state.resources.get(child))
+  }
+  visit(state.resources.get(state.screen.root))
+  return count
 }
 export const notify_mapped = (state, record) => {
   if (record == null || record.type !== 'window') return 0

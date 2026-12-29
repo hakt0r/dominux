@@ -1,5 +1,5 @@
 import { mark_damage } from 'rt:x11/server/damage.js'
-import { is_core_master, master_pointer_id, masters_of, resolve_master } from 'rt:x11/server/input/masters.js'
+import { is_core_master, master_pointer_id, masters_of, pointer_of, resolve_master } from 'rt:x11/server/input/masters.js'
 import { create_dumb, cursor_ioctl, cursor_ioctl_legacy, DRM_MODE_CURSOR_FLAGS, gem_close } from './drm.js'
 import { load_shim } from './shim.js'
 import { the_error } from '../async.js'
@@ -135,7 +135,8 @@ const send_cursor = async (state, cursor, reload, position, master = null) => {
     reload: false,
     masterId: master_pointer_id(state, master),
   })
-  if (is_core_master(state, master)) state.cursorVisible = false
+  // cursorVisible is the core cursor view's visibility, not a software-draw switch:
+  // clearing it makes select_hardware_master drop the cursor and freezes the plane.
   if (reload !== true && cursor.moved !== true) cursor.moved = true
   if (cursor.reported !== true) {
     cursor.reported = true

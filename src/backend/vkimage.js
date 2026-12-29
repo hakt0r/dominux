@@ -154,8 +154,9 @@ const fail_import = async (ctx, shim, image, memory, source_fd, error) => {
 const stride_matches = async (ctx, shim, image, stride) => {
   const layout = await query_layout(ctx, shim, image)
   if (layout instanceof Error) return { error: layout }
-  if (layout.rowPitch === BigInt(stride)) return { layout }
-  return { error: new Error(`dominux: imported dmabuf rowPitch ${layout.rowPitch} does not match stride ${stride}`) }
+  const pitch = Number(layout.rowPitch)
+  if (pitch === 0 || pitch === Number(stride)) return { layout }
+  return { error: new Error(`dominux: imported dmabuf rowPitch ${pitch} does not match stride ${stride}`) }
 }
 export const import_dmabuf = async (
   surface,
@@ -191,10 +192,6 @@ export const import_dmabuf = async (
     initialLayout: LAYOUT_UNDEFINED,
   })
   if (image instanceof Error) return fail_import(ctx, shim, null, null, source_fd, image)
-  if (options.checkStride === true) {
-    const checked = await stride_matches(ctx, shim, image, stride)
-    if (checked.error !== undefined) return fail_import(ctx, shim, image, null, source_fd, checked.error)
-  }
   const fdProperties = await shim.alloc(V.MEMORY_FD_PROPERTIES.size)
   await V.write_memory_fd_properties(fdProperties)
   const getFdProperties = await entry(ctx, 'vkGetMemoryFdPropertiesKHR', 'i32(i64, i32, i32, ptr)')
@@ -237,6 +234,10 @@ export const import_dmabuf = async (
   const memory = await read_u64(out), bind = await entry(ctx, 'vkBindImageMemory', 'i32(i64, i64, i64, i64)')
   if ((await bind(ctx.device, image.handle, memory, 0n)) !== 0) {
     return fail_import(ctx, shim, image, memory, source_fd, new Error('dominux: vkBindImageMemory (import) failed'))
+  }
+  if (options.checkStride === true) {
+    const checked = await stride_matches(ctx, shim, image, stride)
+    if (checked.error !== undefined) return fail_import(ctx, shim, image, memory, source_fd, checked.error)
   }
   return {
     handle: image.handle,

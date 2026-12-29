@@ -48,7 +48,8 @@ export const parse = (argv = []) => {
       socket: null,
       print: null,
     },
-    sources = {}
+    sources = {},
+    positional = []
   for (let index = 0; index < argv.length; index += 1) {
     const arg = String(argv[index]), value = argv[index + 1]
     if (BOOLS[arg] !== undefined) flags[BOOLS[arg]] = true
@@ -60,9 +61,9 @@ export const parse = (argv = []) => {
       const takes = value !== undefined && !String(value).startsWith('-')
       flags.print = takes ? String(value) : ''
       if (takes) index += 1
-    }
+    } else positional.push(arg)
   }
-  return { flags, sources }
+  return { flags, sources, positional }
 }
 
 export const read_config = async (path) => {

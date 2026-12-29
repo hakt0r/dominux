@@ -4,6 +4,7 @@ import { noop, the_error } from '../async.js'
 import { drop_master, set_master } from './drm.js'
 import {
   active_vt,
+  ACQUIRE_SIGNAL,
   IOCTL,
   KD,
   load_ioctl,
@@ -20,6 +21,7 @@ import {
 } from './console.js'
 export {
   activated_console,
+  ACQUIRE_SIGNAL,
   decode_vt_mode,
   decode_vt_stat,
   encode_vt_mode,
@@ -45,7 +47,8 @@ const is_opened = (opened) =>
 export const create_control = (
   {
     io,
-    signal = null,
+    release_signal = null,
+    acquire_signal = null,
     vt = 0,
     on_acquired = null,
     on_released = null,
@@ -66,10 +69,11 @@ export const create_control = (
     log(message)
     return null
   }
-  const reader = active_vt_of ?? read_vt_of ?? (signal === null && vt > 0 ? () => io.current_vt() : null)
+  const reader = active_vt_of ?? read_vt_of ??
+    (release_signal === null && acquire_signal === null && vt > 0 ? () => io.current_vt() : null)
   const watching = typeof reader === 'function'
   let running = true, active = true, master = true, ours = vt > 0 ? vt : 0, verify_next = !watching
-  let seen = deliveries(signal), last_watch = -Infinity, retry_at = 0
+  let seenRelease = deliveries(release_signal), seenAcquire = 0, last_watch = -Infinity, retry_at = 0
   const verify = async () => {
     if (!(ours > 0)) return true
     const current = await io.current_vt().catch(the_error)
@@ -141,15 +145,19 @@ export const create_control = (
       retry_at = now + retry_ms
       return active && master
     }
-    const delivered = deliveries(signal)
-    if (delivered !== seen) {
-      seen = delivered
+    const released = deliveries(release_signal), acquired = deliveries(acquire_signal)
+    if (released !== seenRelease) {
+      seenRelease = released
       if (active) await release()
-      else {
+    }
+    if (acquired !== seenAcquire) {
+      seenAcquire = acquired
+      if (!active) {
         await acquire()
         retry_at = Date.now() + retry_ms
         return active && master
       }
+      await io.release_vt(VT.ACKACQ).catch(report)
     }
     if (!active) return false
     if (verify_next) {
@@ -175,13 +183,13 @@ export const create_control = (
     await io.restore_mode().catch(report)
     await io.close().catch(report)
     say('dominux: VT restored')
-    unwatch(signal)
+    unwatch({ release: release_signal, acquire: acquire_signal })
     return null
   }
   return {
     active: () => active && master,
-    release_requested: () => running && active && deliveries(signal) !== seen,
-    acquire_requested: () => running && !active && deliveries(signal) !== seen,
+    release_requested: () => running && active && deliveries(release_signal) !== seenRelease,
+    acquire_requested: () => running && !active && deliveries(acquire_signal) !== seenAcquire,
     tick,
     stop,
     wait_ms: () => (watching ? watch_ms : 0),
@@ -235,39 +243,40 @@ export const open_vt = async (options = {}) => {
       `dominux: ${ioctl.message}; continuing without VT control`,
     )
   }
-  const signal = 'signal' in options ? options.signal : await watch_signal().catch(the_error)
-  if (signal instanceof Error) {
+  const signals = 'signals' in options ? options.signals : await watch_signals().catch(the_error)
+  if (signals instanceof Error) {
     await shim.close(opened.fd).catch(noop)
     if (mode === 'seat') return passive(options, true)
     return watcher(
       options,
       log,
       explicit_vt || opened.active || 0,
-      `dominux: ${signal.message}; continuing without VT control`,
+      `dominux: ${signals.message}; continuing without VT control`,
     )
   }
   const located = explicit_vt > 0
     ? { fd: opened.fd, vt: explicit_vt }
     : await locate(shim, ioctl, opened, paths, opener).catch(the_error)
   if (!is_opened(located)) {
-    unwatch(signal)
+    unwatch(signals)
     if (mode === 'seat') return passive(options, true)
     return watcher(options, log, explicit_vt || opened.active || 0, LOST_CONSOLE)
   }
   const started = await start(shim, ioctl, located.fd, located.vt, { activate }).catch(the_error)
   if (started instanceof Error) {
     await shim.close(located.fd).catch(noop)
-    unwatch(signal)
+    unwatch(signals)
     if (mode === 'seat') return passive(options, true)
     return watcher(options, log, located.vt, `dominux: ${started.message}; continuing without VT control`)
   }
   const process = started.process === true
-  if (!process) unwatch(signal)
+  if (!process) unwatch(signals)
   log(`dominux: VT console ${opened.path}; VT ${started.vt}; VT_PROCESS ${process ? 'set' : 'not set'}`)
   const reader = options.read_active_vt ?? options.active_vt ?? read_active_vt
   return create_control({
     io: console_io(shim, ioctl, options, located.fd, started.previous),
-    signal: process ? signal : null,
+    release_signal: process && signals != null ? signals.release : null,
+    acquire_signal: process && signals != null ? signals.acquire : null,
     vt: started.vt,
     active_vt: process || mode === 'seat' ? null : reader,
     watch_ms: options.watch_ms ?? WATCH_MS,
@@ -314,12 +323,13 @@ const master_io = (options, reader) => ({
     : () => (options.drop_master ?? (() => drop_master(options.drm_fd)))(),
   close: async () => null,
 })
-const unwatch = (signal) => {
-  if (typeof signal?.dispose !== 'function') return null
-  signal.dispose()
+const unwatch = (signals) => {
+  for (const signal of [signals?.release, signals?.acquire]) {
+    if (typeof signal?.dispose === 'function') signal.dispose()
+  }
   return null
 }
-const watch_signal = async () => onSignal(RELEASE_SIGNAL)
+const watch_signals = async () => ({ release: await onSignal(RELEASE_SIGNAL), acquire: await onSignal(ACQUIRE_SIGNAL) })
 const console_io = (shim, ioctl, options, fd, previous) => ({
   kd_mode: (mode) => scalar_ioctl(shim, ioctl, fd, IOCTL.KDSETMODE, mode),
   release_vt: (value) => scalar_ioctl(shim, ioctl, fd, IOCTL.VT_RELDISP, value),

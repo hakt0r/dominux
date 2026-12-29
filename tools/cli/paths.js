@@ -1,6 +1,7 @@
 import { env, readFile } from 'rt:io'
 import { Command } from 'rt:process'
-import { attempt, the_error, the_null } from '../../src/async.js'
+import { the_error, the_null } from '../../src/async.js'
+export { VERSION } from './version.js'
 const HOMEPAGE = 'https://dominux.hktr.de'
 const home = () => env('HOME') ?? '/'
 const xdg = (key, fallback) => env(key) ?? `${home()}/${fallback}`
@@ -18,8 +19,6 @@ const roots = () => {
 export const { prefix: PREFIX, share: SHARE } = roots()
 export const SERVER_ENTRY = `${SHARE}/src/main.js`
 export const TOOLS_ENTRY = `${SHARE}/tools/dominux.js`
-
-const MANIFEST_PATH = `${SHARE}/manifest.json`
 export const CONFIG_DIR = `${xdg('XDG_CONFIG_HOME', '.config')}/dominux`
 export const STATE_DIR = `${xdg('XDG_STATE_HOME', '.local/state')}/dominux`
 export const CACHE_DIR = `${xdg('XDG_CACHE_HOME', '.cache')}/dominux`
@@ -27,20 +26,6 @@ export const DATA_DIR = `${xdg('XDG_DATA_HOME', '.local/share')}/dominux`
 export const RUNTIME_DIR = env('XDG_RUNTIME_DIR') ?? `/run/user/${env('UID') ?? '0'}`
 export const HOMEPAGE_URL = HOMEPAGE
 export const LATEST_URL = `${HOMEPAGE}/latest.json`
-const read_manifest = async () => {
-  const text = await readFile(MANIFEST_PATH, { encoding: 'utf8' }).catch(the_null)
-  if (text === null) return null
-  const parsed = await attempt(() => JSON.parse(text))
-  return parsed instanceof Error ? null : parsed
-}
-async function version_from_source() {
-  const text = await readFile(`${SHARE}/src/version.js`, { encoding: 'utf8' }).catch(the_null)
-  const match = text === null ? null : text.match(/VERSION\s*=\s*'([^']+)'/)
-  return match === null ? 'dev' : match[1]
-}
-export const VERSION = await read_manifest()
-  .then((manifest) => manifest?.version ?? null)
-  .then((version) => version ?? version_from_source())
 export const self_exe = async () => {
   const bytes = await readFile('/proc/self/cmdline').catch(the_null)
   if (bytes !== null) {

@@ -303,7 +303,7 @@ if (shim !== null) {
     const shmseg = client.base | 0x163
     const drawable = client.base | 0x164
     const pixmap = client.base | 0x165
-    await write_segment(shim, shmid, 0, new Uint8Array([0x80, 0, 0, 0]))
+    await write_segment(shim, shmid, 0, new Uint8Array([0x01, 0, 0, 0]))
     await deliver(state, client, packet(state, MIT_SHM.Attach, attach_body(shmseg, shmid)))
     add_drawable(state, client, drawable, 2, 1, 1)
     assert.equal(
@@ -326,7 +326,7 @@ if (shim !== null) {
     const shmid = await shim.shm_new(4096)
     const shmseg = client.base | 0x166
     const drawable = client.base | 0x167
-    await write_segment(shim, shmid, 0, new Uint8Array([0x40, 0, 0, 0]))
+    await write_segment(shim, shmid, 0, new Uint8Array([0x02, 0, 0, 0]))
     await deliver(state, client, packet(state, MIT_SHM.Attach, attach_body(shmseg, shmid)))
     add_drawable(state, client, drawable, 2, 1, 1)
     assert.equal(

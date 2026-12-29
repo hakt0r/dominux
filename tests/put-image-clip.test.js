@@ -148,7 +148,7 @@ await test('XYBitmap PutImage sets a depth-1 bitmap and its pixels', async () =>
     width: 8,
     height: 1,
     depth: 1,
-    pixels: [0b10100000, 0, 0, 0],
+    pixels: [0b00000101, 0, 0, 0],
   })
   const record = state.resources.get(target)
   assert.deepEqual([...record.bitmap], [1, 0, 1, 0, 0, 0, 0, 0], 'the bitmap shadow holds the bits')
@@ -172,7 +172,7 @@ await test('XYBitmap PutImage expands through GC foreground and background', asy
     width: 4,
     height: 1,
     depth: 1,
-    pixels: [0b10100000, 0, 0, 0],
+    pixels: [0b00000101, 0, 0, 0],
   })
   const readback = await read(state, target, 4, 1)
   assert.deepEqual(at(readback, 4, 0, 0), bgra(0x11, 0x22, 0x33), 'bit 1 uses the foreground')

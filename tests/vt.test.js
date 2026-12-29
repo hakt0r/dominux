@@ -10,6 +10,7 @@ import {
   IOCTL,
   KD,
   NATIVE_LITTLE_ENDIAN,
+  ACQUIRE_SIGNAL,
   open_vt,
   RELEASE_SIGNAL,
   RELEASE_SWITCH,
@@ -32,10 +33,11 @@ const harness = (overrides = {}, options = {}) => {
     close: async () => calls.push(['close']),
     ...overrides,
   }
-  const signal = { value: 0 }
+  const signal = { release: { value: 0 }, acquire: { value: 0 } }
   const control = create_control({
     io,
-    signal,
+    release_signal: signal.release,
+    acquire_signal: signal.acquire,
     vt: options.vt ?? 0,
     retry_ms: 0,
     log: (message) => events.push(`log:${message}`),
@@ -67,7 +69,8 @@ await test('the VT ioctl numbers match linux/vt.h and linux/kd.h', () => {
   assert.equal(VT.PROCESS, 1, 'VT_PROCESS, not VT_AUTO')
   assert.equal(VT.ACKACQ, 2, 'VT_ACKACQ')
   assert.equal(RELEASE_SWITCH, 1, 'VT_RELDISP 1 completes a switch away')
-  assert.equal(RELEASE_SIGNAL, 34, 'SIGRTMIN is the release and acquire signal')
+  assert.equal(RELEASE_SIGNAL, 34, 'SIGRTMIN is the release signal')
+  assert.equal(ACQUIRE_SIGNAL, 35, 'SIGRTMIN+1 is the acquire signal')
 })
 
 await test('vt_mode is 8 bytes: two chars then three native shorts', () => {
@@ -104,6 +107,14 @@ await test('vt_stat is three native u16 fields', () => {
   assert.equal(VT_STAT_SIZE, 6, 'sizeof(struct vt_stat)')
 })
 
+await test('a startup acquire signal acknowledges the VT without releasing it', async () => {
+  const { calls, events, signal, control } = harness()
+  signal.acquire.value = 1
+  assert.equal(await control.tick(), true, 'the VT stays active')
+  assert.deepEqual(calls, [['reldisp', VT.ACKACQ]], 'only the acquisition is acknowledged')
+  assert.deepEqual(events, [], 'no release or acquire transition is reported')
+})
+
 await test('an idle display presents and issues no ioctl', async () => {
   const { calls, control } = harness()
   assert.equal(await control.tick(), true, 'active and master')
@@ -115,7 +126,7 @@ await test('an idle display presents and issues no ioctl', async () => {
 await test('a release request drops master, returns to text and skips the frame', async () => {
   const { calls, events, signal, control } = harness()
   await control.tick()
-  signal.value = 1
+  signal.release.value = 1
   assert.equal(control.release_requested(), true, 'the delivered signal is a release request')
   assert.equal(control.acquire_requested(), false, 'a release is not an acquire')
   assert.equal(await control.tick(), false, 'the released frame is skipped')
@@ -129,11 +140,11 @@ await test('a release request drops master, returns to text and skips the frame'
 
 await test('an acquire request takes master, returns to graphics and presents', async () => {
   const { calls, events, signal, control } = harness()
-  signal.value = 1
+  signal.release.value = 1
   await control.tick()
   calls.length = 0
   events.length = 0
-  signal.value = 2
+  signal.acquire.value = 1
   assert.equal(control.acquire_requested(), true, 'the delivered signal is an acquire request')
   assert.equal(control.release_requested(), false, 'an acquire is not a release')
   assert.equal(await control.tick(), true, 'the acquired frame is presented')
@@ -150,10 +161,10 @@ await test('a switch away that overtook the acquire stops presenting on the next
   let current = 7
   const { calls, signal, control } = harness({ current_vt: async () => current }, { vt: 7 })
   assert.equal(await control.tick(), true, 'the first tick confirms the console is on our VT')
-  signal.value = 1
+  signal.release.value = 1
   await control.tick()
-  signal.value = 2
-  assert.equal(await control.tick(), true, 'one delivery cannot name a direction, so it is an acquire')
+  signal.acquire.value = 1
+  assert.equal(await control.tick(), true, 'a separate acquire signal returns to presentation')
   calls.length = 0
   current = 3
   assert.equal(await control.tick(), false, 'VT_GETSTATE shows another VT, so the frame is skipped')
@@ -180,12 +191,18 @@ await test('a refused SET_MASTER skips the frame, logs once and retries', async 
     drop_master: async () => calls.push(['drop_master']),
     close: async () => null,
   }
-  const signal = { value: 0 }
-  const control = create_control({ io, signal, retry_ms: 0, log: (message) => logs.push(message) })
-  signal.value = 1
+  const signal = { release: { value: 0 }, acquire: { value: 0 } }
+  const control = create_control({
+    io,
+    release_signal: signal.release,
+    acquire_signal: signal.acquire,
+    retry_ms: 0,
+    log: (message) => logs.push(message),
+  })
+  signal.release.value = 1
   await control.tick()
   calls.length = 0
-  signal.value = 2
+  signal.acquire.value = 1
   assert.equal(await control.tick(), false, 'without master there is no frame')
   assert.deepEqual(logs, [
     'dominux: VT released',
@@ -204,7 +221,7 @@ await test('a failing ioctl during a release is a value, not a crash', async () 
       calls.push(['drop_master'])
     },
   })
-  signal.value = 1
+  signal.release.value = 1
   assert.equal(await control.tick(), false, 'the frame is still skipped')
   assert.deepEqual(events, [
     'log:dominux: DRM DROP_MASTER: Invalid argument',
@@ -212,9 +229,9 @@ await test('a failing ioctl during a release is a value, not a crash', async () 
     'released',
   ], 'the failure is logged')
   failing = false
-  signal.value = 2
+  signal.acquire.value = 1
   await control.tick()
-  signal.value = 3
+  signal.release.value = 2
   assert.equal(await control.tick(), false, 'the next release still runs')
   assert.ok(calls.some(([name]) => name === 'drop_master'), 'and reaches the ioctl once it works')
 })
@@ -233,7 +250,7 @@ await test('stop drops DRM master before text mode, restore and close', async ()
 
 await test('stop restores the console even after a release', async () => {
   const { calls, signal, control } = harness()
-  signal.value = 1
+  signal.release.value = 1
   await control.tick()
   calls.length = 0
   await control.stop()
@@ -243,7 +260,7 @@ await test('stop restores the console even after a release', async () => {
     'text, ack, restore, close',
   )
   assert.equal(await control.tick(), false, 'a stopped control never presents')
-  signal.value = 2
+  signal.acquire.value = 1
   assert.equal(control.acquire_requested(), false, 'a stopped control ignores signals')
   assert.equal(await control.tick(), false, 'and issues no ioctl')
   await control.stop()

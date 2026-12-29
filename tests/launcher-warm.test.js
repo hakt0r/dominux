@@ -380,3 +380,41 @@ test('a visible loop waits on the X descriptor instead of sleeping', async () =>
   assert.ok(waits[0] > 0 && waits[0] <= 16)
   assert.equal(sleeps, 0)
 })
+
+test('a hidden loop waits on the control channel, not the X descriptor', async () => {
+  const command = create_command({ objects: app, actions: verbs })
+  const fake = fake_surface()
+  const surface_waits = []
+  const control_waits = []
+  fake.surface.wait = async (ms) => {
+    surface_waits.push(ms)
+    return true
+  }
+  const control = {
+    read: async () => null,
+    close: async () => true,
+    wait: async (ms) => {
+      control_waits.push(ms)
+      return true
+    },
+  }
+  let sleeps = 0
+  const promise = run_warm({
+    command,
+    surface: fake.surface,
+    painter: { paint: (view) => view },
+    control,
+    perform: async () => true,
+    save: async () => true,
+    sleep: async () => {
+      sleeps += 1
+    },
+    should_stop: () => control_waits.length > 0,
+    now: () => 0,
+  })
+  await promise
+  assert.equal(control_waits.length, 1)
+  assert.ok(control_waits[0] >= 250, 'the idle wait is far slower than the old 8 ms poll')
+  assert.equal(surface_waits.length, 0)
+  assert.equal(sleeps, 0)
+})

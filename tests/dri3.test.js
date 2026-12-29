@@ -8,6 +8,7 @@ import { install_extensions } from '../src/server/extensions.js'
 import { create_client, receive, take_output } from '../src/server/connection.js'
 import { free_resource } from 'rt:x11/server/resources.js'
 import { load_shim } from '../src/backend/shim.js'
+import { defaults } from '../src/config.js'
 import { named_body, request, setup_request, u16, u32 } from './wire.js'
 
 const PROT_READ = 1
@@ -28,6 +29,20 @@ const open = () => {
   receive(state, client, setup_request())
   take_output(client)
   return { state, client }
+}
+
+const open_with_shim = (open_card) => {
+  const { state, client } = open()
+  const paths = []
+  const shim = {
+    open_card: (path) => {
+      paths.push(path)
+      return Promise.resolve(open_card(path))
+    },
+    close: async () => 0,
+  }
+  state.hooks.ext.dri3.load_shim = () => Promise.resolve(shim)
+  return { state, client, paths }
 }
 
 const major = (state) => state.byName.get('DRI3').major
@@ -71,30 +86,33 @@ const fence_body = (drawable, fence, triggered = 0) => [
   0,
 ]
 
-const pixmap_from_buffers_body = (pixmap, drawable, width, height, stride, depth = 24, bpp = 32) => [
-  ...u32(pixmap),
-  ...u32(drawable),
-  1,
-  0,
-  0,
-  0,
-  ...u16(width),
-  ...u16(height),
-  ...u32(stride),
-  ...u32(0),
-  ...u32(0),
-  ...u32(0),
-  ...u32(0),
-  ...u32(0),
-  ...u32(0),
-  ...u32(0),
-  ...u8(depth),
-  ...u8(bpp),
-  0,
-  0,
-  ...u32(0),
-  ...u32(0),
-]
+const pixmap_from_buffers_body = (pixmap, drawable, width, height, stride, options = {}) => {
+  const { count = 1, depth = 24, bpp = 32, modifier = 0n } = options
+  return [
+    ...u32(pixmap),
+    ...u32(drawable),
+    ...u8(count),
+    0,
+    0,
+    0,
+    ...u16(width),
+    ...u16(height),
+    ...u32(stride),
+    ...u32(0),
+    ...u32(0),
+    ...u32(0),
+    ...u32(0),
+    ...u32(0),
+    ...u32(0),
+    ...u32(0),
+    ...u8(depth),
+    ...u8(bpp),
+    0,
+    0,
+    ...u32(Number(modifier & 0xffffffffn)),
+    ...u32(Number((modifier >> 32n) & 0xffffffffn)),
+  ]
+}
 
 const make_buffer = async (shim, bytes, size = bytes.length) => {
   const fd = await shim.memfd_create('dri3-test', size)
@@ -116,14 +134,36 @@ if (shim !== null) {
     }
   })
 
-  await test('QueryVersion answers 1.4 in one 32-byte slot', async () => {
+  await test('QueryVersion caps DRI3 at 1.3 in one 32-byte slot', async () => {
     const { state, client } = open()
     const output = await deliver(state, client, packet(state, DRI3.QueryVersion, [...u32(1), ...u32(4)]))
     assert.equal(output.bytes[0], 1, 'QueryVersion replies')
     assert.equal(output.bytes.length, 32)
     assert.equal(view(output.bytes).getUint32(4, true), 0, 'no extra words')
     assert.equal(view(output.bytes).getUint32(8, true), 1, 'major')
-    assert.equal(view(output.bytes).getUint32(12, true), 4, 'minor')
+    assert.equal(view(output.bytes).getUint32(12, true), 3, 'minor')
+  })
+
+  await test('the default render node is resolved from the primary card', () => {
+    assert.equal(defaults().renderNode, null, 'no fixed renderD128 default')
+  })
+
+  await test('Open prefers the render node of the primary card', async () => {
+    const { state, client, paths } = open_with_shim((path) => (path === '/dev/dri/renderD129' ? 900 : -1))
+    state.backend = { heads: [{ primary: true, cardPath: '/dev/dri/card1' }] }
+    const output = await deliver(state, client, packet(state, DRI3.Open, [...u32(state.screen.root), ...u32(0)]))
+    assert.equal(output.bytes[0], 1, 'Open replies')
+    assert.equal(output.fds[0], 900, 'the primary card render node opens')
+    assert.equal(paths[0], '/dev/dri/renderD129', 'card1 maps to renderD129')
+  })
+
+  await test('Open tries an explicit render node before the primary card node', async () => {
+    const { state, client, paths } = open_with_shim((path) => (path === '/dev/dri/renderD129' ? 901 : -1))
+    state.config.renderNode = '/dev/dri/renderD200'
+    state.backend = { primaryCardIndex: 1 }
+    const output = await deliver(state, client, packet(state, DRI3.Open, [...u32(state.screen.root), ...u32(0)]))
+    assert.equal(output.fds[0], 901, 'the fallback reaches the primary node')
+    assert.deepEqual(paths.slice(0, 2), ['/dev/dri/renderD200', '/dev/dri/renderD129'])
   })
 
   await test('Open replies nfd=1 with a real render node descriptor', async () => {
@@ -227,19 +267,37 @@ if (shim !== null) {
     const pixmap = client.base | 0x181
     const fd = await make_buffer(shim, new Uint8Array(24))
     const modifier = 0x0200000028a01b04n
-    const body = pixmap_from_buffers_body(pixmap, drawable, 3, 2, 12)
-    const modifier_at = 52
-    const view_of_body = new DataView(new Uint8Array(body).buffer)
-    view_of_body.setUint32(modifier_at, Number(modifier & 0xffffffffn), true)
-    view_of_body.setUint32(modifier_at + 4, Number(modifier >> 32n), true)
-    const with_modifier = [...new Uint8Array(view_of_body.buffer)]
-    assert.equal(await deliver(state, client, packet(state, DRI3.PixmapFromBuffers, with_modifier), [fd]), null)
+    const body = pixmap_from_buffers_body(pixmap, drawable, 3, 2, 12, { modifier })
+    assert.equal(await deliver(state, client, packet(state, DRI3.PixmapFromBuffers, body), [fd]), null)
     const record = state.resources.get(pixmap)
     assert.ok(record !== undefined, 'the pixmap is a resource')
     assert.equal(record.modifier, modifier, 'the 64-bit tiled modifier is recorded')
     assert.equal(record.stride, 12, 'the first plane stride is recorded')
     assert.equal(record.offsets[0], 0, 'the first plane offset is recorded')
     free_resource(state, pixmap)
+  })
+
+  await test('PixmapFromBuffers rejects a modifier that needs auxiliary planes', async () => {
+    const { state, client } = open()
+    const drawable = drawable_body(state, client, client.base | 0x190, 3, 2)
+    const pixmap = client.base | 0x191
+    const fd = await make_buffer(shim, new Uint8Array(24))
+    const modifier = 0x010000000000000dn
+    const body = pixmap_from_buffers_body(pixmap, drawable, 3, 2, 12, { modifier })
+    const output = await deliver(state, client, packet(state, DRI3.PixmapFromBuffers, body), [fd])
+    is_error(output, ERROR.Value)
+    assert.equal(state.resources.has(pixmap), false, 'no pixmap is imported')
+  })
+
+  await test('PixmapFromBuffers rejects a multi-buffer count with BadValue', async () => {
+    const { state, client } = open()
+    const drawable = drawable_body(state, client, client.base | 0x194, 3, 2)
+    const pixmap = client.base | 0x195
+    const fds = [await make_buffer(shim, new Uint8Array(24)), await make_buffer(shim, new Uint8Array(24))]
+    const body = pixmap_from_buffers_body(pixmap, drawable, 3, 2, 12, { count: 2 })
+    const output = await deliver(state, client, packet(state, DRI3.PixmapFromBuffers, body), fds)
+    is_error(output, ERROR.Value)
+    assert.equal(state.resources.has(pixmap), false, 'no pixmap is imported')
   })
 
   await test('BufferFromPixmap reopens the dma-buf without stealing it', async () => {
@@ -262,6 +320,28 @@ if (shim !== null) {
     const bytes = await shim.read_bytes(mapping, 16)
     assert.deepEqual([...bytes], [...pixels], 'the exported fd carries the pixels')
     await shim.munmap(mapping, 16)
+    await shim.close(output.fds[0])
+    free_resource(state, pixmap)
+  })
+
+  await test('BuffersFromPixmap replies the fixed 32-byte descriptor', async () => {
+    const { state, client } = open()
+    const drawable = drawable_body(state, client, client.base | 0x1a0, 3, 2)
+    const pixmap = client.base | 0x1a1
+    const modifier = 0x0100000000000009n
+    const fd = await make_buffer(shim, new Uint8Array(24))
+    const body = pixmap_from_buffers_body(pixmap, drawable, 3, 2, 12, { modifier })
+    await deliver(state, client, packet(state, DRI3.PixmapFromBuffers, body), [fd])
+    const output = await deliver(state, client, packet(state, DRI3.BuffersFromPixmap, u32(pixmap)))
+    assert.equal(output.bytes[0], 1, 'BuffersFromPixmap replies')
+    assert.equal(output.bytes[1], 1, 'one fd')
+    assert.equal(output.bytes.length, 32, 'fixed reply slot')
+    assert.equal(view(output.bytes).getUint16(8, true), 3, 'width')
+    assert.equal(view(output.bytes).getUint16(10, true), 2, 'height')
+    assert.equal(view(output.bytes).getBigUint64(16, true), modifier, 'modifier')
+    assert.equal(output.bytes[24], 24, 'depth')
+    assert.equal(output.bytes[25], 32, 'bpp')
+    assert.ok(output.fds[0] >= 0, 'the fd is open')
     await shim.close(output.fds[0])
     free_resource(state, pixmap)
   })
@@ -344,6 +424,22 @@ if (shim !== null) {
     assert.equal(reply.getUint32(48, true), 0, 'screen linear, low half')
     assert.equal(reply.getUint32(56, true), 2, 'screen tiled, low half')
     assert.equal(output.bytes.length, 64, 'fixed header plus two modifier lists')
+  })
+
+  await test('GetSupportedModifiers drops Intel CCS modifiers that need auxiliary planes', async () => {
+    const { state, client } = open()
+    const intel = (code) => 0x0100000000000000n | BigInt(code)
+    state.hooks.ext.dri3.modifiers = () => [0n, intel(4), intel(9), intel(10), intel(13), intel(15), intel(16), intel(2)]
+    const body = [...u32(state.screen.root), ...u8(24), ...u8(32), 0, 0]
+    const output = await deliver(state, client, packet(state, DRI3.GetSupportedModifiers, body))
+    const reply = view(output.bytes)
+    assert.equal(output.bytes[0], 1, 'GetSupportedModifiers replies')
+    assert.equal(reply.getUint32(8, true), 3, 'three importable window modifiers')
+    assert.equal(reply.getUint32(12, true), 3, 'three importable screen modifiers')
+    assert.equal(reply.getBigUint64(32, true), 0n, 'linear kept')
+    assert.equal(reply.getBigUint64(40, true), intel(9), '4-tiled kept')
+    assert.equal(reply.getBigUint64(48, true), intel(2), 'Y-tiled kept')
+    assert.equal(output.bytes.length, 80, 'header plus three modifiers twice')
   })
 
   await test('GetSupportedModifiers drops AMD DCC modifiers and duplicates', async () => {

@@ -18,7 +18,13 @@ const is_name = (value) => typeof value === 'string' && value.trim() !== '' && !
 const is_path = (value) => typeof value === 'string' && value.startsWith('/') && !value.includes('\0'),
   ok = (fields = {}) => ({ ok: true, ...fields })
 const fail = (errors) => ({ ok: false, errors: Array.isArray(errors) ? errors : [errors] })
-const object_path = (value, prefix) => (is_path(value) ? value : is_name(value) ? `${prefix}${value.trim()}` : null)
+const path_ref = (value) => is_object(value) ? (is_path(value.path) ? value.path : value.id) : value
+const escape_element = (text) => /^[0-9]/.test(text) ? `_${text.charCodeAt(0).toString(16)}${text.slice(1)}` : text
+const object_path = (value, prefix) => {
+  const ref = path_ref(value)
+  if (is_path(ref)) return ref
+  return is_name(ref) ? `${prefix}${escape_element(ref.trim())}` : null
+}
 export const seat_path = (seat) => object_path(seat, SEAT_PATH_PREFIX),
   session_path = (session) => object_path(session, SESSION_PATH_PREFIX)
 const manager_call = (member, signature, body) => ({

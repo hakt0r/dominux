@@ -4,7 +4,7 @@ const DEFAULTS = Object.freeze({
   display: 0,
   card: null,
   cards: null,
-  renderNode: '/dev/dri/renderD128',
+  renderNode: null,
   seat: 'seat0',
   authFile: '/root/.Xauthority',
   authDir: null,

@@ -1,10 +1,11 @@
-import { reply } from 'rt:x11/server/protocol/replies.js'
 import { GLYPH_HEIGHT, glyph_rows, GLYPH_WIDTH } from '../backend/font8x8.js'
 import { drawable_image, FILL_TILE_LIMIT, mark_painted, tile_pixmap } from './drawables.js'
+import { source_image } from './present-source.js'
 import { bitmap_copy, bitmap_fill, is_bitmap } from 'rt:x11/server/bitmap.js'
 import { install_software } from '../backend/vk/software.js'
 import { the_error } from '../async.js'
 import { error_reporter } from './report.js'
+import { clipped_copy, gc_clip } from 'rt:x11/server/core/gc.js'
 const FULL = 255, ATLAS_FIRST = 32, ATLAS_LAST = 126, ATLAS_COLUMNS = 16, ARC_STEP = Math.PI / 36, FILL_TILED = 1
 const report = error_reporter('headless compose')
 export const renderer_of = (state) => {
@@ -13,10 +14,11 @@ export const renderer_of = (state) => {
   return state.backend?.headless === true ? install_software(state) : null
 }
 const channel = (value, shift) => ((value >>> shift) & 0xff) / FULL
-export const to_color = (pixel) => {
+export const to_color = (pixel, depth) => {
   const value = pixel ?? 0
   const alpha = (value >>> 24) & 0xff
-  return { r: channel(value, 16), g: channel(value, 8), b: channel(value, 0), a: alpha === 0 ? 1 : alpha / FULL }
+  const opacity = depth === 32 ? alpha / FULL : alpha === 0 ? 1 : alpha / FULL
+  return { r: channel(value, 16), g: channel(value, 8), b: channel(value, 0), a: opacity }
 }
 const to_packed_color = (pixel) => {
   const value = (pixel ?? 0) >>> 0
@@ -114,7 +116,9 @@ export const fill = (state, record, rect, pixel, op = 'src', clip, options = {})
     if (target === null) return null
     mark_painted(record)
     shadow_fill(record, rect, pixel, op, clip)
-    const color = options.packed === true ? to_packed_color(pixel) : to_color(bitmap_color(record, pixel))
+    const color = options.packed === true
+      ? to_packed_color(pixel)
+      : to_color(bitmap_color(record, pixel), record?.depth)
     return { kind: 'fill', target, x: rect.x, y: rect.y, width: rect.width, height: rect.height, color, op, clip }
   })
 export const image = (state, target, source, srcRect, dstRect, op = 'over', opts = {}) =>
@@ -139,7 +143,7 @@ export const mask = (state, target, maskImage, maskRect, dstRect, pixel, op = 'o
     const source = target_of(state, maskImage)
     if (destination === null || source === null) return null
     mark_painted(target)
-    const color = options.packed === true ? to_packed_color(pixel) : to_color(pixel)
+    const color = options.packed === true ? to_packed_color(pixel) : to_color(pixel, target?.depth)
     return { kind: 'mask', target: destination, mask: source, maskSrc: maskRect, dst: dstRect, color, op, clip }
   })
 export const triangles = (state, target, vertices, op = 'over', clip, pixel = 0) =>
@@ -147,18 +151,41 @@ export const triangles = (state, target, vertices, op = 'over', clip, pixel = 0)
     const destination = target_of(state, target)
     if (destination === null) return null
     mark_painted(target)
-    return { kind: 'triangles', target: destination, vertices, color: to_color(pixel), op, clip }
+    return { kind: 'triangles', target: destination, vertices, color: to_color(pixel, target?.depth), op, clip }
   })
-const shadow_copy = (target, source, srcRect, dstRect) => {
-  if (is_bitmap(target) && is_bitmap(source)) bitmap_copy(target, source, srcRect, dstRect)
+const shadow_copy = (target, source, srcRect, dstRect, clips) => {
+  if (!is_bitmap(target) || !is_bitmap(source)) return
+  if (clips === null) {
+    bitmap_copy(target, source, srcRect, dstRect)
+    return
+  }
+  for (const clip of clips) {
+    const piece = overlap(dstRect, clip)
+    if (piece === null) continue
+    const from = {
+      x: srcRect.x + (piece.x - dstRect.x), y: srcRect.y + (piece.y - dstRect.y),
+      width: piece.width, height: piece.height,
+    }
+    bitmap_copy(target, source, from, piece)
+  }
 }
-export const copy = (state, target, source, srcRect, dstRect) =>
+const extent_of = (value, image) => ({
+  width: value?.width > 0 ? value.width : image.width,
+  height: value?.height > 0 ? value.height : image.height,
+})
+export const copy = (state, target, source, srcRect, dstRect, gc = null) =>
   submit(state, () => {
     const destination = target_of(state, target), origin = target_of(state, source)
     if (destination === null || origin === null) return null
+    const clipped = clipped_copy(extent_of(source, origin), extent_of(target, destination), srcRect, dstRect)
+    if (clipped === null) return null
+    const clips = gc === null ? null : gc_clip(state, gc, target, clipped.dst)
+    if (clips !== null && clips.length === 0) return null
     mark_painted(target)
-    shadow_copy(target, source, srcRect, dstRect)
-    return { kind: 'copy', target: destination, image: origin, src: srcRect, dst: dstRect, op: 'src' }
+    shadow_copy(target, source, clipped.src, clipped.dst, clips)
+    const op = { kind: 'copy', target: destination, image: origin, src: clipped.src, dst: clipped.dst, op: 'src' }
+    if (clips !== null) op.clip = clips
+    return op
   })
 const atlas_cell = (code) => {
   const index = Math.min(Math.max(code, ATLAS_FIRST), ATLAS_LAST) - ATLAS_FIRST
@@ -206,27 +233,42 @@ const ensure_mask_font = (state) => {
 const foreground = (gc) => (gc?.values ?? gc)?.foreground ?? 0
 const line_width = (gc) => Math.max(1, Math.round((gc?.values ?? gc)?.lineWidth ?? 0))
 const gc_values = (gc) => gc?.values ?? gc
-const paint_glyph = (state, drawable, atlas, gc, x, y, code) => {
+const gc_active = (gc) => (gc_values(gc)?.planeMask ?? 0xffffffff) !== 0
+const gc_blend = (gc, fallback = 'src') => {
+  const fn = gc_values(gc)?.function
+  if (fn === 0) return 'clear'
+  if (fn === 5) return 'dst'
+  return fallback
+}
+const gc_pixel = (gc, pixel) => (gc_values(gc)?.function === 15 ? 0xffffffff : pixel)
+const paint_glyph = (state, drawable, atlas, gc, x, y, code, clip) => {
   const cell = atlas_cell(code)
   mask(state, drawable, atlas, { x: cell.x, y: cell.y, width: GLYPH_WIDTH, height: GLYPH_HEIGHT }, {
     x,
     y,
     width: GLYPH_WIDTH,
     height: GLYPH_HEIGHT,
-  }, foreground(gc))
+  }, gc_pixel(gc, foreground(gc)), 'over', clip)
 }
 export const paint_text8 = (state, drawable, gc, x, y, bytes) => {
   const atlas = ensure_mask_font(state)
-  if (atlas === null) return
+  if (atlas === null || !gc_active(gc)) return
   let pen = x
   for (const code of bytes) {
-    paint_glyph(state, drawable, atlas, gc, pen, y, code)
+    const box = { x: pen, y, width: GLYPH_WIDTH, height: GLYPH_HEIGHT }
+    const clip = gc_clip(state, gc, drawable, box)
+    if (clip === null || clip.length > 0) paint_glyph(state, drawable, atlas, gc, pen, y, code, clip)
     pen += GLYPH_WIDTH
   }
 }
 export const paint_points = (state, drawable, gc, points) => {
-  const pixel = foreground(gc)
-  for (const point of points) fill(state, drawable, { x: point.x, y: point.y, width: 1, height: 1 }, pixel)
+  if (!gc_active(gc)) return
+  const pixel = gc_pixel(gc, foreground(gc))
+  const op = gc_blend(gc, 'src')
+  for (const point of points) {
+    const box = { x: point.x, y: point.y, width: 1, height: 1 }
+    fill(state, drawable, box, pixel, op, gc_clip(state, gc, drawable, box))
+  }
 }
 const tile_of = (state, gc) => {
   const id = gc_values(gc)?.tile
@@ -234,19 +276,22 @@ const tile_of = (state, gc) => {
   const pixmap = state.resources.get(id)
   return pixmap != null && pixmap.type === 'pixmap' ? pixmap : null
 }
-const tiled_fill = (state, drawable, gc, rect) => {
+const tiled_fill = (state, drawable, gc, rect, clip) => {
   const pixmap = tile_of(state, gc)
   if (pixmap === null) return
   const values = gc_values(gc), origin = { x: values.tileStippleXOrigin ?? 0, y: values.tileStippleYOrigin ?? 0 }
-  tile_pixmap(state, drawable, pixmap, rect, 'src', rect, FILL_TILE_LIMIT, origin)
+  tile_pixmap(state, drawable, pixmap, rect, gc_blend(gc, 'src'), clip ?? rect, FILL_TILE_LIMIT, origin)
 }
 export const paint_rects = (state, drawable, gc, rectangles, filled = true) => {
-  const pixel = foreground(gc)
-  const width = line_width(gc)
+  if (!gc_active(gc)) return
+  const pixel = gc_pixel(gc, foreground(gc))
+  const width = line_width(gc), op = gc_blend(gc, 'src')
   for (const rect of rectangles) {
+    const clip = gc_clip(state, gc, drawable, rect)
+    if (clip !== null && clip.length === 0) continue
     if (filled) {
-      if (gc_values(gc)?.fillStyle === FILL_TILED) tiled_fill(state, drawable, gc, rect)
-      else fill(state, drawable, rect, pixel)
+      if (gc_values(gc)?.fillStyle === FILL_TILED) tiled_fill(state, drawable, gc, rect, clip)
+      else fill(state, drawable, rect, pixel, op, clip)
       continue
     }
     const edges = [
@@ -255,10 +300,10 @@ export const paint_rects = (state, drawable, gc, rectangles, filled = true) => {
       { x: rect.x, y: rect.y, width, height: rect.height },
       { x: rect.x + rect.width - width, y: rect.y, width, height: rect.height },
     ]
-    for (const edge of edges) fill(state, drawable, edge, pixel)
+    for (const edge of edges) fill(state, drawable, edge, pixel, op, clip)
   }
 }
-const segment = (state, drawable, a, b, width, pixel) => {
+const segment = (state, drawable, a, b, width, pixel, op, clip) => {
   const dx = b.x - a.x
   const dy = b.y - a.y, length = Math.hypot(dx, dy) || 1, nx = (-dy / length) * (width / 2)
   const ny = (dx / length) * (width / 2), ax = a.x + 0.5, ay = a.y + 0.5, bx = b.x + 0.5, by = b.y + 0.5
@@ -270,18 +315,20 @@ const segment = (state, drawable, a, b, width, pixel) => {
     state,
     drawable,
     [corners[0], corners[1], corners[2], corners[0], corners[2], corners[3]],
-    'src',
-    null,
+    op,
+    clip,
     pixel,
   )
 }
 export const paint_lines = (state, drawable, gc, points, closed = false) => {
-  const pixel = foreground(gc)
-  const width = line_width(gc)
+  if (!gc_active(gc)) return
+  const pixel = gc_pixel(gc, foreground(gc)), op = gc_blend(gc, 'src')
+  const width = line_width(gc), clip = gc_clip(state, gc, drawable, vertex_box(points))
+  if (clip !== null && clip.length === 0) return
   for (let index = 1; index < points.length; index++) {
-    segment(state, drawable, points[index - 1], points[index], width, pixel)
+    segment(state, drawable, points[index - 1], points[index], width, pixel, op, clip)
   }
-  if (closed && points.length > 2) segment(state, drawable, points[points.length - 1], points[0], width, pixel)
+  if (closed && points.length > 2) segment(state, drawable, points[points.length - 1], points[0], width, pixel, op, clip)
 }
 const arc_points = (arc) => {
   const cx = arc.x + arc.width / 2
@@ -295,7 +342,8 @@ const arc_points = (arc) => {
   return { center: { x: Math.round(cx), y: Math.round(cy) }, points }
 }
 export const paint_arcs = (state, drawable, gc, arcs, filled = false) => {
-  const pixel = foreground(gc)
+  if (!gc_active(gc)) return
+  const pixel = gc_pixel(gc, foreground(gc)), op = gc_blend(gc, 'src')
   for (const arc of arcs) {
     const shape = arc_points(arc)
     if (!filled) {
@@ -306,17 +354,25 @@ export const paint_arcs = (state, drawable, gc, arcs, filled = false) => {
     for (let index = 1; index < shape.points.length; index++) {
       vertices.push(shape.center, shape.points[index - 1], shape.points[index])
     }
-    triangles(state, drawable, vertices, 'src', null, pixel)
+    triangles(state, drawable, vertices, op, gc_clip(state, gc, drawable, vertex_box(vertices)), pixel)
   }
 }
 export const paint_poly = (state, drawable, gc, points, fillRule = 0) => {
+  if (!gc_active(gc)) return
   if (points.length < 3) {
     paint_lines(state, drawable, gc, points, true)
     return
   }
   const vertices = []
   for (let index = 1; index + 1 < points.length; index++) vertices.push(points[0], points[index], points[index + 1])
-  triangles(state, drawable, vertices, 'src', null, foreground(gc))
+  triangles(
+    state,
+    drawable,
+    vertices,
+    gc_blend(gc, 'src'),
+    gc_clip(state, gc, drawable, vertex_box(points)),
+    gc_pixel(gc, foreground(gc)),
+  )
 }
 export const queue_readback = (state, entry) => {
   if (!Array.isArray(state.pendingReadbacks)) state.pendingReadbacks = []
@@ -330,7 +386,7 @@ const pack_bits = (pixels, width, height) => {
     for (let x = 0; x < width; x++) {
       const offset = (y * width + x) * 4
       if (pixels[offset] === 0 && pixels[offset + 1] === 0 && pixels[offset + 2] === 0) continue
-      out[y * stride + (x >> 3)] |= 0x80 >> (x & 7)
+      out[y * stride + (x >> 3)] |= 1 << (x & 7)
     }
   }
   return out
@@ -341,18 +397,40 @@ const compose_headless = async (state) => {
   const renderer = renderer_of(state)
   if (renderer !== null) await Promise.resolve(renderer.flush({ wait: true })).catch(the_error)
 }
+const readback_source = (state, record) => {
+  if (record?.type === 'window') {
+    const source = source_image(record)
+    if (source !== null) return source
+  }
+  return drawable_image(state, record)
+}
 const readback_of = async (state, renderer, entry) => {
-  const drawable = drawable_image(state, entry.drawable)
+  const drawable = readback_source(state, entry.drawable)
   if (drawable === null) return null
   const area = { x: entry.x, y: entry.y, width: entry.width, height: entry.height }
   const pixels = await Promise.resolve(renderer.readback(drawable, area)).catch(the_error)
   return pixels instanceof Error || pixels == null ? null : pixels
 }
+const aligned_reply = (data) => {
+  const pad = (4 - (data.length & 3)) & 3
+  if (pad === 0) return data
+  const out = new Uint8Array(data.length + pad)
+  out.set(data)
+  return out
+}
+const reply_header = (entry, data) => {
+  const header = new Uint8Array(32), view = new DataView(header.buffer), little = entry.client.little
+  view.setUint8(0, 1)
+  view.setUint8(1, entry.depth)
+  view.setUint16(2, entry.seq & 0xffff, little)
+  view.setUint32(4, data.length >> 2, little)
+  view.setUint32(8, entry.drawable.visual ?? 0, little)
+  return header
+}
+// Header and body stay separate so the server's output concat is the only copy.
 const send_reply = (entry, pixels) => {
-  const data = entry.format === 1 ? pack_bits(pixels, entry.width, entry.height) : pixels
-  entry.client.out.push(reply(entry.seq, entry.depth, (w) => {
-    w.u32(entry.drawable.visual ?? 0).pad(20).bytes(data)
-  }, { little: entry.client.little }))
+  const data = aligned_reply(entry.format === 1 ? pack_bits(pixels, entry.width, entry.height) : pixels)
+  entry.client.out.push(reply_header(entry, data), data)
   return true
 }
 const invoke_sink = async (entry, pixels) =>

@@ -84,12 +84,19 @@ await test('external audio selects pipewire or pulseaudio args and expands helpe
   const pipewire = resolve('audio', { services: { audio: 'system' }, binaries: new Set(['pipewire']) })
   assert.equal(pipewire.mode, MODES.SYSTEM)
   assert.equal(pipewire.binary, 'pipewire')
+  assert.equal(pipewire.definition.ready, 'path:pipewire-0')
+  assert.equal(pipewire.definition.health.path, 'pipewire-0')
   const context = base_context({ binaries: new Set(['pipewire', 'wireplumber', 'pipewire-pulse']) })
   const helpers = helper_definitions(pipewire.definition, pipewire, context)
   assert.deepEqual(helpers.map((helper) => helper.name), ['audio-session', 'audio-pulse'])
   const pulse = resolve('audio', { services: { audio: 'system' }, binaries: new Set(['pulseaudio']) })
   assert.equal(pulse.binary, 'pulseaudio')
+  assert.equal(pulse.definition.ready, 'path:pulse/native')
   assert.ok(pulse.exec.args.includes('--daemonize=no'))
+  const builtin = resolve('audio', { services: { audio: 'builtin' } })
+  assert.equal(builtin.mode, MODES.BUILTIN)
+  assert.equal(builtin.definition.ready, 'notify')
+  assert.equal(builtin.definition.health.path, 'pulse/native')
   assert.deepEqual(
     helper_definitions(pulse.definition, pulse, base_context({ binaries: new Set(['wireplumber']) })),
     [],

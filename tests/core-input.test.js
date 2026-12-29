@@ -186,10 +186,16 @@ await test('SendEvent reaches the client that created the destination window', (
 
   const payload = new Array(32).fill(0)
   payload[0] = 33
-  payload[4] = 0xaa
+  payload[1] = 32
+  payload.splice(4, 4, ...u32(0x11223344))
+  payload.splice(8, 4, ...u32(0x55667788))
+  payload.splice(12, 4, ...u32(9))
   send(state, client, request(CORE.SendEvent, 0, [...u32(id), ...u32(0), ...payload]))
 
-  const delivered = receiver.out.find((packet) => packet.length === 32 && packet[0] === 33)
+  const delivered = receiver.out.find((packet) => packet.length === 32 && (packet[0] & 0x7f) === 33)
   assert.ok(delivered !== undefined, 'the event was queued to the owner')
-  assert.equal(view_of(delivered).getUint32(4, true), id, 'event field rewritten to destination')
+  assert.equal(delivered[0], 33 | 0x80, 'the synthetic send_event bit is set')
+  assert.equal(view_of(delivered).getUint32(4, true), 0x11223344, 'the ClientMessage window field is preserved')
+  assert.equal(view_of(delivered).getUint32(8, true), 0x55667788, 'the ClientMessage type field is preserved')
+  assert.equal(view_of(delivered).getUint32(12, true), 9, 'the ClientMessage data is preserved')
 })

@@ -271,7 +271,6 @@ export const open_display = async (config = {}, state) => {
     screenHeight: state.screen.height,
     filter: config.input ?? null,
     vtMode: config.vtMode ?? 'handover',
-    vt: config.vt ?? null,
     logind: logind instanceof Error || logind === null ? null : logind,
     state,
   })

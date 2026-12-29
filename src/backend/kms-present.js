@@ -7,7 +7,7 @@ import { trace } from '../server/trace.js'
 import { direct_still_valid, leave_direct, sync_direct_content } from './direct.js'
 import { primary_head } from './head-model.js'
 import { frame_period, settle_prime_flip_head } from './kms-flip.js'
-import { prime_ready, wait_renderer } from './render-wait.js'
+import { prime_ready, prime_wait, wait_renderer } from './render-wait.js'
 import { present_kms_heads } from './head-present.js'
 const EINVAL = 22, FLIP_WAIT_FRAMES = 4
 const pointer_of = (state) => {
@@ -150,7 +150,7 @@ const defer_prime = (backend, index, first) => {
 }
 const commit_prime = async (target, index) => {
   const backend = target.backend
-  const ready = await prime_ready(backend.renderer).catch(the_error)
+  const ready = await prime_wait(backend.renderer).catch(the_error)
   if (ready instanceof Error) return ready
   return ready === true ? flip_prime(target, index) : defer_prime(backend, index, false)
 }
@@ -190,7 +190,7 @@ export const present_prime = async (target) => {
   const index = backend.primeBack
   if (backend.primeAwait != null) return null
   if (backend.modeSet !== true) {
-    const ready = await prime_ready(backend.renderer).catch(the_error)
+    const ready = await prime_wait(backend.renderer).catch(the_error)
     if (ready instanceof Error) return ready
     return ready === true ? commit_first(target, index) : defer_prime(backend, index, true)
   }

@@ -37,6 +37,13 @@ await test('read_seat and read_session gather properties through get_property', 
   assert.equal(session.session.path, SESSION_PATH)
   assert.equal(session.session.vt, 2)
   assert.equal(session.session.user.uid, 1000)
+  const numeric = await read_session(bus, '598')
+  assert.ok(numeric.ok)
+  assert.equal(numeric.session.id, '_3598')
+  assert.equal(
+    bus.calls.filter((call) => call.member === 'get_property').at(-1).path,
+    '/org/freedesktop/login1/session/_3598',
+  )
   const single = await get_seat_property(bus, 'seat1', 'CanGraphical')
   assert.equal(single.ok, true)
   assert.equal(single.value, true)

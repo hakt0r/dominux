@@ -2,9 +2,12 @@ import * as activation from './activation.js'
 import * as notify from './notify.js'
 import { notify_socket_path } from './settings.js'
 import { attempt, noop, the_error } from '../async.js'
+const external_binary = (entry) => entry.unit?.mode === 'system' || entry.unit?.mode === 'bundle'
 export const prepare_service_listeners = async (entry, roots, options = {}) => {
   const sockets = entry.definition.sockets ?? []
-  if (sockets.length === 0 || options.bind_sockets === false) return { ok: true, external: false, listeners: [] }
+  if (external_binary(entry) || sockets.length === 0 || options.bind_sockets === false) {
+    return { ok: true, external: false, listeners: [] }
+  }
   const create = options.create_listener ?? options.bind_listener ?? options.bind_socket ?? activation.create_listener,
     listeners = []
   const release = () => activation.release_listeners(listeners, options)

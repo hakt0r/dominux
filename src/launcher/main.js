@@ -1,9 +1,8 @@
-import { env } from 'rt:io'
 import { create_typeface } from '../bar/typeface.js'
 import { display_path, read_display } from '../display.js'
 import { parse, read_config, USAGE } from './cli.js'
 import { create_command } from './command.js'
-import { catalog_path, config_path, control_path, normalize_config, sample_config, usage_path } from './config.js'
+import { catalog_path, config_path, normalize_config, sample_config, usage_path } from './config.js'
 import { open_control, send_command } from './control.js'
 import { apply_script, launcher_document } from './document.js'
 import { perform as perform_exec } from './exec.js'
@@ -11,6 +10,7 @@ import { key_event } from './keys.js'
 import { load_catalog_cached, reindex } from './load.js'
 import { create_painter, metrics_of } from './paint.js'
 import { resolve_browse } from './scope.js'
+import { control_path_of, surface_socket } from './socket.js'
 import { open_surface } from './surface.js'
 import { create_trace } from './trace.js'
 import { create_usage, read_usage, save_usage } from './usage.js'
@@ -19,11 +19,7 @@ import { as_true, the_error, the_null } from '../async.js'
 const WIDTH = metrics_of(1000).width, GUTTER = 24, POLL_MS = 1, POPUP_POLL_MS = 4
 const default_sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 export { parse, read_config, resolve_browse }
-const socket_of = (display) => {
-  const match = /^:(\d+)/.exec(String(display ?? ''))
-  if (match !== null) return `/tmp/.X11-unix/X${match[1]}`
-  return String(display ?? '').includes('/') ? String(display) : null
-}
+
 export const view_height = (view = {}, milli = 1000) => {
   const metrics = metrics_of(milli), panes = Array.isArray(view.panes) ? view.panes : []
   let height = metrics.header + metrics.footer + metrics.field
@@ -43,7 +39,7 @@ const reindex_catalog = (config) =>
 export const request_reindex = async (
   { flags = {}, config = {}, send = send_command, scan = reindex_catalog } = {},
 ) => {
-  if (await send(control_path(tag_of(surface_socket(flags))), 'reindex')) return 'resident'
+  if (await send(control_path_of(flags), 'reindex')) return 'resident'
   const catalog = await scan(config)
   return catalog === null ? 'failed' : 'scanned'
 }
@@ -191,9 +187,7 @@ export const run_ui = async (
   await shutdown()
   return true
 }
-const surface_socket = (flags) =>
-  flags.socket ?? socket_of(flags.display) ?? socket_of(env('DISPLAY')) ?? '/tmp/.X11-unix/X0'
-const tag_of = (socket) => String(socket).slice(String(socket).lastIndexOf('/') + 1).replace(/[^0-9A-Za-z]/g, '_')
+
 const open_fitted = async ({ socket, width, height, visible }) => {
   const surface = await open_surface({ socket, width, height, visible }),
     limit = Math.max(1, surface.screen.width - GUTTER)
@@ -221,7 +215,7 @@ export const run_resident = async ({ command, usage, config, flags, save, trace 
     return 1
   }
   trace('surface')
-  const control = await open_control(control_path(tag_of(socket))).catch(the_null)
+  const control = await open_control(control_path_of(flags)).catch(the_null)
   if (control === null) return run_once({ command, surface, config, save, trace, milli })
   const refresh = async () => {
     const next = await load_catalog_cached(config, { cachePath: catalog_path() }).catch(the_null)
@@ -276,7 +270,7 @@ const run_once = async ({ command, surface, config, save, trace, milli = 1000 })
   await surface.close()
   return 0
 }
-export const run = async (argv = []) => {
+export const run = async (argv = [], { toggled = false } = {}) => {
   const { flags, sources } = parse(argv)
   if (flags.help) {
     console.log(USAGE)
@@ -289,7 +283,7 @@ export const run = async (argv = []) => {
   if ((flags.json || flags.html) && flags.print === null) flags.print = ''
   const trace = create_trace(), socket = surface_socket(flags)
   const interactive = flags.print === null && flags.webkit !== true && flags.daemon !== true && flags.reindex !== true
-  if (interactive && (await send_command(control_path(tag_of(socket)), 'toggle'))) {
+  if (interactive && !toggled && (await send_command(control_path_of(flags), 'toggle'))) {
     trace('toggled')
     return 0
   }

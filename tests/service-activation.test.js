@@ -1,6 +1,9 @@
 import { assert, test } from 'test:runner'
 import { mkdir, remove, stat, writeFile } from 'rt:io'
 import { Command, execPath } from 'rt:process'
+import { BY_NAME } from '../tools/service/catalog/index.js'
+import { normalize } from '../src/service/definition.js'
+import { prepare_service_listeners } from '../src/service/supervisor-sockets.js'
 import {
   activation_environment,
   close_listeners,
@@ -147,6 +150,36 @@ await test('activation_environment preserves fd order and names', async () => {
     await close_listeners(listeners)
     await unlink_listeners(listeners)
     assert.equal(DEFAULT_BACKLOG, 64)
+  } finally {
+    await remove(root, { recursive: true })
+  }
+})
+
+await test('the supervisor binds declared sockets only for builtin workers, not system binaries', async () => {
+  const root = temp_dir('external')
+  try {
+    await mkdir(root)
+    const normalized = normalize(BY_NAME.audio)
+    assert.equal(normalized.ok, true, JSON.stringify(normalized.errors))
+    const roots = { runtime: root }
+    const system = await prepare_service_listeners(
+      { definition: normalized.definition, unit: { mode: 'system' }, listeners: [] },
+      roots,
+      {},
+    )
+    assert.equal(system.ok, true, JSON.stringify(system))
+    assert.deepEqual(system.listeners, [])
+    assert.equal(await stat(`${root}/pulse/native`).catch(() => null), null)
+    assert.equal(await stat(`${root}/pipewire-0`).catch(() => null), null)
+    const builtin = await prepare_service_listeners(
+      { definition: normalized.definition, unit: { mode: 'builtin' }, listeners: [] },
+      roots,
+      {},
+    )
+    assert.equal(builtin.ok, true, JSON.stringify(builtin))
+    assert.equal(builtin.listeners.length, 2)
+    await close_listeners(builtin.listeners)
+    await unlink_listeners(builtin.listeners)
   } finally {
     await remove(root, { recursive: true })
   }

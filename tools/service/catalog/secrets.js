@@ -5,7 +5,7 @@ export const secrets = Object.freeze({
   kind: 'daemon',
   provides: ['secrets'],
   component: 'secrets',
-  exec: { binary: 'gnome-keyring-daemon', args: ['--replace', '--components=secrets', '--daemonize'] },
+  exec: { binary: 'gnome-keyring-daemon', args: ['--replace', '--components=secrets', '--foreground'] },
   inherit: 'nested',
   prefer: 'system',
   wants: ['dbus'],
