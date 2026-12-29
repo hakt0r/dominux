@@ -17,7 +17,7 @@ const THEME_KEYS = Object.freeze([
 const POSITIONS = Object.freeze(['top', 'bottom']), TRAY_MODES = Object.freeze(['auto', 'embedded', 'service'])
 export const DEFAULT_CONFIG = Object.freeze({
   height: 24,
-  fps: 0,
+  fps: 20,
   scale: null,
   width: 0,
   position: 'top',

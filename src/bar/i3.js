@@ -51,6 +51,13 @@ export const focused_title = (node) => {
   }
   return ''
 }
+export const window_event_state = (payload, title) => {
+  const change = String(payload?.change ?? ''), container = payload?.container
+  if (change === 'close') return { title, changed: false, refresh: true }
+  if (container?.focused !== true) return { title, changed: false, refresh: false }
+  const has_window = container.window !== undefined && container.window !== null
+  return { title: has_window ? String(container.name ?? '') : '', changed: true, refresh: false }
+}
 export const connect_i3 = async (socket) => {
   if (typeof socket !== 'string' || socket === '') return null
   const shim = await load_shim(), fd = await shim.connect_unix(socket).catch(as_minus_one)
@@ -112,12 +119,14 @@ export const connect_i3 = async (socket) => {
     const event = type & ~EVENT_BIT
     if (event === EVENT_WORKSPACE) {
       request(REQUEST.GET_WORKSPACES).catch(the_null)
+      request(REQUEST.GET_TREE).catch(the_null)
       return
     }
     if (event !== EVENT_WINDOW) return
-    const container = decode(payload)?.container
-    if (container !== undefined && container !== null && container.focused === true) {
-      title = String(container.name ?? '')
+    const next = window_event_state(decode(payload), title)
+    if (next.refresh) request(REQUEST.GET_TREE).catch(the_null)
+    if (next.changed) {
+      title = next.title
       changed = true
     }
   }

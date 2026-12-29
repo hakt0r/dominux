@@ -208,6 +208,17 @@ const hide_hardware_cursor = async (state) => {
   cursor.x = null
   return null
 }
+export const resync_hardware_cursor = async (state) => {
+  const cursor = hardware_state(state)
+  if (cursor === null) return false
+  // The kernel clears the cursor plane across a VT switch; re-arm it after the CRTC returns.
+  cursor.enabled = false
+  cursor.x = null
+  cursor.y = null
+  cursor.reload = true
+  await state.backend?.syncCursor?.(state).catch(the_error)
+  return true
+}
 export const drop_hardware_cursor = async (state) => {
   const backend = state.backend
   if (backend == null) return null

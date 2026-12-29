@@ -139,7 +139,7 @@ raw X11 wire protocol over the native shim: no libX11, no GTK, no layer-shell.
 | Key | Meaning |
 | --- | --- |
 | `height` | strip height in pixels, 8–128 |
-| `fps` | animation and redraw rate, 1–120 |
+| `fps` | animation and redraw rate in Hz, 0 follows the panel (default 20) |
 | `scale` | text scale; `null` follows the height (Nerd Font size 13 at 24 px) |
 | `width` | strip width; `0` is the full screen |
 | `position` | `top` or `bottom` |

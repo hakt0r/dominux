@@ -4,7 +4,7 @@
 import { assert, test } from 'test:runner'
 import { create_state } from '../src/server/state.js'
 import { add_master, motion, sync_pointer_cursor } from '../src/server/input.js'
-import { set_cursor, sync_cursor } from '../src/backend/cursor.js'
+import { resync_hardware_cursor, set_cursor, sync_cursor } from '../src/backend/cursor.js'
 import { compose, cursor_in_backend } from '../src/backend/compositor.js'
 import { take_screen_damage } from '../src/server/damage-frame.js'
 import { renderer_of } from '../src/server/render_ops.js'
@@ -140,6 +140,22 @@ await test('the MRU master is selected for the hardware cursor plane', async () 
   motion(state, 15, 15)
   await sync_cursor(state)
   assert.equal(state.backend.cursorOwner, 2, 'moving the core master hands it back')
+})
+
+await test('VT reacquire re-arms the hardware cursor at the current pointer', async () => {
+  const state = headless()
+  const synced = []
+  state.backend.modeSet = true
+  state.backend.cursorState = { enabled: true, reload: false, failed: false, x: 10, y: 20 }
+  state.backend.syncCursor = async (target) => {
+    synced.push(target)
+  }
+  assert.equal(await resync_hardware_cursor(state), true)
+  assert.equal(state.backend.cursorState.enabled, false, 'the next sync reloads the plane image')
+  assert.equal(state.backend.cursorState.reload, true)
+  assert.equal(state.backend.cursorState.x, null, 'the cached position is forgotten')
+  assert.equal(state.backend.cursorState.y, null)
+  assert.equal(synced.length, 1, 'the cursor is applied immediately after the CRTC returns')
 })
 
 await test('pointer movement marks the moved master MRU and per-master cursor selection follows the window', () => {

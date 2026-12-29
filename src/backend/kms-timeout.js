@@ -3,7 +3,7 @@ import { trace } from '../server/trace.js'
 import { active_heads } from './head-model.js'
 import { rescan_wait } from './hotplug.js'
 import { period_of } from './vblank.js'
-export const NO_DEADLINE = Infinity, PRIME_POLL_MS = 1
+export const NO_DEADLINE = Infinity, PRIME_POLL_MS = 1, FLIP_WAIT_FRAMES = 4
 export const sync_wait = (target, now) => {
   const deadline = target.syncDeadline
   if (deadline === undefined) return NO_DEADLINE
@@ -67,7 +67,9 @@ export const kms_timeout = (target, now) => {
   if ((backend.residualDamage?.length ?? 0) > 0) value = cap(0)
   else if (backend.primeAwait != null) value = cap(PRIME_POLL_MS)
   else if (backend.directPending === true || backend.flipPending === true) {
-    value = cap(remaining(backend.nextFrameAt, now))
+    const issued = backend.flipIssuedAt > 0 ? backend.flipIssuedAt : now
+    const stale = issued + (period_of(target) / 1000) * FLIP_WAIT_FRAMES
+    value = cap(remaining(stale, now))
   } else if (backend.sceneDirty === true) value = cap(0)
   else if (backend.outputOff === true) value = cap(NO_DEADLINE)
   else if (backend.modeSet !== true) value = cap(drawable_damage(target) ? 0 : NO_DEADLINE)

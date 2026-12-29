@@ -73,6 +73,27 @@ await test('a scheduled NotifyMSC fires on its target vblank, not a lead early',
   }
 })
 
+await test('a flip in flight waits for its event instead of spinning past the frame deadline', () => {
+  const state = {
+    backend: {
+      kms: { mode: { vrefresh: 120 } },
+      residualDamage: [],
+      primeAwait: null,
+      directPending: false,
+      flipPending: true,
+      flipIssuedAt: 1000,
+      nextFrameAt: 1010,
+      sceneDirty: false,
+      outputOff: false,
+      modeSet: true,
+    },
+    presents: [],
+  }
+  const wait = kms_timeout(state, 1020)
+  assert.ok(wait > 10 && wait < 14, `waits until the stale deadline, got ${wait}`)
+  assert.equal(kms_timeout(state, 1040), 0, 'past the stale deadline the display wakes to recover')
+})
+
 await test('kms_timeout carries the fence poll wakeup', () => {
   const state = {
     backend: {

@@ -20,6 +20,7 @@ import { backend_icons_of, create_backend_watcher, tray_mode_of } from './tray.j
 import { create_presenter } from './present.js'
 import { create_hover_warm } from './hover.js'
 import { create_host } from '../tray/host.js'
+import { sleep } from '../tray/sleep.js'
 import {
   bus_or_error,
   BUTTON_PRESS,
@@ -320,7 +321,9 @@ export const create_panel = async (
       }
       if (dock !== null) await dock.handle(event)
     }
-    if (online) await bus.pump({ timeout: 2 }).catch(the_error)
+    if (online) await bus.pump().catch(the_error)
+    // The loop polls raw fds directly; a timer turn lets pending sensor reads complete.
+    if (sensors_busy) await sleep(1)
     if (notifications !== null) await notifications.pump(now).catch(the_error)
     if (notifications !== null && typeof notifications.summary === 'function') {
       const summary = await Promise.resolve().then(() => notifications.summary()).catch(the_error)

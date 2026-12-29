@@ -1,4 +1,5 @@
 import { set_crtc } from './drm.js'
+import { resync_hardware_cursor } from './cursor.js'
 import { carry_damage } from '../server/damage-frame.js'
 import { active_heads, primary_head } from './head-model.js'
 import { head_set_crtc } from './head-scanout.js'
@@ -38,6 +39,7 @@ const reacquire_single = async (state) => {
     }
     return null
   }
+  await resync_hardware_cursor(state)
   return carry_damage(state, [{ x: 0, y: 0, width: state.screen.width, height: state.screen.height }])
 }
 export const reacquired = async (state) => {
@@ -76,6 +78,7 @@ export const reacquired = async (state) => {
   backend.primeStaged = null
   backend.nextFrameAt = 0
   if (!restored) return null
+  await resync_hardware_cursor(state)
   if (backend.multihead === true) backend.needFullCompose = true
   return carry_damage(state, [{ x: 0, y: 0, width: state.screen.width, height: state.screen.height }])
 }

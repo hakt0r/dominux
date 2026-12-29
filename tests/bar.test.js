@@ -26,7 +26,7 @@ import { create_engine } from '../src/bar/engine.js'
 import { create_bar } from '../src/bar/index.js'
 import { create_shader_surface, write_params } from '../src/bar/gpu.js'
 import { DEFAULT_THEME, mix, palette_of } from '../src/bar/theme.js'
-import { focused_title, i3_frame, workspace_of } from '../src/bar/i3.js'
+import { focused_title, i3_frame, window_event_state, workspace_of } from '../src/bar/i3.js'
 import { DEFAULT_CONFIG, normalize_config, parse_config, sample_config } from '../src/bar/config.js'
 import { u32_at } from 'rt:x11/wire.js'
 import { fake_source, files, registry_of, test_surface, tray_bar } from './bar-helpers.js'
@@ -94,6 +94,45 @@ await test('create_sensors turns two samples into usage and rates', async () => 
   assert.equal(second.tx, 500)
   assert.equal(second.net, 0.0025)
 })
+await test('create_sensors caches identity, battery and thermal between 250 ms samples', async () => {
+  const table = files({
+    '/proc/stat': 'cpu  100 0 100 800 0 0 0 0 0 0\n',
+    '/proc/meminfo': 'MemTotal: 1000 kB\nMemAvailable: 250 kB\n',
+    '/proc/net/dev': 'eth0: 1000 0 0 0 0 0 0 0 500 0 0 0 0 0 0 0\n',
+    '/proc/sys/kernel/hostname': 'host1\n',
+    '/sys/class/thermal/thermal_zone0/temp': '45000\n',
+    '/sys/class/power_supply/BAT0/capacity': '80\n',
+    '/sys/class/power_supply/BAT0/status': 'Discharging\n',
+  })
+  const reads = new Map()
+  let at = 1000
+  const sensors = create_sensors({
+    read_file: (path) => {
+      reads.set(path, (reads.get(path) ?? 0) + 1)
+      return table.read(path)
+    },
+    read_dir: async () => [{ name: 'BAT0' }],
+    env_of: () => 'user1',
+    clock: () => at,
+  })
+  const first = await sensors.read()
+  const seen = new Map(reads)
+  at += 250
+  const second = await sensors.read()
+  assert.equal(reads.get('/proc/stat'), seen.get('/proc/stat') + 1, 'the CPU counters stay live')
+  assert.equal(reads.get('/sys/class/thermal/thermal_zone0/temp'), seen.get('/sys/class/thermal/thermal_zone0/temp'))
+  assert.equal(reads.get('/sys/class/power_supply/BAT0/capacity'), seen.get('/sys/class/power_supply/BAT0/capacity'))
+  assert.equal(reads.get('/proc/sys/kernel/hostname'), seen.get('/proc/sys/kernel/hostname'))
+  assert.equal(second.temperature, first.temperature)
+  assert.deepEqual(second.battery, first.battery)
+  at += 750
+  await sensors.read()
+  assert.equal(
+    reads.get('/sys/class/thermal/thermal_zone0/temp'),
+    seen.get('/sys/class/thermal/thermal_zone0/temp') + 1,
+  )
+})
+
 await test('the model carries identity, gauges, series and clock', () => {
   const now = new Date(2026, 5, 7, 8, 9, 10)
   const model = bar_model({
@@ -265,6 +304,28 @@ await test('the focused tree leaf supplies the window title', () => {
   }
   assert.equal(focused_title(tree), 'xterm')
   assert.equal(focused_title({ nodes: [{ name: 'no-window', focused: true }] }), '')
+})
+await test('a closed or unfocused window never becomes the title', () => {
+  assert.deepEqual(
+    window_event_state({ change: 'close', container: { focused: true, window: 2, name: 'xterm' } }, 'xterm'),
+    { title: 'xterm', changed: false, refresh: true },
+    'close asks i3 for the authoritative tree, including when no window is left',
+  )
+  assert.deepEqual(
+    window_event_state({ change: 'focus', container: { focused: true, window: 3, name: 'Ghostty' } }, 'xterm'),
+    { title: 'Ghostty', changed: true, refresh: false },
+    'a focused window updates the title immediately',
+  )
+  assert.deepEqual(
+    window_event_state({ change: 'focus', container: { focused: true, name: '1' } }, 'Ghostty'),
+    { title: '', changed: true, refresh: false },
+    'a focused workspace container clears the title',
+  )
+  assert.deepEqual(
+    window_event_state({ change: 'title', container: { focused: false, window: 3, name: 'other' } }, 'Ghostty'),
+    { title: 'Ghostty', changed: false, refresh: false },
+    'an unfocused window event leaves the title alone',
+  )
 })
 await test('the engine resolves its size and create_bar keeps the status', async () => {
   const engine = create_engine({ width: 64, height: 16 })

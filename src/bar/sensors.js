@@ -4,6 +4,7 @@ const CPU_FIELDS = 8, IDLE_FIELDS = new Set([3, 4]), MEGABIT = 1_000_000
 const HOSTNAME_PATH = '/proc/sys/kernel/hostname', STAT_PATH = '/proc/stat', MEM_PATH = '/proc/meminfo'
 const NET_PATH = '/proc/net/dev'
 const THERMAL_PATH = '/sys/class/thermal/thermal_zone0/temp'
+const CACHE_MS = 1000
 const POWER_PATH = '/sys/class/power_supply'
 const as_text = (value) => (typeof value === 'string' ? value : '')
 const as_list = (value) => (Array.isArray(value) ? value : [])
@@ -80,17 +81,25 @@ const identity = async (read_file, env_of) => {
 export const create_sensors = (
   { read_file = readFile, read_dir = readDir, env_of = env, clock = () => Date.now() } = {},
 ) => {
-  let previous = null
+  let previous = null, who_cache = null
+  let battery_cache = { at: -Infinity, value: null }
+  let temperature_cache = { at: -Infinity, value: null }
   const read = async () => {
+    const at = clock(), battery_due = at - battery_cache.at >= CACHE_MS,
+      thermal_due = at - temperature_cache.at >= CACHE_MS
     const [cpu_text, mem_text, net_text, temp_text, battery, who] = await Promise.all([
       read_text(read_file, STAT_PATH),
       read_text(read_file, MEM_PATH),
       read_text(read_file, NET_PATH),
-      read_text(read_file, THERMAL_PATH),
-      battery_state(read_file, read_dir),
-      identity(read_file, env_of),
+      thermal_due ? read_text(read_file, THERMAL_PATH) : Promise.resolve(null),
+      battery_due ? battery_state(read_file, read_dir) : Promise.resolve(battery_cache.value),
+      who_cache === null ? identity(read_file, env_of) : Promise.resolve(who_cache),
     ])
-    const at = clock(), cpu = cpu_sample(cpu_text), cores = core_samples(cpu_text), net = network_sample(net_text)
+    const temperature = thermal_due ? temperature_c(temp_text) : temperature_cache.value
+    if (thermal_due) temperature_cache = { at, value: temperature }
+    if (battery_due) battery_cache = { at, value: battery }
+    if (who_cache === null) who_cache = who
+    const cpu = cpu_sample(cpu_text), cores = core_samples(cpu_text), net = network_sample(net_text)
     const usage = previous === null ? 0 : cpu_usage(cpu, previous.cpu)
     const rate = previous === null ? { rx: 0, tx: 0 } : network_rate(net, previous.net, (at - previous.at) / 1000)
     const coreUsage = previous === null || previous.cores.length !== cores.length
@@ -105,7 +114,7 @@ export const create_sensors = (
       net: rate_level(rate),
       rx: rate.rx,
       tx: rate.tx,
-      temperature: temperature_c(temp_text),
+      temperature,
       battery,
     }
   }

@@ -1,4 +1,4 @@
-// bar-frames — the present cadence: panel-rate default, sample-and-hold history,
+// bar-frames — the present cadence: 20 Hz default, sample-and-hold history,
 // ring depth and the Present options the bar actually sends.
 
 import { assert, test } from 'test:runner'
@@ -48,14 +48,15 @@ await test('the presenter asks for the canonical Present extension name', () => 
   assert.equal(PRESENT_NAME, 'Present')
 })
 
-await test('fps 0 and an absent fps both mean the panel rate', () => {
-  assert.equal(normalize_config({}).fps, 0)
+await test('the default caps the bar at 20 Hz while fps 0 follows the panel', () => {
+  assert.equal(normalize_config({}).fps, 20)
   assert.equal(normalize_config({ fps: 0 }).fps, 0)
   assert.equal(normalize_config({ fps: 20 }).fps, 20)
   assert.equal(normalize_config({ fps: 144 }).fps, 144)
   assert.equal(normalize_config({ fps: 999 }).fps, 240)
   assert.equal(frame_interval_ms(0), 0, 'the panel rate is paced by Present completion')
   assert.ok(Math.abs(frame_interval_ms(120) - 8.333) < 0.01, 'an explicit fps keeps its interval')
+  assert.ok(Math.abs(frame_interval_ms(20) - 50) < 0.01, 'the default frame interval is 50 ms')
 })
 
 await test('every frame presents the last sampled datapoint', async () => {
@@ -86,6 +87,15 @@ await test('the history field advances across frames with constant sensors', asy
   assert.equal(await bar.frame(1.09), true, 'between samples the last datapoint is held')
   assert.equal(bar.model.history.head, 3, 'inside 1/30 s the ring is not pushed again')
   assert.equal(surface.calls, 4)
+})
+
+await test('the default 20 Hz cadence still pushes one column per frame', async () => {
+  const surface = counting_surface()
+  const bar = await constant_bar(surface)
+  await bar.update()
+  for (let frame = 0; frame < 10; frame++) assert.equal(await bar.frame(1 + frame * 0.05), true)
+  assert.equal(bar.model.history.head, 10, 'every 50 ms frame advances the graph by one column')
+  assert.equal(surface.calls, 10, 'every frame presents')
 })
 
 await test('a sensor update lands in the next history sample', async () => {
@@ -161,6 +171,8 @@ await test('the active loop polls faster than the 30 Hz history sample', () => {
   assert.ok(ACTIVE_MS < 1000 / 30, 'the loop must outpace the history sample interval')
   assert.equal(pacing_ms(false, 0, 0), ACTIVE_MS)
   assert.equal(pacing_ms(true, 100 / 3, 10), 24, 'an fps cap waits the remaining interval')
+  assert.equal(pacing_ms(false, 50, 0), 50, 'a capped frame sleeps the whole interval in one wake')
+  assert.equal(pacing_ms(false, 50, 20), 30, 'work inside the interval shortens the sleep')
 })
 
 await test('the bar ring is deeper than the popup ring', () => {

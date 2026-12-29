@@ -62,7 +62,7 @@ export const icons_of = (items) =>
 export const bus_or_error = async (dock, notifications, sni) =>
   !notifications && !(dock && sni) ? new Error('no D-Bus roles are enabled') : connect_bus().catch(the_error)
 export const pacing_ms = (throttled, frame_ms, since) =>
-  throttled ? Math.max(1, Math.ceil(frame_ms - since)) : ACTIVE_MS
+  frame_ms > 0 || throttled ? Math.max(1, Math.ceil(frame_ms - since)) : ACTIVE_MS
 export const connect = async (socket) => {
   const connected = await connect_i3(socket).catch(the_error)
   if (!(connected instanceof Error)) return connected
