@@ -178,8 +178,21 @@ flags:
   --prefix DIR    install prefix (default ~/.local/share/dominux)
   --system        install the systemd units to the system scope
   --no-service    do not touch systemd
+  --manager       install and enable dominux-dm as the display manager
+  --bootsplash    install the dominux boot splash and console quieting
+  --now           start/restart the display manager now (with --manager)
+  --force         install the splash even when plymouth is present
   --yes           assume yes
-  --dry-run       show the plan without writing`,
+  --dry-run       show the plan without writing
+
+  --manager and --bootsplash write to /etc and need root (rerun with sudo).
+  --manager writes the unit and an inline PAM stack (no @include), points
+  display-manager.service at dominux-dm, ensures graphical.target, records
+  the previous manager in /var/lib/dominux/dm.json and is idempotent;
+  dominux dm restore --now rolls it back. --bootsplash leaves plymouth
+  alone unless --force, sets splash in /etc/dominux.json, clears -nosplash
+  from the DM state and adds a GRUB quiet drop-in (then update-grub); remove
+  it with rm and update-grub.`,
   update: `dominux update [flags]
 dominux verify [flags]
 
@@ -194,6 +207,8 @@ flags:
   --force         reinstall the current version
   --version V     install a specific published version
   --prefix DIR    verify an explicit tree (verify)
+  --manager       refresh the display manager after updating
+  --bootsplash    refresh the boot splash after updating
   --dry-run       show the plan without network or writes
 
 environment:
@@ -250,11 +265,16 @@ flags: --prefix DIR   verify an explicit install prefix
 manage the systemd display manager. enable installs the system unit, records
 the resolved previous manager and points display-manager.service at dominux.
 restore/disable put the recorded manager and alias back. The unit runs
-\`dominux dm greeter\`, which owns the X server: it starts it, runs the
-graphical \`dominux greeter\`, writes an MIT-MAGIC-COOKIE-1 authority file under
-/run/dominux, and attaches \`dominux session --attach :N\` as the chosen user.
+\`dominux dm greeter\`, which owns the X server: it starts it with \`-auth\` and
+a cookie, runs the graphical \`dominux greeter\`, writes the
+MIT-MAGIC-COOKIE-1 authority file under /run/dominux, prepares the seat
+directory, and attaches \`dominux session --attach :N --session PROFILE\` as the
+chosen user. The greeter lists human accounts and offers the session chooser
+(dominux, minimal, bare and per-user profiles): TAB/Shift+TAB switches user,
+LEFT/RIGHT switches session, Esc clears the password or closes the power menu.
 Logging out returns to the greeter without restarting the server; without DRM
-or the graphical greeter it falls back to the console picker on the VT.
+or the graphical greeter it errors and exits nonzero instead of falling back to
+a console picker (\`--tui\` keeps the console picker for explicit debugging).
 
 verbs: install, enable, enable-now, make-default, disable, disable-now,
        restore, restore-now, status, uninstall, greeter
@@ -262,28 +282,30 @@ verbs: install, enable, enable-now, make-default, disable, disable-now,
 flags: --graphical  force the graphical loop (persisted by enable)
        --tui        force the console picker (persisted by enable)
        --display :N display for the graphical loop (default :1)
-       --session N  session profile for the graphical loop
+       --session N  initial session profile for the graphical loop
        --now        stop/start the manager as part of the switch
        --json       machine-readable status
        --dry-run    print the install/ln/systemctl commands
        --prefix DIR install prefix for the unit's ExecStart
 
 state: /var/lib/dominux/dm.json (root-owned)`,
-  greeter: `dominux greeter --display :N [--auth FILE]
+  greeter: `dominux greeter --display :N [--auth FILE] [--session NAME]
 
 the graphical login screen. It draws on the X display the display manager owns,
-asks for a user and password, authenticates through rt:auth/PAM and prints
-exactly one JSON line on stdout before exiting:
+asks for a user and password, offers the session chooser, authenticates through
+rt:auth/PAM and prints exactly one JSON line on stdout before exiting:
 
-  {"action":"login","user":"NAME","uid":N,"gid":N}
-  {"action":"console"}
+  {"action":"login","user":"NAME","uid":N,"gid":N,"session":"PROFILE"}
   {"action":"reboot"}
   {"action":"poweroff"}
   {"action":"unavailable"}
 
-Exit 2 (or \`unavailable\`) tells \`dominux dm greeter\` to fall back to the
-console picker on the VT. --auth names the Xauthority file the greeter uses to
-connect; --display is the number of the running server.`,
+TAB switches user, LEFT/RIGHT (or a click on the session row) switches session,
+Esc clears the password or closes the power menu, F10 opens power. Exit 2 (or
+\`unavailable\`) makes \`dominux dm greeter\` log an error and exit nonzero for a
+restart; it never falls back to a console picker. --auth names the Xauthority
+file the greeter uses to connect; --display is the number of the running
+server; --session selects the initial profile.`,
   bundle: `dominux bundle [list|install] [flags]
 
 list prints the host packages behind a profile's components; install runs the

@@ -111,17 +111,25 @@ Profiles are listed by `dominux session --session-list` and by the launcher's
 `dominux dm` installs `/etc/systemd/system/dominux-dm.service` on `tty1` and
 switches the `display-manager.service` symlink to it. `dominux dm greeter` is
 a two-stage boot: it starts the X server itself, writes a root-owned
-MIT-MAGIC-COOKIE-1 file under `/run/dominux`, shows the graphical
-`dominux greeter`, and on `login` hands the cookie to the chosen user and runs
-`dominux session --attach :N` with that user's uid/gid. The session opens the
-PAM session in its own process (service `dominux`, file
-`/etc/pam.d/dominux`). Logging out returns to the greeter without restarting
-the server. Without `/dev/dri/card*`, without the graphical greeter, or after
-a non-zero/`unavailable` greeting, it falls back to the console picker on the
-VT; when PAM or the service file is missing, that picker keeps the `su -l`
-handoff, which asks for the password on the VT. `--graphical`/`--tui` force
-the choice, and `dm enable --graphical|--tui` stores it in
-`/var/lib/dominux/dm.json`.
+MIT-MAGIC-COOKIE-1 file under `/run/dominux` (the server binds
+`/tmp/.X11-unix/X<N>` mode `0777` and runs `-auth cookie`; the DM prepares
+`/run/dominux/seats/seat0` mode `1777` for the session's display state), shows
+the graphical `dominux greeter`, and on `login` hands the cookie to the chosen
+user and runs `dominux session --attach :N --session PROFILE` with that user's
+uid/gid. The greeter lists only human accounts (uid 1000–59999 with a login
+shell) and offers a session chooser (`dominux (i3)`, `minimal`, `bare server`
+plus per-user profiles): `TAB` switches user, `LEFT`/`RIGHT` or a click on the
+session row switches session, `Esc` only clears the password or closes the
+menu. Logging out returns to the greeter without restarting the server. The
+session opens the PAM session in its own process (service `dominux`, file
+`/etc/pam.d/dominux`, generated inline from the host `common-*` stacks with all
+includes expanded and no `@include`). Without `/dev/dri/card*`, without the
+graphical greeter, or after a non-zero/`unavailable` greeting, the DM logs an
+error and exits nonzero instead of falling back to a console picker; the
+console picker runs only when explicitly requested with `--tui` (or
+`graphical: false` in `/var/lib/dominux/dm.json`), where it keeps the `su -l`
+handoff when PAM is unavailable. `--graphical`/`--tui` force the choice, and
+`dm enable --graphical|--tui` stores it in `/var/lib/dominux/dm.json`.
 
 ```sh
 sudo "$(command -v dominux)" dm install          # write the unit only
@@ -132,14 +140,31 @@ sudo "$(command -v dominux)" dm uninstall
 ```
 
 For a system-wide tree under `/opt` (recommended when `/home` is a separate
-filesystem):
+filesystem), `install --manager --bootsplash` writes the unit, switches the
+alias and target, records the previous manager, enables the dominux splash and
+adds the GRUB quiet drop-in in one step:
 
 ```sh
-sudo env "PATH=$PATH" dominux install --prefix /opt/dominux --no-service
-sudo /opt/dominux/current/bin/dominux dm enable --now --prefix /opt/dominux
-/opt/dominux/current/bin/dominux dm status
+sudo env "PATH=$PATH" dominux install --prefix /opt/dominux --no-service \
+     --manager --bootsplash --now
+/opt/dominux/current/bin/dominux dm status --prefix /opt/dominux
 sudo /opt/dominux/current/bin/dominux dm restore --now --prefix /opt/dominux
 ```
+
+`--manager` alone is the same switch without the boot splash; `--now` starts
+or restarts the manager immediately. A second run is idempotent (it keeps the
+first recorded previous manager and leaves current files alone), and
+`dm restore --now` rolls the manager switch back to the recorded previous
+manager, alias and default target. `--bootsplash` skips when plymouth (or
+another dominux splash integration) is already present unless `--force` is
+given; it writes `/etc/dominux.json` (`splash: true`), clears `-nosplash` from
+`/var/lib/dominux/dm.json` and writes
+`/etc/default/grub.d/90-dominux-bootsplash.cfg` when GRUB is installed (then
+runs `update-grub`). To remove the splash: delete the drop-in, run
+`update-grub`, and set `"splash": false` in `/etc/dominux.json`. `--dry-run`
+prints every write and command. `dominux update` keeps the existing manager
+and splash files; pass `--manager`/`--bootsplash` to update to refresh them
+too.
 
 The previous manager (gdm, sddm, lightdm, lxdm, xdm, ly, greetd, …) is recorded
 as its **resolved** unit name plus its unit path in
@@ -151,11 +176,13 @@ command.
 
 The greeter authenticates through `rt:auth`/PAM; in the graphical path the
 password is checked inside the greeter process and the session opens the PAM
-session in its own process. If PAM is unavailable the console picker hands the
-VT to `su`. If a seat manager refuses DRM master to a session started the `su`
-way, log in on a TTY and run `dominux session` instead; the unit can still be
-the graphical default. Selecting **Restore previous display manager** inside
-the console picker schedules the switch in a transient `systemd-run` unit, so
+session in its own process. The PAM service file is generated inline from the
+host `common-*` stacks (includes expanded, no `@include`). If PAM is
+unavailable the explicit `--tui` console picker hands the VT to `su`. If a seat
+manager refuses DRM master to a session started the `su` way, log in on a TTY
+and run `dominux session` instead; the unit can still be the graphical default.
+Selecting **Restore previous display manager** inside the explicit `--tui`
+console picker schedules the switch in a transient `systemd-run` unit, so
 stopping `dominux-dm.service` cannot kill the restore halfway.
 
 ## Input devices and permissions
@@ -180,9 +207,10 @@ them read-only and non-blocking, so the process must be allowed to read them.
   path starts the X server and the graphical greeter as root; the session is
   spawned with the chosen user's uid/gid and opens the PAM session in its own
   process, so `pam_systemd` registers a real logind session on the seat and the
-  device ACL applies. The `su -l` fallback is not a logind session and does not
-  receive the ACL, so on that path the user must still be in the `input` group
-  or the session must be started from a real seat session.
+  device ACL applies. The `su -l` fallback of the explicit `--tui` picker is
+  not a logind session and does not receive the ACL, so on that path the user
+  must still be in the `input` group or the session must be started from a real
+  seat session.
 - **`dominux.service`** is a *user* unit and runs the session as the invoking
   user; the same group/ACL rule applies.
 - **Logind device fds.** The server's `src/seat/logind-bus.js` client asks

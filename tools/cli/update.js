@@ -242,6 +242,14 @@ const install_version = async (stage, version, flags) => {
   return target
 }
 
+const refresh_flags = (flags) => {
+  const extras = []
+  if (flag_set(flags, 'manager')) extras.push('--manager')
+  if (flag_set(flags, 'bootsplash')) extras.push('--bootsplash')
+  if (flag_set(flags, 'force') && flag_set(flags, 'bootsplash')) extras.push('--force')
+  if (flag_set(flags, 'now') && flag_set(flags, 'manager')) extras.push('--now')
+  return extras
+}
 const perform = async (argv, flags) => {
   const latest = await read_latest()
   const requested = requested_version(argv, flags)
@@ -261,6 +269,8 @@ const perform = async (argv, flags) => {
     if (expected) console.log(`would: verify sha256 ${expected}`)
     console.log('would: verify the artifact against latest.json')
     console.log(`would: point ${current_link(data_dir(flags))} at versions/${version}`)
+    const extras = refresh_flags(flags)
+    if (extras.length > 0) console.log(`would: refresh the install with ${extras.join(' ')}`)
     return 0
   }
   if (expected == null) console.warn('dominux: latest.json carries no sha256; relying on the artifact signature')
@@ -301,7 +311,14 @@ const perform = async (argv, flags) => {
   else await stage_binary(stage, archive)
   const target = await install_version(stage, version, flags)
   await remove(stage, { recursive: true }).catch(the_error)
-  const refresh = await spawn([`${target}/bin/dominux`, 'install', '--no-service', '--prefix', data_dir(flags)])
+  const refresh = await spawn([
+    `${target}/bin/dominux`,
+    'install',
+    '--no-service',
+    '--prefix',
+    data_dir(flags),
+    ...refresh_flags(flags),
+  ])
   if (refresh === null || refresh instanceof Error || !refresh.success) {
     throw new Error('the new binary could not finish its install')
   }

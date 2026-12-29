@@ -37,7 +37,7 @@ usage: dominux [command] [flags]
   dm             install or switch the systemd display manager
   greeter        run the graphical login screen (used by the display manager)
   bundle         list or install the host packages for a session profile
-  install        install dominux and its systemd user units
+  install        install dominux, optionally the display manager and boot splash
   update         check for, verify and install a newer release
   verify         check the installed files against the manifest
   service        install/enable/start/stop the systemd units
@@ -46,7 +46,7 @@ usage: dominux [command] [flags]
   version        print the version
   help [command] this text, or one command's usage
 
-flags: --plain  --json  --yes  --force  --dry-run  --now
+flags: --plain  --json  --yes  --force  --dry-run  --now  --manager  --bootsplash
 home:  ${HOMEPAGE_URL}
 `
 const report = (module) => {

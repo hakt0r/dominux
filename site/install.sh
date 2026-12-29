@@ -8,15 +8,21 @@ DATA_DIR=${PREFIX}/share/dominux
 VERSIONS_DIR=${DATA_DIR}/versions
 BIN_DIR=${PREFIX}/bin
 DRY_RUN=0
+INSTALL_FLAGS=
 
 usage() {
   cat <<'EOF'
 dominux installer
 
-usage: install.sh [--dry-run]
+usage: install.sh [--dry-run] [--manager] [--bootsplash] [--now] [--force]
 
   Downloads the latest release manifest, verifies the tarball SHA-256 and
   installs it under ~/.local/share/dominux/versions/<version>.
+
+  --manager      also install and enable the display manager (root)
+  --bootsplash   also install the dominux boot splash (root)
+  --now          start/restart the display manager (with --manager)
+  --force        install the splash even when plymouth is present
 
 environment:
   PREFIX             install prefix (default: ~/.local)
@@ -62,6 +68,7 @@ json_string() {
 for arg in "$@"; do
   case "$arg" in
     --dry-run) DRY_RUN=1 ;;
+    --manager|--bootsplash|--now|--force) INSTALL_FLAGS="$INSTALL_FLAGS $arg" ;;
     -h|--help) usage; exit 0 ;;
     *) die "unknown argument: $arg" ;;
   esac
@@ -224,8 +231,13 @@ if [ "$reported" != "$version" ]; then
   say "warning: $BIN_DIR/dominux reports '${reported:-nothing}', expected $version" >&2
 fi
 
-"$BIN_DIR/dominux" install --no-service --prefix "$DATA_DIR" </dev/null >/dev/null 2>&1 ||
-  say "warning: could not finish the install; run \`dominux install\`" >&2
+if [ -n "$INSTALL_FLAGS" ]; then
+  "$BIN_DIR/dominux" install --no-service --prefix "$DATA_DIR" $INSTALL_FLAGS </dev/null ||
+    say "warning: could not finish the install; run \`dominux install\`" >&2
+else
+  "$BIN_DIR/dominux" install --no-service --prefix "$DATA_DIR" </dev/null >/dev/null 2>&1 ||
+    say "warning: could not finish the install; run \`dominux install\`" >&2
+fi
 
 say ""
 say "installed dominux $version"

@@ -31,37 +31,50 @@ written to `/etc/systemd/system`. It runs the greeter on `/dev/tty1` and is
 linked as `display-manager.service`. `dominux dm enable` records the
 **resolved** previous manager and its unit path in `/var/lib/dominux/dm.json`,
 then `dominux dm disable`/`restore` puts the old unit, alias and
-`systemctl get-default` target back. See [`../docs/CLI.md`](../docs/CLI.md) and
+`systemctl get-default` target back. `dominux install --manager` performs the
+same install and switch after installing the tree, and `--bootsplash` enables
+the server splash (`/etc/dominux.json`, clearing `-nosplash` from the DM state)
+plus a GRUB quiet drop-in; both need root, support `--dry-run`, and are
+idempotent (`--now` starts the manager immediately, `dm restore --now` rolls
+the switch back). The graphical greeter is the only login screen: it lists
+human accounts, offers the `dominux`/`minimal`/`bare` session chooser (`TAB`
+user, `LEFT`/`RIGHT` session), has no `ESC` console action, and the DM fails
+with an error instead of falling back to a console picker unless `--tui` is
+explicitly requested. See [`../docs/CLI.md`](../docs/CLI.md) and
 [`../docs/BUNDLES.md`](../docs/BUNDLES.md).
 
 ## PAM service
 
 The greeter authenticates with `rt:auth` under the service name `dominux`, so
-that name needs a file at `/etc/pam.d/dominux`. The canonical copy is
-[`pam.d/dominux`](./pam.d/dominux):
+that name needs a file at `/etc/pam.d/dominux`. The canonical fallback template
+is [`pam.d/dominux`](./pam.d/dominux), an explicit stack:
 
 ```pam
 #%PAM-1.0
-auth      @include common-auth
-account   @include common-account
-password  @include common-password
-session   @include common-session
+auth       required   pam_unix.so nullok
+account    required   pam_unix.so
+password   required   pam_unix.so obscure sha512
+session    required   pam_unix.so
+session    optional   pam_systemd.so
+session    optional   pam_gnome_keyring.so auto_start
 ```
 
-The `common-*` stacks are the distribution's own, so `pam_unix`, `pam_faillock`
-(when `pam-auth-update` enabled it), the password policy and `pam_systemd` from
-`common-session` apply without dominux duplicating them. Debian ships
-`@include`; Linux-PAM treats it like `include`. On a distribution without
-`common-*` (RHEL/Fedora) use the local equivalents, for example
-`auth include system-auth` and `password include password-auth`.
+`dominux install` and `dominux dm install` generate the installed file
+**inline** instead of copying `@include` lines: `read_pam_service` reads the
+host's `common-auth`/`common-account`/`common-password`/`common-session` (under
+the system root), strips comments, expands every `@include`/`include`, and
+falls back to the template for a missing type or when the host has no
+`common-*` files. The result is one self-contained `/etc/pam.d/dominux` with no
+`@include`, so `pam_unix`, `pam_faillock` and `pam_systemd` follow the
+distribution's policy on Debian and RHEL/Fedora alike.
 
-`dominux install` writes the file to `/etc/pam.d/dominux` when it runs as root
-and prints a warning instead of skipping silently when it does not.
-`dominux dm install` writes it together with the unit. If PAM is unavailable or
-the service file is missing, the greeter keeps the `su -l` handoff, which asks
-for the password on the VT. On the PAM path the greeter authenticates and the
-session process opens the PAM session, so `pam_systemd` registers the session
-against the session's own pid.
+`dominux install` writes the file when it runs as root (or under `--root`) and
+prints a warning instead of skipping silently when it does not. `dominux dm
+install` writes it together with the unit, using the same system root. The
+graphical greeter authenticates and the session process opens the PAM session,
+so `pam_systemd` registers the session against the session's own pid. Only the
+explicit `--tui` console picker keeps the `su -l` handoff when PAM is
+unavailable.
 
 `%h` is the invoking user's home. `DOMINUX_ROOT` points at the `current` version
 so an update only changes what the next service start sees; a running session is

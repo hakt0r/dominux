@@ -14,6 +14,8 @@ const BOOLEANS = new Set([
   'check',
   'system',
   'service',
+  'manager',
+  'bootsplash',
   'nested',
   'headless',
   'no-service',

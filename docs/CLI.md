@@ -42,6 +42,10 @@ usage. Flags accept both `--flag value` and `--flag=value`.
 | `~/.config/dominux/bar.json` | the status bar's height, position, fps, tray and theme |
 | `~/.config/dominux/theme/` | editable copies of the bundled theme assets |
 | `/var/lib/dominux/dm.json` | installed display manager, the resolved previous unit and its path |
+| `/etc/dominux.json` | system config; `splash: true` enables the X-server boot splash |
+| `/etc/pam.d/dominux` | generated PAM stack for the greeter (inlined, no `@include`) |
+| `/etc/systemd/system/dominux-dm.service` | the display-manager unit (`display-manager.service` alias) |
+| `/etc/default/grub.d/90-dominux-bootsplash.cfg` | GRUB quiet drop-in written by `--bootsplash` |
 | `~/.config/dominux/env` | optional systemd environment file |
 | `~/.local/state/dominux/dominux.log` | server/session log |
 | `~/.local/state/dominux/session.lock` | running session record |
@@ -72,10 +76,71 @@ dist/standalone/bin/dominux install --yes
 jsrex run tools/dominux.js install --yes   # source-tree fallback
 ```
 
-`--prefix DIR`, `--system` (units in the system scope), `--no-service` and
-`--dry-run` are supported. An install copies the tree, writes
-`share/dominux/manifest.json` with a SHA-256 per file, and never overwrites a
-version that a live session is using.
+`--prefix DIR`, `--system` (units in the system scope), `--no-service`,
+`--manager`, `--bootsplash`, `--now`, `--force` and `--dry-run` are supported.
+An install copies the tree, writes `share/dominux/manifest.json` with a
+SHA-256 per file, and never overwrites a version that a live session is using.
+Running as root also writes `/etc/pam.d/dominux` from the host's `common-*`
+stacks, inlined into one file (see the display-manager section).
+
+### System integration: `--manager` and `--bootsplash`
+
+Both flags are optional and write to `/etc`, so a system install runs them as
+root. A non-root run installs the tree, changes nothing on the system, and
+prints the exact `sudo ... install` command to rerun.
+
+`--manager` installs and enables the dominux display manager:
+
+- writes `/etc/systemd/system/dominux-dm.service` with `ExecStart` pointing at
+  `<prefix>/current/bin/dominux dm greeter`, and `/etc/pam.d/dominux`
+  (generated inline from the host `common-*` files, never an `@include`);
+- disables the previous display manager, points
+  `/etc/systemd/system/display-manager.service` at `dominux-dm.service`, and
+  ensures the default target is `graphical.target`;
+- records the resolved previous manager, its unit path, whether it was enabled
+  and the old default target in `/var/lib/dominux/dm.json`;
+- leaves the manager enabled for the next boot; add `--now` to start/restart it
+  immediately (this replaces the current graphical session);
+- is idempotent when `dominux-dm.service` is already the current manager: the
+  first recorded previous manager is kept, and a second run reports no changes;
+- rolls back with `sudo dominux dm restore --now --prefix DIR`, which disables
+  `dominux-dm.service` (stopping it with `--now`), re-enables the recorded
+  manager, recreates its `display-manager.service` symlink and restores the
+  saved `systemctl get-default` target.
+
+`--bootsplash` installs the dominux boot splash when no equivalent is present:
+
+- skips if `plymouth` (binary, unit or active service) or another dominux
+  splash unit/config is found; `--force` installs dominux's integration anyway;
+- sets `"splash": true` in `/etc/dominux.json` (creating the file if missing)
+  and removes `-nosplash` from `serverArgs` in `/var/lib/dominux/dm.json`;
+- when `/etc/default/grub` exists, writes
+  `/etc/default/grub.d/90-dominux-bootsplash.cfg` appending
+  `quiet vt.global_cursor_default=0` to `GRUB_CMDLINE_LINUX_DEFAULT`, then runs
+  `update-grub` when present; a second run finds the drop-in already present
+  and does not rewrite it or rerun `update-grub`;
+- does not need an initramfs image: the splash is painted by the X server that
+  `dominux-dm.service` starts before the graphical greeter;
+- `--now` with `--manager` starts the manager immediately; without `--manager`
+  it is ignored. Roll back the manager with `dm restore --now` and the splash
+  with the removal step below;
+- to remove it: `sudo rm -f /etc/default/grub.d/90-dominux-bootsplash.cfg`,
+  `sudo update-grub`, and set `"splash": false` in `/etc/dominux.json`.
+
+Example system-wide install under `/opt` (reproduces a boot splash -> greeter ->
+desktop host):
+
+```sh
+sudo env "PATH=$PATH" dominux install --prefix /opt/dominux --no-service \
+     --manager --bootsplash
+sudo /opt/dominux/current/bin/dominux dm status --prefix /opt/dominux
+```
+
+`--dry-run` prints every file write and `systemctl`/`ln`/`update-grub` command
+without changing anything. `dominux update` refreshes only the installed tree
+and leaves an existing display manager and splash setup in place; pass
+`--manager` or `--bootsplash` to `update` only when you want it to refresh
+those system files too.
 
 ## Update and verify
 
@@ -215,39 +280,61 @@ is a two-stage boot:
    `/var/lib/dominux/dm.json`, default `:1`), waits for
    `/tmp/.X11-unix/X<N>` and writes a root-owned `0600`
    MIT-MAGIC-COOKIE-1 authority file under `/run/dominux`. The server runs
-   with `-auth` and that cookie.
-2. It runs `dominux greeter --display :N --auth FILE`, reads the single JSON
-   line the greeter prints, and on `login` hands the cookie to the user
-   (`chown`, mode `0600`), then starts
+   with `-auth` and that cookie. To let any local client reach the socket while
+   the cookie still gates access, the server binds `/tmp/.X11-unix/X<N>` mode
+   `0777`, and the DM prepares `/run/dominux/seats/seat0` mode `1777` for the
+   per-user display state written by the session. The authority entries keep
+   their cookie bytes across reads (the arena-backed view and the xauth decoder
+   copy them), so the server accepts the greeter and the logged-in session
+   without auth failures.
+2. It runs `dominux greeter --display :N --auth FILE [--session PROFILE]`,
+   reads the single JSON line the greeter prints, and on `login` hands the
+   cookie to the user (`chown`, mode `0600`), then starts
    `dominux session --attach :N --session PROFILE --user NAME` with that
    user's uid/gid, `XAUTHORITY` and the `DOMINUX_PAM_*` variables. The
    session opens the PAM session in its own process, so `pam_systemd`
    registers it against the session pid.
 
+The graphical greeter is the only login screen in the DM. It lists only human
+accounts (uid 1000–59999 with a real login shell; root is used only when no
+human account exists), and offers the session chooser from the built-in
+profiles (`dominux (i3)`, `minimal`, `bare server`) plus any per-user
+`~/.config/dominux/sessions/*.json`. Keys: `TAB`/`Shift+TAB` switches user,
+`LEFT`/`RIGHT` (or a click on the session row) switches session, `F10` opens
+power, `Enter` signs in, `Esc` clears the password or closes the menu. There
+is no `ESC` console action and no `console` protocol result.
+
 When the session ends the DM stops the session's children, returns to the
 greeter **on the same server** and never restarts it. The loop ends on
-`console`, `reboot`, `poweroff` or termination; the server is stopped then.
-`console` isolates `multi-user.target`, so the VT comes back as a text console.
-A greeter that is missing, exits non-zero or prints `unavailable` makes the DM
-stop the server and fall back to the console picker on the VT, which keeps the
-`su -l` handoff when PAM is not available.
+`reboot`, `poweroff` or termination; the server is stopped then with a short
+0.5 s grace, so `systemctl stop dominux-dm` returns quickly. A greeter that is
+missing, exits non-zero or prints `unavailable` makes the DM log an error and
+exit nonzero for a restart; it never falls back to a console picker. The
+console picker is available only when explicitly requested with `--tui` (or
+`graphical: false` in `/var/lib/dominux/dm.json`, persisted by `dm enable`); in
+that mode it keeps the `su -l` handoff when PAM is unavailable.
 
 Graphical mode is the default when `/dev/dri/card*` exists and the greeter is
-installed. `--graphical`/`--tui` (or `graphical: true|false` in
-`/var/lib/dominux/dm.json`, persisted by `dm enable`) override it; `--display`
-and `--session NAME` configure the loop.
+installed. `--graphical`/`--tui` override it; `--display` and `--session NAME`
+configure the loop (the greeter's initial session; the user can still change
+it on the login screen).
 
-`dominux install` writes `/etc/pam.d/dominux` when it runs as root and prints a
-warning when it does not; `dominux dm install` writes it with the unit. The
-file includes the distribution's `common-auth`/`common-account`/
-`common-password`/`common-session` stacks, so password policy, `pam_faillock`
-and `pam_systemd` stay in the distro's hands. In the graphical path the DM
-owns the one `/run/dominux/xauthority-greeter-*` file and hands it to the
-logged-in user; the console picker still writes one entry per session
-(`~/.Xauthority` when it runs as the user, a root-owned `/run/dominux/xauthority-*`
-file when it runs as root) and passes `XAUTHORITY` to the session. A plain
-`dominux session` keeps the server's `-noauth` default; the DM's server runs
-with `-auth` and the cookie.
+`dominux install` writes `/etc/pam.d/dominux` when it runs as root (or under a
+`--root` test tree) and prints a warning when it does not; `dominux dm install`
+writes it with the unit. The file is generated **inline** by `read_pam_service`:
+the host's `common-auth`/`common-account`/`common-password`/`common-session`
+stacks are read under the system root, their comments are stripped and every
+`@include`/`include` is expanded, then the result is written as one explicit
+stack (falling back to the bundled template for a missing type or when no
+`common-*` files exist). The installed file therefore contains no `@include`
+and works with the distro's `pam_unix`, `pam_faillock` and `pam_systemd`
+policies. In the graphical path the DM owns the
+`/run/dominux/xauthority-greeter-*` file and hands it to the logged-in user;
+the explicit `--tui` picker still writes one entry per session (`~/.Xauthority`
+when it runs as the user, a root-owned `/run/dominux/xauthority-*` file when it
+runs as root) and passes `XAUTHORITY` to the session. A plain `dominux session`
+keeps the server's `-noauth` default; the DM's server runs with `-auth` and the
+cookie.
 
 Per-user install (the home directory must be mounted before the DM starts):
 

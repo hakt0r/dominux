@@ -1,6 +1,6 @@
 import { chmod, env, mkdir, readFile, remove, rename, writeFile } from 'rt:io'
 import { STATE_DIR, VERSION } from './paths.js'
-import { run_trimmed } from './exec.js'
+
 import { PAM_PATH, read_pam_service } from './pam.js'
 import { stage_text } from './stage.js'
 import { sha256_file } from './manifest.js'
@@ -29,6 +29,9 @@ import {
   versions_dir,
   write_manifest,
 } from './layout.js'
+import { install_bootsplash } from './install-bootsplash.js'
+import { install_manager } from './install-manager.js'
+import { needs_root, sys_root, under, warn_root } from './system-root.js'
 import { as_true, the_error } from '../../src/async.js'
 const WRAPPER = `#!/bin/sh
 set -eu
@@ -39,7 +42,6 @@ exec "$ROOT/bin/jsrex" run "$ROOT/share/dominux/tools/dominux.js" "$@"
 `
 const exists = async (path) => !((await stat_of(path)) instanceof Error)
 const say = (flags, text) => console.log(flags.dryRun ? `would: ${text}` : text)
-const is_root = async () => (await run_trimmed(['id', '-u'])) === '0'
 const running_version = async (version) => {
   const lock = await read_lock(STATE_DIR)
   return lock !== null && lock.version === version && await pid_alive(lock.pid)
@@ -186,26 +188,41 @@ const install_service = async (flags) => {
     console.warn('dominux: systemd units were not enabled; run `dominux service install`')
   }
 }
-const install_pam = async (flags) => {
+export const install_pam = async (flags) => {
+  const root = sys_root(flags), path = under(root, PAM_PATH)
+  if (await needs_root(flags)) {
+    console.warn(`dominux: not root; ${path} was not installed (run \`sudo dominux dm install\` after this)`)
+    return
+  }
   if (flags.dryRun) {
-    console.log(`would: install ${PAM_PATH} (needs root)`)
+    console.log(`would: install ${path}`)
     return
   }
-  if (!await is_root()) {
-    console.warn(`dominux: not root; ${PAM_PATH} was not installed (run \`sudo dominux dm install\` after this)`)
-    return
-  }
-  const text = await read_pam_service()
+  const text = await read_pam_service({ root })
   if (text instanceof Error) {
-    console.warn(`dominux: ${PAM_PATH} source is missing; PAM login will fall back to su`)
+    console.warn(`dominux: ${path} source is missing; PAM login will fall back to su`)
     return
   }
-  const installed = await stage_text(PAM_PATH, text)
+  await mkdir(path.slice(0, path.lastIndexOf('/'))).catch(the_error)
+  const installed = await stage_text(path, text)
   if (installed instanceof Error) {
-    console.warn(`dominux: could not install ${PAM_PATH}: ${installed.message}`)
+    console.warn(`dominux: could not install ${path}: ${installed.message}`)
     return
   }
-  console.log(`dominux: installed ${PAM_PATH}`)
+  console.log(`dominux: installed ${path}`)
+}
+export const install_system = async (flags = {}) => {
+  const wants_manager = flag_set(flags, 'manager'), wants_splash = flag_set(flags, 'bootsplash')
+  if (!wants_manager && !wants_splash) return 0
+  if (await needs_root(flags)) {
+    warn_root(flags, 'installing the display manager and boot splash')
+    return 0
+  }
+  if (wants_manager) {
+    const code = await install_manager(flags)
+    if (code !== 0) return code
+  }
+  return wants_splash ? await install_bootsplash(flags) : 0
 }
 const run_install = async (flags = {}) => {
   const prefix = data_dir(flags),
@@ -228,7 +245,10 @@ const run_install = async (flags = {}) => {
   await write_install_manifest(staging, meta, { version, flags })
   if (!await publish(staging, prefix, version, flags)) return 1
   await install_pam(flags)
-  if (flags.dryRun) return 0
+  if (flags.dryRun) {
+    await install_system(flags)
+    return 0
+  }
   await mkdir(`${env('HOME') ?? '/'}/.local/bin`).catch(the_error)
   await mkdir(prefix).catch(the_error)
   if (!await instantiate(prefix, version)) {
@@ -237,9 +257,10 @@ const run_install = async (flags = {}) => {
   }
   console.log(`dominux: ${version} installed; run \`dominux doctor\``)
   await install_service(flags)
-  if (flag_set(flags, 'system')) {
+  const integration = await install_system(flags)
+  if (flag_set(flags, 'system') && !flag_set(flags, 'manager')) {
     say(flags, `display manager: sudo ${prefix}/current/bin/dominux dm enable --now --prefix ${prefix}`)
   }
-  return 0
+  return integration
 }
 export const run = async (argv, flags = {}) => run_install(flags)

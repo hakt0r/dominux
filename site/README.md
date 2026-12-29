@@ -60,8 +60,11 @@ release, refuses a SHA-256 mismatch, installs it under
 symlink, and links `~/.local/bin/dominux`.
 
 Overrides: `PREFIX`, `DOMINUX_VERSION`, `DOMINUX_HOMEPAGE`, `DOMINUX_URL`,
-`DOMINUX_SHA256`, `DOMINUX_LATEST_URL`, `--dry-run`. No root is required by
-default. When `DOMINUX_VERSION` names a version other than latest, the
+`DOMINUX_SHA256`, `DOMINUX_LATEST_URL`, `--dry-run`, `--manager`,
+`--bootsplash`, `--now`, `--force`. No root is required by default; `--manager`
+and `--bootsplash` write system files and need root (`--dry-run` prints the
+plan, `--now` starts the display manager, `--force` overrides plymouth
+detection). When `DOMINUX_VERSION` names a version other than latest, the
 installer derives the artifact name from the manifest and reads the digest from
 the published `SHA256SUMS`.
 

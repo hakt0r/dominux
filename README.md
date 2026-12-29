@@ -169,10 +169,21 @@ dominux                  # launcher TUI
 dominux session          # server + profile: i3, theme, launcher, terminal, services
 dominux session --plan   # show the resolved component plan
 dominux dm enable --now  # systemd display manager on tty1
+dominux install --manager --bootsplash  # system-wide DM + boot splash (root)
 dominux update           # verify and swap a release
 dominux doctor           # DRM, Vulkan, libraries, components, install integrity
 dominux service install --now   # systemd user units
 ```
+
+`install --manager --bootsplash [--now]` wires the system display manager and
+boot splash in one step: it writes `dominux-dm.service`, generates
+`/etc/pam.d/dominux` inline from the host `common-*` stacks (no `@include`),
+records the previous manager for `dm restore`, sets `splash: true` in
+`/etc/dominux.json` and adds a GRUB quiet drop-in (`--dry-run` prints every
+write). The graphical greeter lists human accounts and offers the
+`dominux`/`minimal`/`bare` session chooser: `TAB` switches user,
+`LEFT`/`RIGHT` switches session, `Esc` clears the password; the console picker
+runs only when `--tui` is given explicitly.
 
 The installer verifies the release SHA-256 before installing; `update` does the
 same and keeps the old version on any failure. A release is one self-contained

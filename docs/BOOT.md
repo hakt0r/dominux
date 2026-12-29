@@ -19,6 +19,21 @@ desktop packages.
 
 Built by `scripts/make-initramfs.sh` (no `--rootfs`).
 
+## Boot splash on a regular host
+
+The downloaded release does not need the initramfs image to show the splash:
+`dominux-dm.service` starts the dominux X server on tty1 before the graphical
+greeter, and the server paints the splash with `splash: true` (the default).
+`dominux install --manager --bootsplash` (as root, with the same `--prefix`)
+enables that path on a systemd + GRUB host: it installs the display manager,
+writes `/etc/dominux.json` with `"splash": true`, clears `-nosplash` from the
+DM state (`/var/lib/dominux/dm.json`) and adds
+`/etc/default/grub.d/90-dominux-bootsplash.cfg` with `quiet
+vt.global_cursor_default=0` (then `update-grub`). An existing plymouth install
+is detected and left alone unless `--force` is passed. Remove the quieting with
+`rm /etc/default/grub.d/90-dominux-bootsplash.cfg && update-grub` and restore
+`splash` in `/etc/dominux.json` if desired.
+
 ## Stage 2 — the desktop disk
 
 `dist/dominux.img` is a raw ext4 image. It carries the userland:
