@@ -43,7 +43,7 @@ test('a size message keeps the geometry the window was opened at', async () => {
   const opened = open_call(native)
   native.inbox.push('{"type":"size","width":320,"height":180}')
   await host.poll()
-  assert.deepEqual(last_call(native), ['move', 40, 24, opened[4], opened[5]])
+  assert.deepEqual(last_call(native), ['move', opened[2], opened[3], opened[4], opened[5]])
 })
 
 test('an unknown provider closes whatever is open', async () => {

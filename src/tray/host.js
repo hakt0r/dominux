@@ -1,6 +1,6 @@
 import { env } from 'rt:io'
 import { as_false, as_true, noop, the_error } from '../async.js'
-import { menu_document, menu_metrics } from './kit.js'
+import { menu_document, menu_metrics, menu_window_width } from './kit.js'
 import { FIELD_KINDS } from './provider.js'
 import { create_popup } from './popup.js'
 import { mark } from './timing.js'
@@ -21,8 +21,8 @@ const row_count = (model) =>
   )
 export const menu_height = (model, milli = 1000) => {
   const metrics = menu_metrics(milli)
-  return metrics.header + row_count(model) * metrics.row + model.sections.length * metrics.section_pad +
-    (model.footer === '' ? 0 : metrics.footer)
+  return metrics.gutter_top + metrics.header + row_count(model) * metrics.row +
+    model.sections.length * metrics.section_pad + metrics.gutter_bottom
 }
 const output_rect_of = (anchor, screen) => {
   const raw = anchor?.output
@@ -104,21 +104,26 @@ export const create_host = (
   // A page from a replaced menu can still report its size; the sequence keeps it from resizing the new menu.
   const document_of = (model, width) => {
     state.seq += 1
-    return menu_document(model, theme, state.seq, width)
+    return menu_document(model, theme, state.seq, width, { bottom: position === 'bottom' })
   }
   const prefetch = async (document, width, height) => {
     if (typeof popup.prefetch !== 'function') return false
     const done = await Promise.resolve().then(() => popup.prefetch(document, width, height)).catch(as_false)
     return done !== false
   }
+  const bounds_of = () => {
+    if (output !== null && output.width > 0) return { left: output.x, right: output.x + output.width }
+    if (screen_width > 0) return { left: 0, right: screen_width }
+    return null
+  }
   const clamp_x = (x, width) => {
-    const anchor_x = Math.round(Number(x) || 0)
-    if (output === null || !(output.width > 0)) {
-      const right = screen_width > 0 ? Math.max(0, Math.round(screen_width - width)) : null
-      return right === null ? Math.max(0, anchor_x) : Math.max(0, Math.min(anchor_x, right))
-    }
-    const low = output.x
-    return Math.max(low, Math.min(anchor_x, Math.max(low, output.x + output.width - Math.round(width))))
+    const panel_x = Math.round(Number(x) || 0)
+    const window_x = panel_x - metrics.gutter_x
+    const bounds = bounds_of()
+    if (bounds === null) return Math.max(0, window_x)
+    const low = bounds.left + metrics.edge
+    const high = Math.max(low, bounds.right - metrics.edge - Math.round(width))
+    return Math.max(low, Math.min(window_x, high))
   }
   const top_of = (y, height) => {
     const bar = Number(anchor.height) || 0
@@ -210,7 +215,7 @@ export const create_host = (
     const refresh = refresh_of(id)
     const logical_width = logical_width_of(model)
     const document = document_of(model, logical_width)
-    const width = Math.round(logical_width * metrics.ratio)
+    const width = menu_window_width(logical_width, milli)
     const height = window_height() ?? fit_height(menu_height(model, milli))
     const left = clamp_x(x, width)
     const top = top_of(y, height)
@@ -321,7 +326,7 @@ export const create_host = (
     const model = id === null ? null : registry.menu(id)
     if (id !== null && model === null) return false
     const logical_width = model === null ? DEFAULT_WIDTH : logical_width_of(model)
-    const width = Math.round(logical_width * metrics.ratio)
+    const width = menu_window_width(logical_width, milli)
     const height = window_height() ?? fit_height(model === null ? 200 : menu_height(model, milli))
     const key = model === null ? null : menu_key(model)
     const warm_state = state.warm
@@ -331,7 +336,7 @@ export const create_host = (
     ) return as_true()
     const document = model === null
       ? '<!doctype html><html><body></body></html>'
-      : menu_document(model, theme, 0, logical_width)
+      : menu_document(model, theme, 0, logical_width, { bottom: position === 'bottom' })
     const done = await prefetch(document, width, height)
     if (id !== null && done) state.warm = { id, key, document, width, height }
     return done

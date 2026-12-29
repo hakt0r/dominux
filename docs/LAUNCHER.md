@@ -2,8 +2,10 @@
 
 A Quicksilver-shaped launcher for dominux: you type a fragment, the best object
 comes back with its default verb already chosen, and `Tab` walks into the verb
-and then into its argument. The look will be the tray's HTML kit in the WebKit
-popup; everything below the pixels is plain JS with no display dependency.
+and then into its argument. The native surface and the WebKit popup share the
+same dark panel palette, 4/8 px spacing grid, rounded panel, uniform icon box,
+title/detail hierarchy, restrained selection and empty state; everything below
+the pixels is plain JS with no display dependency.
 
 ```
   object pane          action pane         indirect pane
@@ -81,14 +83,36 @@ instead of throwing.
 `desktopEnv` is the session name list used for `OnlyShowIn`; `null` means
 "do not filter", because an entry that says `OnlyShowIn=GNOME` still runs here.
 
+## Super+d
+
+The resident daemon owns the shortcut: at startup `surface.js` looks up every
+keycode carrying keysym `d`, grabs `Mod4` with the Lock and NumLock combinations
+(`Mod4`, `Mod4+Lock`, `Mod4+Mod2`, `Mod4+Lock+Mod2`) on the root window, and the
+hidden loop blocks on the X socket itself (16 ms housekeeping timeout) so the
+window maps without a polling timer. While
+the launcher is open its active `GrabKeyboard` delivers the same combination to
+the launcher window, where `key_event` maps it to a `toggle` event (a plain `d`
+still types); the window hides without quitting the daemon. The override-redirect surface is
+mapped and raised above ordinary windows, presses within 80 ms of the last
+toggle are debounced, and adjacent X keyboard auto-repeat pairs for the Super+d
+keycode are dropped.
+
+The generated i3 `$mod+d` binding is still kept as the fallback for sessions
+where the daemon is absent or its passive grab is refused: it checks the
+daemon's heartbeat and writes the control file directly (no cold CLI start),
+falling back to `dominux launcher toggle` when the heartbeat is stale.
+
 ## Rendering
 
 The window is the launcher's own X11 surface (`surface.js`, `paint.js`): one
 override-redirect window, `GrabKeyboard`, `GetKeyboardMapping` for the keysyms,
 and a `PutImage` of a BGRA frame the view model is rasterised into with the
-bundled Nerd Font. A frame costs **~3 ms** for a full 760×560 window and the
-ranking **~0.6–1.5 ms** over 5,000 objects, so a keystroke lands well under
-10 ms.
+bundled Nerd Font. At 1x the panel is 760 px wide with a 12 px inset, 12 px
+corner radius, 44/58/34 px header/sentence/footer bands and 46 px rows with
+28 px icon boxes. Unknown glyphs fall back to the label monogram; long labels
+and details ellipsize. A frame costs **~0.5 ms** at 1x and **~1.3 ms** at
+2.53x for a full-height window, and the ranking **~0.6–1.5 ms** over 5,000
+objects, so a keystroke lands well under 10 ms.
 
 The WebKit page (`document.js`, `--webkit`) is the same view model rendered by
 WebKitGTK. It is prettier and much slower: `webkit_web_view_get_snapshot` costs
@@ -104,7 +128,7 @@ dominux launcher                  # the window
 … --html --print term             # the WebKit page instead of the native one
 … --webkit                        # draw with WebKit
 … --dump-config
-dominux session                   # $mod+d now runs `dominux launcher`
+dominux session                   # $mod+d toggles the resident launcher
 ```
 
 The launcher is the session's default `$mod+d` command when the tree is run

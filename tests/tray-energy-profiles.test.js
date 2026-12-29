@@ -1,5 +1,5 @@
 // tray energy profiles — the PowerProfiles daemon is preferred; the ACPI
-// platform_profile sysfs is a read-only fallback and never a command.
+// platform_profile sysfs is a writable fallback when permissions allow.
 
 import { assert, test } from 'test:runner'
 import {
@@ -70,6 +70,24 @@ test('the daemon profile list and active profile are read from GetAll', async ()
   })
 })
 
+test('the daemon Profiles list accepts the real capitalized Profile key', async () => {
+  const props = new Map([
+    [
+      'Profiles',
+      [
+        new Map([['Profile', variant('power-saver', 's')]]),
+        new Map([['Profile', variant('balanced', 's')]]),
+        new Map([['Profile', variant('performance', 's')]]),
+      ],
+    ],
+    ['ActiveProfile', 'performance'],
+  ])
+  const profiles = await read_profiles(create_bus({ props }))
+  assert.deepEqual(profiles.profiles.map((entry) => entry.id), ['power-saver', 'balanced', 'performance'])
+  assert.equal(profiles.active, 'performance')
+  assert.equal(profiles.readonly, false)
+})
+
 test('set_profile writes ActiveProfile only for a known daemon profile', async () => {
   const profiles = {
     available: true,
@@ -92,12 +110,34 @@ test('set_profile writes ActiveProfile only for a known daemon profile', async (
   ])
   assert.equal((await set_profile(bus, 'turbo', profiles)).message, 'unknown profile: turbo')
   assert.equal(
-    (await set_profile(bus, 'performance', { ...profiles, source: 'sysfs' })).message,
+    (await set_profile(bus, 'performance', { ...profiles, readonly: true })).message,
     'power profiles are read-only',
   )
 })
 
-test('an absent daemon falls back to the read-only platform profile', async () => {
+test('a sysfs profile is written through the injected platform_profile writer', async () => {
+  const written = []
+  const profiles = {
+    available: true,
+    source: 'sysfs',
+    active: 'balanced',
+    profiles: [{ id: 'balanced', label: 'Balanced' }, { id: 'performance', label: 'Performance' }],
+    readonly: false,
+  }
+  const write = async (id) => {
+    written.push(id)
+    return null
+  }
+  assert.equal(await set_profile(null, 'performance', profiles, { write }), null)
+  assert.deepEqual(written, ['performance'])
+  const denied = await set_profile(null, 'performance', profiles, {
+    write: async () => new Error('permission denied'),
+  })
+  assert.equal(denied.message, 'permission denied')
+  assert.equal((await set_profile(null, 'performance', profiles)).message, 'power profiles are read-only')
+})
+
+test('an absent daemon falls back to the writable platform profile', async () => {
   const bus = create_bus()
   const profiles = await read_profiles(bus, {
     read_fallback: async () => ({ current: 'balanced', choices: ['low-power', 'balanced', 'performance'] }),
@@ -111,8 +151,20 @@ test('an absent daemon falls back to the read-only platform profile', async () =
       { id: 'balanced', label: 'Balanced' },
       { id: 'performance', label: 'Performance' },
     ],
-    readonly: true,
+    readonly: false,
   })
+})
+
+test('a non-writable platform profile falls back read-only', async () => {
+  const profiles = await read_profiles(create_bus(), {
+    read_fallback: async () => ({
+      current: 'balanced',
+      choices: ['low-power', 'balanced', 'performance'],
+      writable: false,
+    }),
+  })
+  assert.equal(profiles.source, 'sysfs')
+  assert.equal(profiles.readonly, true)
 })
 
 test('a present but empty daemon also falls back', async () => {
@@ -122,7 +174,7 @@ test('a present but empty daemon also falls back', async () => {
   })
   assert.equal(profiles.source, 'sysfs')
   assert.equal(profiles.active, 'performance')
-  assert.equal(profiles.readonly, true)
+  assert.equal(profiles.readonly, false)
 })
 
 test('no daemon and no sysfs means no profile rows', async () => {

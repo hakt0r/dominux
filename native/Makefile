@@ -269,7 +269,7 @@ $(BUILD)/popup_%.o: popup/popup_%.c popup/popup.h popup/popup_internal.h dominux
 $(POPUP_LIB): $(POPUP_OBJECTS) $(CURDIR)/popup/popup.map
 	$(CC) $(LDFLAGS_COMMON) -Wl,-soname,$(POPUP_SONAME) \
 		-Wl,--version-script=$(CURDIR)/popup/popup.map \
-		-o $@ $(filter %.o,$^) $(POPUP_PKG_LIBS) -lX11 -pthread
+		-o $@ $(filter %.o,$^) $(POPUP_PKG_LIBS) -lX11 -lXext -pthread
 	if [ -n "$(STRIP)" ]; then $(STRIP) --strip-unneeded $@; fi
 
 $(POPUP_SONAME): $(POPUP_LIB)

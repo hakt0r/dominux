@@ -13,7 +13,6 @@ const bt_model = () =>
 const fixture_model = () =>
   menu({
     title: 'Network',
-    footer: 'nmcli',
     sections: [section('Wi-Fi', [item({ label: 'a' }), item({ label: 'b' })])],
   })
 

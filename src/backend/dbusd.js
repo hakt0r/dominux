@@ -113,6 +113,7 @@ const connection_transport = async (fd, sock_options, max_fds) => {
   if (nonblock instanceof Error) return nonblock
   let closed = false
   const transport = {
+    fd,
     get closed() {
       return closed
     },

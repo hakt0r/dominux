@@ -38,6 +38,11 @@ test('a run with no rows is a no-op, not an error', () => {
   assert.deepEqual(command.key({ type: 'run' }), { changed: false, effect: null })
   assert.deepEqual(command.view().panes[0].rows, [])
 })
+test('a pane reports its full match total before the row limit', () => {
+  const view = harness().view({ row_limit: 2 })
+  assert.equal(view.panes[0].rows.length, 2)
+  assert.equal(view.panes[0].total, OBJECTS.length)
+})
 test('an action bound to one object is hidden from every other object', () => {
   const bound = valid_actions([
     ...ACTIONS,

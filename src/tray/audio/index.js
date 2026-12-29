@@ -10,7 +10,6 @@ const AUDIO_INTERVAL = 1000
 const RECONCILE_MS = 30_000
 const RETRY_MS = 30_000
 const CLOSES = Object.freeze(['sink', 'source', 'profile', 'port'])
-const name_of = (backend) => (typeof backend?.name === 'string' && backend.name !== '' ? backend.name : 'pipewire')
 export const create_audio = ({
   backend = null,
   interval = AUDIO_INTERVAL,
@@ -21,7 +20,6 @@ export const create_audio = ({
   let failure = ''
   let action_failure = ''
   let client = backend
-  let backend_name = name_of(backend)
   let offline = false
   let reconciled = null
   let blocked = 0
@@ -47,7 +45,6 @@ export const create_audio = ({
       return null
     }
     client = made
-    backend_name = name_of(made)
     return client
   }
   const load = async ({ now }) => {
@@ -101,7 +98,7 @@ export const create_audio = ({
       read_levels().then(adopt_levels, the_error)
       return audio_element(state, shown(), levels, offline)
     },
-    menu: () => audio_menu(state, { failure: shown(), expanded, backend: backend_name }),
+    menu: () => audio_menu(state, { failure: shown(), expanded }),
     act,
   })
   return Object.freeze({

@@ -117,7 +117,7 @@ const read_config = (ctx) => {
     socket_mode: scope === 'system' ? 0o666 : 0o600,
     allow_anonymous: parse_bool(env.DOMINUX_DBUS_ALLOW_ANONYMOUS, false),
     allow_unix_fd: requested_fd && max_unix_fds > 0,
-    interval_ms: Number.isFinite(interval) && interval >= 0 ? Math.floor(interval) : 5,
+    interval_ms: Number.isFinite(interval) && interval >= 0 ? Math.floor(interval) : 25,
     machine_id: typeof ctx?.machine_id === 'string' && ctx.machine_id !== ''
       ? ctx.machine_id
       : (env.DOMINUX_MACHINE_ID ?? undefined),

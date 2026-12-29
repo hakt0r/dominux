@@ -56,12 +56,12 @@ test('the host uses the menu model width, scaled by the display ratio', async ()
   const registry = { menu: () => model_of(280), act: async () => true }
   const host = create_host({ registry, popup, milli: 1000 })
   await host.open('x', 40, 24)
-  assert.equal(open_box(popup).width, 280)
+  assert.equal(open_box(popup).width, 280 + 2 * 14)
   assert.ok(open_box(popup).document.includes('--w:280px'))
   const popup2 = fake_popup()
   const host2 = create_host({ registry, popup: popup2, milli: 2000 })
   await host2.open('x', 40, 24)
-  assert.equal(open_box(popup2).width, 560)
+  assert.equal(open_box(popup2).width, (280 + 2 * 14) * 2)
   assert.ok(open_box(popup2).document.includes('--w:280px'))
 })
 
@@ -81,14 +81,14 @@ test('negative output origins clamp instead of forcing x to zero', async () => {
     },
   })
   await host.open('x', -1820, 12)
-  assert.equal(open_box(popup).x, -1820)
+  assert.equal(open_box(popup).x, -1820 - 14)
   await host.open('x', -2000, 12)
   const moved = popup.calls.filter(([name]) => name === 'move').pop()
   assert.equal(moved, undefined, 'a resident update does not move until the frame is ready')
   popup.inbox.push({ type: 'size', seq: host.seq, width: 320, height: 100 })
   await host.poll()
   const box = popup.calls.filter(([name]) => name === 'move').pop()[1]
-  assert.equal(box.x, -1920)
+  assert.equal(box.x, -1920 + 4)
 })
 
 test('a menu clamps against the right edge of its own output, not the screen', async () => {
@@ -109,12 +109,12 @@ test('a menu clamps against the right edge of its own output, not the screen', a
     screen: { width: 3840, height: 1080 },
   })
   await host.open('x', 2000, 12)
-  assert.equal(open_box(popup).x, 2000)
+  assert.equal(open_box(popup).x, 2000 - 14)
   await host.open('x', 3800, 12)
   popup.inbox.push({ type: 'size', seq: host.seq, width: 320, height: 100 })
   await host.poll()
   const box = popup.calls.filter(([name]) => name === 'move').pop()[1]
-  assert.equal(box.x, 1920 + 1920 - 320)
+  assert.equal(box.x, 1920 + 1920 - 4 - (320 + 2 * 14))
 })
 
 test('key messages are forwarded to the offscreen page through __dominux_key', async () => {

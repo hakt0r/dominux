@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 
 #include "popup_internal.h"
+#include <X11/extensions/shape.h>
 
 gboolean dx_snapshot_idle(gpointer data)
 {
@@ -24,7 +25,8 @@ void dx_request_snapshot(void)
     seq = dx_snapshot_seq + 1;
     if (seq == 0) seq = 1;
     dx_snapshot_seq = seq;
-    webkit_web_view_get_snapshot(dx_view, WEBKIT_SNAPSHOT_REGION_VISIBLE, WEBKIT_SNAPSHOT_OPTIONS_NONE, NULL,
+    webkit_web_view_get_snapshot(dx_view, WEBKIT_SNAPSHOT_REGION_VISIBLE,
+                                 WEBKIT_SNAPSHOT_OPTIONS_TRANSPARENT_BACKGROUND, NULL,
                                  dx_on_snapshot, GUINT_TO_POINTER(seq));
 }
 
@@ -57,11 +59,58 @@ void dx_surface_store(cairo_surface_t *surface, guint seq)
     dx_surface = surface;
     dx_surface_seq = seq;
     dx_present_invalidate();
+    dx_shape_sync();
     /* Every announced frame must carry the whole window: the client uploads it
        into a two-slot ring, and a changed-row band alone leaves the other slot's
        untouched rows undefined, which composited as wallpaper on the first
        open. Full frames cost a few MiB per menu event and keep every slot valid. */
     dx_frame_capture(1);
+}
+
+void dx_shape_sync(void)
+{
+    Display *display = dx_xdisplay();
+    Window xid = dx_popup_xid();
+    cairo_surface_t *surface = dx_surface;
+    const unsigned char *data;
+    unsigned char *bits;
+    Pixmap mask;
+    int width;
+    int height;
+    int stride;
+    int row_bytes;
+    int event_base = 0;
+    int error_base = 0;
+    int x;
+    int y;
+
+    if (dx_argb || display == NULL || xid == None || surface == NULL) return;
+    if (!dx_surface_image(surface) || cairo_image_surface_get_format(surface) != CAIRO_FORMAT_ARGB32) return;
+    if (!XShapeQueryExtension(display, &event_base, &error_base)) return;
+    cairo_surface_flush(surface);
+    data = cairo_image_surface_get_data(surface);
+    width = cairo_image_surface_get_width(surface);
+    height = cairo_image_surface_get_height(surface);
+    stride = cairo_image_surface_get_stride(surface);
+    if (data == NULL || width <= 0 || height <= 0 || stride <= 0) return;
+    row_bytes = (width + 7) / 8;
+    bits = g_malloc0((size_t)row_bytes * (size_t)height);
+    if (bits == NULL) return;
+    /* Without an ARGB visual the compositor cannot blend the snapshot's alpha,
+       so shape the window to the opaque panel instead of filling black corners. */
+    for (y = 0; y < height; y++) {
+        const unsigned char *row = data + (size_t)y * (size_t)stride;
+        unsigned char *out = bits + (size_t)y * (size_t)row_bytes;
+        for (x = 0; x < width; x++)
+            if (row[(size_t)x * 4 + 3] >= 128) out[x >> 3] |= (unsigned char)(1u << (x & 7));
+    }
+    mask = XCreateBitmapFromData(display, DefaultRootWindow(display), (const char *)bits, (unsigned)width,
+                                 (unsigned)height);
+    g_free(bits);
+    if (mask == None) return;
+    XShapeCombineMask(display, xid, ShapeBounding, 0, 0, mask, ShapeSet);
+    XFreePixmap(display, mask);
+    XFlush(display);
 }
 
 int dx_surface_fits_window(cairo_surface_t *surface)

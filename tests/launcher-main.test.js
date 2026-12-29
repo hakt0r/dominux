@@ -128,20 +128,20 @@ test('a failing source is skipped, never fatal', async () => {
   assert.deepEqual(catalog.objects.map((object) => object.id), ['cmd:a', 'host:h'])
 })
 test('the window grows with the open panes and is clamped', () => {
-  assert.equal(view_height({ panes: [] }), 180)
+  assert.equal(view_height({ panes: [] }), 220)
   assert.equal(
     view_height({ panes: [pane({ active: true, rows: Array.from({ length: 4 }, () => ({})) })] }),
-    46 + 30 + 34 + 120,
+    24 + 44 + 58 + 34 + 4 * 46,
   )
   const huge = pane({ active: true, rows: Array.from({ length: 100 }, () => ({})) })
-  assert.equal(view_height({ panes: [huge] }), 560)
-  assert.equal(view_height({ panes: [pane({}), pane({ open: false, active: true, rows: [{}] })] }), 180)
+  assert.equal(view_height({ panes: [huge] }), 600)
+  assert.equal(view_height({ panes: [pane({}), pane({ open: false, active: true, rows: [{}] })] }), 220)
 })
 test('view_height shares one sentence band and adds a row per form field', () => {
   const fields = [{ label: 'Name' }, { label: 'PIN' }, { label: 'Note' }, { label: 'Tag' }]
   const form = { index: 0, fields }
   const action = pane({ role: 'action', active: true, rows: [], form })
-  assert.equal(view_height({ panes: [pane({}), action, pane({ role: 'indirect' })] }), 46 + 30 + 34 + 120)
+  assert.equal(view_height({ panes: [pane({}), action, pane({ role: 'indirect' })] }), 24 + 44 + 58 + 34 + 4 * 46)
 })
 test('typing then enter runs the default verb and closes the window', async () => {
   const session = ui([key(0, 0, 'term'), key(KEYVAL.RETURN)])

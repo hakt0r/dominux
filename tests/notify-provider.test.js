@@ -98,7 +98,7 @@ test('the centre menu is a compact newest-first card list with dismiss all', asy
   assert.equal(model.title, 'Notifications')
   assert.equal(model.subtitle, '1 active · 1 unread')
   assert.equal(model.icon, '󰂚')
-  assert.equal(model.footer, '')
+  assert.equal(model.footer, undefined)
   assert.equal(model.width, 340)
   assert.deepEqual(model.sections[0], { title: '', items: [card({ trailing: 'Reply' })] })
   assert.deepEqual(rows(model).slice(-1), [
@@ -107,7 +107,7 @@ test('the centre menu is a compact newest-first card list with dismiss all', asy
       action: 'notify:dismiss-all',
       name: '',
       label: 'Dismiss all',
-      detail: '',
+      detail: '1 notification',
       icon: '󰆴',
       trailing: '',
       more: '',
@@ -142,12 +142,12 @@ test('the context menu exposes Open, Dismiss and the notification actions', asyn
   const context = provider.menu().sections.find((entry) => entry.title === 'Hello')
   assert.deepEqual(context.items.map((entry) => [entry.action, entry.label]), [
     ['notify:open:1', 'Open'],
-    ['notify:dismiss:1', 'Dismiss'],
     ['notify:action:1:reply', 'Reply'],
     ['notify:action:1:default', 'Open'],
+    ['notify:dismiss:1', 'Dismiss'],
   ])
   assert.equal(context.items[0].icon, '󰗽')
-  assert.equal(context.items[1].tone, 'dim')
+  assert.equal(context.items[3].tone, 'dim')
 
   await provider.act('notify:context:1')
   assert.equal(provider.menu().sections.some((entry) => entry.title === 'Hello'), false)
@@ -206,6 +206,7 @@ test('a hinted prompt renders an input form and submit emits the action', async 
   assert.deepEqual(form.items.map((entry) => [entry.kind, entry.action, entry.name, entry.label]), [
     ['secret', '', 'PIN', 'PIN'],
     ['action', `notify:submit:${id}`, '', 'Submit'],
+    ['action', `notify:dismiss:${id}`, '', 'Cancel'],
   ])
 
   await provider.act(`notify:submit:${id}`, { PIN: '1234' })
@@ -225,6 +226,18 @@ test('the centre submit resolves an ask prompt with the form fields', async () =
 
   await provider.act('notify:submit:1', { PIN: '4321' })
   assert.deepEqual(await pending, { PIN: '4321' })
+  assert.equal(service.summary().count, 0)
+})
+
+test('the prompt cancel row dismisses the prompt and resolves null', async () => {
+  const { service, provider } = fixture()
+  await service.start()
+  const pending = service.ask({ title: 'Pair', label: 'PIN', secret: true })
+  const form = provider.menu().sections.find((entry) => entry.title === 'PIN')
+  const cancel = form.items.find((entry) => entry.action === 'notify:dismiss:1')
+  assert.equal(cancel.label, 'Cancel')
+  await provider.act('notify:dismiss:1')
+  assert.equal(await pending, null)
   assert.equal(service.summary().count, 0)
 })
 

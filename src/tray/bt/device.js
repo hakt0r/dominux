@@ -16,14 +16,14 @@ const TYPE_GLYPHS = Object.freeze({
   [OTHER]: FALLBACK_GLYPH,
 })
 export const TYPE_LABELS = Object.freeze({
-  headset: 'headset',
-  speaker: 'speaker',
-  keyboard: 'keyboard',
-  mouse: 'mouse',
-  phone: 'phone',
-  computer: 'computer',
-  gamepad: 'gamepad',
-  [OTHER]: 'device',
+  headset: 'Headset',
+  speaker: 'Speaker',
+  keyboard: 'Keyboard',
+  mouse: 'Mouse',
+  phone: 'Phone',
+  computer: 'Computer',
+  gamepad: 'Gamepad',
+  [OTHER]: 'Device',
 })
 const ICON_TYPES = Object.freeze([
   ['audio-headset', 'headset'],

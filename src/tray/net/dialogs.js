@@ -7,13 +7,12 @@ import {
   signal_tone,
   visible_access_points,
 } from './status.js'
-import { FOOTER, hide_row, ICON, item, menu, section, TITLE, WIDTH } from './model.js'
+import { hide_row, ICON, item, menu, section, TITLE, WIDTH } from './model.js'
 const IPV4_OPTIONS = [['auto', 'Automatic'], ['manual', 'Manual'], ['disabled', 'Disabled']]
 const IPV6_OPTIONS = [['auto', 'Automatic'], ['manual', 'Manual'], ['disabled', 'Disabled'], ['ignore', 'Ignore']]
 const AUTOCONNECT_OPTIONS = [['yes', 'Yes'], ['no', 'No']]
 const ADDRESS_PLACEHOLDER = Object.freeze({ ipv4: '192.168.0.10/24', ipv6: '2a02::10/64' })
-const dialog = (subtitle, sections) =>
-  menu({ title: TITLE, subtitle, icon: ICON, footer: FOOTER, width: WIDTH, sections })
+const dialog = (subtitle, sections) => menu({ title: TITLE, subtitle, icon: ICON, width: WIDTH, sections })
 const select_options = (options, current) =>
   options.map(([value, label]) => ({ value, label, checked: value === current }))
 const field_item = (kind, name, label, value, options = [], placeholder = '') =>

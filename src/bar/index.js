@@ -56,6 +56,7 @@ export const create_bar = async (
     registry = null,
     tray = true,
     dock_width = 0,
+    dock_count = null,
     on_element = null,
     on_icon = null,
     text = null,
@@ -71,7 +72,8 @@ export const create_bar = async (
   let notify_element = initial_elements.find((element) => String(element.id ?? '') === 'notify') ?? null
   let model = bar_model({ sensors: EMPTY_SENSORS, now: new Date(clock()), title, theme, elements: initial_elements })
   let revision = model_key(model), active_menu = '', hover_gauge = null, hover_icon = '', last_sample = -Infinity
-  let shown_gauges = EMPTY_GAUGES, shown_at = null, layout_revision = -1, layout_cache = null
+  let shown_gauges = EMPTY_GAUGES, shown_at = null, layout_revision = -1, layout_dock = null, layout_cache = null
+  let dock_icons = dock_count
   const adopt = (next) => {
     const key = model_key(next)
     if (key === revision) return false
@@ -100,7 +102,7 @@ export const create_bar = async (
   }
   const sampled = () => ({ ...model, history })
   const layout_of = () => {
-    if (layout_revision === revision) return layout_cache
+    if (layout_revision === revision && layout_dock === dock_icons) return layout_cache
     layout_cache = bar_layout({
       width: engine.width,
       height: engine.height,
@@ -108,9 +110,11 @@ export const create_bar = async (
       scale: engine.scale,
       tray,
       dock_width,
+      dock_count: dock_icons,
       text,
     })
     layout_revision = revision
+    layout_dock = dock_icons
     return layout_cache
   }
   const hit_test = (x, y) => {
@@ -179,6 +183,11 @@ export const create_bar = async (
       if (next === active_menu) return
       active_menu = next
       adopt({ ...model, active_menu })
+    },
+    set_dock_count(count = 0) {
+      const next = Math.max(0, Math.trunc(Number(count) || 0))
+      if (next === dock_icons) return
+      dock_icons = next
     },
     set_notify(summary = null) {
       const next = summary === undefined ? null : summary

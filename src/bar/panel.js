@@ -77,7 +77,7 @@ export const create_panel = async (
     owns_notifications = !service_mode && roles.notifications,
     owns_watcher = !service_mode && roles.watcher
   const sni_menus = new Map()
-  const icon_size = target_size({ height: surface.height, milli })
+  const icon_size = target_size({ height: surface.height })
   const icon_theme = env('DOMINUX_ICON_THEME') || 'hicolor', icon_color = config.theme.text ?? '#e7e7f2'
   let watcher = null, tray_source = null, tray_backend = null, host = null
   const icon_resolver = create_theme_resolver({
@@ -101,6 +101,7 @@ export const create_panel = async (
       theme: config.theme,
       display: rect,
       milli,
+      top_inset: surface.height,
       busy: () => host !== null && host.open_id !== null,
       icons: icon_resolver,
       read_file: readFile,

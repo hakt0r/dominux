@@ -128,7 +128,7 @@ test('the menu document stays in logical pixels at every scale', () => {
 test('the menu scrolls its body, not the page, with a themed bar', () => {
   const page = menu_document(menu({ title: 'M', sections: [] }))
   assert.ok(page.includes('main::-webkit-scrollbar'))
-  assert.ok(page.includes('max-height:100vh'))
+  assert.ok(page.includes('max-height:calc(100vh - 22px)'))
   assert.ok(page.includes('overflow-y:auto'))
   assert.ok(page.includes('background:transparent;overflow:hidden'))
 })
@@ -136,5 +136,7 @@ test('the menu scrolls its body, not the page, with a themed bar', () => {
 test('the menu is a rounded panel (the popup has an alpha visual)', () => {
   const page = menu_document(menu({ title: 'M', sections: [] }))
   assert.ok(page.includes('.menu{display:flex'))
-  assert.ok(page.includes('border-radius:8px'))
+  assert.ok(page.includes('border-radius:12px'))
+  assert.ok(page.includes('.frame{display:flex'))
+  assert.ok(page.includes('padding:8px 14px 14px'))
 })

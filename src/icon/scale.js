@@ -2,7 +2,6 @@ import { bytes_of } from './bytes.js'
 const BPP = 4
 const D_HEIGHT = 24
 const D_MILLI = 1000
-const D_PAD = 8
 const D_TARGET = 22
 const D_MIN = 12
 const D_MAX_SIDE = 512
@@ -15,16 +14,18 @@ const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v))
 export const fits_limits = (width, height, max_side, max_pixels) =>
   width <= max_side && height <= max_side && width * height <= max_pixels
 export const target_metrics = (
-  { height = D_HEIGHT, milli = D_MILLI, pad = D_PAD, min = D_MIN, max = D_MAX_SIDE } = {},
+  { height = D_HEIGHT, milli = D_MILLI, pad = null, min = D_MIN, max = D_MAX_SIDE } = {},
 ) => {
   const ratio = clamp(num(milli, D_MILLI) / D_MILLI, 0.1, 8)
-  const room = Math.max(1, num(height, D_HEIGHT) - num(pad, D_PAD))
+  const bar_height = num(height, D_HEIGHT)
+  const inset = pad === null || pad === undefined ? bar_height / 3 : num(pad, bar_height / 3)
+  const room = Math.max(1, bar_height - inset)
   const low = Math.max(1, Math.round(num(min, D_MIN)))
   const high = Math.max(low, Math.round(num(max, D_MAX_SIDE)))
   return Object.freeze({
     size: clamp(Math.round(room * ratio), low, high),
     height: num(height, D_HEIGHT),
-    pad: num(pad, D_PAD),
+    pad: inset,
     milli: Math.round(ratio * D_MILLI),
     ratio,
   })

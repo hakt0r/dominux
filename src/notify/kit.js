@@ -1,5 +1,5 @@
 import { FIELD_KINDS } from '../tray/provider.js'
-import { escape_html, FONT_STACK, menu_document, menu_metrics, theme_vars } from '../tray/kit.js'
+import { escape_html, FONT_STACK, menu_document, theme_vars } from '../tray/kit.js'
 export const TOAST_WIDTH = 320
 export const TOAST_GAP = 12
 export const TOAST_OFFSET = 8
@@ -15,15 +15,27 @@ export const DISMISS_ACTION = '__dismiss'
 
 const BODY_COLUMNS = 40
 const MAX_LINES = 8
-const section_rows = (section) =>
-  (section.title === '' ? 0 : 1) +
-  section.items.reduce((count, entry) => count + (FIELD_KINDS.includes(entry.kind) ? 2 : 1), 0)
-export const centre_height = (model) => {
-  const metrics = menu_metrics(1000)
-  const rows = model.sections.reduce((count, section) => count + section_rows(section), 0)
-  return metrics.header + rows * metrics.row + model.sections.length * metrics.section_pad +
-    (model.footer === '' ? 0 : metrics.footer)
+const CHROME = 22 + 2 + 48 + 16
+const TITLE_HEIGHT = 21.5, ROW_GAP = 2, FIELD_GAP = 10, SECTION_SEP = 17, FIELD_PAD = 16
+const ROW_ONE_LINE = 36, ROW_TWO_LINE = 44.85, FIELD_ONE_LINE = 49.5, FIELD_TWO_LINE = 67.15
+const detail_of = (entry) => String(entry.detail ?? entry.subtitle ?? '')
+const item_height = (entry) =>
+  FIELD_KINDS.includes(entry.kind)
+    ? (detail_of(entry) === '' ? FIELD_ONE_LINE : FIELD_TWO_LINE)
+    : (detail_of(entry) === '' ? ROW_ONE_LINE : ROW_TWO_LINE)
+const section_height = (section) => {
+  const fields = section.items.some((entry) => FIELD_KINDS.includes(entry.kind))
+  const gap = fields ? FIELD_GAP : ROW_GAP
+  const children = (section.title === '' ? 0 : 1) + section.items.length
+  const items = section.items.reduce((total, entry) => total + item_height(entry), 0)
+  const title = section.title === '' ? 0 : TITLE_HEIGHT
+  return title + items + Math.max(0, children - 1) * gap + (fields ? FIELD_PAD : 0)
 }
+export const centre_height = (model) =>
+  Math.ceil(
+    CHROME + model.sections.reduce((total, section, index) =>
+      total + section_height(section) + (index === 0 ? 0 : SECTION_SEP), 0),
+  )
 const action_rows = (actions) => actions.filter((action) => action.key !== DEFAULT_ACTION && action.label !== '')
 const body_text = (body) => String(body ?? '').replace(/<[^>]*>/g, '')
 const body_lines = (body) => {
@@ -94,7 +106,7 @@ export const render_toast = (notification) => `<div class="toast" role="alert">$
 
 const STYLE = `
 :root{${'${theme_vars(theme)}'}--font:${FONT_STACK}}*{box-sizing:border-box}html,body{margin:0;padding:0;background:transparent;overflow:hidden}body{font-family:var(--font);font-size:12.5px;line-height:1.35;color:var(--text);-webkit-font-smoothing:antialiased}
-.toast{width:${TOAST_WIDTH}px;background:var(--panel);border:1px solid var(--border);border-radius:10px;box-shadow:0 14px 34px rgba(0,0,0,.55);overflow:hidden;padding:${TOAST_PAD}px;animation:rise 120ms ease-out}@keyframes rise{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:none}}@media (prefers-reduced-motion:reduce){.toast{animation:none}}
+.toast{width:${TOAST_WIDTH}px;background:var(--panel);border:1px solid var(--border);border-radius:12px;box-shadow:inset 0 1px 0 rgba(255,255,255,.06);overflow:hidden;padding:${TOAST_PAD}px;animation:rise 120ms ease-out}@keyframes rise{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:none}}@media (prefers-reduced-motion:reduce){.toast{animation:none}}
 header{display:flex;align-items:center;gap:8px;height:${TOAST_HEADER}px}.app-ico{flex:none;width:16px;height:16px;border-radius:3px;object-fit:contain;display:inline-flex;align-items:center;justify-content:center}.app-ico.mono{background:rgba(255,255,255,.08);color:var(--dim);font-size:10px;font-weight:700}.app{flex:1;min-width:0;font-size:10.5px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.close{width:20px;height:20px;border:0;border-radius:5px;background:transparent;color:var(--dim);font-size:11px;cursor:pointer}.close:hover{background:rgba(255,255,255,.07);color:var(--text)}
 h1{margin:2px 0;font-size:13px;font-weight:600;line-height:1.3;color:var(--text);word-wrap:break-word}.body{margin-top:2px;color:var(--text);word-wrap:break-word;max-height:${
   MAX_LINES * TOAST_LINE

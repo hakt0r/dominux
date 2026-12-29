@@ -72,7 +72,6 @@ export const menu = (raw = {}) => {
     title: text_of(raw.title),
     subtitle: text_of(raw.subtitle),
     icon: text_of(raw.icon),
-    footer: text_of(raw.footer),
     width: Math.max(220, Math.min(420, Number(raw.width) || 320)),
     sections: Object.freeze(sections.map(section_of)),
   })

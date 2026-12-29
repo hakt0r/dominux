@@ -259,6 +259,7 @@ export const create_command = ({ objects = EMPTY, actions = EMPTY, usage = null,
       query: state.queries[stage],
       cursor: active ? clamp(state.cursors[stage], all.length) : 0,
       chosen: chosen_of(stage),
+      total: all.length,
       rows: active && !forming ? row_models(list, hints_for(list)) : EMPTY,
       form: forming ? form_model(state.form) : null,
     })
@@ -275,6 +276,7 @@ export const create_command = ({ objects = EMPTY, actions = EMPTY, usage = null,
     })
   }
   const key = (event = {}) => {
+    if (event.type === 'toggle') return { changed: false, effect: Object.freeze({ type: 'close' }) }
     if (state.form !== null && state.stage === 1) return form_key(event)
     switch (event.type) {
       case 'query':

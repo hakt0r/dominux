@@ -1,26 +1,36 @@
-const GAUGE_PITCH_RATIO = 28 / 24, GAUGE_BLEND = 1.2
-export const gauge_pitch = (height) => Math.max(20, Math.round(height * GAUGE_PITCH_RATIO))
-export const gauge_zone = (count, height) => (count === 0 ? 0 : Math.ceil(count / 2) * gauge_pitch(height))
-const even = (index) => (index & 1) === 0
-export const gauge_center = (index, height, right) => {
-  const pitch = gauge_pitch(height)
-  return {
-    index,
-    x: right - pitch * Math.floor(index / 2) - pitch / 2,
-    y: height / 2 - 0.5,
-    radius: height * (even(index) ? 0.29 : 0.17),
-    half: height * (even(index) ? 0.105 : 0.021),
-  }
-}
-export const gauge_centers = (count, height, right) =>
-  Array.from({ length: count }, (_, index) => gauge_center(index, height, right))
+export const GAUGE_RADIUS_RATIO = 0.32, GAUGE_HALF_RATIO = 0.07
+export const PROVIDER_RING_RATIO = 0.41, PROVIDER_HALF_RATIO = 0.03
+export const NOTIFY_RING_RATIO = 0.48, NOTIFY_HALF_RATIO = 0.025
+const GAUGE_PITCH_RATIO = 1, GAUGE_BLEND = 1.2
+export const gauge_pitch = (height) =>
+  Math.max(20, Math.round(height * GAUGE_PITCH_RATIO / 2) * 2)
+const gauge_radius = (height) => height * GAUGE_RADIUS_RATIO
+const gauge_half = (height) => Math.max(1, height * GAUGE_HALF_RATIO)
+export const gauge_zone = (count, height) => (count === 0 ? 0 : count * gauge_pitch(height))
+export const gauge_center = (index, height, left) => ({
+  index,
+  x: left + gauge_pitch(height) * (index + 0.5),
+  y: height / 2 - 0.5,
+  radius: gauge_radius(height),
+  half: gauge_half(height),
+})
+export const gauge_centers = (count, height, left) =>
+  Array.from({ length: count }, (_, index) => gauge_center(index, height, left))
+export const provider_ring_half = (height) => Math.max(1, Math.round(height * PROVIDER_HALF_RATIO))
+export const provider_ring_radius = (line_height) => line_height * PROVIDER_RING_RATIO
+export const provider_ring_reach = (height, line_height) =>
+  Math.ceil(provider_ring_radius(line_height) + provider_ring_half(height) + 1)
+export const notify_ring_half = (height) => Math.max(1, Math.round(height * NOTIFY_HALF_RATIO))
+export const notify_ring_reach = (size, height) =>
+  Math.ceil(size * NOTIFY_RING_RATIO + notify_ring_half(height) + 1)
 export const gauge_hit = (slots, x, y) => {
   if (!Number.isFinite(x) || !Number.isFinite(y)) return null
-  let best = null
+  let best = null, nearest = Infinity
   for (const slot of slots) {
-    const distance = Math.hypot(x - slot.x, slot.y - y)
-    if (Math.abs(distance - slot.radius) > slot.half + GAUGE_BLEND) continue
-    if (best === null || Math.abs(distance - slot.radius) < Math.abs(distance - best.radius)) best = slot
+    const distance = Math.hypot(x - slot.x, y - slot.y), reach = slot.radius + slot.half + GAUGE_BLEND
+    if (distance > reach || distance >= nearest) continue
+    best = slot
+    nearest = distance
   }
   return best
 }

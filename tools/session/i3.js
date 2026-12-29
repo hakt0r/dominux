@@ -42,7 +42,16 @@ const FIXED_BINDINGS = [
   'bindsym $mod+a focus parent',
   'bindsym $mod+Shift+c reload',
 ]
-const launcher_binding = (launcher) => (launcher.endsWith(' launcher') ? `${launcher} toggle` : launcher)
+const bundled = (launcher) => launcher.endsWith(' launcher')
+const hotkey_command = (launcher) => {
+  const fallback = `${launcher} toggle`
+  const script = `d="\${DISPLAY:-:0}" && t="\${d#*:}" && t="\${t%%.*}" && ` +
+    `p="\${XDG_RUNTIME_DIR:-/tmp}/dominux/launcher-X\${t}" && c=$(date +%s%N) && ` +
+    `read -r b < "$p.beat" && [ -n "$b" ] && [ $((c/1000000-b)) -lt 8000 ] && ` +
+    `printf "%s toggle\\n" "$c" > "$p.tmp" && mv "$p.tmp" "$p" && exit 0 || exec ${fallback}`
+  return `sh -c '${script}'`
+}
+const launcher_binding = (launcher) => (bundled(launcher) ? hotkey_command(launcher) : launcher)
 const keybindings = (terminal, launcher) => [
   `bindsym $mod+Return exec ${terminal}`,
   `bindsym $mod+d exec ${launcher_binding(launcher)}`,

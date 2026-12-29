@@ -1,13 +1,11 @@
 import { key_event } from './keys.js'
 import { noop, the_null } from '../async.js'
-const VISIBLE_POLL_MS = 1, VISIBLE_WAIT_MS = 8, HIDDEN_WAIT_MS = 500, VIEW_ROW_LIMIT = 48
-const RESCAN_MS = 5 * 60 * 1000, RESCALE_MS = 500
+const VISIBLE_POLL_MS = 1, VISIBLE_WAIT_MS = 8, HIDDEN_WAIT_MS = 16, VIEW_ROW_LIMIT = 48
+const RESCAN_MS = 5 * 60 * 1000, RESCALE_MS = 500, TOGGLE_DEBOUNCE_MS = 80
 
-export const run_warm = async (
-  {
+export const run_warm = async (options = {}) => {
+  const {
     command,
-    surface,
-    painter,
     control,
     perform,
     save,
@@ -20,11 +18,12 @@ export const run_warm = async (
     sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     should_stop = () => false,
     trace = () => {},
-  } = {},
-) => {
+  } = options
+  let surface = options.surface, painter = options.painter, hotkey = options.hotkey === true
   let current = command, shown = false, open = true, scanned = now(), rescaled = 0, refreshing = false, dirty = false
+  let last_toggle = Number.NEGATIVE_INFINITY, x_ready = typeof surface.wait !== 'function'
   const paint = (options) => surface.present(painter.paint(current.view({ row_limit: VIEW_ROW_LIMIT })), options)
-  const idle = (ms) => (typeof control.wait === 'function' ? control.wait(ms) : sleep(ms))
+  const idle = (ms) => (typeof surface.wait === 'function' ? surface.wait(ms) : sleep(ms))
   const adopt = (next) => {
     if (next === null) return
     current = next
@@ -45,6 +44,7 @@ export const run_warm = async (
     const previous = surface
     surface = next.surface
     painter = next.painter
+    if (typeof next.hotkey === 'boolean') hotkey = next.hotkey
     await previous.close().catch(noop)
     return true
   }
@@ -74,7 +74,28 @@ export const run_warm = async (
     const scoped = await Promise.resolve().then(() => browse(effect)).catch(the_null)
     return scoped === null ? false : current.enter_scope(scoped)
   }
+  const allow_toggle = () => {
+    const at = now()
+    if (at - last_toggle < TOGGLE_DEBOUNCE_MS) return false
+    last_toggle = at
+    return true
+  }
+  const hotkey_events = async () => {
+    const messages = await surface.pump()
+    if (messages.length === 0) return false
+    let toggled = false
+    for (const message of messages) {
+      if (message.type !== 'key') continue
+      const event = key_event(message)
+      if (event?.type === 'toggle' && allow_toggle()) toggled = true
+    }
+    if (!toggled) return false
+    if (shown) await hide()
+    else await show()
+    return true
+  }
   const apply = async (event) => {
+    if (event.type === 'toggle' && !allow_toggle()) return { changed: false, keep: true }
     const outcome = current.key(event)
     if (outcome.effect === null) return { changed: outcome.changed, keep: true }
     if (outcome.effect.type === 'browse') return { changed: await browse_effect(outcome.effect), keep: true }
@@ -135,11 +156,18 @@ export const run_warm = async (
       dirty = false
       await paint()
     }
-    if ((shown ? await keys() : 0) > 0) continue
+    const can_pump = typeof surface.wait !== 'function' || x_ready
+    x_ready = false
+    if (shown) {
+      if ((await keys()) > 0) continue
+    } else if (hotkey && can_pump && await hotkey_events()) continue
     const changed = shown
       ? await (typeof surface.wait === 'function' ? surface.wait(VISIBLE_WAIT_MS) : sleep(VISIBLE_POLL_MS))
       : await idle(HIDDEN_WAIT_MS)
-    if (changed === true) continue
+    if (changed === true) {
+      x_ready = true
+      continue
+    }
     if (rebuild !== null && !shown && now() - rescaled > RESCALE_MS) {
       rescaled = now()
       await swap()

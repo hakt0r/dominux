@@ -108,13 +108,13 @@ test('the account element is the user glyph with a session title and no level', 
   assert.equal(element.badge, 0)
 })
 
-test('the menu is one compact section of session actions', async () => {
+test('the menu groups session and power actions in two compact sections', async () => {
   const { provider } = await provider_of()
   const model = provider.menu()
   assert.equal(model.title, 'alice')
   assert.equal(model.subtitle, 'blade')
-  assert.equal(model.sections.length, 1)
-  assert.deepEqual(flat(model).map((entry) => entry.label), ['Lock', 'Log out', 'Suspend', 'Reboot…', 'Power off…'])
+  assert.deepEqual(model.sections.map((entry) => entry.title), ['Session', 'Power'])
+  assert.deepEqual(flat(model).map((entry) => entry.label), ['Lock', 'Log out', 'Suspend…', 'Reboot…', 'Power off…'])
   assert.deepEqual(
     flat(model).map((entry) => entry.action),
     ['account:lock', 'account:logout', 'account:suspend', 'account:reboot', 'account:poweroff'],

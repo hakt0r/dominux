@@ -1,14 +1,14 @@
+import { notify_ring_half, NOTIFY_RING_RATIO, provider_ring_half, provider_ring_radius } from './geometry.js'
 import { icon_box } from './icons.js'
-import { gauge_center } from './geometry.js'
 import { clamp01, level_color, mix } from './theme.js'
-import { bar_layout, left_gap } from './layout.js'
+import { bar_layout, NOTIFY_GLYPH } from './layout.js'
 export { bar_layout }
 const TITLE_COLOR = 'dim'
-const GLYPH_FADE = 0.18, CLOCK_FADE = 0.7
+export const GAUGE_GLYPH_FADE = 0.85
+const CLOCK_FADE = 0.82
 export const MARQUEE_SPEED = 60, MARQUEE_FADE = 48
-const NOTIFY_GLYPH = '󰂚'
 const PULSE_HZ = 0.8, PULSE_BASE = 0.2, PULSE_GAIN = 0.3
-const GAUGE_GLYPHS = { C: '󰍛', M: '󰑭', T: '󰔑' }
+const GAUGE_GLYPHS = { C: '󰍛', M: '󰑭', T: '󰔐' }
 const SEMANTIC_TONES = Object.freeze(['good', 'warn', 'bad'])
 const GLYPH_LIMIT = 1024, RECT_LIMIT = 256, ICON_LIMIT = 32, RING_LIMIT = 16, TOOLTIP_FILL = 0.12, TOOLTIP_INSET = 0.5
 export const pack = (color) => ((color[0] & 0xff) << 16) | ((color[1] & 0xff) << 8) | (color[2] & 0xff)
@@ -26,6 +26,13 @@ const push_glyph = (draws, atlas, character, x, baseline, color, sink = draws.gl
     color,
   })
   return glyph.advance
+}
+const center_glyph = (draws, atlas, character, center_x, center_y, color) => {
+  const glyph = atlas.glyph(character)
+  if (glyph.width === 0 || glyph.height === 0) return
+  const x = Math.round(center_x - glyph.width / 2 - glyph.left)
+  const baseline = Math.round(center_y - glyph.height / 2 + glyph.top)
+  push_glyph(draws, atlas, character, x, baseline, color)
 }
 const push_text = (draws, atlas, value, x, baseline, color, limit = Infinity, sink = draws.glyphs) => {
   let cursor = x
@@ -58,12 +65,12 @@ const push_icon = (draws, slot, icon, size) => {
   })
 }
 const emit_workspaces = (draws, atlas, workspaces, layout, palette, baseline) => {
-  let cursor = layout.left_start
+  let cursor = layout.workspaces_x
   const underline = Math.max(1, Math.round(layout.line_height * 0.06))
   for (const workspace of workspaces) {
-    if (cursor >= layout.title_right) break
+    if (cursor >= layout.right_limit) break
     const color = pack(workspace.urgent ? palette.bad : workspace.focused ? palette.accent : palette.dim)
-    const drawn = push_text(draws, atlas, workspace.label, cursor, baseline, color, layout.title_right)
+    const drawn = push_text(draws, atlas, workspace.label, cursor, baseline, color, layout.right_limit)
     if (workspace.focused && drawn > 0) {
       push_rect(
         draws,
@@ -74,12 +81,18 @@ const emit_workspaces = (draws, atlas, workspaces, layout, palette, baseline) =>
         pack(palette.accent),
       )
     }
-    cursor += drawn + left_gap(layout.line_height)
+    cursor += drawn + layout.workspaces_gap
   }
   return cursor
 }
-const emit_segments = (draws, atlas, segments, layout, baseline, limit) => {
-  let cursor = layout.left_start
+const emit_divider = (draws, layout, palette) => {
+  if (layout.divider_width <= 0) return
+  const height = Math.max(2, Math.round(layout.line_height * 0.6))
+  const y = layout.y + Math.round((layout.line_height - height) / 2)
+  push_rect(draws, layout.divider_x, y, layout.divider_width, height, pack(palette.border))
+}
+const emit_segments = (draws, atlas, segments, start, baseline, limit) => {
+  let cursor = start
   for (const segment of segments) {
     if (cursor >= limit) break
     cursor += push_text(draws, atlas, segment.text, cursor, baseline, pack(segment.color), limit)
@@ -87,25 +100,10 @@ const emit_segments = (draws, atlas, segments, layout, baseline, limit) => {
   return cursor
 }
 const emit_left = (draws, atlas, model, layout, palette, baseline) => {
-  const workspaces = model.workspaces ?? []
-  if (workspaces.length === 0) {
-    return emit_segments(draws, atlas, model.left ?? [], layout, baseline, layout.title_right)
-  }
-  const workspace_limit = Math.min(
-    layout.title_right,
-    layout.left_start + (layout.title_right - layout.left_start) * 0.5,
-  )
-  const end = emit_workspaces(draws, atlas, workspaces, { ...layout, title_right: workspace_limit }, palette, baseline)
-  const gap = left_gap(layout.line_height), separator = end + gap
-  const separator_width = push_text(draws, atlas, '|', separator, baseline, pack(palette.border), layout.title_right)
-  return emit_segments(
-    draws,
-    atlas,
-    model.left ?? [],
-    { ...layout, left_start: separator + separator_width + gap },
-    baseline,
-    layout.title_right,
-  )
+  emit_segments(draws, atlas, model.left ?? [], layout.identity_x, baseline, layout.right_limit)
+  if ((model.workspaces ?? []).length === 0) return
+  emit_divider(draws, layout, palette)
+  emit_workspaces(draws, atlas, model.workspaces, layout, palette, baseline)
 }
 const emit_title = (draws, atlas, title, layout, palette, baseline) => {
   const left = layout.title_left, right = layout.title_right
@@ -136,42 +134,37 @@ const emit_elements = (draws, atlas, layout, model, palette, baseline, height) =
     }
   }
 }
-const emit_icons = (draws, atlas, sni, icons, palette, baseline) => {
+const emit_icons = (draws, atlas, sni, icons, palette) => {
   for (let index = 0; index < sni.slots.length; index++) {
     const slot = sni.slots[index], entry = icons[index]
     if (entry === undefined) continue
+    const center_x = slot.x + slot.size / 2, center_y = sni.y + slot.size / 2
     if (entry.icon === null || entry.icon === undefined) {
       const overlay = entry.overlay ?? entry.attention ?? null
       if (overlay !== null && overlay !== undefined) {
         push_icon(draws, { x: slot.x, y: sni.y }, overlay, slot.size)
         continue
       }
-      const glyph = String(entry.glyph ?? ''), glyph_width = atlas.width_of(glyph)
-      push_text(
-        draws,
-        atlas,
-        glyph,
-        slot.x + Math.max(0, Math.round((slot.size - glyph_width) / 2)),
-        baseline,
-        pack(palette[entry.tone] ?? palette.text),
-        slot.x + slot.size,
-      )
+      const glyph = Array.from(String(entry.glyph ?? ''))[0] ?? ''
+      if (glyph === '') continue
+      center_glyph(draws, atlas, glyph, center_x, center_y, pack(palette[entry.tone] ?? palette.text))
       continue
     }
     push_icon(draws, { x: slot.x, y: sni.y }, entry.icon, slot.size)
   }
 }
-const emit_gauge_glyphs = (draws, atlas, gauges, layout, palette, baseline, height) => {
-  const color = pack(mix(palette.panel, palette.text, GLYPH_FADE))
+const emit_gauge_glyphs = (draws, atlas, gauges, layout, palette) => {
+  const color = pack(mix(palette.panel, palette.text, GAUGE_GLYPH_FADE))
   for (let index = 0; index < gauges.length; index++) {
-    const glyph = GAUGE_GLYPHS[gauges[index].label]
-    if (glyph === undefined) continue
-    const x = Math.round(gauge_center(index, height, layout.gauge_right).x - atlas.width_of(glyph) / 2)
-    push_text(draws, atlas, glyph, x, baseline, color, layout.gauge_right)
+    const slot = layout.gauge_slots[index], glyph = GAUGE_GLYPHS[gauges[index].label]
+    if (slot === undefined || glyph === undefined) continue
+    const ink = atlas.glyph(glyph), outer = slot.radius + slot.half
+    if (ink.width === 0 || ink.height === 0 || ink.width > outer * 2 || ink.height > outer * 2) continue
+    center_glyph(draws, atlas, glyph, slot.x, slot.y, color)
   }
 }
 const emit_rings = (draws, atlas, layout, palette, baseline, height) => {
-  const half = Math.max(1, Math.round(height * 0.035))
+  const half = provider_ring_half(height), radius = provider_ring_radius(layout.line_height)
   for (const slot of layout.slots) {
     if (slot.level === null || slot.level === undefined) continue
     const glyph = atlas.glyph(Array.from(String(slot.text))[0] ?? '')
@@ -180,7 +173,7 @@ const emit_rings = (draws, atlas, layout, palette, baseline, height) => {
     push_ring(draws, {
       x: slot.x + glyph.left + glyph.width / 2,
       y: baseline - glyph.top + glyph.height / 2,
-      radius: Math.max(glyph.width, glyph.height) / 2 + Math.max(1, Math.round(height * 0.05)),
+      radius,
       half,
       color,
       value: clamp01(slot.level),
@@ -189,42 +182,33 @@ const emit_rings = (draws, atlas, layout, palette, baseline, height) => {
 }
 const emit_notify = (draws, atlas, layout, notify, palette, baseline, time, height) => {
   if (layout.notify === null || notify === null) return
-  const glyph_width = atlas.width_of(NOTIFY_GLYPH),
-    x = layout.notify.x + Math.max(0, Math.round((layout.notify.size - glyph_width) / 2))
+  const size = layout.notify.size, center_x = layout.notify.x + size / 2, center_y = layout.notify.y + size / 2
   if (notify.count > 0) {
     const pulse = 0.5 + 0.5 * Math.sin(time * Math.PI * 2 * PULSE_HZ)
     push_ring(draws, {
-      x: layout.notify.x + layout.notify.size / 2,
-      y: layout.notify.y + layout.notify.size / 2,
-      radius: layout.notify.size * 0.48,
-      half: Math.max(1, Math.round(height * 0.025)),
+      x: center_x,
+      y: center_y,
+      radius: size * NOTIFY_RING_RATIO,
+      half: notify_ring_half(height),
       color: mix(palette.panel, palette.neon, PULSE_BASE + PULSE_GAIN * pulse),
       value: 1,
     })
   }
-  push_text(
-    draws,
-    atlas,
-    NOTIFY_GLYPH,
-    x,
-    baseline,
-    pack(palette[notify.tone] ?? palette.text),
-    layout.notify.x + layout.notify.size,
-  )
+  center_glyph(draws, atlas, NOTIFY_GLYPH, center_x, center_y, pack(palette[notify.tone] ?? palette.text))
   if (notify.badge > 0) {
     push_text(
       draws,
       atlas,
       String(notify.badge),
-      x + Math.round(layout.notify.size * 0.55),
+      layout.notify.x + size,
       baseline,
       pack(palette.warn),
-      layout.title_right,
+      layout.notify.x + layout.notify.width,
     )
   }
 }
 const emit_clock = (draws, atlas, layout, palette, baseline) => {
-  if (layout.clock === '' || layout.history_width === 0) return
+  if (layout.clock === '' || layout.clock_width <= 0) return
   push_text(
     draws,
     atlas,
@@ -232,7 +216,7 @@ const emit_clock = (draws, atlas, layout, palette, baseline) => {
     layout.clock_x,
     baseline,
     pack(mix(palette.panel, palette.text, CLOCK_FADE)),
-    layout.history_x + layout.history_limit,
+    layout.clock_x + layout.clock_width,
   )
 }
 const fade_at = (x, right, scale) => {
@@ -254,10 +238,11 @@ const emit_marquee = (draws, atlas, marquee, layout, palette, baseline, time, sc
   return true
 }
 const tooltip_box = (atlas, layout, slot, text, width, height) => {
-  const box_width = Math.min(width, Math.round(atlas.width_of(text) + layout.pad * 2)),
+  const right_limit = layout.dock.width > 0 ? layout.dock.x : width,
+    box_width = Math.min(right_limit, Math.round(atlas.width_of(text) + layout.pad * 2)),
     box_height = Math.min(height, Math.round(layout.line_height + layout.pad))
   return {
-    x: Math.max(0, Math.min(width - box_width, Math.round(slot.x - box_width / 2))),
+    x: Math.max(0, Math.min(right_limit - box_width, Math.round(slot.x - box_width / 2))),
     y: Math.max(0, Math.round((height - box_height) / 2)),
     width: box_width,
     height: box_height,
@@ -322,18 +307,19 @@ export const bar_draws = (
     atlas,
     tray = true,
     dock_width = 0,
+    dock_count = null,
     layout = null,
     time = 0,
     marquee = null,
   },
 ) => {
-  const placed = layout ?? bar_layout({ width, height, model, scale, tray, dock_width, text }),
+  const placed = layout ?? bar_layout({ width, height, model, scale, tray, dock_width, dock_count, text }),
     draws = create_draws(),
     baseline = placed.y + atlas.ascent
   emit_left(draws, atlas, model, placed, palette, baseline)
   emit_elements(draws, atlas, placed, model, palette, baseline, height)
-  emit_icons(draws, atlas, placed.sni, model.icons ?? [], palette, baseline)
-  emit_gauge_glyphs(draws, atlas, model.gauges ?? [], placed, palette, baseline, height)
+  emit_icons(draws, atlas, placed.sni, model.icons ?? [], palette)
+  emit_gauge_glyphs(draws, atlas, model.gauges ?? [], placed, palette)
   emit_rings(draws, atlas, placed, palette, baseline, height)
   emit_notify(draws, atlas, placed, model.notify ?? null, palette, baseline, time, height)
   emit_clock(draws, atlas, placed, palette, baseline)

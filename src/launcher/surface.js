@@ -3,9 +3,11 @@ import { connect } from 'rt:x11'
 import {
   change_window_attributes,
   concat,
+  configure_window,
   create_window,
   CW_OVERRIDE_REDIRECT,
   EVENT_MASK,
+  get_input_focus,
   get_keyboard_mapping,
   grab_keyboard,
   keyboard_mapping,
@@ -17,9 +19,10 @@ import {
 import { pixel_of } from '../bar/x11.js'
 import { load_shim } from '../backend/shim.js'
 import { create_frames } from '../x11p/frames.js'
+import { hotkey_requests, is_toggle_key, ungrab_key } from './hotkey.js'
 import { create_key_translator } from './keymap.js'
-import { the_error } from '../async.js'
-const FIRST_KEYCODE = 8, KEYCODE_COUNT = 248, FALLBACK_BACKGROUND = '#12121d'
+import { as_false, as_true, the_error } from '../async.js'
+const FIRST_KEYCODE = 8, KEYCODE_COUNT = 248, FALLBACK_BACKGROUND = '#08080f'
 export const open_surface = async (
   {
     socket,
@@ -45,17 +48,53 @@ export const open_surface = async (
       create_window({ window, parent: connection.root, x, y, width, height, background: pixel_of(background) }),
       change_window_attributes(window, CW_OVERRIDE_REDIRECT, [1]),
       select_input(window, EVENT_MASK.KEY_PRESS | EVENT_MASK.EXPOSURE),
-      ...(visible ? [map_window(window)] : []),
+      ...(visible ? [map_window(window), configure_window(window, { stack_mode: 0 })] : []),
     ]),
   )
   await canvas.warm().catch(the_error)
-  let mapping = null
+  let mapping = null, hotkey = null
   const translator = create_key_translator()
+  const first_keycode = connection.min_keycode ?? FIRST_KEYCODE
+  const last_keycode = connection.max_keycode ?? (FIRST_KEYCODE + KEYCODE_COUNT - 1)
+  const keycode_count = Math.max(1, Math.min(KEYCODE_COUNT, last_keycode - first_keycode + 1))
   const keymap = async () => {
     if (mapping !== null) return mapping
-    const reply = await connection.roundtrip(get_keyboard_mapping(FIRST_KEYCODE, KEYCODE_COUNT))
-    mapping = { first: FIRST_KEYCODE, ...keyboard_mapping(reply) }
+    const reply = await connection.roundtrip(get_keyboard_mapping(first_keycode, keycode_count))
+    mapping = { first: first_keycode, ...keyboard_mapping(reply) }
     return mapping
+  }
+  const hotkey_packets_for = (bound, build) => {
+    const packets = []
+    for (const keycode of bound.keycodes) {
+      for (const modifiers of bound.modifiers) packets.push(build({ window: connection.root, keycode, modifiers }))
+    }
+    return concat(packets)
+  }
+  const ungrab_hotkey = async () => {
+    if (hotkey === null) return
+    const bound = hotkey
+    hotkey = null
+    await connection.send(hotkey_packets_for(bound, ungrab_key)).catch(the_error)
+  }
+  const grab_hotkey = async () => {
+    if (hotkey !== null) return true
+    const map = await keymap(), wanted = hotkey_requests(map, connection.root)
+    if (wanted.packets.length === 0) return false
+    await connection.send(concat(wanted.packets))
+    const ok = await connection.roundtrip(get_input_focus()).then(as_true, as_false)
+    if (!ok) {
+      await connection.send(hotkey_packets_for(wanted, ungrab_key)).catch(the_error)
+      return false
+    }
+    hotkey = { keycodes: wanted.keycodes, modifiers: wanted.modifiers }
+    return true
+  }
+  const refresh_hotkey = async () => {
+    const previous = hotkey
+    if (previous === null) return
+    hotkey = null
+    await connection.send(hotkey_packets_for(previous, ungrab_key)).catch(the_error)
+    await grab_hotkey().catch(as_false)
   }
   const present = async (frame, options = {}) => {
     const shown = await canvas.present({
@@ -68,21 +107,39 @@ export const open_surface = async (
       top: 0,
     }).catch(the_error)
     if (shown instanceof Error || shown === false) return false
-    const tail = options.map === true ? [map_window(window)] : options.unmap === true ? [unmap_window(window)] : []
+    const tail = options.map === true
+      ? [map_window(window), configure_window(window, { stack_mode: 0 })]
+      : options.unmap === true ? [unmap_window(window)] : []
     if (tail.length > 0) await connection.send(concat(tail))
     return true
   }
   const pump = async () => {
     const messages = []
+    let remapped = false, released = null
     for (const event of await connection.pump()) {
       if (event.type === 34) {
         mapping = null
         translator.reset()
+        remapped = true
+        released = null
         continue
       }
-      if (event.type === 2) messages.push(translator.key(await keymap(), event))
-      else if (event.type === 12 || event.type === 0) messages.push(event)
+      if (event.type === 3) {
+        released = { keycode: event.keycode, time: event.time }
+        continue
+      }
+      if (event.type === 2) {
+        const message = translator.key(await keymap(), event)
+        const repeated = released !== null && is_toggle_key(message.keyval, message.state) &&
+          released.keycode === event.keycode && released.time === event.time
+        released = null
+        if (!repeated) messages.push(message)
+        continue
+      }
+      released = null
+      if (event.type === 12 || event.type === 0) messages.push(event)
     }
+    if (remapped) await refresh_hotkey()
     return messages
   }
   return {
@@ -98,9 +155,12 @@ export const open_surface = async (
       return (await connection.roundtrip(grab_keyboard({ window })))[1] === 0
     },
     ungrab: () => connection.send(ungrab_keyboard()),
+    grab_hotkey,
+    ungrab_hotkey,
     map: () => connection.send(map_window(window)),
     unmap: () => connection.send(unmap_window(window)),
     close: async () => {
+      await ungrab_hotkey()
       await canvas.close().catch(the_error)
       return connection.close()
     },

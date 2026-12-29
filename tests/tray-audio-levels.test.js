@@ -45,7 +45,7 @@ test('normalize_state carries the level snapshot and empty_state has none', () =
 test('the element reports the sink gauge and the channel peaks', () => {
   const state = normalize_state(SNAPSHOT)
   const element = audio_element(state, '', { sink: [0.1, 0.2], source: [0.3, 0.4] })
-  assert.equal(element.text, '󰕾 41')
+  assert.equal(element.text, '󰕾')
   assert.equal(element.level, 0.41)
   assert.deepEqual(element.levels, { sink: [0.1, 0.2], source: [0.3, 0.4] })
   assert.deepEqual(audio_element(state).levels, null)
@@ -53,7 +53,7 @@ test('the element reports the sink gauge and the channel peaks', () => {
 
 test('no sink is a null level even when peaks exist', () => {
   const element = audio_element(normalize_state({}), 'pipewire unavailable', { sink: [1, 1], source: [0, 0] })
-  assert.equal(element.text, '󰖁 --')
+  assert.equal(element.text, '󰖁')
   assert.equal(element.level, null)
   assert.deepEqual(element.levels, { sink: [1, 1], source: [0, 0] })
 })

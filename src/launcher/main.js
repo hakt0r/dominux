@@ -15,14 +15,14 @@ import { open_surface } from './surface.js'
 import { create_trace } from './trace.js'
 import { create_usage, read_usage, save_usage } from './usage.js'
 import { run_warm } from './warm.js'
-import { as_true, the_error, the_null } from '../async.js'
+import { as_false, as_true, the_error, the_null } from '../async.js'
 const WIDTH = metrics_of(1000).width, GUTTER = 24, POLL_MS = 1, POPUP_POLL_MS = 4
 const default_sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 export { parse, read_config, resolve_browse }
 
 export const view_height = (view = {}, milli = 1000) => {
   const metrics = metrics_of(milli), panes = Array.isArray(view.panes) ? view.panes : []
-  let height = metrics.header + metrics.footer + metrics.field
+  let height = metrics.margin * 2 + metrics.header + metrics.footer + metrics.field
   for (const pane of panes) {
     if (pane.active !== true) continue
     height += (pane.rows ?? []).length * metrics.row
@@ -190,16 +190,17 @@ export const run_ui = async (
 
 const open_fitted = async ({ socket, width, height, visible }) => {
   const surface = await open_surface({ socket, width, height, visible }),
-    limit = Math.max(1, surface.screen.width - GUTTER)
-  if (surface.width <= limit) return surface
+    fitted_w = Math.min(width, Math.max(1, surface.screen.width - GUTTER)),
+    fitted_h = Math.min(height, Math.max(1, surface.screen.height - GUTTER))
+  if (fitted_w === width && fitted_h === height) return surface
   await surface.close()
-  return open_surface({ socket, width: limit, height, visible })
+  return open_surface({ socket, width: fitted_w, height: fitted_h, visible })
 }
 const build_command = (catalog, usage) =>
   create_command({ objects: catalog?.objects ?? [], actions: catalog?.actions ?? [], usage })
 const make_painter = async ({ width, height, milli }) => {
-  const typeface = await create_typeface({ height: Math.round(24 * milli / 1000) }),
-    small = await create_typeface({ height: Math.round(20 * milli / 1000) })
+  const metrics = metrics_of(milli), typeface = await create_typeface({ height: metrics.face }),
+    small = await create_typeface({ height: metrics.small })
   return { typeface, painter: create_painter({ width, height, typeface, small, milli }) }
 }
 export const run_resident = async ({ command, usage, config, flags, save, trace = () => {} }) => {
@@ -241,9 +242,12 @@ export const run_resident = async ({ command, usage, config, flags, save, trace 
     if (next === null) return null
     scaled_to = scale.milli
     const made = await make_painter({ width: next.width, height: next.height, milli: scale.milli })
+    const grabbed = await next.grab_hotkey().catch(as_false)
     trace(`rescaled ${scale.milli}`)
-    return { surface: next, painter: made.painter }
+    return { surface: next, painter: made.painter, hotkey: grabbed }
   }
+  const hotkey = await surface.grab_hotkey().catch(as_false)
+  trace(hotkey ? 'hotkey' : 'no hotkey')
   const failure = await run_warm({
     command,
     surface,
@@ -254,6 +258,7 @@ export const run_resident = async ({ command, usage, config, flags, save, trace 
     browse: (effect) => resolve_browse(effect),
     rebuild,
     visible: flags.daemon !== true,
+    hotkey,
     perform: (effect) => perform_effect(effect, config),
     save,
     trace,

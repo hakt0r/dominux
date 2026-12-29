@@ -159,6 +159,7 @@ gboolean dx_on_map(GtkWidget *window, GdkEvent *event, gpointer data)
     dx_pin_background(dx_area);
     if (dx_trace()) g_printerr("dxpopup: MAP xid=%lu\n", (unsigned long)dx_popup_xid());
     dx_watch_focus();
+    dx_shape_sync();
     dx_request_focus();
     dx_grab_seat();
     dx_catcher_show();

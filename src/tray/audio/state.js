@@ -7,8 +7,10 @@ const ROLE_NAME = /HiFi__([A-Za-z0-9]+)__(?:sink|source)/
 const AVAILABILITY = ['unknown', 'no', 'yes']
 const DIRECTIONS = ['input', 'output']
 const STATES = ['error', 'creating', 'suspended', 'idle', 'running']
-const SINK_GLYPH = '󰕾'
-const MUTED_GLYPH = '󰖁'
+export const SINK_GLYPH = '󰕾'
+export const MUTED_GLYPH = '󰖁'
+export const SOURCE_GLYPH = '󰍬'
+export const SOURCE_MUTED_GLYPH = '󰍭'
 const number_of = (value) => (Number.isFinite(Number(value)) ? Number(value) : 0)
 const id_of = (value) => Math.max(0, Math.trunc(number_of(value)))
 const record = (value) => (value !== null && typeof value === 'object' ? value : {})
@@ -131,12 +133,12 @@ export const audio_element = (state, failure = '', levels = undefined, offline =
   const graphic = levels === undefined ? state.levels ?? null : normalize_levels(levels)
   const level = sink === null || offline ? null : sink.percent / 100
   if (sink === null || offline) {
-    return { text: `${MUTED_GLYPH} --`, tone: 'dim', title: failure || 'No audio device', level, levels: graphic }
+    return { text: MUTED_GLYPH, tone: 'dim', title: failure || 'No audio device', level, levels: graphic }
   }
   const name = sink.label || sink.description || sink.name
   const muted = sink.mute ? ' · muted' : ''
   return {
-    text: `${sink.mute ? MUTED_GLYPH : SINK_GLYPH} ${sink.percent}`,
+    text: sink.mute ? MUTED_GLYPH : SINK_GLYPH,
     tone: sink.mute ? 'dim' : sink.percent > 100 ? 'warn' : 'text',
     title: `${name} · ${sink.percent}%${muted}`,
     level,

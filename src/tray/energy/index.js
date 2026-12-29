@@ -2,11 +2,12 @@ import { the_error } from '../../async.js'
 import { create_provider } from '../provider.js'
 import { system_bus } from '../system-bus.js'
 import { read_upower, watch_upower } from './backend.js'
+import { read_governors, set_governor, unavailable_governors } from './governor.js'
 import { acquire_inhibit, call_power, read_logind, release_inhibit, unavailable_logind, watch_sleep } from './logind.js'
 import { read_profiles, set_profile, watch_profiles } from './profiles.js'
 import { summarize } from './model.js'
 import { BACK, DETAILS_ACTION, element_of, menu_of, POWER_ACTION } from './menu.js'
-import { read_charge_threshold } from './sysfs.js'
+import { read_charge_threshold, write_governor as write_sysfs_governor, write_platform_profile } from './sysfs.js'
 const DEFAULT_INTERVAL = 30_000
 const POWER_ACTIONS = Object.freeze(['suspend', 'hibernate', 'reboot', 'poweroff'])
 const CONFIRM_ACTIONS = Object.freeze(['hibernate', 'reboot', 'poweroff'])
@@ -15,6 +16,7 @@ const empty_state = () => ({
   devices: [],
   on_battery: null,
   profiles: { available: false, source: 'none', active: '', profiles: [], readonly: true },
+  governors: unavailable_governors(),
   logind: unavailable_logind(),
   inhibitors: [],
   sources: { upower: false, logind: false },
@@ -23,11 +25,15 @@ const empty_state = () => ({
   failure: '',
   inhibit_fd: null,
 })
+const is_control_action = (action) => action.startsWith('profile:') || action.startsWith('governor:')
 export const create_energy = (options = {}) => {
   const connect = options.connect ?? system_bus
   const close_fd = options.close_fd ?? (() => null)
   const read_threshold = options.read_threshold ?? read_charge_threshold
   const read_profile_sysfs = options.read_profile_sysfs
+  const write_profile = options.write_profile_sysfs ?? ((profile) => write_platform_profile(profile))
+  const read_governor_sysfs = options.read_governor_sysfs
+  const write_governor = options.write_governor_sysfs ?? ((governor) => write_sysfs_governor(governor))
   const interval = options.interval ?? DEFAULT_INTERVAL
   let bus = options.bus instanceof Error ? null : options.bus ?? null
   let state = empty_state()
@@ -49,11 +55,16 @@ export const create_energy = (options = {}) => {
     return value instanceof Error || value === null ? battery : { ...battery, threshold: value }
   }
   const load_offline = async () => {
+    const [profiles, governors] = await Promise.all([
+      read_profiles(null, { read_fallback: read_profile_sysfs }),
+      read_governors({ read_fallback: read_governor_sysfs }),
+    ])
     set_state({
       battery: null,
       devices: [],
       on_battery: null,
-      profiles: await read_profiles(null, { read_fallback: read_profile_sysfs }),
+      profiles,
+      governors,
       logind: unavailable_logind('D-Bus unavailable'),
       inhibitors: [],
       sources: { upower: false, logind: false },
@@ -63,13 +74,18 @@ export const create_energy = (options = {}) => {
     const active = await ensure_bus()
     if (active === null) return load_offline()
     subscribe(active)
-    const profiles = await read_profiles(active, { read_fallback: read_profile_sysfs })
-    const [upower, logind] = await Promise.all([read_upower(active), read_logind(active)])
+    const [profiles, governors, upower, logind] = await Promise.all([
+      read_profiles(active, { read_fallback: read_profile_sysfs }),
+      read_governors({ read_fallback: read_governor_sysfs }),
+      read_upower(active),
+      read_logind(active),
+    ])
     const battery = await with_threshold(summarize(upower.devices, upower.display))
     set_state({
       battery,
       on_battery: upower.on_battery,
       profiles,
+      governors,
       logind,
       inhibitors: logind.inhibitors,
       devices: upower.devices.filter((device) => upower.display === null || device.path !== upower.display.path),
@@ -125,6 +141,24 @@ export const create_energy = (options = {}) => {
     set_state({ inhibit_fd: null })
     return null
   }
+  const apply_profile = async (id) => {
+    const outcome = await set_profile(bus, id, state.profiles, { write: write_profile })
+    if (!(outcome instanceof Error)) set_state({ profiles: { ...state.profiles, active: id } })
+    return outcome
+  }
+  const apply_governor = async (id) => {
+    const outcome = await set_governor(id, state.governors, { write: write_governor })
+    if (!(outcome instanceof Error)) {
+      set_state({
+        governors: {
+          ...state.governors,
+          active: id,
+          policies: state.governors.policies.map((entry) => ({ ...entry, active: id })),
+        },
+      })
+    }
+    return outcome
+  }
   const perform = async (action) => {
     if (action === BACK) {
       const confirming = state.pending !== ''
@@ -137,16 +171,15 @@ export const create_energy = (options = {}) => {
     if (action === 'sleep:inhibit:off') return stop_inhibit()
     if (action.startsWith('power:confirm:')) return power_action(action.slice('power:confirm:'.length), true)
     if (action.startsWith('power:')) return power_action(action.slice('power:'.length), false)
-    if (action.startsWith('profile:')) {
-      const outcome = await set_profile(bus, action.slice('profile:'.length), state.profiles)
-      return outcome instanceof Error ? outcome : null
-    }
+    if (action.startsWith('profile:')) return apply_profile(action.slice('profile:'.length))
+    if (action.startsWith('governor:')) return apply_governor(action.slice('governor:'.length))
     return new Error(`unknown action: ${action}`)
   }
   const act = async (action) => {
-    const outcome = await perform(String(action))
+    const text = String(action)
+    const outcome = await perform(text)
     if (outcome instanceof Error) set_state({ failure: outcome.message, pending: '', expanded: '' })
-    await reload()
+    if (outcome instanceof Error || !is_control_action(text)) await reload()
     return outcome
   }
   return create_provider({

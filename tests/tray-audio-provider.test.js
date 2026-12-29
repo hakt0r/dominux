@@ -148,7 +148,7 @@ test('the provider reads one snapshot and exposes the bar element', async () => 
   assert.equal(provider.title, 'Audio')
   assert.equal(provider.interval, 1000)
   assert.deepEqual(provider.element(), {
-    text: '󰕾 41',
+    text: '󰕾',
     tone: 'text',
     title: 'Speaker · 41%',
     level: 0.41,
@@ -184,7 +184,7 @@ test('the refresh interval throttles the snapshot and reconciles after thirty se
 
 test('a null snapshot keeps the previous state', async () => {
   const { provider, calls } = await provider_of({ snapshot: null })
-  assert.equal(provider.element().text, '󰖁 --')
+  assert.equal(provider.element().text, '󰖁')
   assert.equal(rows(provider.menu())[0].label, 'No audio devices')
   assert.equal(called(calls, 'poll').length, 1)
 })
@@ -249,12 +249,12 @@ test('per-stream mute and volume address the stream node', async () => {
   calls.length = 0
   await provider.act('audio:stream-mute:70')
   assert.deepEqual(calls, [['mute', 70, true]])
-  assert.equal(row_of(provider.menu(), 'audio:more:70').checked, false)
+  assert.equal(row_of(provider.menu(), 'audio:stream-mute:70').checked, false)
   calls.length = 0
   await provider.act('audio:stream-volume:70:-10')
   assert.equal(calls[0][0], 'volume')
   assert.ok(Math.abs(calls[0][2] - volume_of(40)) < 1e-9)
-  assert.equal(row_of(provider.menu(), 'audio:more:70').trailing, '40%')
+  assert.equal(row_of(provider.menu(), 'audio:stream-mute:70').trailing, '40%')
   calls.length = 0
   await provider.act('audio:stream-volume-set:70:50')
   assert.equal(calls[0][2], 0.125)
@@ -323,7 +323,7 @@ test('a backend rejection is shown and survives the next refresh', async () => {
 
 test('a lost backend degrades to the dim placeholder and a bad row', async () => {
   const { provider } = await provider_of({ poll_error: new Error('pipewire lost') })
-  assert.equal(provider.element().text, '󰖁 --')
+  assert.equal(provider.element().text, '󰖁')
   assert.equal(provider.element().tone, 'dim')
   assert.equal(failure_of(provider.menu()).label, 'pipewire lost')
 })

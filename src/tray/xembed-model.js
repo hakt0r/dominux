@@ -11,7 +11,10 @@ export const drawn_from = (modal, shown, preferred, focused) => {
   return focused !== null && shown.includes(focused) ? focused : shown[0]
 }
 const icon_size_of = (width, height) =>
-  Math.max(1, Math.min(status_metrics({ height }).dock_slot, Math.max(0, Math.round(width)) || 1))
+  Math.max(
+    1,
+    Math.min(status_metrics({ height, dockWidth: width }).dock_slot, Math.max(0, Math.round(width)) || 1),
+  )
 const geometry_of = ({ width = 96, height = 24 } = {}) => {
   const dock_width = Math.max(0, Math.round(width))
   const dock_height = Math.max(1, Math.round(height))

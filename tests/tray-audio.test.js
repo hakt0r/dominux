@@ -144,14 +144,14 @@ const with_volume = (id, volume, extra = {}) => ({
   nodes: SNAPSHOT.nodes.map((entry) => (entry.id === id ? { ...entry, volume, ...extra } : entry)),
 })
 
-test('the bar element is a glyph, a cubic percent, the device title and the gauge level', () => {
+test('the bar element is an icon-only glyph carrying the device title and gauge level', () => {
   const element = audio_element(state_of())
-  assert.equal(element.text, '󰕾 41')
+  assert.equal(element.text, '󰕾')
   assert.equal(element.tone, 'text')
   assert.equal(element.title, 'Speaker · 41%')
   assert.equal(element.level, 0.41)
   assert.equal(element.levels, null)
-  assert.equal(audio_element(state_of(with_volume(63, 1, { mute: true }))).text, '󰖁 100')
+  assert.equal(audio_element(state_of(with_volume(63, 1, { mute: true }))).text, '󰖁')
   assert.equal(audio_element(state_of(with_volume(63, 1, { mute: true }))).tone, 'dim')
   assert.equal(audio_element(state_of(with_volume(63, 3))).tone, 'warn')
   assert.equal(audio_element(state_of(with_volume(63, 3))).level, 1.44)
@@ -159,37 +159,51 @@ test('the bar element is a glyph, a cubic percent, the device title and the gaug
 
 test('no output device is a dim placeholder carrying the failure and no gauge', () => {
   const element = audio_element(normalize_state({}), 'pipewire unavailable')
-  assert.equal(element.text, '󰖁 --')
+  assert.equal(element.text, '󰖁')
   assert.equal(element.tone, 'dim')
   assert.equal(element.title, 'pipewire unavailable')
   assert.equal(element.level, null)
   assert.equal(element.levels, null)
 })
 
-test('the collapsed menu is two meters, two mutes, one row per stream and one devices row', () => {
+test('the collapsed menu is two meters, one row per stream and one devices row', () => {
   const model = audio_menu(state_of())
   const flat = rows(model)
   assert.equal(model.title, 'Audio')
   assert.equal(model.icon, '󰕾')
   assert.equal(model.subtitle, 'Speaker · 41%')
+  assert.equal(model.footer, undefined)
   assert.ok(flat.length <= 12, `collapsed budget, got ${flat.length} rows`)
-  assert.equal(flat.length, 8)
+  assert.equal(flat.length, 6)
   assert.equal(flat.filter((entry) => entry.kind === 'meter').length, 2)
-  assert.equal(flat.filter((entry) => entry.action === 'audio:more:70').length, 1)
+  assert.equal(flat.filter((entry) => entry.action === 'audio:stream-mute:70').length, 1)
   assert.equal(row_of(model, 'audio:devices').label, 'Devices (4)')
+  assert.equal(row_of(model, 'audio:devices').detail, '2 outputs · 2 inputs')
 })
 
-test('the output and input meters carry the route, level and mute toggle', () => {
+test('the output and input meters carry the route, level and integrated mute state', () => {
   const model = audio_menu(state_of())
   const meters = rows(model).filter((entry) => entry.kind === 'meter')
   const output = meters.find((entry) => entry.label === 'Output')
-  assert.deepEqual([output.detail, output.trailing, output.value, output.tone], ['Speaker', '41%', 0.41, 'text'])
+  assert.deepEqual(
+    [output.detail, output.trailing, output.value, output.tone, output.icon, output.action],
+    ['Speaker', '41%', 0.41, 'text', '󰕾', 'audio:mute'],
+  )
   const input = meters.find((entry) => entry.label === 'Input')
-  assert.deepEqual([input.detail, input.trailing, input.value], ['Digital Microphone', '90%', 0.9])
-  assert.equal(row_of(model, 'audio:mute').kind, 'toggle')
+  assert.deepEqual(
+    [input.detail, input.trailing, input.value, input.icon, input.action],
+    ['Digital Microphone', '90%', 0.9, '󰍬', 'audio:mute:source'],
+  )
+  assert.equal(row_of(model, 'audio:mute').kind, 'meter')
   assert.equal(row_of(model, 'audio:mute').checked, false)
-  assert.equal(row_of(model, 'audio:mute:source').kind, 'toggle')
+  assert.equal(row_of(model, 'audio:mute:source').kind, 'meter')
   assert.equal(row_of(model, 'audio:mute:source').checked, false)
+  const muted = audio_menu(state_of(with_volume(63, 1, { mute: true })))
+  const muted_output = rows(muted).find((entry) => entry.label === 'Output')
+  assert.equal(muted_output.icon, '󰖁')
+  assert.equal(muted_output.tone, 'dim')
+  assert.equal(muted_output.checked, true)
+  assert.equal(muted.subtitle, 'Speaker · 100%')
 })
 
 test('no global volume steps live in the collapsed menu', () => {
@@ -204,33 +218,38 @@ test('one app stream is one row with media and state, not three rows', () => {
   const model = audio_menu(state_of())
   const streams = rows(model).filter((entry) => /^audio:more:\d+$/.test(entry.more))
   assert.equal(streams.length, 3)
-  const firefox = row_of(model, 'audio:more:72')
+  const firefox = row_of(model, 'audio:stream-mute:72')
   assert.equal(firefox.label, 'Firefox')
   assert.equal(firefox.detail, 'Audio · running')
   assert.equal(firefox.trailing, '100%')
   assert.equal(firefox.checked, true)
   assert.equal(firefox.more, 'audio:more:72')
-  const music = row_of(model, 'audio:more:71')
+  const music = row_of(model, 'audio:stream-mute:71')
   assert.equal(music.detail, 'Song · suspended')
   assert.equal(music.tone, 'dim')
 })
 
-test('a muted stream is visibly off', () => {
+test('a muted stream is visibly off without a text label', () => {
   const model = audio_menu(state_of(with_volume(70, 0.125, { mute: true })))
-  assert.equal(row_of(model, 'audio:more:70').checked, false)
-  assert.equal(row_of(model, 'audio:more:70').tone, 'dim')
+  assert.equal(row_of(model, 'audio:stream-mute:70').checked, false)
+  assert.equal(row_of(model, 'audio:stream-mute:70').tone, 'dim')
+  assert.equal(row_of(model, 'audio:stream-mute:70').icon, '󰖁')
+  assert.equal(row_of(model, 'audio:stream-mute:70').detail, 'Video · running')
+  const labels = rows(model).map((entry) => `${entry.label} ${entry.detail}`)
+  assert.ok(labels.every((text) => !/muted/i.test(text)), 'mute state is an icon, not text')
 })
 
-test('a stream expands to volume steps, mute and Back within the budget', () => {
+test('a stream expands to volume steps and Back within the budget', () => {
   const model = expanded(state_of(), 'stream:72')
   const flat = rows(model)
-  assert.equal(flat.length, 12)
+  assert.equal(flat.length, 9)
   assert.ok(flat.length <= 12, `expanded budget, got ${flat.length} rows`)
   assert.equal(row_of(model, 'audio:stream-volume:72:-5').label, 'Volume -5%')
   assert.equal(row_of(model, 'audio:stream-volume:72:5').label, 'Volume +5%')
   assert.equal(row_of(model, 'audio:stream-mute:72').kind, 'toggle')
+  assert.equal(row_of(model, 'audio:stream-mute:72').icon, '󰕾')
   assert.equal(row_of(model, 'audio:collapse').label, 'Back')
-  assert.equal(row_of(model, 'audio:more:70').checked, true)
+  assert.equal(row_of(model, 'audio:stream-mute:70').checked, true)
 })
 
 test('Devices expands to every sink and source radio plus Back', () => {
@@ -304,6 +323,9 @@ test('the audio model renders through the shared kit without escaping actions', 
   assert.ok(body.includes('data-action="audio:mute"'))
   assert.ok(body.includes('data-action="audio:more:72"'))
   assert.ok(body.includes('data-action="audio:devices"'))
+  assert.ok(!body.includes('<footer'))
+  assert.ok(!body.includes('>Mute<'))
+  assert.ok(body.includes('role="button" tabindex="0" data-row="true"'))
 })
 
 test('a failure is a bad row above the body and an empty state stays readable', () => {

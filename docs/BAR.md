@@ -1,7 +1,8 @@
 # The bar
 
-The bundled status strip: i3 workspaces, the focused window title, user@host,
-GPU-drawn sensor gauges, the tray elements, docked XEmbed icons and the clock.
+The bundled status strip: user@host, the session menu, i3 workspaces, the
+focused window title, the flowing sensor history, the clock, GPU-drawn sensor
+gauges, the tray elements, docked XEmbed icons and StatusNotifierItems.
 Deliberately smaller than the reference projects — no toolkit dependency, no
 layer-shell protocol, no config language.
 
@@ -24,10 +25,54 @@ run
      └─ src/tray/*           providers, menus and the XEmbed system tray
 ```
 
+## Layout
+
+The strip reads left to right in six zones:
+
+1. **Left cluster** — the session (`account`) icon flush against the left padding,
+   then `user@host`, a thin divider, and the i3 workspaces. The session icon is
+   rendered and hit-tested at its left-cluster position; the remaining providers
+   stay right-aligned in the tray.
+2. **Title centre** — the focused window title (or notification marquee), centred
+   in the actual free span between the left cluster and the monitoring cluster.
+3. **History graph** — up to 256 flowing columns plus the live peak bar.
+4. **Clock** — its own clear slot after the graph; `day time` when it fits, the
+   time alone when space is tight, and omitted before it would crush the graph.
+5. **Gauges** — distinct circular rings in order CPU, memory, temperature.
+6. **Right tray** — StatusNotifierItem icons, the XEmbed dock when it has icons,
+   then audio, bluetooth, network and energy providers, with the notification
+   bell as the rightmost item.
+
+Spacing is a height-relative grid: `unit = round(height / 6)` (4 px at the 24 px
+reference height, 10 px at the 61 px HiDPI bar), used for the left/right padding
+and intra-cluster gaps. Inter-cluster spacing is `max(unit, round(height / 3))`
+(8 px at the reference height). Every position and icon size is rounded to whole
+pixels. The layout object (`dominux bar --dump-layout`) exposes the computed
+`left_end`, `title_left`/`title_right`, `history_x`/`history_width`,
+`clock_x`/`clock_width`, `gauge_left`/`gauge_right`, `gauge_slots`, `sni`, `dock`,
+`notify` and provider `slots`.
+
+Gauges sit directly left of the right tray with one inter-cluster gap; the
+XEmbed dock is sized dynamically to its occupied icon slots (zero width when
+empty), so the spare width flows into the title centre instead of leaving a dead
+band. The notification bell is the rightmost bar item, after the provider strip,
+and its pulse ring and badge fit inside the right padding. The notification
+centre and toasts are anchored to the right edge of the panel output.
+
+Gauges share one diameter (`0.32 × height`), stroke half-width (`0.07 × height`)
+and an even pitch (one gauge per `height` px). The WGSL shader paints a dim tinted
+track for every gauge, an anti-aliased level arc with rounded end caps, and the
+CPU/MEM/TEMP Nerd-Font glyph is optically centred at high contrast inside the
+ring. Hovering or clicking anywhere on the ring disc picks the gauge and shows
+its tooltip, clamped clear of the dock child window; provider level rings share
+one uniform badge radius and stay inside the right padding.
+
 ## Tray
 
-The right side of the bar is the tray: the network, bluetooth and energy
-elements, then the icon dock, then the clock. See [`TRAY.md`](./TRAY.md) for the
+The right side of the bar is the tray: the audio, bluetooth, network and energy
+elements, then the notification bell at the right edge, with the XEmbed dock and
+StatusNotifierItem icons left of the providers; the history graph, clock and
+gauges sit just left of the tray. See [`TRAY.md`](./TRAY.md) for the
 provider contract and [`TRAY-POPUP.md`](./TRAY-POPUP.md) for the menu host.
 
 * `src/tray/dock.js` owns the `_NET_SYSTEM_TRAY_Sn` selection and reparents
@@ -51,8 +96,8 @@ provider contract and [`TRAY-POPUP.md`](./TRAY-POPUP.md) for the menu host.
 ## The shader
 
 `src/bar/gpu.js` compiles one WGSL compute shader and dispatches one invocation
-per pixel. It draws **everything**: the panel, the load history, the gauge arcs
-and their faded Nerd-Font watermarks, the underline rects, every glyph and every
+per pixel. It draws **everything**: the panel, the load history, the gauge tracks
+and level arcs, the provider rings, the underline rects, every glyph and every
 SNI icon. The result goes into a storage buffer; wgpu (Vulkan backend) copies it
 to a mapped staging buffer and only that readback is touched by JS.
 
@@ -123,12 +168,15 @@ raw X11 wire protocol over the native shim: no libX11, no GTK, no layer-shell.
 
 ```json
 {
+  "version": 2,
   "height": 24,
   "fps": 20,
   "scale": null,
   "width": 0,
   "position": "top",
   "tray": true,
+  "dock": true,
+  "tray_mode": "auto",
   "dock_width": 96,
   "notifications": true,
   "sni": true,
@@ -136,18 +184,27 @@ raw X11 wire protocol over the native shim: no libX11, no GTK, no layer-shell.
 }
 ```
 
+New files carry `"version": 2`. Configs written before that version without a
+`version` field are migrated on load: a legacy `"fps": 0` (the old auto-generated
+panel-rate default) becomes the current 20 Hz default, while explicit values such
+as `"fps": 30` are kept. To request the panel-driven rate on a current config,
+keep `"version": 2` and set `"fps": 0` (or pass `--fps 0` on the CLI).
+
 | Key | Meaning |
 | --- | --- |
+| `version` | config schema version (`2`); files without it are legacy |
 | `height` | strip height in pixels, 8–128 |
-| `fps` | animation and redraw rate in Hz, 0 follows the panel (default 20) |
+| `fps` | animation and redraw rate in Hz; default 20, `0` follows the panel (current-version configs/CLI) |
 | `scale` | text scale; `null` follows the height (Nerd Font size 13 at 24 px) |
 | `width` | strip width; `0` is the full screen |
 | `position` | `top` or `bottom` |
 | `tray` | draw the net/bt/energy elements and own the icon dock |
-| `dock_width` | pixels reserved for XEmbed icons; `0` disables docking |
+| `dock` | own the XEmbed dock role |
+| `tray_mode` | `auto`, `embedded` or `service` |
+| `dock_width` | maximum pixels reserved for XEmbed icons (occupied slots only); `0` disables docking |
 | `notifications` | own `org.freedesktop.Notifications` and show toasts |
 | `sni` | own `org.kde.StatusNotifierWatcher` and draw StatusNotifierItems |
-| `theme` | any of `bg`, `panel`, `border`, `accent`, `text`, `dim`, `violet`, `good`, `warn`, `bad` as `#rrggbb` |
+| `theme` | any of `bg`, `panel`, `border`, `accent`, `text`, `dim`, `violet`, `good`, `warn`, `bad`, `neon` as `#rrggbb` |
 
 CLI flags override the file. An unreadable or invalid file logs one line and
 falls back to defaults; the bar still starts.
@@ -178,8 +235,11 @@ started at all. i3 manages the dominux window as a dock and reserves the strut.
 | battery | `/sys/class/power_supply/*/capacity` and `status` |
 | user / host | `$USER` and `/proc/sys/kernel/hostname` |
 
-Gauges are arcs from the bottom of the right edge: CPU, memory, network, then
-battery and temperature when they exist. Green, amber or rose by load.
+Gauges are distinct circular rings in order CPU, memory and temperature (when
+the thermal sensor exists). Each has a dim track, a rounded level arc and a
+centred glyph; green, amber or rose by load. The tray and SNI icons share the
+same height-proportional inset metric (two thirds of the bar height, rounded to
+whole pixels), and XEmbed dock slots pack the scaled dock width evenly.
 
 ## Hosting it in the server
 
@@ -199,7 +259,14 @@ image, does not touch the model, the sensors or the overlay.
 ## Verified
 
 - `tests/bar.test.js`: sensors, config clamping, model, the display list, the
-  overlay/gauge split, the i3 IPC frame and tree walk, the X11 request bytes.
+  layout zones, the i3 IPC frame and tree walk, the X11 request bytes.
+- `tests/gauge-layout.test.js`: gauge geometry, integer centres, hit discs, the
+  track/arc/cap shader, tooltip overlay and clock separation.
+- `tests/bar-2.test.js`, `tests/icons.test.js`, `tests/bar-tray-metrics.test.js`:
+  session-icon left placement and click routing, icon bounds at HiDPI, dock
+  capacity and provider rings.
+- `tests/bar-frames.test.js`: 20 Hz default, legacy `fps: 0` migration, history
+  sampling, gauge easing, ring depth and Present options.
 - Against a headless dominux server on `:19`, a 1280x24 bar, X `GetImage` of the
   window: 384 distinct colours, gauge arcs in `#4ade80`, text in `#22d3ee`,
   `#a78bfa` and `#e7e7f2`.

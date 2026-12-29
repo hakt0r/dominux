@@ -66,7 +66,7 @@ test('the collapsed menu is eight rows in one glanceable order', () => {
   const model = menu_of(state())
   const rows = flat(model)
   assert.equal(model.subtitle, '87% · discharging · 3h 45m left')
-  assert.equal(model.footer, 'upower · logind')
+  assert.equal(model.footer, undefined)
   assert.ok(rows.length <= 10, `collapsed menu, got ${rows.length} rows`)
   assert.deepEqual(rows.map((entry) => entry.label), [
     'Battery',
@@ -86,9 +86,10 @@ test('the collapsed menu is eight rows in one glanceable order', () => {
   )
   assert.equal(item_of(model, 'Health').detail, '87% · 13% wear · 100 cycles')
 
-  const power = section_of(model, 'Power').items
+  const power = section_of(model, 'Power profile').items
   assert.deepEqual(power.map((entry) => entry.label), ['Power saver', 'Balanced', 'Performance'])
   assert.deepEqual(power.map((entry) => entry.checked), [false, true, false])
+  assert.deepEqual(power.map((entry) => entry.trailing), ['', 'active', ''])
 
   assert.equal(row_of(model, 'sleep:inhibit:on').detail, '')
   assert.equal(row_of(model, 'sleep:inhibit:on').checked, false)
@@ -183,4 +184,82 @@ test('no battery keeps the same shape with a dim UPower explanation', () => {
   assert.equal(row_of(model, 'sleep:inhibit:on').disabled, true)
   assert.equal(row_of(model, 'energy:power').label, 'Sleep & power')
   assert.equal(row_of(model, 'energy:details').label, 'Battery details')
+})
+
+test('profiles and governors both render with active markers and one section each', () => {
+  const governors = {
+    available: true,
+    source: 'sysfs',
+    active: 'powersave',
+    governors: [
+      { id: 'performance', label: 'Performance' },
+      { id: 'powersave', label: 'Powersave' },
+    ],
+    policies: [{ policy: 'policy0', active: 'powersave' }],
+    readonly: false,
+    error: '',
+  }
+  const model = menu_of(state({ governors }))
+  assert.deepEqual(model.sections.map((entry) => entry.title), [
+    '',
+    'Power profile',
+    'CPU governor',
+    '',
+  ])
+  assert.ok(section_of(model, 'Power profile').items.some((entry) => entry.action === 'profile:performance'))
+  const governor = section_of(model, 'CPU governor').items
+  assert.deepEqual(governor.map((entry) => [entry.label, entry.checked, entry.action, entry.trailing]), [
+    ['Performance', false, 'governor:performance', ''],
+    ['Powersave', true, 'governor:powersave', 'active'],
+  ])
+})
+
+test('a read-only sysfs profile or governor is disabled with a root hint', () => {
+  const model = menu_of(state({
+    profiles: {
+      available: true,
+      source: 'sysfs',
+      active: 'balanced',
+      readonly: true,
+      profiles: [{ id: 'balanced', label: 'Balanced' }, { id: 'performance', label: 'Performance' }],
+    },
+    governors: {
+      available: true,
+      source: 'sysfs',
+      active: 'powersave',
+      governors: [{ id: 'powersave', label: 'Powersave' }],
+      policies: [{ policy: 'policy0', active: 'powersave' }],
+      readonly: true,
+      error: '',
+    },
+  }))
+  assert.equal(row_of(model, 'profile:performance'), null)
+  const profile = section_of(model, 'Power profile').items.find((entry) => entry.label === 'Performance')
+  assert.deepEqual([profile.disabled, profile.detail, profile.action], [true, 'read-only (root required)', ''])
+  const governor = section_of(model, 'CPU governor').items[0]
+  assert.deepEqual([governor.disabled, governor.detail, governor.action], [true, 'read-only (root required)', ''])
+})
+
+test('mixed cpufreq policies explain the missing active governor', () => {
+  const model = menu_of(state({
+    governors: {
+      available: true,
+      source: 'sysfs',
+      active: '',
+      governors: [
+        { id: 'performance', label: 'Performance' },
+        { id: 'powersave', label: 'Powersave' },
+      ],
+      policies: [{ policy: 'policy0', active: 'performance' }, { policy: 'policy1', active: 'powersave' }],
+      readonly: false,
+      error: '',
+    },
+  }))
+  const governor = section_of(model, 'CPU governor').items
+  assert.deepEqual([governor[0].label, governor[0].detail, governor[0].tone], [
+    'Mixed governors',
+    'policies differ',
+    'warn',
+  ])
+  assert.equal(governor.slice(1).some((entry) => entry.checked === true), false)
 })

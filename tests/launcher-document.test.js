@@ -91,7 +91,7 @@ test('the selected row is a restrained accent, not a solid fill', () => {
   assert.ok(rule !== null)
   const body = rule[1]
   assert.ok(body.includes('inset 2px 0 0 var(--accent)'))
-  assert.ok(body.includes('background:rgba(255,255,255,.06)'))
+  assert.ok(body.includes('background:rgba(255,255,255,.08)'))
   assert.ok(!body.includes('background:var(--accent)'))
   assert.ok(!/(background:[^;]*)(4ade80|22d3ee)/i.test(body))
 })
@@ -169,23 +169,53 @@ test('a fields action renders a labelled inline form with a secret mask', () => 
   assert.ok(html.includes('>Name<'))
   assert.ok(html.includes('>draft<'))
   assert.ok(html.includes('>PIN<'))
-  assert.ok(html.includes('>••••<'))
+  assert.ok(html.includes('>****<'))
   assert.ok(!html.includes('>1234<'))
   assert.equal((html.match(/class="row form is-on"/g) ?? []).length, 1)
 })
 
-test('the footer hint follows the stage and is clamped', () => {
+test('the footer hint follows the stage and shows the active count', () => {
   const at = (stage) => client_render({ ...VIEW, stage }).split('<footer>')[1].split('</footer>')[0]
-  assert.equal(at(0), 'enter run/browse · tab verbs · esc close')
-  assert.equal(at(1), 'enter run · tab argument · shift+tab back')
-  assert.equal(at(99), 'enter run · shift+tab back · esc close')
-  assert.equal(at(-4), 'enter run/browse · tab verbs · esc close')
+  assert.ok(at(0).startsWith('<span>enter run/browse · tab verbs · esc close</span>'))
+  assert.ok(at(0).includes('<span class="count">2 results</span>'))
+  assert.ok(at(1).startsWith('<span>enter run · tab argument · shift+tab back</span>'))
+  assert.ok(at(99).startsWith('<span>enter run · shift+tab back · esc close</span>'))
+  assert.ok(at(-4).startsWith('<span>enter run/browse · tab verbs · esc close</span>'))
 })
 
 test('an open form swaps the footer for the field keys', () => {
   const form = { action: 'rename', index: 0, fields: [{ label: 'Name', secret: false, value: '', active: true }] }
   const view = { ...VIEW, panes: VIEW.panes.map((pane) => (pane.role === 'action' ? { ...pane, form } : pane)) }
-  assert.equal(client_render(view).split('<footer>')[1].split('</footer>')[0], 'enter submit · tab field · esc cancel')
+  const footer = client_render(view).split('<footer>')[1].split('</footer>')[0]
+  assert.ok(footer.startsWith('<span>enter submit · tab field · esc cancel</span>'))
+})
+
+test('an active pane with no rows renders an empty state', () => {
+  const view = {
+    ...VIEW,
+    stage: 0,
+    panes: VIEW.panes.map((pane) =>
+      pane.role === 'object'
+        ? { ...pane, active: true, pending: false, query: 'zzz', rows: [], total: 0 }
+        : { ...pane, active: false }
+    ),
+  }
+  const html = client_render(view)
+  assert.ok(html.includes('<div class="empty">'))
+  assert.ok(html.includes('<span class="t">No matches</span>'))
+  assert.ok(html.includes('Nothing matched &quot;zzz&quot;'))
+})
+
+test('a monogram fallback is used for an icon name, while a single glyph stays', () => {
+  const html = client_render({
+    ...VIEW,
+    panes: VIEW.panes.map((pane) =>
+      pane.role === 'action'
+        ? { ...pane, rows: [row('Terminal', '', 'application', { icon: 'utilities-terminal' })] }
+        : pane
+    ),
+  })
+  assert.ok(html.includes('>T<'))
 })
 
 test('the document carries the theme, the client renderer and the first view', () => {

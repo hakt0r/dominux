@@ -1,6 +1,7 @@
+import { GAUGE_HALF_RATIO, GAUGE_RADIUS_RATIO } from './geometry.js'
 export const shader_source = ({ workgroup, gauge_slots, history_columns, level_columns }) => `
 const TAU: f32 = 6.28318530718; const BAR_MAX: f32 = 5.0;
-const HISTORY_COLUMNS: u32 = ${history_columns}u; const LEVEL_COLUMNS: u32 = ${level_columns}u; const GAUGE_SPACE: u32 = 4u;
+const HISTORY_COLUMNS: u32 = ${history_columns}u; const LEVEL_COLUMNS: u32 = ${level_columns}u;
 struct Params { size: vec4<f32>, metrics: vec4<f32>, bg: vec4<f32>, counts: vec4<u32>, atlas: vec4<u32>, gauges: array<vec4<f32>, ${gauge_slots}>, view: vec4<f32>, audio: vec4<f32>, aux: vec4<u32>, };
 struct Glyph { pos: vec2<u32>, size: vec2<u32>, cell: u32, color: u32 };
 struct Rect { pos: vec2<u32>, size: vec2<u32>, color: u32, spare: u32 };
@@ -29,21 +30,34 @@ fn sample_glyph(base: vec3<f32>, index: u32, px: u32, py: u32, cell_size: u32, a
   let coverage = f32((word >> ((at_x & 3u) * 8u)) & 0xFFu) / 255.0;
   return mix(base, unpack(glyph.color), coverage);
 }
-fn arc(base: vec3<f32>, center: vec2<f32>, point: vec2<f32>, radius: f32, half: f32, amount: f32, tint: vec3<f32>) -> vec3<f32> {
-  let pos = vec2<f32>(point.x - center.x, center.y - point.y); let dist = length(pos);
-  let edge0 = radius + half; let edge1 = radius - half; let blend = 1.2;
-  let outside = smoothstep(edge1 - blend, edge1 + blend, dist); let inside = smoothstep(edge0 - blend, edge0 + blend, dist);
-  var angle = atan2(pos.y, -pos.x) + TAU * 0.25;
-  if (angle < 0.0) { angle = angle + TAU; }
-  let within = step(angle, amount * TAU);
-  return mix(base, tint, outside * (1.0 - inside) * within);
+fn disc_coverage(point: vec2<f32>, center: vec2<f32>, radius: f32) -> f32 {
+  return 1.0 - smoothstep(radius - 0.75, radius + 0.75, length(point - center));
 }
-fn circle(base: vec3<f32>, p: vec2<f32>, index: u32, width: f32, height: f32, pitch: f32, count: u32) -> vec3<f32> {
-  if (index >= count) { return base; }
-  let gauge = params.gauges[index]; let even = (index & 1u) == 0u;
-  let radius = height * select(0.17, 0.29, even); let half = height * select(0.021, 0.105, even);
-  let center = vec2<f32>(width - pitch * f32(index / 2u) - pitch * 0.5, height * 0.5 - 0.5);
-  return arc(base, center, p, radius, half, gauge.x, gauge.yzw);
+fn arc(base: vec3<f32>, center: vec2<f32>, point: vec2<f32>, radius: f32, half: f32, amount: f32, tint: vec3<f32>) -> vec3<f32> {
+  let distance = length(point - center);
+  if (abs(distance - radius) > half + 0.75) { return base; }
+  let band = 1.0 - smoothstep(half - 0.75, half + 0.75, abs(distance - radius));
+  let track = mix(params.bg.rgb, tint, 0.2);
+  var color = mix(base, track, band);
+  if (amount > 0.0) {
+    let up = vec2<f32>(point.x - center.x, center.y - point.y);
+    var angle = atan2(up.x, up.y);
+    if (angle < 0.0) { angle = angle + TAU; }
+    let sweep = clamp(amount, 0.0, 1.0) * TAU;
+    let start = center + vec2<f32>(0.0, -radius);
+    let end = center + vec2<f32>(radius * sin(sweep), -radius * cos(sweep));
+    let body = band * step(angle, sweep);
+    let caps = max(disc_coverage(point, start, half), disc_coverage(point, end, half));
+    color = mix(color, tint, max(body, caps));
+  }
+  return color;
+}
+fn gauge(base: vec3<f32>, point: vec2<f32>, index: u32, count: u32, right: f32, pitch: f32, height: f32) -> vec3<f32> {
+  let value = params.gauges[index];
+  let center = vec2<f32>(right - pitch * (f32(count) - f32(index) - 0.5), height * 0.5 - 0.5);
+  let radius = height * ${GAUGE_RADIUS_RATIO};
+  let half = max(1.0, height * ${GAUGE_HALF_RATIO});
+  return arc(base, center, point, radius, half, value.x, value.yzw);
 }
 @compute @workgroup_size(${workgroup})
 fn main(@builtin(global_invocation_id) id: vec3<u32>) {
@@ -83,13 +97,10 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     let tint = vec3<f32>(clamp(local_x / audio.z, 0.0, 1.0), clamp((y - audio.y) / audio.w, 0.0, 1.0), 1.0);
     color = mix(color, tint, alpha);
   }
-  let pitch = params.metrics.x; let groups = u32(params.metrics.w); let right = params.size.z;
-  if (x >= right - pitch * f32(groups)) {
-    let pitch_u = u32(pitch); let offset = (u32(right) - px) % pitch_u;
-    if (px < u32(right) && offset >= GAUGE_SPACE && offset <= pitch_u - GAUGE_SPACE) {
-      let index = (u32(right) - px) / pitch_u * 2u;
-      color = circle(color, vec2<f32>(x, y), index, right, height, pitch, params.counts.w);
-      color = circle(color, vec2<f32>(x, y), index + 1u, right, height, pitch, params.counts.w);
+  let pitch = params.metrics.x; let gauge_count = params.counts.w; let right = params.size.z;
+  if (gauge_count > 0u && x >= right - pitch * f32(gauge_count) && x <= right) {
+    for (var g = 0u; g < gauge_count; g++) {
+      color = gauge(color, vec2<f32>(x, y), g, gauge_count, right, pitch, height);
     }
   }
   let ring_total = params.aux.x;

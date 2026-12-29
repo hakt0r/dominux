@@ -116,7 +116,7 @@ const defaults = () => {
     [
       `${PROFILES}|${PROFILES_PATH}`,
       new Map([
-        ['Profiles', [{ profile: 'power-saver' }, { profile: 'balanced' }, { profile: 'performance' }]],
+        ['Profiles', [{ Profile: 'power-saver' }, { Profile: 'balanced' }, { Profile: 'performance' }]],
         ['ActiveProfile', 'balanced'],
       ]),
     ],
@@ -148,6 +148,9 @@ const fixture = async (options = {}) => {
     bus,
     interval: 30_000,
     read_profile_sysfs: options.read_profile_sysfs ?? (async () => null),
+    write_profile_sysfs: options.write_profile_sysfs,
+    read_governor_sysfs: options.read_governor_sysfs,
+    write_governor_sysfs: options.write_governor_sysfs,
     read_threshold: options.read_threshold ?? (async () => null),
     close_fd: (fd) => closed.push(fd),
     connect: options.connect,
@@ -343,7 +346,11 @@ test('no D-Bus still renders a dim element and a read-only sysfs profile list', 
     bus: null,
     interval: 30_000,
     connect: async () => new Error('no socket'),
-    read_profile_sysfs: async () => ({ current: 'balanced', choices: ['low-power', 'balanced', 'performance'] }),
+    read_profile_sysfs: async () => ({
+      current: 'balanced',
+      choices: ['low-power', 'balanced', 'performance'],
+      writable: false,
+    }),
     read_threshold: async () => null,
   })
   await provider.refresh(1)
@@ -360,7 +367,87 @@ test('no D-Bus still renders a dim element and a read-only sysfs profile list', 
   assert.deepEqual([item_of(model, 'Battery').detail, item_of(model, 'Battery').tone], ['UPower unavailable', 'bad'])
   assert.equal(item_of(model, 'Balanced').checked, true)
   assert.equal(item_of(model, 'Balanced').disabled, true)
-  assert.equal(item_of(model, 'Balanced').detail, 'read-only (no PowerProfiles daemon)')
+  assert.equal(item_of(model, 'Balanced').detail, 'read-only (root required)')
+  assert.equal(item_of(model, 'Balanced').trailing, 'active')
   await provider.act('energy:power')
   assert.equal(row_of(provider.menu(), 'power:suspend').disabled, true)
+})
+
+test('writable sysfs platform profiles switch through the injected writer', async () => {
+  let current = 'balanced'
+  const written = []
+  const provider = create_energy({
+    bus: null,
+    interval: 30_000,
+    connect: async () => new Error('no socket'),
+    read_profile_sysfs: async () => ({
+      current,
+      choices: ['low-power', 'balanced', 'performance'],
+      writable: true,
+    }),
+    write_profile_sysfs: async (profile) => {
+      written.push(profile)
+      current = profile
+      return null
+    },
+    read_threshold: async () => null,
+  })
+  await provider.refresh(1)
+  assert.equal(item_of(provider.menu(), 'Balanced').disabled, false)
+  await provider.act('profile:performance')
+  assert.deepEqual(written, ['performance'])
+  assert.equal(item_of(provider.menu(), 'Performance').checked, true)
+  assert.equal(item_of(provider.menu(), 'Performance').trailing, 'active')
+  await provider.refresh(30_001)
+  assert.equal(item_of(provider.menu(), 'Performance').checked, true)
+})
+
+test('a denied sysfs profile write is an honest failure row and keeps the active profile', async () => {
+  const provider = create_energy({
+    bus: null,
+    interval: 30_000,
+    connect: async () => new Error('no socket'),
+    read_profile_sysfs: async () => ({
+      current: 'balanced',
+      choices: ['low-power', 'balanced', 'performance'],
+      writable: true,
+    }),
+    write_profile_sysfs: async () => new Error('permission denied'),
+    read_threshold: async () => null,
+  })
+  await provider.refresh(1)
+  await provider.act('profile:performance')
+  assert.equal(item_of(provider.menu(), 'Balanced').checked, true)
+  const failure = all_items(provider.menu()).find((entry) => entry.kind === 'label' && entry.tone === 'bad')
+  assert.equal(failure.label, 'permission denied')
+})
+
+test('cpu governors switch through the sysfs writer and report failures', async () => {
+  const written = []
+  let fail = null
+  let current = 'powersave'
+  const provider = await fixture({
+    read_governor_sysfs: async () => ({
+      policies: [{ policy: 'policy0', current }],
+      available: ['performance', 'powersave'],
+      active: current,
+      writable: true,
+    }),
+    write_governor_sysfs: async (governor) => {
+      written.push(governor)
+      if (fail !== null) return fail
+      current = governor
+      return null
+    },
+  })
+  assert.equal(row_of(provider.provider.menu(), 'governor:powersave').checked, true)
+  await provider.provider.act('governor:performance')
+  assert.deepEqual(written, ['performance'])
+  assert.equal(row_of(provider.provider.menu(), 'governor:performance').checked, true)
+  assert.equal(row_of(provider.provider.menu(), 'governor:performance').trailing, 'active')
+  fail = new Error('permission denied')
+  await provider.provider.act('governor:powersave')
+  assert.equal(row_of(provider.provider.menu(), 'governor:performance').checked, true)
+  const failure = all_items(provider.provider.menu()).find((entry) => entry.kind === 'label' && entry.tone === 'bad')
+  assert.equal(failure.label, 'permission denied')
 })

@@ -122,7 +122,13 @@ const fake_popup = () => {
   }
 }
 
-const fixture = ({ code = 1, clock = 1000, busy = () => false, display = { width: 1000, height: 800 } } = {}) => {
+const fixture = ({
+  code = 1,
+  clock = 1000,
+  busy = () => false,
+  display = { width: 1000, height: 800 },
+  top_inset = 0,
+} = {}) => {
   const bus = fake_bus(code)
   const popup = fake_popup()
   const state = { clock }
@@ -130,6 +136,7 @@ const fixture = ({ code = 1, clock = 1000, busy = () => false, display = { width
     bus,
     open_popup: () => popup,
     display,
+    top_inset,
     now: () => state.clock,
     busy,
   })

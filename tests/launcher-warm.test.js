@@ -381,7 +381,61 @@ test('a visible loop waits on the X descriptor instead of sleeping', async () =>
   assert.equal(sleeps, 0)
 })
 
-test('a hidden loop waits on the control channel, not the X descriptor', async () => {
+test('a hidden daemon with the hotkey grab maps on a Super+d key event', async () => {
+  const session = drive({ hotkey: true })
+  session.fake.queue.push([key(0x64, 0x40, 'd')])
+  await session.promise
+  assert.equal(session.fake.calls.presents.length, 1)
+  assert.deepEqual(session.fake.calls.presents[0], { map: true })
+  assert.equal(session.fake.calls.grabbed, 1)
+})
+
+test('a held or repeated hotkey in one batch toggles once', async () => {
+  const session = drive({ hotkey: true })
+  session.fake.queue.push([key(0x64, 0x40, 'd'), key(0x64, 0x40, 'd')])
+  await session.promise
+  assert.equal(session.fake.calls.presents.length, 1)
+  assert.equal(session.fake.calls.grabbed, 1)
+})
+
+test('Super+d closes a visible launcher without quitting the daemon', async () => {
+  const session = drive()
+  session.fake.queue.push([key(0x64, 0x40, 'd')])
+  session.control.verbs.push('toggle', null, 'quit')
+  await session.promise
+  assert.equal(session.performed.length, 0)
+  assert.equal(session.fake.calls.unmapped, 1)
+  assert.equal(session.fake.calls.closed, 1)
+})
+
+test('a hidden hotkey daemon blocks on the X descriptor with the short control interval', async () => {
+  const command = create_command({ objects: app, actions: verbs })
+  const fake = fake_surface()
+  const waits = []
+  fake.surface.wait = async (ms) => {
+    waits.push(ms)
+    return false
+  }
+  const control = {
+    read: async () => null,
+    close: async () => true,
+  }
+  await run_warm({
+    command,
+    surface: fake.surface,
+    painter: { paint: (view) => view },
+    control,
+    perform: async () => true,
+    save: async () => true,
+    hotkey: true,
+    sleep: async () => {},
+    should_stop: () => waits.length > 0,
+    now: () => 0,
+  })
+  assert.deepEqual(waits, [16])
+})
+
+test('a hidden loop blocks on the X descriptor instead of a JS timer or control wait', async () => {
   const command = create_command({ objects: app, actions: verbs })
   const fake = fake_surface()
   const surface_waits = []
@@ -409,12 +463,12 @@ test('a hidden loop waits on the control channel, not the X descriptor', async (
     sleep: async () => {
       sleeps += 1
     },
-    should_stop: () => control_waits.length > 0,
+    should_stop: () => surface_waits.length > 0,
     now: () => 0,
   })
   await promise
-  assert.equal(control_waits.length, 1)
-  assert.ok(control_waits[0] >= 250, 'the idle wait is far slower than the old 8 ms poll')
-  assert.equal(surface_waits.length, 0)
+  assert.equal(surface_waits.length, 1)
+  assert.equal(surface_waits[0], 16)
+  assert.equal(control_waits.length, 0)
   assert.equal(sleeps, 0)
 })

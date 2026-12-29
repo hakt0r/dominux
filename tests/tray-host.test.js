@@ -2,7 +2,7 @@
 // registry and a fake popup stand in for the daemon and WebKit.
 
 import { assert, test } from 'test:runner'
-import { menu_document, menu_metrics } from '../src/tray/kit.js'
+import { menu_document, menu_metrics, menu_window_width } from '../src/tray/kit.js'
 import { create_host, menu_height } from '../src/tray/host.js'
 import { item, menu, section } from '../src/tray/provider.js'
 import { fake_popup, fixture_model, host_of, host_on, kind_calls, net_model, without_seq } from './tray-host-helpers.js'
@@ -12,7 +12,7 @@ test('a menu anchors at the click and clamps to the output', async () => {
   const host = host_on(popup, 2000, { width: 2880, height: 1800 })
   await host.open('net', 90, 24)
   const opened = kind_calls(popup, 'open')[0][1]
-  assert.equal(opened.x, 90)
+  assert.equal(opened.x, 90 - menu_metrics(2000).gutter_x)
   assert.equal(opened.y, 24)
 })
 
@@ -40,7 +40,7 @@ test('a content size message cannot exceed the screen clamp', async () => {
   await host.poll()
   const moved = kind_calls(popup, 'move')[0][1]
   assert.equal(moved.height, Math.round(1800 * 0.75))
-  assert.equal(moved.x, 90)
+  assert.equal(moved.x, 90 - menu_metrics(2000).gutter_x)
 })
 
 test('a menu switch keeps the full-height window geometry fixed', async () => {
@@ -51,7 +51,7 @@ test('a menu switch keeps the full-height window geometry fixed', async () => {
   popup.inbox.push({ type: 'size', seq: host.seq, width: 560, height: 240 })
   await host.poll()
   const moved = kind_calls(popup, 'move')[0][1]
-  assert.equal(moved.width, 560)
+  assert.equal(moved.width, menu_window_width(280, 2000))
   assert.equal(moved.height, Math.round(1800 * 0.75))
 })
 
@@ -62,7 +62,7 @@ test('a size report from a replaced document is ignored', async () => {
   popup.inbox.push({ type: 'size', seq: 1, width: 640, height: 4000 })
   await host.poll()
   const moved = kind_calls(popup, 'move')[0][1]
-  assert.equal(moved.width, 640)
+  assert.equal(moved.width, menu_window_width(320, 2000))
   assert.equal(moved.height, Math.round(1800 * 0.75))
   await host.open('bt', 90, 24)
   popup.inbox.push({ type: 'size', seq: 1, width: 560, height: 240 })
@@ -74,18 +74,24 @@ test('menu_metrics at 1x are today’s numbers', () => {
   assert.deepEqual(menu_metrics(1000), {
     ratio: 1,
     pad: 8,
-    header: 44,
-    row: 34,
+    header: 48,
+    row: 36,
     section_pad: 8,
-    footer: 26,
     width: 320,
     font: 13,
+    gutter_x: 14,
+    gutter_top: 8,
+    gutter_bottom: 14,
+    edge: 4,
   })
 })
 
 test('menu metrics grow monotonically and stay integers', () => {
   const steps = [1000, 1500, 2000].map(menu_metrics)
-  const keys = ['pad', 'header', 'row', 'section_pad', 'footer', 'width', 'font']
+  const keys = [
+    'pad', 'header', 'row', 'section_pad', 'width', 'font',
+    'gutter_x', 'gutter_top', 'gutter_bottom', 'edge',
+  ]
   for (const key of keys) {
     for (let at = 1; at < steps.length; at += 1) {
       assert.ok(Number.isInteger(steps[at][key]), `${key} is an integer`)
@@ -99,8 +105,8 @@ test('menu metrics grow monotonically and stay integers', () => {
 })
 
 test('menu_height with one argument is unchanged and doubles at 2x', () => {
-  assert.equal(menu_height(fixture_model()), 180)
-  assert.equal(menu_height(fixture_model(), 2000), 360)
+  assert.equal(menu_height(fixture_model()), 186)
+  assert.equal(menu_height(fixture_model(), 2000), 372)
 })
 
 test('menu_document does not depend on the display scale', () => {
@@ -114,7 +120,7 @@ test('a 1x host opens at the base size', async () => {
   const host = host_of(popup)
   await host.open('net', 40, 24)
   const opened = kind_calls(popup, 'open')[0][1]
-  assert.equal(opened.width, 320)
+  assert.equal(opened.width, menu_window_width(320))
   assert.equal(opened.height, menu_height(net_model()))
   assert.ok(opened.document.includes('font-size:13px'))
 })
@@ -124,7 +130,7 @@ test('a 2x host opens at the scaled size with a logical document', async () => {
   const host = host_of(popup, 2000)
   await host.open('net', 40, 24)
   const opened = kind_calls(popup, 'open')[0][1]
-  assert.equal(opened.width, 640)
+  assert.equal(opened.width, menu_window_width(320, 2000))
   assert.equal(opened.height, menu_height(net_model(), 2000))
   assert.ok(opened.document.includes('font-size:13px'))
   assert.ok(opened.document.includes('--w:320px'))

@@ -80,7 +80,7 @@ export const create_backend = ({ bus, now = Date.now, discovery_ms = DISCOVERY_M
     const reply = await call(bus, ROOT_PATH, OBJECT_MANAGER, 'GetManagedObjects')
     if (reply instanceof Error) return reply
     const objects = reply[0]
-    if (!(objects instanceof Map)) return new Error('bluez: GetManagedObjects returned no object map')
+    if (!(objects instanceof Map)) return new Error('Bluetooth service returned no object map')
     raw.clear()
     for (const [path, interfaces] of objects) apply_added(path, interfaces)
     return true

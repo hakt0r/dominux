@@ -1,6 +1,7 @@
 import { back_item, confirm_sections } from '../menu-parts.js'
 import { item, menu, section } from '../provider.js'
 import { amps_text, celsius_text, energy_text, label_of, percent_text, volts_text, watts_text } from './format.js'
+import { unavailable_governors } from './governor.js'
 import { INHIBIT } from './logind.js'
 import { battery_tone, CHARGING_STATES, external_power, state_label, time_text } from './model.js'
 const TITLE = 'Energy'
@@ -9,6 +10,7 @@ const WIDTH = 360
 const PERCENT_SCALE = 100
 const MAX_INHIBITORS = 3
 const MAX_EXPANDED_ROWS = 5
+const UNAVAILABLE_GOVERNORS = unavailable_governors()
 export const POWER_ACTION = 'energy:power'
 export const DETAILS_ACTION = 'energy:details'
 export const BACK = 'nav:back'
@@ -33,12 +35,6 @@ const summary_of = (state) =>
   state.battery === null
     ? source_summary(state)
     : joined([percent_text(state.battery.percent), state_label(state.battery.state), time_text(state.battery)])
-const footer_of = (state) => {
-  const parts = [state.sources.upower ? 'upower' : '', state.sources.logind ? 'logind' : ''].filter((part) =>
-    part !== ''
-  )
-  return parts.length === 0 ? 'sysfs' : parts.join(' · ')
-}
 export const element_of = (state) => {
   const battery = state.battery
   const title = summary_of(state)
@@ -91,6 +87,10 @@ const health_item = (battery) => {
   ])
   return item({ kind: 'label', label: 'Health', detail: text || 'unknown' })
 }
+const readonly_detail = (profiles) =>
+  profiles.readonly
+    ? profiles.source === 'sysfs' ? 'read-only (root required)' : 'read-only (no PowerProfiles daemon)'
+    : ''
 const profile_row = (profiles, profile) =>
   item({
     kind: 'radio',
@@ -98,16 +98,51 @@ const profile_row = (profiles, profile) =>
     label: profile.label,
     checked: profile.id === profiles.active,
     disabled: profiles.readonly,
-    detail: profiles.readonly ? 'read-only (no PowerProfiles daemon)' : '',
+    detail: readonly_detail(profiles),
+    trailing: profile.id === profiles.active ? 'active' : '',
   })
 const profile_rows = (profiles) => {
-  if (!profiles.available) return [item({ kind: 'label', label: 'Power profiles unavailable', tone: 'dim' })]
+  if (!profiles.available) {
+    return [item({
+      kind: 'label',
+      label: 'Power profiles unavailable',
+      detail: 'no daemon or ACPI platform profile',
+      tone: 'dim',
+    })]
+  }
   if (profiles.profiles.length === 0) {
     return profiles.active === ''
       ? [item({ kind: 'label', label: 'No power profiles', tone: 'dim' })]
-      : [item({ kind: 'radio', label: label_of(profiles.active), checked: true, disabled: true })]
+      : [item({
+        kind: 'radio',
+        label: label_of(profiles.active),
+        checked: true,
+        trailing: 'active',
+        disabled: true,
+      })]
   }
   return profiles.profiles.map((profile) => profile_row(profiles, profile))
+}
+const governor_row = (governors, governor) =>
+  item({
+    kind: 'radio',
+    action: governors.readonly ? '' : `governor:${governor.id}`,
+    label: governor.label,
+    checked: governor.id === governors.active,
+    disabled: governors.readonly,
+    detail: governors.readonly ? 'read-only (root required)' : '',
+    trailing: governor.id === governors.active ? 'active' : '',
+  })
+const governor_section = (state) => {
+  const governors = state.governors ?? UNAVAILABLE_GOVERNORS
+  if (!governors.available || governors.governors.length === 0) return null
+  const mixed = governors.active === '' && governors.policies.length > 1
+    ? [item({ kind: 'label', label: 'Mixed governors', detail: 'policies differ', tone: 'warn' })]
+    : []
+  return section('CPU governor', [
+    ...mixed,
+    ...governors.governors.map((governor) => governor_row(governors, governor)),
+  ])
 }
 const inhibit_item = (state) => {
   const running = state.inhibit_fd !== null
@@ -121,7 +156,6 @@ const inhibit_item = (state) => {
     disabled: !state.logind.available,
   })
 }
-
 const power_row = (logind, action, label, icon) => {
   const raw = logind.can[action] ?? 'na'
   return item({
@@ -187,10 +221,12 @@ const confirm_prompt = (state) =>
   })
 const sections_of = (state) => {
   if (state.pending !== '') return confirm_prompt(state)
+  const governors = governor_section(state)
   return [
     ...(state.failure === '' ? [] : [section('', [item({ kind: 'label', label: state.failure, tone: 'bad' })])]),
     section('', [battery_item(state), ...(state.battery === null ? [] : [health_item(state.battery)])]),
-    section('Power', profile_rows(state.profiles)),
+    section('Power profile', profile_rows(state.profiles)),
+    ...(governors === null ? [] : [governors]),
     ...tail_sections(state),
   ]
 }
@@ -199,7 +235,6 @@ export const menu_of = (state) =>
     title: TITLE,
     subtitle: summary_of(state),
     icon: ICON,
-    footer: footer_of(state),
     width: WIDTH,
     sections: sections_of(state),
   })

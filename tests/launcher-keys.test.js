@@ -35,10 +35,17 @@ test('a printable character appends to the current query', () => {
   assert.deepEqual(key(0, 0, 'term'), { type: 'append', text: 'term' })
 })
 
-test('control and alt combos are not text', () => {
+test('control, alt and super combos are not text', () => {
   assert.equal(key(0x63, 4, 'c'), null)
   assert.equal(key(0x63, 8, 'c'), null)
+  assert.equal(key(0x63, 0x40, 'c'), null)
   assert.equal(key(0, 0, ''), null)
   assert.equal(key(KEYVAL.UP, 4, '').type, 'step')
   assert.equal(key_event({}), null)
+})
+
+test('super+d toggles while a plain d types', () => {
+  assert.deepEqual(key(0x64, 0x40, 'd'), { type: 'toggle' })
+  assert.deepEqual(key(0x64, 0x40 | 0x02 | 0x10, 'd'), { type: 'toggle' })
+  assert.deepEqual(key(0x64, 0, 'd'), { type: 'append', text: 'd' })
 })

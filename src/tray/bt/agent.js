@@ -149,7 +149,7 @@ export const create_agent = ({ bus, on_prompt = noop } = {}) => {
     return off !== null
   }
   const register = async (manager_path = AGENT_MANAGER_PATH) => {
-    if (!attach()) return new Error('bluez: this bus cannot serve an agent object')
+    if (!attach()) return new Error('Bluetooth service: this bus cannot serve an agent object')
     const registered = await call(bus, manager_path, AGENT_MANAGER_IFACE, 'RegisterAgent', 'os', [
       AGENT_PATH,
       AGENT_CAPABILITY,

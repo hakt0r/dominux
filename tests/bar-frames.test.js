@@ -3,7 +3,7 @@
 
 import { assert, test } from 'test:runner'
 import { create_bar } from '../src/bar/index.js'
-import { frame_interval_ms, normalize_config } from '../src/bar/config.js'
+import { DEFAULT_CONFIG, frame_interval_ms, normalize_config, parse_config, sample_config } from '../src/bar/config.js'
 import { ACTIVE_MS, pacing_ms } from '../src/bar/panel/support.js'
 import { pack } from '../src/bar/paint.js'
 import { DEFAULT_THEME, palette_of } from '../src/bar/theme.js'
@@ -57,6 +57,20 @@ await test('the default caps the bar at 20 Hz while fps 0 follows the panel', ()
   assert.equal(frame_interval_ms(0), 0, 'the panel rate is paced by Present completion')
   assert.ok(Math.abs(frame_interval_ms(120) - 8.333) < 0.01, 'an explicit fps keeps its interval')
   assert.ok(Math.abs(frame_interval_ms(20) - 50) < 0.01, 'the default frame interval is 50 ms')
+})
+
+await test('legacy configs migrate fps 0 to the 20 Hz default', () => {
+  assert.equal(DEFAULT_CONFIG.fps, 20)
+  const legacy = parse_config(JSON.stringify({ height: 24, fps: 0 }))
+  assert.equal(legacy.fps, 20, 'an old config without a version maps panel-rate 0 to the new default')
+  assert.equal(normalize_config(legacy).fps, 20)
+  assert.equal(parse_config(JSON.stringify({ height: 24, fps: 30 })).fps, 30, 'an explicit fps is preserved')
+  assert.equal(parse_config(JSON.stringify({ version: 2, fps: 0 })).fps, 0, 'version 2 keeps explicit panel-rate')
+  assert.equal(normalize_config(parse_config(JSON.stringify({ version: 2, fps: 0 }))).fps, 0)
+  assert.equal(normalize_config(legacy, { fps: 0 }).fps, 0, 'the CLI still requests panel-rate explicitly')
+  const sample = JSON.parse(sample_config())
+  assert.equal(sample.fps, 20)
+  assert.equal(sample.version, 2)
 })
 
 await test('every frame presents the last sampled datapoint', async () => {

@@ -1,0 +1,46 @@
+import { clamp_milli } from '../display.js'
+const BASE = Object.freeze({
+  width: 760,
+  margin: 12,
+  radius: 12,
+  header: 44,
+  field: 58,
+  row: 46,
+  footer: 34,
+  pad: 20,
+  gap: 8,
+  icon: 28,
+  icon_gap: 12,
+  caret: 2,
+  caret_height: 18,
+  face: 26,
+  small: 20,
+  min_height: 220,
+  max_height: 600,
+})
+export const metrics_of = (milli = 1000) => {
+  const ratio = clamp_milli(milli) / 1000, at = (value) => Math.round(value * ratio)
+  return Object.freeze({
+    ratio,
+    bitmap_scale: Math.max(1, Math.round(ratio)),
+    width: at(BASE.width),
+    margin: at(BASE.margin),
+    radius: at(BASE.radius),
+    header: at(BASE.header),
+    field: at(BASE.field),
+    row: at(BASE.row),
+    footer: at(BASE.footer),
+    pad: at(BASE.pad),
+    gap: at(BASE.gap),
+    icon: at(BASE.icon),
+    icon_gap: at(BASE.icon_gap),
+    caret: Math.max(1, at(BASE.caret)),
+    caret_height: at(BASE.caret_height),
+    face: at(BASE.face),
+    small: at(BASE.small),
+    line: Math.max(1, at(1)),
+    min_height: at(BASE.min_height),
+    max_height: at(BASE.max_height),
+    text_x: at(BASE.pad + BASE.icon + BASE.icon_gap),
+  })
+}

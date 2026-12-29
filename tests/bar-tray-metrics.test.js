@@ -54,6 +54,20 @@ test('bar_layout shares the dock slot metrics with the SNI strip and dock model'
   assert.equal(dock.dock(0x200), null, 'the dock refuses a slot past the bar layout capacity')
 })
 
+test('a HiDPI bar derives one integer icon and dock size that fits', () => {
+  const metrics = status_metrics({ height: 61 })
+  assert.equal(metrics.icon_size, 41)
+  assert.ok(metrics.icon_size <= 61)
+  const dock = status_metrics({ height: 61, dockWidth: 243 })
+  assert.equal(dock.dock_slot, 60)
+  assert.equal(dock.dock_capacity, 4)
+  assert.ok(dock.dock_slot * dock.dock_capacity <= 243, 'four dock slots fit the scaled dock width')
+  const model = create_dock_model({ width: 243, height: 61 })
+  assert.equal(model.icon_size(), 60)
+  assert.equal(model.capacity(), 4)
+  assert.ok(status_metrics({ height: 8 }).icon_size <= 8, 'a short bar never overflows its icons')
+})
+
 test('a narrow dock clamps capacity consistently with the bar layout', () => {
   const layout = bar_layout({
     width: 400,
@@ -69,4 +83,14 @@ test('a narrow dock clamps capacity consistently with the bar layout', () => {
   assert.equal(dock.capacity(), 1)
   assert.deepEqual(dock.dock(0x1), { x: 0, width: 8 })
   assert.equal(dock.dock(0x2), null)
+})
+
+test('the dock width follows the number of docked icons', () => {
+  const layout_of_count = (dock_count) =>
+    bar_layout({ width: 960, height: 24, tray: true, dock_width: 96, dock_count, model: bar_model_of() })
+  assert.equal(layout_of_count(0).dock.width, 0)
+  assert.equal(layout_of_count(0).dock.capacity, 0)
+  assert.equal(layout_of_count(2).dock.width, 48)
+  assert.equal(layout_of_count(2).dock.capacity, 2)
+  assert.equal(layout_of_count(9).dock.width, 96)
 })

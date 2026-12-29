@@ -125,7 +125,12 @@ const feed_auth = (server, conn, bytes, fds = []) => {
   conn.auth_guid = result.guid
   if (result.trailing.length > 0) feed_binary(server, conn, result.trailing)
 }
-const drain_connection = async (server, conn) => {
+const transport_ready = async (transport, ready) => {
+  const fd = transport?.fd
+  if (ready !== null && Number.isInteger(fd)) return ready.has(fd)
+  return typeof transport.poll === 'function' ? await attempt(() => transport.poll()) : true
+}
+const drain_connection = async (server, conn, ready = null) => {
   if (conn.closed || conn.closing) return 0
   if (!conn.authenticated && server.now() >= conn.auth_deadline) {
     server.defer_close(conn, 'auth_timeout')
@@ -135,12 +140,12 @@ const drain_connection = async (server, conn) => {
     server.disconnect(conn, 'eof')
     return 0
   }
-  const ready = typeof conn.transport.poll === 'function' ? await attempt(() => conn.transport.poll()) : true
-  if (ready instanceof Error) {
+  const ready_now = await transport_ready(conn.transport, ready)
+  if (ready_now instanceof Error) {
     server.disconnect(conn, 'poll_error')
     return 0
   }
-  if (!ready) return 0
+  if (!ready_now) return 0
   let chunks = 0
   for (;;) {
     if (conn.closed || conn.closing) break
@@ -177,9 +182,9 @@ const drain_connection = async (server, conn) => {
   }
   return chunks
 }
-export const drain_connections = async (server) => {
+export const drain_connections = async (server, ready = null) => {
   let count = 0
-  for (const conn of [...server.connections.values()]) count += await drain_connection(server, conn)
+  for (const conn of [...server.connections.values()]) count += await drain_connection(server, conn, ready)
   return count
 }
 const flush_connection = async (server, conn) => {

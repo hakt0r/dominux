@@ -23,6 +23,7 @@ export const create_notifications = ({
   now = Date.now,
   display = D_DISPLAY,
   milli = 1000,
+  top_inset = 0,
   busy = () => false,
   icons = undefined,
   icon_resolver = undefined,
@@ -136,6 +137,7 @@ export const create_notifications = ({
     get_display: () => display_state,
     token_of,
     busy_now,
+    top_inset,
   })
   const reply = (message, signature, body) =>
     safe_send({ type: 'method_return', destination: message.sender, replySerial: message.serial, signature, body })

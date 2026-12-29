@@ -13,7 +13,7 @@ requests.
 | `styles.css` | the whole visual system |
 | `tour.css` | feature carousel layout, active icon and slide transitions |
 | `tour.js` | feature carousel keyboard, swipe and icon navigation |
-| `assets/features/` | live dominux 0.11.12 screenshots (WebP) + `manifest.json` captions/proof notes |
+| `assets/features/` | live dominux 0.12.0 screenshots (WebP) + `manifest.json` captions/proof notes |
 | `assets/logo.svg` | the gremlin with its doodles, vector, used by the project README |
 | `assets/logo_plain.svg` | the gremlin without the doodles, used by the homepage |
 | `assets/logo_mono.svg` | the mono stencil, used as the favicon |
@@ -33,8 +33,8 @@ directory.
 
 ```json
 {
-  "version": "0.10.0",
-  "url": "https://dominux.hktr.de/releases/dominux-0.10.0-linux-x86_64.gz",
+  "version": "0.12.0",
+  "url": "https://dominux.hktr.de/releases/dominux-0.12.0-linux-x86_64.gz",
   "sha256": "…64 hex…",
   "size": 12345678,
   "builtAt": "2026-12-25T12:00:00Z",
@@ -70,7 +70,7 @@ the published `SHA256SUMS`.
 Build and stage the release first (`docs/RELEASE.md`), then:
 
 ```sh
-scripts/deploy-site.sh --version 0.10.0
+scripts/deploy-site.sh --version 0.12.0
 # or: make site
 ```
 
@@ -86,7 +86,7 @@ jsrex deploy site/dist --host dominux.hktr.de --node node1 --entry index.js
 
 Without `--tarball`, the script uses `dist/release/dominux-$VERSION-linux-x86_64.gz`
 when it exists, otherwise the artifact named by `dist/release/latest.json`
-(for example `dominux-0.10.0-linux-x86_64.gz`). The staged manifest is
+(for example `dominux-0.12.0-linux-x86_64.gz`). The staged manifest is
 regenerated from the artifact, keeping `builtAt`, `commit` and `notes` from the
 build when present.
 

@@ -1,34 +1,39 @@
 import { DEFAULT_THEME } from '../bar/theme.js'
 import { escape_html, FONT_STACK } from '../tray/kit.js'
-export const monogram = (label) => {
-  const match = /[A-Za-z0-9]/.exec(String(label ?? ''))
-  return match === null ? '?' : match[0].toUpperCase()
+import {
+  ARROW,
+  FORM_HINT,
+  glyph_of,
+  HINTS,
+  KIND_LABELS,
+  monogram,
+  PLACEHOLDERS,
+  ROLES,
+  STAGES,
+} from './style.js'
+export { monogram }
+const escapes = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }
+const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (character) => escapes[character])
+const blank_pane = (role) => ({
+  role,
+  open: true,
+  active: false,
+  pending: true,
+  query: '',
+  chosen: '',
+  cursor: 0,
+  rows: [],
+  form: null,
+})
+const panes_of = (value) => STAGES.map((role, at) => value.panes?.[at] ?? blank_pane(role))
+const count_of = (pane, stage) => {
+  const count = Number(pane?.total ?? pane?.rows?.length ?? 0)
+  return `${count} ${KIND_LABELS[stage] ?? 'results'}`
 }
 export const client_render = (view) => {
-  const escapes = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }
-  const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (character) => escapes[character])
-  const mono = (label) => {
-    const match = /[A-Za-z0-9]/.exec(String(label ?? ''))
-    return match === null ? '?' : match[0].toUpperCase()
-  }
-  const stages = ['object', 'action', 'indirect']
-  const roles = { object: ['find', 'object'], action: ['do', 'verb'], indirect: ['with', 'argument'] }
-  const blank = (role) => ({
-    role,
-    open: true,
-    active: false,
-    pending: true,
-    query: '',
-    chosen: '',
-    cursor: 0,
-    rows: [],
-    form: null,
-  })
-  const panes_of = (value) => stages.map((role, at) => value.panes?.[at] ?? blank(role))
-  const icon_of = (entry) => (String(entry.icon ?? '') === '' ? mono(entry.label) : String(entry.icon))
   const row = (entry, index, cursor) =>
     `<li class="row${index === cursor ? ' is-on' : ''}" data-index="${index}">` +
-    `<span class="mono k-${esc(entry.kind)}">${esc(icon_of(entry))}</span>` +
+    `<span class="mono k-${esc(entry.kind)}">${esc(glyph_of(entry))}</span>` +
     `<span class="txt"><span class="lb">${esc(entry.label)}</span>${
       entry.detail === '' ? '' : `<span class="dt">${esc(entry.detail)}</span>`
     }</span>` +
@@ -38,14 +43,20 @@ export const client_render = (view) => {
   const form_row = (field, index, active) =>
     `<li class="row form${index === active ? ' is-on' : ''}" data-index="${index}">` +
     `<span class="lb">${esc(field.label)}</span><span class="q">${
-      esc(field.secret ? '•'.repeat(String(field.value).length) : field.value)
+      esc(field.secret ? '*'.repeat(String(field.value).length) : field.value)
     }</span>` +
     `${index === active ? '<span class="caret"></span>' : ''}</li>`
+  const empty_html = (entry) => {
+    const query = String(entry.query ?? ''), title = query === '' ? 'Nothing here yet' : 'No matches',
+      detail = query === '' ? 'Start typing to search' : `Nothing matched "${query}"`
+    return `<div class="empty"><span class="t">${esc(title)}</span><span class="d">${esc(detail)}</span></div>`
+  }
   const pane = (entry, index) => {
-    const [role, placeholder] = roles[entry.role] ?? [entry.role, ''], text = entry.active ? entry.query : entry.chosen
+    const role = ROLES[entry.role] ?? entry.role, text = entry.active ? entry.query : entry.chosen
     const classes = ['pane', entry.active ? 'is-active' : entry.pending ? 'is-pending' : 'is-done'].join(' ') +
       (entry.open === false ? ' is-closed' : '')
-    const ghost = text === '' && entry.pending, arrow = index < 2 ? '<span class="arrow">→</span>' : ''
+    const ghost = text === '', arrow = index < STAGES.length - 1 ? `<span class="arrow">${ARROW}</span>` : ''
+    const placeholder = PLACEHOLDERS[entry.role] ?? ''
     const field = `<div class="field"><span class="role">${esc(role)}</span><span class="q${
       ghost ? ' is-ghost' : ''
     }">${esc(ghost ? placeholder : text)}</span><span class="caret"></span>${arrow}</div>`
@@ -53,58 +64,66 @@ export const client_render = (view) => {
       ? `<ol class="rows form">${
         entry.form.fields.map((item, at) => form_row(item, at, entry.form.index)).join('')
       }</ol>`
-      : (entry.rows ?? []).length === 0
+      : entry.active !== true
       ? ''
+      : (entry.rows ?? []).length === 0
+      ? empty_html(entry)
       : `<ol class="rows">${(entry.rows ?? []).map((item, at) => row(item, at, entry.cursor)).join('')}</ol>`
     return `<section class="${classes}" data-role="${esc(entry.role)}">${field}${rows}</section>`
   }
-  const hints = [
-    'enter run/browse · tab verbs · esc close',
-    'enter run · tab argument · shift+tab back',
-    'enter run · shift+tab back · esc close',
-  ]
-  const stage = Math.max(0, Math.min(Number(view.stage) || 0, 2)), panes = panes_of(view)
-  const hint = panes[1]?.form != null ? 'enter submit · tab field · esc cancel' : hints[stage]
+  const stage = Math.max(0, Math.min(Number(view.stage) || 0, STAGES.length - 1)), panes = panes_of(view)
+  const hint = panes[1]?.form != null ? FORM_HINT : HINTS[stage]
+  const active = panes.find((entry) => entry.active === true) ?? null
   return `<div class="launcher" data-stage="${stage}">` +
     `<header><span class="title">${esc(view.title)}</span><span class="sub">${esc(view.subtitle)}</span></header>` +
-    `<main class="sentence">${panes.map(pane).join('')}</main><footer>${esc(hint)}</footer></div>`
+    `<main class="sentence">${panes.map(pane).join('')}</main>` +
+    `<footer><span>${esc(hint)}</span>${
+      active === null ? '' : `<span class="count">${esc(count_of(active, stage))}</span>`
+    }</footer></div>`
 }
 const theme_vars = (theme) =>
   Object.entries({ ...DEFAULT_THEME, ...theme }).map(([name, value]) => `--${name}:${String(value)};`).join('')
 const STYLE = (theme) => `
 :root{${theme_vars(theme)}--font:${FONT_STACK}}
 *{box-sizing:border-box}
-html,body{margin:0;height:100%;overflow:hidden;background:transparent;color:var(--text);font-family:var(--font);font-size:13px;line-height:1.3}
+html,body{margin:0;height:100%;overflow:hidden;background:transparent;color:var(--text);font-family:var(--font);font-size:14px;line-height:1.35;-webkit-font-smoothing:antialiased}
 ::selection{background:rgba(34,211,238,.28);color:var(--text)}
 #app{height:100%}
 .launcher{display:flex;flex-direction:column;height:100%;border:1px solid var(--border);border-radius:14px;background:linear-gradient(180deg,rgba(255,255,255,.045),rgba(255,255,255,0) 42%),var(--panel);box-shadow:0 24px 60px -18px rgba(0,0,0,.7),inset 0 1px 0 rgba(255,255,255,.05);overflow:hidden}
-header{display:flex;justify-content:space-between;gap:12px;padding:9px 14px;border-bottom:1px solid var(--border);font-size:10.5px;letter-spacing:.1em;text-transform:uppercase}
-header .title{color:var(--accent);opacity:.9}header .sub{color:var(--dim)}
+header{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:12px 18px;border-bottom:1px solid var(--border);font-size:10.5px;letter-spacing:.12em;text-transform:uppercase;flex:none}
+header .title{display:flex;align-items:center;gap:8px;color:var(--accent);opacity:.95}
+header .title::before{content:"";width:3px;height:11px;border-radius:2px;background:var(--accent)}
+header .sub{color:var(--dim)}
 main{flex:1;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));grid-template-rows:auto minmax(0,1fr);min-height:0;overflow:hidden}
 .pane{display:contents}.pane:nth-of-type(1)>.field{grid-column:1}.pane:nth-of-type(2)>.field{grid-column:2}.pane:nth-of-type(3)>.field{grid-column:3}
 .pane.is-pending .field{opacity:.7}
-.field{grid-row:1;display:flex;align-items:center;gap:9px;min-width:0;padding:8px 14px;border-right:1px solid var(--border);border-bottom:1px solid var(--border)}
+.field{grid-row:1;display:flex;align-items:center;gap:10px;min-width:0;padding:13px 18px;border-right:1px solid var(--border);border-bottom:1px solid var(--border)}
 .pane:nth-of-type(3)>.field{border-right:0}
-.field .role{flex:none;padding:1px 6px;border-radius:5px;background:transparent;box-shadow:inset 0 0 0 1px var(--border);color:var(--dim);font-size:9.5px;letter-spacing:.14em;text-transform:uppercase}
-.pane.is-active .field .role{box-shadow:inset 0 0 0 1px var(--accent);color:var(--accent)}.pane.is-done .field .q{color:var(--text);opacity:.78}
-.field .q{flex:1;white-space:pre;overflow:hidden;text-overflow:ellipsis}.pane:not(.is-active) .field .q{color:var(--dim)}
+.field .role{flex:none;padding:2px 7px;border-radius:6px;background:transparent;box-shadow:inset 0 0 0 1px var(--border);color:var(--dim);font-size:9.5px;letter-spacing:.12em;text-transform:uppercase}
+.pane.is-active .field .role{box-shadow:inset 0 0 0 1px var(--accent);background:rgba(34,211,238,.14);color:var(--accent)}.pane.is-done .field .q{color:var(--text);opacity:.78}
+.field .q{flex:1;white-space:pre;overflow:hidden;text-overflow:ellipsis;font-size:14px}.pane:not(.is-active) .field .q{color:var(--dim)}
 .field .q.is-ghost{color:var(--dim);opacity:.55;font-style:italic}
-.field .caret{width:7px;height:14px;flex:none;background:var(--accent);opacity:.85;animation:blink 1.06s steps(1) infinite}
+.field .caret{width:2px;height:18px;flex:none;border-radius:1px;background:var(--accent);opacity:.9;animation:blink 1.06s steps(1) infinite}
 .pane:not(.is-active) .field .caret{visibility:hidden}.field .arrow{flex:none;color:var(--dim);opacity:.7;font-size:11px}
 @keyframes blink{50%{opacity:0}}@media (prefers-reduced-motion:reduce){.field .caret{animation:none}}
-.rows{grid-row:2;grid-column:1/-1;margin:0;padding:6px 8px 8px;list-style:none;overflow-y:auto;overflow-x:hidden;min-height:0;overscroll-behavior:contain}
-.rows::-webkit-scrollbar{width:6px}.rows::-webkit-scrollbar-thumb{background:var(--border);border-radius:3px}.rows::-webkit-scrollbar-track{background:transparent}
-.row{display:flex;align-items:center;gap:10px;padding:5px 10px;border-radius:7px;cursor:default}
-.row.is-on{background:rgba(255,255,255,.06)!important;box-shadow:inset 2px 0 0 var(--accent),inset 0 0 0 1px rgba(255,255,255,.05);border-radius:7px}
-.row.form .q{flex:1;white-space:pre;overflow:hidden;text-overflow:ellipsis}.row.form .caret{width:7px;height:14px;flex:none;background:var(--accent)}
-.mono{width:20px;height:20px;flex:none;display:grid;place-items:center;border-radius:5px;background:rgba(255,255,255,.06);color:var(--accent);font-size:11px}
-.mono.k-host{color:var(--violet)}.mono.k-command{color:var(--good)}.mono.k-folder{color:var(--warn)}.mono.k-collection{color:var(--neon)}
-.txt{display:flex;flex-direction:column;min-width:0;flex:1}
-.lb{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rows{grid-row:2;grid-column:1/-1;margin:0;padding:8px 8px 10px;list-style:none;overflow-y:auto;overflow-x:hidden;min-height:0;overscroll-behavior:contain}
+.rows::-webkit-scrollbar{width:8px}.rows::-webkit-scrollbar-thumb{background:rgba(124,124,156,.42);border:2px solid transparent;border-radius:5px;background-clip:content-box}.rows::-webkit-scrollbar-track{background:transparent}
+.row{display:flex;align-items:center;gap:12px;min-height:46px;padding:6px 10px;border-radius:8px;cursor:default;border:1px solid transparent}
+.row:not(.is-on):hover{background:rgba(255,255,255,.04)}
+.row.is-on{background:rgba(255,255,255,.08)!important;box-shadow:inset 2px 0 0 var(--accent),inset 0 0 0 1px rgba(255,255,255,.08);border-radius:8px}
+.row.form .q{flex:1;white-space:pre;overflow:hidden;text-overflow:ellipsis;font-size:14px}.row.form .caret{width:2px;height:18px;flex:none;border-radius:1px;background:var(--accent)}
+.row.form{display:grid;grid-template-columns:150px minmax(0,1fr) auto;gap:10px}
+.mono{width:28px;height:28px;flex:none;display:grid;place-items:center;border-radius:6px;background:rgba(255,255,255,.06);box-shadow:inset 0 0 0 1px rgba(255,255,255,.08);color:var(--accent);font-size:13px;font-weight:600}
+.mono.k-host{color:var(--violet)}.mono.k-command{color:var(--good)}.mono.k-folder{color:var(--warn)}.mono.k-collection{color:var(--neon)}.mono.k-media{color:var(--violet)}
+.txt{display:flex;flex-direction:column;gap:1px;min-width:0;flex:1}
+.lb{font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .dt{color:var(--dim);font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.chip{flex:none;padding:1px 6px;border-radius:4px;background:rgba(255,255,255,.05);color:var(--dim);font-size:9.5px;letter-spacing:.1em;text-transform:uppercase}
-.hint{flex:none;color:var(--accent);font-size:10px;opacity:.75}
-footer{padding:7px 14px;border-top:1px solid var(--border);color:var(--dim);font-size:10.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.chip{flex:none;padding:1px 6px;border-radius:5px;background:rgba(255,255,255,.05);color:var(--dim);font-size:9.5px;letter-spacing:.1em;text-transform:uppercase}
+.hint{flex:none;color:var(--accent);font-size:10px;letter-spacing:.08em;text-transform:uppercase;opacity:.85}
+.empty{grid-row:2;grid-column:1/-1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;padding:18px;text-align:center;color:var(--dim)}
+.empty .t{color:var(--text);font-size:14px}.empty .d{font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+footer{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:9px 18px;border-top:1px solid var(--border);color:var(--dim);font-size:10.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:none}
+footer .count{color:var(--dim);flex:none}
 `
 const json_text = (value) => JSON.stringify(value ?? null).replace(/</g, '\\u003c')
 const CLIENT = (view) => `

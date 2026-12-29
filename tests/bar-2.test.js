@@ -14,8 +14,7 @@ import {
 import { bar_model } from '../src/bar/model.js'
 import { create_hover_warm } from '../src/bar/hover.js'
 import { create_history } from '../src/bar/history.js'
-import { gauge_pitch, gauge_zone } from '../src/bar/geometry.js'
-import { bar_draws, bar_layout, MARQUEE_FADE, MARQUEE_SPEED, pack } from '../src/bar/paint.js'
+import { bar_draws, bar_layout, GAUGE_GLYPH_FADE, MARQUEE_FADE, MARQUEE_SPEED, pack } from '../src/bar/paint.js'
 import { create_levels } from '../src/bar/levels.js'
 import { bitmap_source, text_width } from '../src/bar/bitmap.js'
 import { create_atlas } from '../src/bar/atlas.js'
@@ -27,17 +26,23 @@ import { focused_title, i3_frame, workspace_of } from '../src/bar/i3.js'
 import { DEFAULT_CONFIG, normalize_config, parse_config, sample_config } from '../src/bar/config.js'
 import { u32_at } from 'rt:x11/wire.js'
 import { fake_source, files, registry_of, test_surface, tray_bar } from './bar-helpers.js'
-await test('the notification indicator sits between identity and the sensor graph', () => {
+await test('the notification indicator sits at the far right, past every provider', () => {
   const palette = palette_of(DEFAULT_THEME)
   const model = bar_model({
     now: new Date(2026, 0, 2, 3, 4, 5),
     sensors: { user: 'user1', host: 'host1', cpu: 0.3 },
-    elements: [{ id: 'notify', text: 'bell', tone: 'warn', badge: 2, pulse: true }],
+    elements: [
+      { id: 'audio', text: 'a', tone: 'text' },
+      { id: 'bt', text: 'b', tone: 'violet' },
+      { id: 'net', text: 'n', tone: 'text' },
+      { id: 'energy', text: 'e', tone: 'good' },
+      { id: 'notify', text: 'bell', tone: 'warn', badge: 2, pulse: true },
+    ],
     notify_summary: { count: 2, unread: 2, seq: 4, latest: { id: 1, app: 'mail', summary: 'hello' } },
   })
   assert.equal(model.notify.badge, 2)
   assert.equal(model.notify.count, 2)
-  assert.equal(model.elements.length, 0, 'the bell is not a normal provider slot')
+  assert.equal(model.elements.length, 4, 'the bell is not a normal provider slot')
   const layout = bar_layout({
     width: 960,
     height: 24,
@@ -48,8 +53,11 @@ await test('the notification indicator sits between identity and the sensor grap
     text: fake_source(),
   })
   assert.ok(layout.notify !== null)
-  assert.ok(layout.left_end <= layout.notify.x, 'the bell follows identity')
-  assert.ok(layout.notify.x + layout.notify.width <= layout.history_x, 'the bell precedes the graph')
+  const last = layout.slots[layout.slots.length - 1]
+  assert.ok(layout.notify.x > last.x + last.width, 'the bell is right of every provider')
+  assert.ok(layout.notify.x > layout.left_end, 'the bell is no longer in the left cluster')
+  assert.ok(layout.title_left >= layout.left_end, 'the title starts after the left cluster')
+  assert.ok(layout.notify.x + layout.notify.width <= layout.right_limit, 'the bell keeps the right padding')
   const atlas = create_atlas(fake_source())
   const draws = bar_draws({
     width: 960,
@@ -76,13 +84,13 @@ await test('the draw list puts the gauge glyph watermarks inside the gauge cells
   const atlas = create_atlas(source)
   const layout = bar_layout({ width, height, model, scale: 2, tray: true, text: source })
   const draws = bar_draws({ width, height, model, palette, scale: 2, tray: true, atlas, text: source, layout })
-  const color = pack(mix(palette.panel, palette.text, 0.18))
-  const pitch = gauge_pitch(height)
+  const color = pack(mix(palette.panel, palette.text, GAUGE_GLYPH_FADE))
   const labels = ['C', 'M', 'T']
   labels.forEach((label, index) => {
-    const center = layout.gauge_right - pitch * Math.floor(index / 2) - pitch / 2
+    const slot = layout.gauge_slots[index]
     const found = draws.glyphs.find((glyph) =>
-      glyph.color === color && Math.abs(glyph.x + glyph.width / 2 - center) <= 1
+      glyph.color === color && Math.abs(glyph.x + glyph.width / 2 - slot.x) <= 1 &&
+      Math.abs(glyph.y + glyph.height / 2 - slot.y) <= 1
     )
     assert.ok(found !== undefined, `${label} watermark sits in its gauge cell`)
   })
@@ -214,6 +222,39 @@ await test('a provider level draws a subtle ring behind its own icon', () => {
   assert.ok(draws.rings.every((ring) => ring.half < ring.radius), 'the ring is a thin arc, not a disc')
   assert.ok(draws.rings.every((ring) => ring.value >= 0 && ring.value <= 1))
 })
+await test('provider rings share one badge radius and stay inside the right padding at HiDPI', () => {
+  const palette = palette_of(DEFAULT_THEME)
+  const text = {
+    line_height: 41,
+    ascent: 32,
+    fallback_advance: 20,
+    width: (value) => Array.from(String(value)).length * 20,
+    ink: () => ({ width: 18, height: 29, left: 1, top: 26, advance: 20, coverage: new Uint8Array(18 * 29).fill(0xff) }),
+  }
+  const model = bar_model({
+    sensors: { user: 'a', host: 'b' },
+    elements: [
+      { id: 'audio', text: '󰖁 19', tone: 'text', level: 0.19 },
+      { id: 'bt', text: '󰂲', tone: 'dim' },
+      { id: 'net', text: '󰖪', tone: 'text', level: 0 },
+      { id: 'energy', text: '󰂃', tone: 'good', level: 1 },
+    ],
+  })
+  const layout = bar_layout({ width: 2880, height: 61, model, scale: 4, tray: true, dock_width: 243, text })
+  const atlas = create_atlas(text)
+  const draws = bar_draws({ width: 2880, height: 61, model, palette, scale: 4, atlas, text, layout, tray: true })
+  assert.equal(draws.rings.length, 3, 'audio, net and energy carry a ring; bluetooth has no level')
+  const first = draws.rings[0]
+  assert.ok(draws.rings.every((ring) => ring.radius === first.radius && ring.half === first.half), 'one badge size')
+  for (const ring of draws.rings) {
+    assert.ok(ring.x - ring.radius - ring.half >= 0, 'the ring stays on the bar')
+    assert.ok(ring.x + ring.radius + ring.half <= layout.right_limit, 'the ring clears the right padding')
+    assert.ok(Math.abs(ring.y - (layout.y + layout.line_height / 2)) < 1, 'the ring is centred in the strip')
+  }
+  const last = layout.slots[layout.slots.length - 1]
+  assert.equal(last.x + last.width, layout.providers_right)
+  assert.ok(layout.providers_right < layout.right_limit, 'the text leaves room for the ring')
+})
 await test('create_levels keeps a stereo ring per monitor', () => {
   const levels = create_levels({ rows: 4, columns: 3 })
   levels.push({ sink: [0.2, 0.4], source: [0.5, 0.6] })
@@ -292,6 +333,36 @@ await test('the notification marquee scrolls right in neon and fades before the 
     'the window title returns after the marquee exits',
   )
 })
+await test('the session provider sits flush-left before the identity and still opens its menu', async () => {
+  const clicks = []
+  const bar = await tray_bar({
+    registry: registry_of([
+      { id: 'audio', text: 'a', tone: 'text', title: 'Audio' },
+      { id: 'bt', text: 'b', tone: 'text', title: 'Bluetooth' },
+      { id: 'net', text: 'n', tone: 'text', title: 'Network' },
+      { id: 'energy', text: 'e', tone: 'text', title: 'Energy' },
+      { id: 'account', text: '󰀄', tone: 'text', title: 'Account' },
+    ]),
+    on_element: (id, x, window_y) => clicks.push([id, x, window_y]),
+  })
+  await bar.update()
+  bar.set_status({ workspaces: [{ label: '1', focused: true }, { label: '2', focused: false }] })
+  await bar.update()
+  const layout = bar.layout(), account = layout.slots.find((slot) => slot.id === 'account')
+  assert.ok(account !== undefined)
+  assert.equal(account.x, layout.pad, 'the session icon starts at the left padding')
+  assert.ok(layout.slots.filter((slot) => slot.id !== 'account').every((slot) => slot.x > account.x + account.width))
+  assert.equal(layout.identity_x, account.x + account.width + layout.gap, 'identity follows the session icon')
+  assert.ok(layout.identity_end < layout.divider_x, 'the workspace divider follows the identity')
+  assert.ok(layout.divider_x < layout.workspaces_x, 'workspaces follow the divider')
+  assert.ok(layout.workspaces_x < layout.left_end, 'the left cluster ends after the workspaces')
+  assert.deepEqual(bar.hit_test(account.x + 1, 5), { kind: 'provider', id: 'account' })
+  assert.deepEqual(bar.click(account.x + 1, 5), { kind: 'provider', id: 'account' })
+  assert.deepEqual(clicks, [['account', account.x + 1, 5]])
+  const net = layout.slots.find((slot) => slot.id === 'net')
+  assert.deepEqual(bar.hit_test(net.x + 1, 5), { kind: 'provider', id: 'net' })
+})
+
 await test('a surface with no Vulkan adapter fails once, without a retry', async () => {
   const saved = globalThis.navigator
   let calls = 0

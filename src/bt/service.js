@@ -11,7 +11,7 @@ import { read_commands, read_index_list, read_info, read_version } from './mgmt/
 import { create_rfkill } from './rfkill.js'
 import { MGMT_EV } from './mgmt/events.js'
 import { default_settings, empty_keys } from './store.js'
-import { attempt, noop } from '../async.js'
+import { attempt, noop, the_error } from '../async.js'
 import { EMPTY } from './bytes.js'
 const TRUE_VALUES = new Set(['1', 'true', 'yes', 'on'])
 const enabled = (value) => value === true || TRUE_VALUES.has(String(value ?? '').trim().toLowerCase())
@@ -184,6 +184,22 @@ export const create_service = (
       if (host instanceof Error) report(host)
     }
   }
+  const pumped_query = async () => {
+    if (mgmt === null) return null
+    if (transport === null || typeof transport.pump !== 'function') return query_mgmt()
+    let done = false
+    const running = query_mgmt().catch(the_error).finally(() => {
+      done = true
+    })
+    while (!done) {
+      const pumped = await call(() => transport.pump())
+      if (pumped instanceof Error) report(pumped)
+      if (!done) await new Promise((resolve) => setTimeout(resolve, 2))
+    }
+    const failure = await running
+    if (failure instanceof Error) report(failure)
+    return null
+  }
   const start = async () => {
     if (started) return true
     server.start()
@@ -211,7 +227,7 @@ export const create_service = (
       const obex_started = await call(() => obex.start())
       if (obex_started instanceof Error) report(obex_started)
     }
-    await query_mgmt()
+    await pumped_query()
     started = true
     return true
   }

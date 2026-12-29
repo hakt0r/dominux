@@ -1,9 +1,9 @@
 import { assert, test } from 'test:runner'
 import { bar_model } from '../src/bar/model.js'
-import { bar_draws, bar_layout } from '../src/bar/paint.js'
-import { gauge_hit } from '../src/bar/geometry.js'
+import { bar_draws, bar_layout, GAUGE_GLYPH_FADE, pack } from '../src/bar/paint.js'
+import { gauge_hit, GAUGE_RADIUS_RATIO } from '../src/bar/geometry.js'
 import { create_atlas } from '../src/bar/atlas.js'
-import { DEFAULT_THEME, palette_of } from '../src/bar/theme.js'
+import { DEFAULT_THEME, mix, palette_of } from '../src/bar/theme.js'
 import { shader_source } from '../src/bar/shader.js'
 
 const source = () => ({
@@ -62,22 +62,22 @@ await test('each gauge carries a semantic title and hit-tests at its own ring', 
   }
 })
 
-await test('the gauge arcs sit between the sensor graph and the title zone', () => {
+await test('the title zone sits between the left cluster and the monitoring cluster', () => {
   const layout = layout_of(model_of())
-  assert.ok(layout.history_x + layout.history_width + 5 <= layout.gauge_left, 'the graph ends before the gauge band')
+  assert.ok(layout.title_left < layout.title_right, 'the title owns a real center span')
+  assert.ok(layout.title_right <= layout.history_x, 'the title ends before the sensor graph')
+  assert.ok(layout.clock_x >= layout.history_x + layout.history_limit, 'the graph ends before the clock')
+  assert.ok(layout.clock_x + layout.clock_width <= layout.gauge_left, 'the clock ends before the gauges')
   assert.ok(layout.gauge_left <= layout.gauge_right, 'the gauge band has extent')
-  assert.ok(layout.gauge_right <= layout.title_left, 'the gauge band ends before the title')
+  assert.ok(layout.gauge_right <= providers_left(layout), 'the gauges end before the provider strip')
 })
 
-await test('the sensor graph owns a slot and the clock rides inside it', () => {
+await test('the sensor graph owns a slot and the clock has its own clear zone', () => {
   const layout = layout_of(model_of())
-  assert.ok(layout.history_width > 0, 'the graph has width between the bell and the gauges')
-  assert.ok(layout.clock !== '', 'the clock is shown over the graph')
-  assert.ok(layout.clock_x >= layout.history_x + 20, 'the clock is inset from the graph origin')
-  assert.ok(
-    layout.clock_x + layout.clock_width <= layout.history_x + layout.history_limit,
-    'the clock stays on the graph',
-  )
+  assert.ok(layout.history_width > 0, 'the graph has width left of the clock')
+  assert.ok(layout.clock !== '', 'the clock is shown in its own slot')
+  assert.ok(layout.clock_x >= layout.history_x + layout.history_limit, 'the clock clears the graph')
+  assert.ok(layout.clock_x + layout.clock_width <= layout.gauge_left, 'the clock does not reach the gauges')
 })
 
 await test('the history shader spreads the live rows over the strip height', () => {
@@ -107,7 +107,7 @@ await test('the shader draws rings before glyphs and overlay glyphs last', () =>
 })
 
 await test('a hovered gauge draws its title over a background rect', () => {
-  const model = model_of(1)
+  const model = model_of(2)
   const layout = layout_of(model)
   const palette = palette_of(DEFAULT_THEME)
   const atlas = create_atlas(source())
@@ -125,4 +125,138 @@ await test('a hovered gauge draws its title over a background rect', () => {
   assert.equal(draws.overlay_rects.length, 1)
   assert.ok(draws.overlay_glyphs.length > 0, 'the tooltip text is drawn after its background')
   assert.deepEqual(draws.rects.length, 0)
+  const box = draws.overlay_rects[0]
+  assert.ok(box.x + box.width <= layout.dock.x, 'the tooltip stays clear of the dock child window')
+})
+
+await test('a gauge glow icon is centred and bright enough to read', () => {
+  const palette = palette_of(DEFAULT_THEME)
+  const model = model_of()
+  const layout = layout_of(model)
+  const atlas = create_atlas(source())
+  const draws = bar_draws({
+    width: 960,
+    height: 24,
+    model,
+    palette,
+    scale: 2,
+    tray: true,
+    atlas,
+    text: source(),
+    layout,
+  })
+  const color = pack(mix(palette.panel, palette.text, GAUGE_GLYPH_FADE))
+  const glyph = draws.glyphs.find((entry) => entry.color === color)
+  assert.ok(glyph !== undefined, 'the gauge glyph uses the readable contrast token')
+  const slot = layout.gauge_slots.find((entry) => entry.label === 'C')
+  assert.ok(slot !== undefined)
+  assert.ok(Math.abs(glyph.x + glyph.width / 2 - slot.x) <= 1, 'the glyph is centred horizontally')
+  assert.ok(Math.abs(glyph.y + glyph.height / 2 - slot.y) <= 1, 'the glyph is centred vertically')
+  assert.ok(glyph.width <= 2 * (slot.radius - slot.half), 'the glyph fits inside the ring')
+})
+
+await test('every gauge shares one ring size, pitch and integer centre', () => {
+  const layout = layout_of(model_of())
+  const slots = layout.gauge_slots
+  assert.ok(slots.length >= 3)
+  const first = slots[0]
+  for (let index = 0; index < slots.length; index++) {
+    const slot = slots[index]
+    assert.equal(slot.radius, first.radius, 'all gauges share one diameter')
+    assert.equal(slot.half, first.half, 'all gauges share one stroke')
+    assert.ok(Number.isInteger(slot.x), 'gauge centres land on integer pixels')
+    assert.ok(slot.radius + slot.half < 12, 'the ring fits its pitch')
+    if (index > 0) assert.ok(slot.x - slots[index - 1].x > 2 * (first.radius + first.half))
+    assert.equal(gauge_hit(slots, slot.x, slot.y), slot, 'the glyph centre is hittable')
+    assert.equal(gauge_hit(slots, slot.x, slot.y - first.radius - first.half - 6), null)
+  }
+})
+
+await test('the gauge shader draws a dim track, anti-aliased arc and rounded caps', () => {
+  const source_text = shader_source({ workgroup: 64, gauge_slots: 8, history_columns: 256, level_columns: 64 })
+  assert.ok(source_text.includes('fn disc_coverage'), 'rounded end caps are separate discs')
+  assert.ok(source_text.includes('1.0 - smoothstep(half - 0.75, half + 0.75'), 'the ring edges are anti-aliased')
+  assert.ok(source_text.includes('let track = mix(params.bg.rgb, tint, 0.2)'), 'the empty track stays visible')
+  assert.ok(source_text.includes('max(disc_coverage(point, start, half), disc_coverage(point, end, half))'))
+  assert.ok(source_text.includes(`height * ${GAUGE_RADIUS_RATIO}`), 'the shader uses the shared radius ratio')
+  assert.ok(source_text.includes('clamp(amount, 0.0, 1.0) * TAU'), 'the fill amount is clamped')
+})
+
+await test('a gauge glyph that cannot fit the ring is omitted', () => {
+  const model = model_of()
+  const layout = bar_layout({ width: 320, height: 8, model, scale: 1, tray: true, text: source() })
+  const palette = palette_of(DEFAULT_THEME)
+  const atlas = create_atlas(source())
+  const draws = bar_draws({
+    width: 320,
+    height: 8,
+    model,
+    palette,
+    scale: 1,
+    tray: true,
+    atlas,
+    text: source(),
+    layout,
+  })
+  const color = pack(mix(palette.panel, palette.text, GAUGE_GLYPH_FADE))
+  assert.equal(draws.glyphs.filter((glyph) => glyph.color === color).length, 0)
+})
+await test('an empty dock reserves no dead band and the free width flows to the centre', () => {
+  const model = model_of()
+  const layout_of_count = (count) =>
+    bar_layout({ width: 1920, height: 24, model, scale: 2, tray: true, dock_width: 96, dock_count: count, text: source() })
+  const empty = layout_of_count(0), one = layout_of_count(1), full = layout_of_count(null)
+  assert.equal(full.dock.width, 96, 'an unknown dock keeps the configured capacity')
+  assert.equal(one.dock.width, 24, 'one docked icon occupies one slot')
+  assert.equal(empty.dock.width, 0, 'an empty dock takes no bar width')
+  assert.equal(empty.gauge_right, providers_left(empty) - empty.cluster_gap, 'gauges meet the providers directly')
+  assert.equal(one.gauge_right, one.dock.x - one.cluster_gap)
+  assert.equal(one.dock.x, providers_left(one) - one.cluster_gap - one.dock.width)
+  assert.ok(empty.gauge_right > one.gauge_right && one.gauge_right > full.gauge_right)
+  assert.ok(empty.history_x > one.history_x && one.history_x > full.history_x, 'the graph flows right')
+  assert.ok(empty.title_right > one.title_right && one.title_right > full.title_right, 'the title span grows')
+})
+await test('the dynamic layout stays ordered and unclipped at 1920 and 2880', () => {
+  const model = model_of()
+  const cases = [[1920, 24, 2, 96], [1920, 61, 2.53, 243], [2880, 61, 2.53, 243]]
+  for (const [width, height, scale, dock_width] of cases) {
+    for (const dock_count of [0, 1, 4]) {
+      const layout = bar_layout({ width, height, model, scale, tray: true, dock_width, dock_count, text: source() })
+      assert.ok(layout.left_end <= layout.title_left, `${width}: left clears title`)
+      assert.ok(layout.title_left <= layout.title_right, `${width}: title has a span`)
+      assert.ok(layout.title_right <= layout.history_x, `${width}: title clears history`)
+      assert.ok(layout.history_x + layout.history_width <= layout.clock_x, `${width}: history clears clock`)
+      assert.ok(layout.clock_x + layout.clock_width <= layout.gauge_left, `${width}: clock clears gauges`)
+      assert.ok(layout.gauge_left <= layout.gauge_right, `${width}: gauge band has extent`)
+      assert.ok(layout.gauge_right <= layout.providers_left, `${width}: gauges clear the tray`)
+      for (let index = 1; index < layout.slots.length; index++) {
+        const previous = layout.slots[index - 1], slot = layout.slots[index]
+        assert.ok(previous.x + previous.width <= slot.x, `${width}: provider slots are ordered`)
+      }
+      assert.ok(layout.slots[layout.slots.length - 1].x + layout.slots[layout.slots.length - 1].width <= layout.right_limit)
+    }
+  }
+})
+
+await test('the title is centred in the available span', () => {
+  const model = { ...model_of(), title: 'xterm' }
+  const layout = layout_of(model)
+  const palette = palette_of(DEFAULT_THEME)
+  const atlas = create_atlas(source())
+  const draws = bar_draws({
+    width: 960,
+    height: 24,
+    model,
+    palette,
+    scale: 2,
+    tray: true,
+    atlas,
+    text: source(),
+    layout,
+  })
+  const title = draws.glyphs.filter((glyph) => glyph.color === pack(palette.dim) && glyph.x >= layout.title_left)
+  assert.ok(title.length > 0)
+  const width = atlas.width_of('xterm')
+  const centered = Math.round(layout.title_left + (layout.title_right - layout.title_left - width) / 2)
+  assert.equal(Math.min(...title.map((glyph) => glyph.x)), centered)
 })

@@ -81,6 +81,11 @@ test('a presented frame uploads through the GPU canvas and then maps', async () 
   assert.equal(painted[0].stride, 760 * 4)
   assert.equal(sent.length, 1)
   assert.equal(sent[0][0], MAP_WINDOW)
+  assert.equal(sent[0].length, 24, 'the map is followed by a raise')
+  assert.equal(sent[0][8], 12, 'ConfigureWindow follows the MapWindow packet')
+  const view = new DataView(sent[0].buffer, sent[0].byteOffset)
+  assert.equal(view.getUint16(16, true) & 64, 64, 'stack mode is set')
+  assert.equal(view.getUint32(20, true), 0, 'above the top of the stack')
 })
 
 test('the steady-state path never emits a PutImage request', async () => {
@@ -104,4 +109,99 @@ test('closing closes the canvas before the X connection', async () => {
   order.length = 0
   await surface.close()
   assert.deepEqual(order, ['canvas-close', 'close'])
+})
+
+const mapping_reply = (rows) => {
+  const per = 2, bytes = new Uint8Array(32 + rows.length * per * 4), view = new DataView(bytes.buffer)
+  bytes[0] = 1
+  bytes[1] = per
+  rows.forEach((row, index) => row.forEach((sym, column) => view.setUint32(32 + (index * per + column) * 4, sym, true)))
+  return bytes
+}
+
+const hotkey_open = async ({ fail = false, events = [] } = {}) => {
+  const order = [], sent = [], painted = []
+  const base = fake_connection(order, sent)
+  const connection = {
+    ...base,
+    async pump() {
+      return events.splice(0, events.length)
+    },
+    async roundtrip(packet) {
+      if (packet[0] === 101) return mapping_reply([[0x61, 0x41], [0x64, 0x44], [0x65, 0x45]])
+      if (packet[0] === 43 && fail) throw new Error('x11: X error code=10')
+      const reply = new Uint8Array(32)
+      reply[0] = 1
+      reply[1] = 1
+      return reply
+    },
+  }
+  const surface = await open_surface({
+    socket: ':1',
+    width: 760,
+    height: 400,
+    visible: false,
+    shim: {},
+    connect_of: async () => connection,
+    frames: fake_frames(order, painted),
+  })
+  return { surface, sent }
+}
+
+test('grab_hotkey grabs Super+d on the root window for every lock combination', async () => {
+  const { surface, sent } = await hotkey_open()
+  assert.equal(await surface.grab_hotkey(), true)
+  const grabs = sent[1]
+  assert.equal(grabs.length, 4 * 16)
+  const combos = []
+  for (let index = 0; index < 4; index += 1) {
+    const packet = grabs.subarray(index * 16, (index + 1) * 16)
+    const view = new DataView(packet.buffer, packet.byteOffset, 16)
+    assert.equal(packet[0], 33)
+    assert.equal(view.getUint32(4, true), 0x100)
+    assert.equal(packet[10], 9)
+    assert.equal(packet[11], 1)
+    assert.equal(packet[12], 1)
+    combos.push(view.getUint16(8, true))
+  }
+  assert.deepEqual(combos, [0x40, 0x42, 0x50, 0x52])
+  assert.equal(await surface.grab_hotkey(), true, 'a second grab is a no-op')
+  await surface.ungrab_hotkey()
+  const undos = sent[sent.length - 1]
+  assert.equal(undos.length, 4 * 12)
+  assert.equal(undos[0], 34)
+  assert.equal(undos[1], 9)
+})
+
+test('a BadAccess grab failure reports false and leaves no partial grab', async () => {
+  const { surface, sent } = await hotkey_open({ fail: true })
+  assert.equal(await surface.grab_hotkey(), false)
+  const undos = sent[sent.length - 1]
+  assert.equal(undos.length, 4 * 12)
+  assert.equal(undos[0], 34)
+  assert.equal(undos[1], 9)
+})
+
+test('auto-repeat release/press pairs for Super+d collapse to one toggle', async () => {
+  const events = [
+    { type: 2, keycode: 9, state: 0x40, time: 100 },
+    { type: 3, keycode: 9, state: 0x40, time: 100 },
+    { type: 2, keycode: 9, state: 0x40, time: 100 },
+    { type: 3, keycode: 9, state: 0x40, time: 200 },
+    { type: 2, keycode: 9, state: 0x40, time: 300 },
+  ]
+  const { surface } = await hotkey_open({ events })
+  const messages = await surface.pump()
+  assert.equal(messages.length, 2)
+  assert.deepEqual(messages.map((message) => [message.keyval, message.state]), [[0x64, 0x40], [0x64, 0x40]])
+})
+
+test('a later Super+d press is not dropped because an earlier release shared its timestamp', async () => {
+  const events = [{ type: 3, keycode: 9, state: 0x40, time: 100 }]
+  const { surface } = await hotkey_open({ events })
+  assert.deepEqual(await surface.pump(), [])
+  events.push({ type: 2, keycode: 9, state: 0x40, time: 100 })
+  const messages = await surface.pump()
+  assert.equal(messages.length, 1)
+  assert.equal(messages[0].keyval, 0x64)
 })

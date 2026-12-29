@@ -3,6 +3,7 @@ import { sleep } from '../sleep.js'
 import { system_bus } from '../system-bus.js'
 import { create_agent } from './agent.js'
 import { create_backend } from './backend.js'
+import { error_text } from './error.js'
 import { create_pairer } from './pairing.js'
 import { element_of, ICON_GLYPH, menu_of } from './menu.js'
 const TITLE = 'Bluetooth'
@@ -48,7 +49,7 @@ export const create_bt = (options = {}) => {
     if (bus === null) {
       const link = await Promise.resolve().then(connect).catch(the_error)
       if (link instanceof Error) {
-        last_error = `BlueZ unavailable: ${link.message}`
+        last_error = error_text(link)
         reconnect_at = now + RECONNECT_MS
         return link
       }
@@ -60,14 +61,14 @@ export const create_bt = (options = {}) => {
     }
     const ready = await backend.start()
     if (ready instanceof Error) {
-      last_error = ready.message
+      last_error = error_text(ready)
       reconnect_at = now + RECONNECT_MS
       return ready
     }
     started = true
     last_error = ''
     const registered = await register_agent()
-    if (registered instanceof Error) last_error = `agent: ${registered.name}: ${registered.message}`
+    if (registered instanceof Error) last_error = `pairing: ${error_text(registered)}`
     return true
   }
   const ensure = async (now) => {
@@ -82,7 +83,7 @@ export const create_bt = (options = {}) => {
   const progress_of = (address) => {
     const job = pairer === null ? null : pairer.status(address)
     if (job === null) return ''
-    return job.state === 'failed' ? `failed: ${job.error}` : job.state
+    return job.state === 'failed' ? `failed: ${error_text(job.error)}` : job.state
   }
   const state = () => ({
     available: started,
@@ -206,7 +207,7 @@ export const create_bt = (options = {}) => {
     if (backend === null) return false
     const result = await apply(String(action ?? ''), fields ?? {})
     if (result !== null && result !== undefined) {
-      last_error = result instanceof Error ? `${result.name}: ${result.message}` : ''
+      last_error = result instanceof Error ? error_text(result) : ''
     }
     return result !== null
   }

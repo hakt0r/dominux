@@ -1,3 +1,4 @@
+import { MENU_CHROME } from '../tray/kit.js'
 import { noop, the_error } from '../async.js'
 import {
   centre_document,
@@ -23,7 +24,7 @@ const popup_for = async (state, open_popup) => {
   state.popup = created
   return created
 }
-export const create_view = ({ state, centre, theme, open_popup, get_display, token_of, busy_now }) => {
+export const create_view = ({ state, centre, theme, open_popup, get_display, token_of, busy_now, top_inset = 0 }) => {
   const box_at = (at, width, height) => {
     const { origin, ratio } = get_display()
     return {
@@ -36,19 +37,24 @@ export const create_view = ({ state, centre, theme, open_popup, get_display, tok
   const toast_box = (top) => {
     const display = get_display()
     const width = toast_width(top)
-    return box_at(
+    const box = box_at(
       toast_position(display.logical, width, TOP_INDEX),
       width,
       toast_height(top),
     )
+    return { ...box, y: box.y + Math.round(Number(top_inset) || 0) }
   }
   const centre_box = (menu) => {
     const display = get_display()
-    return box_at(
-      toast_position(display.logical, CENTRE_WIDTH, TOP_INDEX),
-      CENTRE_WIDTH,
-      Math.min(centre_height(menu), Math.round(display.logical.height * MAX_MENU_FRACTION)),
-    )
+    const at = toast_position(display.logical, CENTRE_WIDTH, TOP_INDEX)
+    const width = CENTRE_WIDTH + 2 * MENU_CHROME.gutter_x
+    const height = Math.min(centre_height(menu), Math.round(display.logical.height * MAX_MENU_FRACTION))
+    const x = display.origin.x + Math.round((at.x - MENU_CHROME.gutter_x) * display.ratio)
+    const y = display.origin.y + Math.round((at.y - MENU_CHROME.gutter_top) * display.ratio) +
+      Math.round(Number(top_inset) || 0)
+    const box_width = Math.round(width * display.ratio), box_height = Math.round(height * display.ratio)
+    const right = display.origin.x + Math.round(display.raw.width)
+    return { x: Math.max(display.origin.x, Math.min(x, right - box_width)), y, width: box_width, height: box_height }
   }
   const render_key = (top) => state.centre_open ? `centre:${centre.revision()}` : `toast:${top.id}:${token_of(top)}`
   const forget_handle = () => {

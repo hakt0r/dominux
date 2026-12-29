@@ -79,12 +79,12 @@ await test('an already paired device connects without Pair or Trust changes', as
   assert.deepEqual(sets(bus), [])
 })
 
-await test('a failed pair leaves failed: <BlueZ error> on the device row', async () => {
+await test('a failed pair leaves a plain failure reason on the device row', async () => {
   const failure = { key: `${DEVICE_IFACE}.Pair`, error: named('org.bluez.Error.AuthenticationFailed') }
   const { provider } = await setup({ failures: [failure] })
   await provider.act(`device:pair:${MOUSE}`)
   const row = by_action(provider.menu(), `device:pair:${MOUSE}`)
-  assert.equal(row.detail, 'failed: org.bluez.Error.AuthenticationFailed')
+  assert.equal(row.detail, 'failed: authentication failed')
   assert.equal(row.tone, 'bad')
 })
 
@@ -192,7 +192,7 @@ await test('create_bt exposes the tray contract', () => {
   assert.equal(create_bt({ interval: 3000 }).interval, 3000)
 })
 
-await test('no adapter, an unreachable BlueZ and a failed connect degrade to labels', async () => {
+await test('no adapter, an unreachable service and a failed connect degrade to labels', async () => {
   const provider = create_bt({ bus: create_bus({ objects: new Map() }), interval: 1 })
   await provider.refresh(1000)
   assert.equal(provider.element().tone, 'dim')
@@ -205,11 +205,25 @@ await test('no adapter, an unreachable BlueZ and a failed connect degrade to lab
   const unavailable = create_bt({ bus: create_bus({ failures }), interval: 1 })
   await unavailable.refresh(1000)
   assert.equal(unavailable.element().text, '󰂲')
-  assert.equal(unavailable.menu().subtitle, 'BlueZ unavailable')
-  assert.equal(flat(unavailable.menu())[0].label, 'BlueZ unavailable')
-  assert.equal(flat(unavailable.menu())[0].tone, 'warn')
+  assert.equal(unavailable.menu().subtitle, 'service unavailable')
+  const section = flat(unavailable.menu())[0]
+  assert.equal(section.label, 'Bluetooth service unavailable')
+  assert.equal(section.detail, 'run: dominux subsystem start bluetooth')
+  assert.equal(section.tone, 'warn')
+  assert.equal(JSON.stringify(unavailable.menu()).toLowerCase().includes('bluez'), false)
   const offline = create_bt({ connect: async () => new Error('no system bus'), interval: 1 })
   await offline.refresh(1000)
   assert.equal(offline.element().tone, 'dim')
-  assert.ok(offline.menu().subtitle.includes('BlueZ unavailable'))
+  assert.equal(offline.menu().subtitle, 'service unavailable')
+  assert.equal(flat(offline.menu())[0].detail, 'no system bus · run: dominux subsystem start bluetooth')
+})
+
+await test('an unpaired device context offers Pair, not Connect', async () => {
+  const { provider } = await setup()
+  await provider.act(`bt:more:${MOUSE}`)
+  const context = provider.menu().sections.find((entry) => entry.title === 'Travel Mouse')
+  assert.equal(context.items[0].action, `device:${MOUSE}:pair`)
+  assert.equal(context.items[0].label, 'Pair')
+  assert.equal(context.items.some((entry) => entry.label === 'Trusted'), true)
+  assert.equal(context.items.at(-2).label, 'Remove')
 })

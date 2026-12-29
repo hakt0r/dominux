@@ -159,7 +159,6 @@ export const to_menu_model = (root, header = {}, options = {}) => {
     title: header.title ?? '',
     subtitle: header.subtitle ?? '',
     icon: header.icon ?? '',
-    footer: header.footer ?? '',
     width: header.width,
     sections: sections_of(node, { icons: EMPTY_ICONS, target: DEFAULT_TARGET, ...options }),
   })

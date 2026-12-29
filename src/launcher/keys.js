@@ -1,3 +1,4 @@
+import { is_toggle_key, MOD4_MASK } from './hotkey.js'
 export const KEYVAL = Object.freeze({
   RETURN: 0xff0d,
   KP_ENTER: 0xff8d,
@@ -34,9 +35,10 @@ export const key_event = (message = {}) => {
   const keyval = Number(message.keyval),
     state = Number(message.state) || 0,
     text = typeof message.text === 'string' ? message.text : ''
+  if (is_toggle_key(keyval, state)) return { type: 'toggle' }
   if (keyval === KEYVAL.TAB) return { type: (state & SHIFT) !== 0 ? 'prev' : 'next' }
   const fixed = FIXED.get(keyval)
   if (fixed !== undefined) return { ...fixed }
-  if ((state & (CONTROL | MOD1)) !== 0) return null
+  if ((state & (CONTROL | MOD1 | MOD4_MASK)) !== 0) return null
   return text === '' ? null : { type: 'append', text }
 }

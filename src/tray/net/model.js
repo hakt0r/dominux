@@ -1,7 +1,6 @@
 import { normalize_item } from '../provider.js'
 export const TITLE = 'Network'
 export const ICON = '󰖩'
-export const FOOTER = 'NetworkManager'
 export const WIDTH = 340
 const DIALOG_KINDS = new Set(['input', 'secret', 'select'])
 const the_text = (value) => String(value ?? '').trim()
@@ -31,7 +30,6 @@ export const menu = (raw) =>
     title: the_text(raw.title),
     subtitle: the_text(raw.subtitle),
     icon: the_text(raw.icon),
-    footer: the_text(raw.footer),
     width: Math.max(220, Math.min(420, Number(raw.width) || 320)),
     sections: Object.freeze(raw.sections.filter((entry) => entry !== null)),
   })

@@ -47,8 +47,8 @@ const context_section = (state) => {
   if (record === null) return null
   return section(clip(label_of(record), 120), [
     item({ action: `notify:open:${record.id}`, label: 'Open', icon: '󰗽' }),
-    item({ action: `notify:dismiss:${record.id}`, label: 'Dismiss', icon: '󰆴', tone: 'dim' }),
     ...record.actions.map((action) => action_item(record, action)),
+    item({ action: `notify:dismiss:${record.id}`, label: 'Dismiss', icon: '󰆴', tone: 'dim' }),
   ])
 }
 const actions_section = (state) => {
@@ -75,6 +75,12 @@ const prompt_section = (record) => {
       tone: 'accent',
     }),
     item({ action: `notify:submit:${record.id}`, label: prompt.submit_label, icon: '󰗼', tone: 'accent' }),
+    item({
+      action: `notify:dismiss:${record.id}`,
+      label: prompt.cancel_label,
+      icon: '󰅖',
+      tone: 'dim',
+    }),
   ])
 }
 const sections_of = (state) =>
@@ -91,7 +97,13 @@ const sections_of = (state) =>
     ...state.list.filter((record) => record.prompt !== null).map(prompt_section),
     state.count === 0
       ? null
-      : section('', [item({ action: 'notify:dismiss-all', label: 'Dismiss all', icon: '󰆴', tone: 'dim' })]),
+      : section('', [item({
+        action: 'notify:dismiss-all',
+        label: 'Dismiss all',
+        detail: `${state.count} notification${state.count === 1 ? '' : 's'}`,
+        icon: '󰆴',
+        tone: 'dim',
+      })]),
   ].filter((entry) => entry !== null)
 export const menu_of = (state) =>
   menu({

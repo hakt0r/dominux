@@ -69,6 +69,22 @@ export const connect = async (socket) => {
   console.error(`dominux bar: i3 ipc unavailable: ${connected.message}`)
   return null
 }
+const watch_dock = (dock, bar, offscreen) => {
+  const sync = () => bar.set_dock_count(dock.model.icons().length)
+  const handle = dock.handle, place = dock.place
+  sync()
+  return {
+    ...dock,
+    async handle(event) {
+      const result = await handle(event)
+      sync()
+      return result
+    },
+    async place(rect) {
+      await place(rect ?? offscreen)
+    },
+  }
+}
 export const open_dock = async ({ surface, config, bar }) => {
   if (!config.tray || config.dock_width <= 0) return null
   const rect = bar.dock_rect()
@@ -88,7 +104,10 @@ export const open_dock = async ({ surface, config, bar }) => {
     depth: surface.depth,
     argb_visual: Number(env('DOMINUX_TRAY_VISUAL')) || 0,
   }).catch(the_error)
-  if (!(dock instanceof Error)) return dock
+  if (!(dock instanceof Error)) {
+    const offscreen = { x: surface.width, width: rect.width, height: surface.height }
+    return watch_dock(dock, bar, offscreen)
+  }
   console.error(`dominux bar: system tray unavailable: ${dock.message}`)
   return null
 }

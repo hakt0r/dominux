@@ -41,14 +41,14 @@ test('parse_message accepts a JSON object and rejects everything else', () => {
   assert.equal(parse_message(undefined), null)
 })
 
-test('menu_height stacks the kit header, rows and footer', () => {
+test('menu_height stacks the kit header and rows without a footer', () => {
   const model = menu({
     title: 'M',
     footer: 'nmcli',
     sections: [section('S', [item({ label: 'a' }), item({ label: 'b' })])],
   })
-  assert.equal(menu_height(model), HEADER_HEIGHT + 34 + 2 * 34 + 8 + 26)
-  assert.equal(menu_height(menu({ title: 'M', sections: [] })), HEADER_HEIGHT)
+  assert.equal(menu_height(model), HEADER_HEIGHT + 3 * 36 + 8 + 22)
+  assert.equal(menu_height(menu({ title: 'M', sections: [] })), HEADER_HEIGHT + 22)
 })
 
 test('popup opens once and sequences update, move, poll and close', async () => {
@@ -125,9 +125,9 @@ test('host renders the provider menu at the clicked coordinates', async () => {
   const opened = open_call(native)
   assert.equal(opened[0], 'open')
   assert.ok(opened[1].includes('<title>Network</title>'))
-  assert.equal(opened[2], 40)
+  assert.equal(opened[2], 26)
   assert.equal(opened[3], 24)
-  assert.equal(opened[4], 300)
+  assert.equal(opened[4], 328)
   assert.ok(opened[5] >= HEADER_HEIGHT)
   assert.equal(host.open_id, 'net')
 })
@@ -166,7 +166,7 @@ test('closing prefetches the shown document for the next open', async () => {
 test('host clamps x to the screen width it is told', async () => {
   const { native, host } = host_fixture({ anchor: { height: 24, width: 500 } })
   await host.open('net', 400, 24)
-  assert.equal(open_call(native)[2], 200)
+  assert.equal(open_call(native)[2], 168)
 })
 
 test('host drops below the anchor when y is above it', async () => {

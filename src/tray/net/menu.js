@@ -1,5 +1,5 @@
 import { connect_menu, details_menu, edit_menu } from './dialogs.js'
-import { FOOTER, hide_row, ICON, item, menu, section, TITLE, WIDTH } from './model.js'
+import { hide_row, ICON, item, menu, section, TITLE, WIDTH } from './model.js'
 import { key_mgmt_label } from './security.js'
 import {
   access_point_detail,
@@ -36,7 +36,6 @@ export const build_menu = (
     title: TITLE,
     subtitle: subtitle_of(state),
     icon: ICON,
-    footer: FOOTER,
     width: WIDTH,
     sections: [
       failure,
@@ -55,7 +54,12 @@ const error_section = (error) =>
   error === null || error === '' ? null : section('', [item({ kind: 'label', label: error, tone: 'bad' })])
 const offline_section = (state) =>
   section('NetworkManager', [
-    item({ kind: 'label', label: 'NetworkManager is not running', detail: state.error, tone: 'bad' }),
+    item({
+      kind: 'label',
+      label: 'NetworkManager is not running',
+      detail: state.error || 'no network service',
+      tone: 'bad',
+    }),
   ])
 const controls_section = (state) => {
   if (!state.available) return null
@@ -63,18 +67,20 @@ const controls_section = (state) => {
   return section('', [
     item({
       kind: 'toggle',
-      action: engaged ? 'net:airplane:off' : 'net:airplane:on',
-      label: 'Airplane mode',
-      icon: '󰀝',
-      checked: engaged,
-      tone: 'dim',
+      action: state.wireless_enabled ? 'wifi:off' : 'wifi:on',
+      label: 'Wi-Fi',
+      detail: state.wireless_enabled ? 'on' : 'off',
+      icon: state.wireless_enabled ? '󰖩' : '󰖪',
+      checked: state.wireless_enabled,
     }),
     item({
       kind: 'toggle',
-      action: state.wireless_enabled ? 'wifi:off' : 'wifi:on',
-      label: 'Wi-Fi',
-      icon: state.wireless_enabled ? '󰖩' : '󰖪',
-      checked: state.wireless_enabled,
+      action: engaged ? 'net:airplane:off' : 'net:airplane:on',
+      label: 'Airplane mode',
+      detail: engaged ? 'all radios off' : '',
+      icon: '󰀝',
+      checked: engaged,
+      tone: 'dim',
     }),
   ])
 }
@@ -117,10 +123,26 @@ const signal_rows = (device, ap) =>
     }),
   ]
 const disconnect_rows = (device) =>
-  !is_wifi(device) ? [] : [item({ action: 'wifi:disconnect', label: 'Disconnect', icon: '󰖪', tone: 'warn' })]
+  !is_wifi(device) ? [] : [
+    item({
+      action: 'wifi:disconnect',
+      label: 'Disconnect',
+      detail: 'current network',
+      icon: '󰖪',
+      tone: 'warn',
+    }),
+  ]
 const wifi_section = (state, expanded) => {
   const profiles = state.profiles.filter((profile) => profile.is_wifi)
   if (wifi_devices(state).length === 0 && profiles.length === 0) return null
+  if (!state.wireless_enabled) {
+    return section('', [item({
+      kind: 'label',
+      label: 'Wi-Fi is off',
+      detail: 'turn on Wi-Fi to scan for networks',
+      tone: 'dim',
+    })])
+  }
   const device = device_of_active(state, active_connection(state))
   const ap = access_point_of_active(state, device)
   if (expanded !== 'networks') {
@@ -134,7 +156,13 @@ const wifi_section = (state, expanded) => {
   }
   return section('Networks', [
     ...access_point_rows(state),
-    item({ action: 'wifi:rescan', label: 'Rescan networks', icon: '󰑐', disabled: !state.wireless_enabled }),
+    item({
+      action: 'wifi:rescan',
+      label: 'Rescan networks',
+      detail: 'search for nearby networks',
+      icon: '󰑐',
+      disabled: !state.wireless_enabled,
+    }),
     ...signal_rows(device, ap),
     ...disconnect_rows(device),
     hide_row('Hide networks'),
@@ -165,7 +193,12 @@ const saved_section = (state, expanded) => {
   if (profiles.length === 0) return null
   if (expanded !== 'saved') {
     return section('', [
-      item({ action: 'net:expand:saved', label: 'Saved networks', detail: `${profiles.length}`, icon: '󰒓' }),
+      item({
+        action: 'net:expand:saved',
+        label: 'Saved networks',
+        detail: `${profiles.length} saved`,
+        icon: '󰒓',
+      }),
     ])
   }
   return section('Saved networks', [
@@ -191,6 +224,7 @@ const profile_section = (profile) =>
       kind: 'toggle',
       action: `wifi:autoconnect:${profile.uuid}:${profile.autoconnect ? 'off' : 'on'}`,
       label: 'Auto-connect',
+      detail: profile.autoconnect ? 'reconnect automatically' : 'connect manually',
       checked: profile.autoconnect,
     }),
     item({ action: `wifi:forget:${profile.uuid}`, label: 'Forget network', icon: '󰆴', tone: 'bad' }),
@@ -237,14 +271,15 @@ const context_section = (state, context) => {
       icon: '󰋼',
     }),
     ...(profile === null ? [] : [
-      item({ action: `wifi:edit:${profile.uuid}`, label: 'Edit…', icon: '󰏫' }),
+      item({ action: `wifi:edit:${profile.uuid}`, label: 'Edit connection…', icon: '󰏫' }),
       item({
         kind: 'toggle',
         action: `wifi:autoconnect:${profile.uuid}:${profile.autoconnect ? 'off' : 'on'}`,
         label: 'Auto-connect',
+        detail: profile.autoconnect ? 'reconnect automatically' : 'connect manually',
         checked: profile.autoconnect,
       }),
-      item({ action: `wifi:forget:${profile.uuid}`, label: 'Forget', icon: '󰆴', tone: 'bad' }),
+      item({ action: `wifi:forget:${profile.uuid}`, label: 'Forget network', icon: '󰆴', tone: 'bad' }),
     ]),
     hide_row('Back'),
   ])

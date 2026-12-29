@@ -194,7 +194,7 @@ void dx_apply_geometry(int x, int y, int width, int height)
     if (dx_window == NULL || dx_area == NULL || dx_offscreen == NULL) return;
     if (width <= 0) width = 1;
     if (height <= 0) height = 1;
-    if (x < 0 || y < 0) dx_center_window(&x, &y, width, height);
+    if (x < 0 && y < 0) dx_center_window(&x, &y, width, height);
     gtk_window_resize(GTK_WINDOW(dx_window), width, height);
     gtk_widget_set_size_request(dx_area, width, height);
     gtk_window_resize(GTK_WINDOW(dx_offscreen), width, height);

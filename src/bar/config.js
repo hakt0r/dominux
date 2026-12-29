@@ -15,7 +15,9 @@ const THEME_KEYS = Object.freeze([
   'neon',
 ])
 const POSITIONS = Object.freeze(['top', 'bottom']), TRAY_MODES = Object.freeze(['auto', 'embedded', 'service'])
+export const CONFIG_VERSION = 2
 export const DEFAULT_CONFIG = Object.freeze({
+  version: CONFIG_VERSION,
   height: 24,
   fps: 20,
   scale: null,
@@ -42,11 +44,17 @@ const theme_of = (raw) => {
   for (const key of THEME_KEYS) if (typeof source[key] === 'string' && HEX.test(source[key])) theme[key] = source[key]
   return theme
 }
+const migrate_config = (raw) => {
+  if (Number(raw.version) >= CONFIG_VERSION) return raw
+  const legacy_rate = raw.fps !== undefined && raw.fps !== null && Number(raw.fps) === 0
+  return legacy_rate ? { ...raw, fps: DEFAULT_CONFIG.fps } : raw
+}
 export const normalize_config = (raw = {}, overrides = {}) => {
   const merged = { ...DEFAULT_CONFIG, ...(raw ?? {}), ...(overrides ?? {}) },
     number = (key, fallback) => clamp(merged[key], ...LIMITS[key], fallback)
   const nullable = merged.scale === null || merged.scale === undefined
   return {
+    version: CONFIG_VERSION,
     height: number('height', DEFAULT_CONFIG.height),
     fps: number('fps', DEFAULT_CONFIG.fps),
     scale: nullable ? null : number('scale', DEFAULT_CONFIG.scale),
@@ -77,7 +85,7 @@ export const parse_config = (text) => {
     return new Error('bar config is not valid JSON')
   }
   return parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)
-    ? parsed
+    ? migrate_config(parsed)
     : new Error('bar config must be a JSON object')
 }
 export const config_path = (override) => {

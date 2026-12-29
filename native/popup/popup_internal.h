@@ -159,6 +159,7 @@ gboolean dx_snapshot_idle(gpointer data);
 void dx_on_snapshot(GObject *source, GAsyncResult *result, gpointer data);
 void dx_surface_store(cairo_surface_t *surface, guint seq);
 void dx_surface_clear(void);
+void dx_shape_sync(void);
 int dx_surface_fits_window(cairo_surface_t *surface);
 void dx_present_invalidate(void);
 gboolean dx_on_draw(GtkWidget *widget, cairo_t *cr, gpointer data);

@@ -1,3 +1,4 @@
+// The builtin dominux stack serves this BlueZ-compatible D-Bus wire contract.
 export const BLUEZ = 'org.bluez'
 export const ROOT_PATH = '/'
 export const OBJECT_MANAGER = 'org.freedesktop.DBus.ObjectManager'

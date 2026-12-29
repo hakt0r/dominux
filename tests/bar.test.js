@@ -217,8 +217,8 @@ await test('the draw list carries every glyph, rect and icon the shader needs', 
   assert.ok(draws.glyphs.some((glyph) => glyph.color === pack(palette.accent)), 'the identity keeps its tone')
   assert.equal(draws.icons.length, 0)
   assert.equal(text_width('abc', 2), 54)
-  assert.equal(gauge_zone(5, 24), 84)
-  assert.equal(gauge_pitch(24), 28)
+  assert.equal(gauge_zone(5, 24), 120)
+  assert.equal(gauge_pitch(24), 24)
 })
 await test('bitmap glyphs are not mirrored', () => {
   const ink = bitmap_source(1).ink('l')
@@ -369,13 +369,29 @@ await test('the strip reads left to right and right-aligns the providers', async
   assert.equal(last.x + last.width, layout.right_limit, 'providers own the right edge')
   assert.ok(layout.sni.x + layout.sni.width <= layout.dock.x, 'SNI icons sit left of the dock')
   assert.ok(layout.dock.x + layout.dock.width <= layout.slots[0].x, 'the dock sits left of the provider strip')
-  assert.ok(layout.title_right <= layout.sni.x, 'the title never reaches the SNI strip')
-  assert.ok(layout.clock_x >= layout.history_x, 'the clock is an overlay inside the graph')
+  assert.ok(layout.title_right <= layout.history_x, 'the title centered span stops before monitoring')
+  assert.ok(layout.clock_x >= layout.history_x + layout.history_width, 'the clock has its own slot after the graph')
   assert.ok(
-    layout.clock_x + layout.clock_width <= layout.history_x + layout.history_width + 5,
-    'the clock stays on the graph',
+    layout.clock_x + layout.clock_width <= layout.gauge_left,
+    'the clock ends before the gauge band',
   )
   assert.equal(layout.dock.width, 96)
+})
+await test('an empty dock collapses and an occupied dock sizes to its icons', async () => {
+  const bar = await tray_bar()
+  await bar.update()
+  const full = bar.layout()
+  bar.set_dock_count(0)
+  const empty = bar.layout()
+  assert.equal(empty.dock.width, 0, 'no dock icons leaves no dead band')
+  assert.equal(empty.dock.x, empty.slots[0].x)
+  assert.equal(empty.gauge_right, empty.providers_left - empty.cluster_gap)
+  assert.ok(empty.gauge_right > full.gauge_right, 'gauges move right with the free width')
+  bar.set_dock_count(1)
+  const one = bar.layout()
+  assert.equal(one.dock.width, 24)
+  assert.ok(one.dock.x + one.dock.width + one.cluster_gap <= one.slots[0].x)
+  assert.ok(one.gauge_right <= one.dock.x - one.cluster_gap)
 })
 await test('the strip restores the documented provider order when the registry drifts', async () => {
   const bar = await tray_bar({
@@ -388,14 +404,26 @@ await test('the strip restores the documented provider order when the registry d
     ]),
   })
   await bar.update()
-  const order = ['audio', 'bt', 'net', 'energy', 'account']
-  assert.deepEqual(bar.model.elements.map((element) => element.id), order, 'the model reads in the documented order')
+  const order = ['audio', 'bt', 'net', 'energy']
+  assert.deepEqual(
+    bar.model.elements.map((element) => element.id),
+    [...order, 'account'],
+    'the model reads in the documented order',
+  )
   const layout = bar.layout()
-  assert.deepEqual(layout.slots.map((slot) => slot.id), order, 'the strip reads in the documented order')
+  assert.deepEqual(
+    layout.slots.map((slot) => slot.id),
+    ['account', ...order],
+    'the session icon moves to the left cluster while providers keep their order',
+  )
   const last = layout.slots[layout.slots.length - 1]
   assert.equal(last.x + last.width, layout.right_limit, 'the provider strip stays right-aligned')
-  for (let index = 1; index < layout.slots.length; index++) {
-    assert.ok(layout.slots[index - 1].x < layout.slots[index].x, `${order[index]} follows ${order[index - 1]}`)
+  const account = layout.slots[0]
+  assert.equal(account.x, layout.pad, 'the session icon starts at the left padding')
+  assert.ok(account.x + account.width <= layout.identity_x, 'the session icon precedes the identity')
+  const right = layout.slots.slice(1)
+  for (let index = 1; index < right.length; index++) {
+    assert.ok(right[index - 1].x < right[index].x, `${order[index]} follows ${order[index - 1]}`)
   }
 })
 await test('a sensor frame carries live graph rows spread over the strip', async () => {

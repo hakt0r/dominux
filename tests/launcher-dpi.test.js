@@ -37,22 +37,29 @@ const pixel = (frame, width, x, y) => {
   return [frame[at + 2], frame[at + 1], frame[at]]
 }
 
-test('metrics at 1x are today’s constants', () => {
+test('metrics at 1x follow the 4/8 spacing grid', () => {
   assert.deepEqual(metrics_of(1000), {
     ratio: 1,
     bitmap_scale: 1,
     width: 760,
-    header: 46,
-    field: 34,
-    row: 30,
-    footer: 30,
-    pad: 12,
-    mono: 20,
-    mono_gap: 10,
-    caret: 7,
-    min_height: 180,
-    max_height: 560,
-    text_x: 48,
+    margin: 12,
+    radius: 12,
+    header: 44,
+    field: 58,
+    row: 46,
+    footer: 34,
+    pad: 20,
+    gap: 8,
+    icon: 28,
+    icon_gap: 12,
+    caret: 2,
+    caret_height: 18,
+    face: 26,
+    small: 20,
+    line: 1,
+    min_height: 220,
+    max_height: 600,
+    text_x: 60,
   })
 })
 
@@ -61,17 +68,24 @@ test('metrics at 1.5x round every constant', () => {
     ratio: 1.5,
     bitmap_scale: 2,
     width: 1140,
-    header: 69,
-    field: 51,
-    row: 45,
-    footer: 45,
-    pad: 18,
-    mono: 30,
-    mono_gap: 15,
-    caret: 11,
-    min_height: 270,
-    max_height: 840,
-    text_x: 72,
+    margin: 18,
+    radius: 18,
+    header: 66,
+    field: 87,
+    row: 69,
+    footer: 51,
+    pad: 30,
+    gap: 12,
+    icon: 42,
+    icon_gap: 18,
+    caret: 3,
+    caret_height: 27,
+    face: 39,
+    small: 30,
+    line: 2,
+    min_height: 330,
+    max_height: 900,
+    text_x: 90,
   })
 })
 
@@ -87,37 +101,40 @@ test('metrics grow monotonically and stay integers', () => {
   assert.ok(steps[steps.length - 1].width > steps[0].width)
 })
 
-test('view_height with one argument is unchanged', () => {
-  assert.equal(view_height({ panes: [] }), 180)
-  assert.equal(view_height({ panes: [many_rows(4)] }), 46 + 30 + 34 + 120)
-  assert.equal(view_height({ panes: [many_rows(15)] }), 560)
-  assert.equal(view_height({ panes: [pane({}), pane({ open: false, active: true, rows: [row('x')] })] }), 180)
+test('view_height covers margin, bands and rows', () => {
+  assert.equal(view_height({ panes: [] }), 220)
+  assert.equal(view_height({ panes: [many_rows(4)] }), 24 + 44 + 58 + 34 + 4 * 46)
+  assert.equal(view_height({ panes: [many_rows(15)] }), 600)
+  assert.equal(view_height({ panes: [pane({}), pane({ open: false, active: true, rows: [row('x')] })] }), 220)
 })
 
 test('view_height scales and the clamp scales with it', () => {
-  assert.equal(view_height({ panes: [many_rows(4)] }, 1500), 69 + 45 + 51 + 180)
-  assert.equal(view_height({ panes: [many_rows(15)] }, 1500), 840)
-  assert.equal(view_height({ panes: [] }, 2000), 360)
+  assert.equal(view_height({ panes: [many_rows(4)] }, 1500), 36 + 66 + 87 + 51 + 4 * 69)
+  assert.equal(view_height({ panes: [many_rows(15)] }, 1500), 900)
+  assert.equal(view_height({ panes: [] }, 2000), 440)
 })
 
 test('the painter sizes the frame by the scaled window and paints a 3-pane view', () => {
+  const metrics = metrics_of(1500)
   const painter = create_painter({ width: 1140, height: 840, milli: 1500, typeface: null })
   const frame = painter.paint(three_panes())
   assert.equal(frame.length, 1140 * 840 * 4)
-  assert.deepEqual(pixel(frame, 1140, 100, 0), painter.palette.panel)
-  assert.deepEqual(pixel(frame, 1140, 100, metrics_of(1500).header - 1), painter.palette.border)
+  assert.deepEqual(pixel(frame, 1140, 100, 0), painter.palette.bg)
+  assert.deepEqual(pixel(frame, 1140, metrics.margin, 400), painter.palette.border)
+  assert.deepEqual(pixel(frame, 1140, metrics.margin + metrics.line, 400), painter.palette.panel)
 })
 
-test('a row at 2x lands where the 2x metrics say', () => {
+test('a row at 2x lands inside the rounded selection box', () => {
   const width = 1520
   const height = 1120
   const metrics = metrics_of(2000)
   const painter = create_painter({ width, height, milli: 2000, typeface: null })
   const frame = painter.paint({ title: 't', stage: 0, panes: [many_rows(2)] })
-  const top = metrics.header + metrics.field
+  const top = metrics.margin + metrics.header + metrics.field
   const highlight = mix(painter.palette.panel, painter.palette.text, 0.08)
-  assert.deepEqual(pixel(frame, width, 20, top + 5), highlight)
-  assert.deepEqual(pixel(frame, width, 20, top - 4), painter.palette.panel)
+  const x = metrics.margin + metrics.pad - 5
+  assert.deepEqual(pixel(frame, width, x, top + 20), highlight)
+  assert.deepEqual(pixel(frame, width, x, top - 8), painter.palette.panel)
 })
 
 test('the painter fills in omitted panes so the sentence never collapses', () => {
@@ -126,9 +143,22 @@ test('the painter fills in omitted panes so the sentence never collapses', () =>
   const metrics = metrics_of(1000)
   const painter = create_painter({ width, height, milli: 1000, typeface: null })
   const frame = painter.paint({ title: 't', stage: 0, panes: [many_rows(1)] })
-  assert.deepEqual(pixel(frame, width, 253, 60), painter.palette.border)
-  assert.deepEqual(pixel(frame, width, 507, 60), painter.palette.border)
-  assert.deepEqual(pixel(frame, width, 100, metrics.header + metrics.field - 1), painter.palette.border)
+  const inner_x = metrics.margin + metrics.pad, col = Math.round((width - metrics.margin * 2 - metrics.pad * 2) / 3)
+  const divider = mix(painter.palette.panel, painter.palette.border, 0.7)
+  assert.deepEqual(pixel(frame, width, inner_x + col, metrics.margin + metrics.header + 20), divider)
+  assert.deepEqual(pixel(frame, width, inner_x + col * 2, metrics.margin + metrics.header + 20), divider)
+  const field_bottom = metrics.margin + metrics.header + metrics.field
+  assert.deepEqual(pixel(frame, width, 100, field_bottom - metrics.line), painter.palette.border)
+})
+
+test('a 2.53x wide frame stays intact and uses the generic floor for narrow text', () => {
+  const metrics = metrics_of(2530)
+  const painter = create_painter({ width: 1920, height: 800, milli: 2530, typeface: null })
+  const frame = painter.paint({ title: 't', stage: 0, panes: [many_rows(3)] })
+  assert.equal(frame.length, 1920 * 800 * 4)
+  assert.equal(metrics.width, 1923)
+  assert.deepEqual(pixel(frame, 1920, 0, 0), painter.palette.bg)
+  assert.deepEqual(pixel(frame, 1920, metrics.margin, 400), painter.palette.border)
 })
 
 test('bar geometry scales height and dock width', () => {

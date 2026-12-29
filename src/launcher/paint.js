@@ -1,28 +1,11 @@
-import { clamp_milli } from '../display.js'
 import { draw_text as bitmap_text, text_width as bitmap_width } from '../bar/bitmap.js'
 import { mix, palette_of } from '../bar/theme.js'
-const BASE = Object.freeze({
-  width: 760,
-  header: 46,
-  field: 34,
-  row: 30,
-  footer: 30,
-  pad: 12,
-  mono: 20,
-  mono_gap: 10,
-  caret: 7,
-  min_height: 180,
-  max_height: 560,
-})
-const HINTS = [
-  'enter run/browse · tab verbs · esc close',
-  'enter run · tab argument · shift+tab back',
-  'enter run · shift+tab back · esc close',
-]
-const FORM_HINT = 'enter submit · tab field · esc cancel', COLUMNS = 3, LABEL_COLUMN = 150, ARROW = '→'
-const ROLES = Object.freeze({ object: 'find', action: 'do', indirect: 'with' }),
-  STAGES = Object.freeze(['object', 'action', 'indirect'])
-const PLACEHOLDERS = Object.freeze({ object: 'object', action: 'verb', indirect: 'argument' })
+import { GLYPH_HEIGHT } from '../backend/font8x8.js'
+import { metrics_of } from './metrics.js'
+import { fill_box, fill_rect, fill_round_rect } from './raster.js'
+import { ARROW, FORM_HINT, glyph_of, HINTS, KIND_LABELS, PLACEHOLDERS, ROLES, STAGES } from './style.js'
+export { metrics_of }
+const TONES = Object.freeze({ host: 'violet', command: 'good', folder: 'warn', collection: 'neon', media: 'violet' })
 const blank_pane = (role) => ({
   role,
   open: true,
@@ -36,188 +19,359 @@ const blank_pane = (role) => ({
 })
 const panes_of = (view) => STAGES.map((role, at) => view.panes?.[at] ?? blank_pane(role))
 const upper = (text) => String(text ?? '').toUpperCase()
-const first = (text) => Array.from(String(text ?? ''))[0] ?? ''
-const fill_rect = (frame, width, height, x, y, w, h, color) => {
-  const left = Math.max(0, x), right = Math.min(width, x + w), top = Math.max(0, y), bottom = Math.min(height, y + h)
-  if (right <= left || bottom <= top) return
-  const pixels = new Uint32Array(frame.buffer, frame.byteOffset, width * height)
-  const word = (color[2] | (color[1] << 8) | (color[0] << 16) | 0xff000000) >>> 0
-  for (let row = top; row < bottom; row += 1) pixels.fill(word, row * width + left, row * width + right)
-}
-const stroke_rect = (frame, width, height, x, y, w, h, color) => {
-  fill_rect(frame, width, height, x, y, w, 1, color)
-  fill_rect(frame, width, height, x, y + h - 1, w, 1, color)
-  fill_rect(frame, width, height, x, y, 1, h, color)
-  fill_rect(frame, width, height, x + w - 1, y, 1, h, color)
-}
-export const metrics_of = (milli = 1000) => {
-  const ratio = clamp_milli(milli) / 1000, at = (value) => Math.round(value * ratio)
-  return Object.freeze({
-    ratio,
-    bitmap_scale: Math.max(1, Math.round(ratio)),
-    width: at(BASE.width),
-    header: at(BASE.header),
-    field: at(BASE.field),
-    row: at(BASE.row),
-    footer: at(BASE.footer),
-    pad: at(BASE.pad),
-    mono: at(BASE.mono),
-    mono_gap: at(BASE.mono_gap),
-    caret: at(BASE.caret),
-    min_height: at(BASE.min_height),
-    max_height: at(BASE.max_height),
-    text_x: at(BASE.pad + BASE.mono + BASE.mono_gap + 6),
-  })
-}
+
 export const create_painter = ({ width, height, theme = {}, typeface = null, small = null, milli = 1000 }) => {
   const palette = palette_of(theme), frame = new Uint8Array(width * height * 4), metrics = metrics_of(milli)
-  const scale = metrics.bitmap_scale, at = (value) => Math.round(value * metrics.ratio)
-  const wide = typeface === null
-    ? (value) => bitmap_width(String(value ?? ''), scale)
-    : (value) => typeface.width(value)
-  const text = (value, x, y, color, limit = width - metrics.pad - x, face = null) => {
+  const scale = metrics.bitmap_scale, at = (value) => Math.round(value * metrics.ratio), line = metrics.line
+  const main_line = typeface === null ? GLYPH_HEIGHT * scale : typeface.line_height
+  const small_line = small === null ? GLYPH_HEIGHT * scale : small.line_height
+  const wide = (value, face = null) => {
+    const text = String(value ?? '')
+    if (face !== null) return face.width(text)
+    return typeface !== null ? typeface.width(text) : bitmap_width(text, scale)
+  }
+  const text = (value, x, y, color, limit = width, face = null) => {
     if (face !== null) return face.draw(frame, width, height, value, x, y, color, limit)
     if (typeface !== null) return typeface.draw(frame, width, height, value, x, y, color, limit)
     return bitmap_text(frame, width, height, value, x, y, scale, color, limit)
   }
-  const right_text = (value, right, y, color, face = null) =>
-    text(
-      value,
-      Math.max(metrics.pad, right - (face === null ? wide(value) : face.width(value))),
-      y,
-      color,
-      width - metrics.pad,
-      face,
-    )
-  const chip = (value, x, y, color) => {
-    const label = upper(value), box = wide(label) + at(8)
-    fill_rect(frame, width, height, x, y + at(4), box, at(16), mix(palette.panel, color, 0.18))
-    text(label, x + at(4), y + at(7), color, x + box, small)
-    return box
+  const fit = (value, room, face = null) => {
+    const text_value = String(value ?? '')
+    if (room <= 0 || text_value === '') return ''
+    if (wide(text_value, face) <= room) return text_value
+    const dots = '...', dots_w = wide(dots, face)
+    if (room <= dots_w) return ''
+    let used = 0, out = ''
+    for (const character of text_value) {
+      const step = wide(character, face)
+      if (used + step + dots_w > room) break
+      used += step
+      out += character
+    }
+    return `${out}${dots}`
   }
+  const text_fit = (value, x, y, color, limit, face = null) =>
+    text(fit(value, limit - x, face), x, y, color, limit, face)
+  const right_text = (value, right, y, color, face = null, left = 0) => {
+    const fitted = fit(value, right - left, face), x = right - wide(fitted, face)
+    return text(fitted, x, y, color, right, face)
+  }
+  const center_top = (face_line, center) => Math.round(center - face_line / 2)
+  const panel = {
+    x: metrics.margin,
+    y: metrics.margin,
+    w: Math.max(0, width - metrics.margin * 2),
+    h: Math.max(0, height - metrics.margin * 2),
+  }
+  const inner_x = panel.x + metrics.pad, inner_w = Math.max(0, panel.w - metrics.pad * 2)
+  const inner_right = inner_x + inner_w
+  const header_bottom = panel.y + metrics.header, field_bottom = header_bottom + metrics.field
+  const footer_y = panel.y + panel.h - metrics.footer
+  const header_center = panel.y + (metrics.header - line) / 2
+  const field_center = header_bottom + (metrics.field - line) / 2
+  const footer_center = footer_y + (metrics.footer + line) / 2
+  const divider = (y) =>
+    fill_rect(frame, width, height, panel.x + line, y - line, panel.w - line * 2, line, palette.border)
   const header = (view) => {
-    fill_rect(frame, width, height, 0, 0, width, metrics.header - 1, palette.panel)
-    text(upper(view.title), metrics.pad, at(17), palette.accent, width / 2, small)
-    right_text(upper(view.subtitle), width - metrics.pad, at(17), palette.dim, small)
-    fill_rect(frame, width, height, 0, metrics.header - 1, width, 1, palette.border)
+    divider(header_bottom)
+    const dot = Math.max(line, at(3)), height = at(12)
+    fill_round_rect(
+      frame,
+      width,
+      height,
+      inner_x,
+      Math.round(header_center - height / 2),
+      dot,
+      height,
+      dot / 2,
+      palette.accent,
+    )
+    const title_x = inner_x + dot + metrics.gap, title_top = center_top(small_line, header_center)
+    text_fit(upper(view.title), title_x, title_top, palette.accent, inner_right - metrics.gap, small)
+    right_text(upper(view.subtitle), inner_right, title_top, palette.dim, small, title_x + at(80))
   }
-  const glyph_of = (entry) => {
-    const icon = String(entry.icon ?? '').trim()
-    return icon === '' ? upper(first(entry.label)) : first(icon)
+  const chip = (label, x, center, active, pending) => {
+    const color = active ? palette.accent : pending ? mix(palette.panel, palette.dim, 0.55) : palette.dim
+    const height = small_line + at(8), width_of = wide(label, small) + at(16), y = Math.round(center - height / 2)
+    fill_box(
+      frame,
+      width,
+      height,
+      x,
+      y,
+      width_of,
+      height,
+      at(6),
+      mix(palette.panel, color, active ? 0.16 : 0.05),
+      mix(palette.panel, color, active ? 0.55 : 0.16),
+      line,
+    )
+    text(label, x + at(8), center_top(small_line, center), color, x + width_of - line, small)
+    return width_of
   }
-  const row = (entry, index, cursor, y) => {
-    const selected = index === cursor
-    if (selected) {
+  const caret_at = (x, center) => {
+    const top = Math.round(center - metrics.caret_height / 2)
+    fill_round_rect(
+      frame,
+      width,
+      height,
+      x + at(2),
+      top,
+      metrics.caret,
+      metrics.caret_height,
+      metrics.caret / 2,
+      palette.accent,
+    )
+  }
+  const col_at = (index) => inner_x + Math.round((inner_w * index) / STAGES.length)
+  const pane_field = (entry, index) => {
+    const left = col_at(index), right = col_at(index + 1)
+    const active = entry.active === true, pending = entry.pending === true
+    if (index > 0) {
       fill_rect(
         frame,
         width,
         height,
-        metrics.pad / 2,
-        y,
-        width - metrics.pad,
-        metrics.row - 2,
-        mix(palette.panel, palette.text, 0.08),
+        left,
+        header_bottom + at(10),
+        line,
+        metrics.field - at(20) - line,
+        mix(palette.panel, palette.border, 0.7),
       )
     }
-    fill_rect(
+    if (active) {
+      const bar_w = Math.max(line, at(44))
+      fill_round_rect(
+        frame,
+        width,
+        height,
+        left + metrics.gap,
+        field_bottom - line - at(2),
+        Math.min(bar_w, right - left - metrics.gap * 2),
+        Math.max(line, at(2)),
+        line,
+        palette.accent,
+      )
+    }
+    const role = ROLES[entry.role] ?? entry.role
+    const chip_x = left + (index === 0 ? 0 : metrics.gap)
+    const chip_w = chip(upper(role), chip_x, field_center, active, pending)
+    const x = chip_x + chip_w + at(10), limit = right - (index === STAGES.length - 1 ? 0 : metrics.gap)
+    const typed = active ? entry.query : entry.chosen, ghost = typed === ''
+    const value = ghost ? PLACEHOLDERS[entry.role] ?? '' : typed
+    const color = ghost
+      ? mix(palette.panel, palette.dim, 0.55)
+      : active
+      ? palette.text
+      : mix(palette.panel, palette.text, 0.72)
+    const y = center_top(main_line, field_center)
+    if (active && ghost) {
+      caret_at(x, field_center)
+      text_fit(value, x + metrics.caret + at(4), y, color, limit, null)
+    } else {
+      const used = text_fit(value, x, y, color, limit, null)
+      if (active) caret_at(x + used, field_center)
+    }
+    if (index < STAGES.length - 1) {
+      const arrow_w = wide(ARROW, small)
+      const arrow_right = right - metrics.gap
+      right_text(ARROW, arrow_right, center_top(small_line, field_center), palette.dim, small, arrow_right - arrow_w)
+    }
+  }
+  const glyph_tone = (kind) => palette[TONES[kind] ?? 'accent'] ?? palette.accent
+  const icon_box = (entry, x, center) => {
+    const size = metrics.icon, y = Math.round(center - size / 2)
+    fill_box(
       frame,
       width,
       height,
-      metrics.pad + at(2),
-      y + at(5),
-      metrics.mono,
-      metrics.mono,
+      x,
+      y,
+      size,
+      size,
+      at(6),
       mix(palette.panel, palette.text, 0.06),
+      mix(palette.panel, palette.text, 0.12),
+      line,
     )
-    text(glyph_of(entry), metrics.pad + at(7), y + at(9), palette.accent, metrics.text_x - at(2), null)
-    const hint = String(entry.hint ?? ''), hint_w = hint === '' ? 0 : wide(upper(hint)) + at(10)
-    const kind_w = entry.kind === '' ? 0 : wide(upper(entry.kind)) + at(16),
-      limit = width - metrics.pad - hint_w - kind_w
-    text(entry.label, metrics.text_x, y + at(4), palette.text, limit)
-    if (entry.detail !== '') text(entry.detail, metrics.text_x, y + at(17), palette.dim, limit, small)
-    if (entry.kind !== '') right_text(upper(entry.kind), width - metrics.pad - hint_w, y + at(9), palette.dim, small)
-    if (hint !== '') right_text(upper(hint), width - metrics.pad, y + at(9), palette.accent, small)
-    if (!selected) return
-    fill_rect(frame, width, height, metrics.pad / 2, y, at(2), metrics.row - 2, palette.accent)
-    stroke_rect(frame, width, height, metrics.pad / 2, y, width - metrics.pad, metrics.row - 2, palette.accent)
+    const glyph = glyph_of(entry), color = glyph_tone(entry.kind)
+    const glyph_w = wide(glyph, null)
+    const gx = x + Math.round((size - glyph_w) / 2)
+    text(glyph, gx, center_top(main_line, center), color, x + size, null)
   }
-  const caret_at = (x, y) => fill_rect(frame, width, height, x + at(2), y, metrics.caret, at(14), palette.accent)
+  const empty_state = (entry) => {
+    const top = field_bottom, height_of = Math.max(1, footer_y - top), center = top + height_of / 2
+    const query = String(entry.query ?? '')
+    const title = query === '' ? 'Nothing here yet' : 'No matches'
+    const detail = query === '' ? 'Start typing to search' : `Nothing matched "${query}"`
+    const room = inner_w
+    const first = fit(title, room, null), second = fit(detail, room, small)
+    const block = main_line + small_line + at(6), start = Math.round(center - block / 2)
+    text(first, inner_x + Math.round((room - wide(first, null)) / 2), start, palette.text, inner_right, null)
+    text(
+      second,
+      inner_x + Math.round((room - wide(second, small)) / 2),
+      start + main_line + at(6),
+      palette.dim,
+      inner_right,
+      small,
+    )
+  }
+  const row_meta = (entry, right, center) => {
+    const hint = upper(entry.hint), kind = upper(entry.kind)
+    const hint_w = hint === '' ? 0 : wide(hint, small), kind_w = kind === '' ? 0 : wide(kind, small)
+    const gap = metrics.gap
+    let edge = right
+    if (hint !== '') {
+      right_text(hint, edge, center_top(small_line, center), palette.accent, small, edge - hint_w)
+      edge -= hint_w + gap
+    }
+    if (kind !== '') {
+      const kind_color = mix(palette.panel, palette.dim, 0.85)
+      right_text(kind, edge, center_top(small_line, center), kind_color, small, edge - kind_w)
+      edge -= kind_w + gap
+    }
+    return edge
+  }
+  const row = (entry, index, cursor, y) => {
+    const selected = index === cursor, top = y, row_h = metrics.row
+    const center = top + row_h / 2
+    if (selected) {
+      const box_x = panel.x + metrics.gap, box_w = panel.w - metrics.gap * 2
+      fill_box(
+        frame,
+        width,
+        height,
+        box_x,
+        top + at(2),
+        box_w,
+        row_h - at(4),
+        at(8),
+        mix(palette.panel, palette.text, 0.08),
+        mix(palette.panel, palette.accent, 0.38),
+        line,
+      )
+      const bar_w = Math.max(line, at(3)), bar_h = Math.max(line, row_h - at(20))
+      fill_round_rect(
+        frame,
+        width,
+        height,
+        box_x + at(4),
+        Math.round(top + (row_h - bar_h) / 2),
+        bar_w,
+        bar_h,
+        bar_w / 2,
+        palette.accent,
+      )
+    }
+    icon_box(entry, inner_x, center)
+    const text_x = panel.x + metrics.text_x, meta_right = row_meta(entry, inner_right, center)
+    const limit = Math.max(text_x, meta_right - metrics.gap)
+    const label = String(entry.label ?? ''), detail = String(entry.detail ?? '')
+    if (detail === '') {
+      text_fit(label, text_x, center_top(main_line, center), palette.text, limit, null)
+      return
+    }
+    const block = main_line + small_line + at(2), label_top = Math.round(center - block / 2)
+    text_fit(label, text_x, label_top, palette.text, limit, null)
+    text_fit(detail, text_x, label_top + main_line + at(2), palette.dim, limit, small)
+  }
   const form_rows = (form, top) => {
     let y = top
     for (const [index, field] of form.fields.entries()) {
-      const selected = index === form.index, limit = metrics.pad + at(LABEL_COLUMN)
+      const selected = index === form.index, row_h = metrics.row, center = y + row_h / 2
       if (selected) {
-        fill_rect(
+        const box_x = panel.x + metrics.gap, box_w = panel.w - metrics.gap * 2
+        fill_box(
           frame,
           width,
           height,
-          metrics.pad / 2,
-          y,
-          width - metrics.pad,
-          metrics.row - 2,
-          mix(palette.panel, palette.text, 0.05),
+          box_x,
+          y + at(2),
+          box_w,
+          row_h - at(4),
+          at(8),
+          mix(palette.panel, palette.text, 0.08),
+          mix(palette.panel, palette.accent, 0.38),
+          line,
         )
       }
-      text(upper(field.label), metrics.pad + at(6), y + at(9), selected ? palette.text : palette.dim, limit, small)
-      const value = field.secret ? '*'.repeat(String(field.value).length) : String(field.value), x = limit + at(8)
-      text(value, x, y + at(9), palette.text, width - metrics.pad)
-      if (selected) caret_at(x + wide(value), y + at(9))
-      y += metrics.row
+      const label_limit = inner_x + at(150)
+      text_fit(
+        upper(field.label),
+        inner_x,
+        center_top(small_line, center),
+        selected ? palette.text : palette.dim,
+        label_limit,
+        small,
+      )
+      const value = field.secret ? '*'.repeat(String(field.value).length) : String(field.value), x = label_limit + at(8)
+      const used = text_fit(value, x, center_top(main_line, center), palette.text, inner_right, null)
+      if (selected) caret_at(x + used, center)
+      y += row_h
     }
     return y
   }
-  const rows_of = (entry, y) => {
-    if (entry.active !== true) return y
-    if (entry.form !== null && entry.form !== undefined) return form_rows(entry.form, y)
-    let cursor_y = y
-    for (const [index, item] of (entry.rows ?? []).entries()) {
-      if (cursor_y + metrics.row > height - metrics.footer) break
-      row(item, index, entry.cursor, cursor_y)
-      cursor_y += metrics.row
+  const rows_of = (entry) => {
+    if (entry.active !== true) return
+    if (entry.form !== null && entry.form !== undefined) return form_rows(entry.form, field_bottom)
+    const rows = entry.rows ?? []
+    if (rows.length === 0) return empty_state(entry)
+    let y = field_bottom
+    for (const [index, item] of rows.entries()) {
+      if (y + metrics.row > footer_y) break
+      row(item, index, entry.cursor, y)
+      y += metrics.row
     }
-    return cursor_y
-  }
-  const col_at = (index) => Math.min(width, Math.round((width * index) / COLUMNS))
-  const pane_field = (entry, index) => {
-    const left = col_at(index),
-      right = col_at(index + 1),
-      active = entry.active === true,
-      pending = entry.pending === true
-    const role = ROLES[entry.role] ?? entry.role,
-      width_of = chip(role, left + metrics.pad, metrics.header + at(9), active ? palette.accent : palette.dim)
-    const x = left + metrics.pad + width_of + at(10), chosen = active ? entry.query : entry.chosen
-    const value = chosen === '' && pending ? PLACEHOLDERS[entry.role] ?? '' : chosen
-    const color = active ? palette.text : pending ? mix(palette.panel, palette.dim, 0.6) : palette.dim,
-      limit = right - metrics.pad
-    const used = text(value, x, metrics.header + at(9), color, limit)
-    if (active) caret_at(Math.min(limit - metrics.caret, x + used), metrics.header + at(9))
-    if (index < COLUMNS - 1) {
-      text(ARROW, right - metrics.pad - wide(ARROW), metrics.header + at(9), palette.dim, right, small)
-    }
-  }
-  const footer = (view, y) => {
-    const stage = Math.max(0, Math.min(Number(view.stage) || 0, 2)),
-      hint = panes_of(view)[1]?.form != null ? FORM_HINT : HINTS[stage]
-    fill_rect(frame, width, height, 0, y, width, 1, palette.border)
-    text(hint, metrics.pad, y + at(9), palette.dim, width - metrics.pad * 2, small)
   }
   const panes = (view) => {
     const list = panes_of(view)
     list.forEach(pane_field)
-    for (let index = 1; index < COLUMNS; index += 1) {
-      fill_rect(frame, width, height, col_at(index), metrics.header, 1, metrics.field, palette.border)
-    }
-    const top = metrics.header + metrics.field
-    fill_rect(frame, width, height, 0, top - 1, width, 1, palette.border)
+    divider(field_bottom)
     const active = list.find((entry) => entry.active === true) ?? null
-    if (active !== null) rows_of(active, top)
+    if (active !== null) rows_of(active)
+  }
+  const footer = (view) => {
+    divider(footer_y + line)
+    const stage = Math.max(0, Math.min(Number(view.stage) || 0, STAGES.length - 1))
+    const list = panes_of(view), form = list[1]?.form != null
+    const hint = form ? FORM_HINT : HINTS[stage]
+    const y = center_top(small_line, footer_center)
+    text_fit(hint, inner_x, y, palette.dim, inner_right - at(120), small)
+    const active = list.find((entry) => entry.active === true) ?? null
+    if (active === null) return
+    const count = Number(active.total ?? active.rows?.length ?? 0), label = KIND_LABELS[stage] ?? 'results'
+    right_text(`${count} ${label}`, inner_right, y, palette.dim, small, inner_x + at(180))
   }
   const paint = (view) => {
-    fill_rect(frame, width, height, 0, 0, width, height, palette.panel)
-    stroke_rect(frame, width, height, 0, 0, width, height, palette.border)
+    fill_rect(frame, width, height, 0, 0, width, height, palette.bg)
+    fill_round_rect(
+      frame,
+      width,
+      height,
+      panel.x + line,
+      panel.y + at(3),
+      panel.w,
+      panel.h,
+      metrics.radius,
+      mix(palette.bg, [0, 0, 0], 0.45),
+    )
+    fill_box(
+      frame,
+      width,
+      height,
+      panel.x,
+      panel.y,
+      panel.w,
+      panel.h,
+      metrics.radius,
+      palette.panel,
+      palette.border,
+      line,
+    )
     header(view)
     panes(view)
-    footer(view, height - metrics.footer)
+    footer(view)
     return frame
   }
   return { frame, paint, palette }

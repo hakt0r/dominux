@@ -71,5 +71,5 @@ test('tint_icon keeps alpha while replacing colour and target_metrics respects H
   assert.deepEqual([...tinted.rgba], [200, 100, 50, 128])
   assert.equal(target_metrics({ height: 24, milli: 1000 }).size, 16)
   assert.equal(target_metrics({ height: 24, milli: 2000 }).size, 32)
-  assert.equal(target_metrics({ height: 48, milli: 1000 }).size, 40)
+  assert.equal(target_metrics({ height: 48, milli: 1000 }).size, 32)
 })

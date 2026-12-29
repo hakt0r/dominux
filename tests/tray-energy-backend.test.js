@@ -384,8 +384,9 @@ test('the sysfs fallbacks are read-only and bounded', async () => {
     path.endsWith('platform_profile') ? 'balanced' : 'low-power balanced performance'
   assert.deepEqual(
     await read_platform_profile(profile_reader),
-    { current: 'balanced', choices: ['low-power', 'balanced', 'performance'] },
+    { current: 'balanced', choices: ['low-power', 'balanced', 'performance'], writable: true },
   )
+  assert.equal((await read_platform_profile(profile_reader, { writable: false })).writable, false)
 })
 
 test('read_platform_profile returns null when both files are missing', async () => {

@@ -264,7 +264,12 @@ await test('tray provider seeds, scans and powers off through the object layer',
   const provider = create_bt({ bus: ctx.bus, interval: 1, prompt_wait_ms: 0, now: ctx.now })
   await provider.refresh(ctx.clock())
   assert.equal(provider.menu().subtitle, 'dominux')
-  assert.deepEqual(provider.menu().sections[0].items.map((entry) => entry.label), ['Bluetooth', 'Scan'])
+  assert.deepEqual(provider.menu().sections[0].items.map((entry) => entry.label), [
+    'Bluetooth',
+    'Scan',
+    'Discoverable',
+  ])
+  assert.equal(provider.menu().footer, undefined)
   const registered = ctx.service.bridge.get(':1.20')
   assert.equal(registered.path, AGENT_PATH)
   assert.equal(registered.capability, 'KeyboardDisplay')

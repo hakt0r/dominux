@@ -49,7 +49,7 @@ const page = ({ hover = null, rows = [] } = {}) => {
   const document = {
     addEventListener: () => {},
     querySelector: (selector) => (selector === '.row.hover' ? hover : null),
-    querySelectorAll: (selector) => (selector === '[data-action]' ? rows : []),
+    querySelectorAll: (selector) => (selector === '[data-row]' ? rows : []),
     elementFromPoint: () => null,
     activeElement: null,
   }

@@ -161,7 +161,7 @@ await test('a connected Wi-Fi network renders the bar element and the full menu'
   const model = provider.menu()
   assert.equal(model.title, 'Network')
   assert.equal(model.icon, '󰖩')
-  assert.equal(model.footer, 'NetworkManager')
+  assert.equal(model.footer, undefined)
   assert.equal(model.subtitle, 'connected')
   assert.equal(model.subtitle.includes('Home'), false, 'the SSID is not repeated in the subtitle')
   assert.equal(model.subtitle.includes('192.168.1.42'), false, 'the address is not repeated in the subtitle')

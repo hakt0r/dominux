@@ -40,7 +40,7 @@ test('a top panel opens its menu under itself on that output', async () => {
   })
   await host.open('net', 2000, 12)
   const box = kind_calls(popup, 'open')[0][1]
-  assert.equal(box.x, 2000)
+  assert.equal(box.x, 2000 - 14)
   assert.equal(box.y, 24)
 })
 
@@ -197,6 +197,6 @@ test('a bottom panel opens its menu above itself on that output', async () => {
   })
   await host.open('net', 2100, 12)
   const box = kind_calls(popup, 'open')[0][1]
-  assert.equal(box.x, 2100)
+  assert.equal(box.x, 2100 - 14)
   assert.equal(box.y, 1050 + 1080 - 24 - 810)
 })

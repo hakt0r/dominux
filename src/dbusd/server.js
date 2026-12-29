@@ -172,7 +172,16 @@ export const create_server = (options = {}) => {
     accept_connections: null,
     disconnect: null,
     defer_close: null,
-    drain_connections: () => drain_connections(server),
+    drain_connections: (ready) => drain_connections(server, ready),
+    poll_fds: () => {
+      const fds = [], listener = state.transport?.fd
+      if (!state.closed && Number.isInteger(listener) && listener >= 0) fds.push(listener)
+      for (const conn of state.connections.values()) {
+        const fd = conn.transport?.fd
+        if (!conn.closed && Number.isInteger(fd) && fd >= 0) fds.push(fd)
+      }
+      return fds
+    },
     flush_connections: () => flush_connections(server),
     wait_for_name: (name, timeout_ms) => state.waiters.wait(name, timeout_ms),
     flush_pending_calls: (name) => state.pending_calls.flush(name),
@@ -305,9 +314,12 @@ export const create_server = (options = {}) => {
     state.connections.set(conn.id, conn)
     return conn
   }
-  const accept_connections = async () => {
+  const accept_connections = async (ready_fds = null) => {
     if (state.closed) return 0
-    if (typeof state.transport.poll === 'function') {
+    const listener = state.transport?.fd
+    if (ready_fds !== null && Number.isInteger(listener)) {
+      if (!ready_fds.has(listener)) return 0
+    } else if (typeof state.transport.poll === 'function') {
       const ready = await attempt(() => state.transport.poll())
       if (ready instanceof Error || !ready) return 0
     }

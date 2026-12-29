@@ -193,27 +193,27 @@ test('the builtin snapshot normalizes defaults, devices, ports, streams and leve
   assert.equal(state.devices[0].ports[1].active, true)
 })
 
-test('the menu footer names the resolved backend and keeps the old default', () => {
+test('the menu header names the device without a footer and the mute control lives on the meter row', () => {
   const state = normalize_state(BUILTIN_SNAPSHOT)
-  const builtin = audio_menu(state, { backend: 'audio' })
-  assert.equal(builtin.footer, 'audio')
+  const builtin = audio_menu(state)
+  assert.equal(builtin.footer, undefined)
   assert.equal(builtin.subtitle, 'Dummy Output · 79%')
   assert.equal(row_of(builtin, 'audio:devices').label, 'Devices (2)')
   assert.equal(row_of(builtin, 'audio:mute:source').checked, false)
-  assert.equal(audio_menu(state).footer, 'pipewire')
-  assert.equal(audio_menu(state, { backend: 'pipewire' }).footer, 'pipewire')
-  assert.equal(audio_menu(state, { backend: 'unknown' }).footer, 'pipewire')
+  assert.equal(row_of(builtin, 'audio:mute').icon, '󰕾')
+  assert.equal(row_of(builtin, 'audio:mute:source').icon, '󰍬')
+  assert.equal(audio_menu(state).footer, undefined)
 })
 
 test('the builtin snapshot renders the bar element with peak levels from the service', () => {
   const state = normalize_state(BUILTIN_SNAPSHOT)
   const element = audio_element(state)
-  assert.equal(element.text, '󰕾 79')
+  assert.equal(element.text, '󰕾')
   assert.equal(element.tone, 'text')
   assert.equal(element.title, 'Dummy Output · 79%')
   assert.equal(element.level, 0.79)
   assert.deepEqual(element.levels, { sink: [0.25, 0.5], source: [0.75, 1] })
-  assert.equal(audio_element(state, '', undefined, true).text, '󰖁 --')
+  assert.equal(audio_element(state, '', undefined, true).text, '󰖁')
   assert.equal(audio_element(state, '', undefined, true).tone, 'dim')
 })
 
@@ -232,7 +232,7 @@ test('the provider takes the backend name from an injected builtin backend', asy
   }
   const provider = create_audio({ backend })
   await provider.refresh(1000)
-  assert.equal(provider.menu().footer, 'audio')
-  assert.equal(provider.element().text, '󰕾 79')
+  assert.equal(provider.menu().footer, undefined)
+  assert.equal(provider.element().text, '󰕾')
   assert.deepEqual(provider.element().levels, { sink: [0.25, 0.5], source: [0.75, 1] })
 })

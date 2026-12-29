@@ -100,6 +100,20 @@ test('a toast is placed on its panel output, not on the root', async () => {
   assert.equal(opened.y, display.y + TOAST_GAP)
 })
 
+test('a bar inset pushes the toast and the centre below the bar', async () => {
+  const display = { width: 1000, height: 800 }
+  const { bus, service, popup } = fixture({ display, top_inset: 61 })
+  await service.start()
+  await send_notify(bus, { summary: 'One', expire_timeout: -1 })
+  await service.pump(1000)
+  assert.equal(popup.opens[0].y, 61 + TOAST_GAP)
+  await service.toggle_centre()
+  const moved = popup.current.moves.at(-1)
+  assert.equal(moved.y, 61 + TOAST_GAP - 8, 'the centre panel starts one gap below the bar')
+  assert.equal(moved.x + moved.width, display.width, 'the centre is right-aligned and unclipped')
+  assert.ok(moved.x >= 0, 'the centre stays on the output')
+})
+
 test('set_display re-anchors and rescales the toast on another output', async () => {
   const first = { x: 0, y: 0, width: 1000, height: 800 }
   const second = { x: 1920, y: 0, width: 1680, height: 1050 }

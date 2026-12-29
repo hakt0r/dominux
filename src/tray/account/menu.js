@@ -9,7 +9,7 @@ export const POWER_ACTIONS = Object.freeze(['suspend', 'reboot', 'poweroff'])
 const TITLE = 'Account'
 const WIDTH = 300
 const VERBS = Object.freeze({ suspend: 'Suspend', reboot: 'Reboot', poweroff: 'Power off' })
-const LABELS = Object.freeze({ suspend: 'Suspend', reboot: 'Reboot…', poweroff: 'Power off…' })
+const LABELS = Object.freeze({ suspend: 'Suspend…', reboot: 'Reboot…', poweroff: 'Power off…' })
 const ICONS = Object.freeze({ lock: '󰌾', logout: '󰍃', suspend: '󰒲', reboot: '󰜉', poweroff: '󰐥' })
 const DETAILS = Object.freeze({
   suspend: 'The machine will sleep.',
@@ -26,7 +26,7 @@ export const element_of = (state) => ({
   title: `${user_name(state)}@${host_name(state)} · ${session_text(state.session)}`,
   level: null,
 })
-const action_rows = (state) => {
+const session_rows = (state) => {
   const rows = []
   if (state.lock && state.session !== null) rows.push(item({ action: LOCK, label: 'Lock', icon: ICONS.lock }))
   rows.push(
@@ -38,18 +38,19 @@ const action_rows = (state) => {
       disabled: state.session === null,
     }),
   )
-  for (const action of POWER_ACTIONS) {
+  return rows
+}
+const power_rows = (state) =>
+  POWER_ACTIONS.map((action) => {
     const raw = state.logind.can?.[action] ?? 'na'
-    rows.push(item({
+    return item({
       action: `account:${action}`,
       label: LABELS[action],
       icon: ICONS[action],
       detail: raw === 'yes' ? '' : `unavailable (${raw})`,
       disabled: raw !== 'yes',
-    }))
-  }
-  return rows
-}
+    })
+  })
 const confirm_prompt = (state) =>
   confirm_sections({
     verb: VERBS[state.pending] ?? state.pending,
@@ -68,7 +69,8 @@ const sections_of = (state) => {
   }
   return [
     ...(state.failure === '' ? [] : [section('', [item({ kind: 'label', label: state.failure, tone: 'bad' })])]),
-    section('', action_rows(state)),
+    section('Session', session_rows(state)),
+    section('Power', power_rows(state)),
   ]
 }
 export const menu_of = (state) =>

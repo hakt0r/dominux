@@ -12,7 +12,7 @@ int dx_try_argb(GtkWidget *window)
     GdkScreen *screen = gtk_widget_get_screen(window);
     GdkDisplay *display;
     Display *xdisplay;
-    GdkVisual *visual;
+    GdkVisual *visual = NULL;
     XVisualInfo info;
     const char *setting = getenv("DOMINUX_POPUP_ALPHA");
 
@@ -20,9 +20,13 @@ int dx_try_argb(GtkWidget *window)
     display = gdk_screen_get_display(screen);
     if (display == NULL) return 0;
     xdisplay = GDK_DISPLAY_XDISPLAY(display);
-    if (!XMatchVisualInfo(xdisplay, gdk_x11_screen_get_screen_number(screen), 32, TrueColor, &info)) return 0;
-    visual = gdk_x11_screen_lookup_visual(screen, info.visual->visualid);
+    if (XMatchVisualInfo(xdisplay, gdk_x11_screen_get_screen_number(screen), 32, TrueColor, &info))
+        visual = gdk_x11_screen_lookup_visual(screen, info.visual->visualid);
+    if (visual == NULL) visual = gdk_screen_get_rgba_visual(screen);
     if (visual == NULL) return 0;
+    G_GNUC_BEGIN_IGNORE_DEPRECATIONS
+    if (gdk_visual_get_depth(visual) != 32) return 0;
+    G_GNUC_END_IGNORE_DEPRECATIONS
     gtk_widget_set_visual(window, visual);
     gtk_widget_set_app_paintable(window, TRUE);
     return 1;

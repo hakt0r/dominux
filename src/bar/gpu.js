@@ -45,7 +45,7 @@ export const write_params = (floats, uints, width, height, model) => {
   floats[4] = gauge_pitch(height)
   floats[5] = history_rows(model.history)
   floats[6] = model.history?.head ?? 0
-  floats[7] = Math.ceil(count / 2)
+  floats[7] = count
   uints[12] = Math.min(glyphs.length + overlay_glyphs.length, GLYPH_CAPACITY)
   uints[13] = Math.min(rects.length + overlay_rects.length, RECT_CAPACITY)
   uints[14] = Math.min((draws.icons ?? EMPTY_LIST).length, ICON_CAPACITY)
