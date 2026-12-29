@@ -344,16 +344,23 @@ file dominux
         <h2>see it running</h2>
         <span class="rule" aria-hidden="true"></span>
       </header>
-      <div class="tour" data-tour aria-roledescription="carousel" aria-label="dominux feature screenshots">
+      <div class="tour" data-tour aria-roledescription="carousel" aria-label="dominux feature demo video and screenshots">
         <div class="tour-stage">
           <div class="tour-frame">
             <div class="tour-chrome" aria-hidden="true">
               <span class="dot"></span><span class="dot"></span><span class="dot"></span>
-              <span class="tour-caption">live capture · dominux 0.12.1</span>
-              <span class="tour-counter" data-tour-counter>01 / 09</span>
+              <span class="tour-caption">live demo · dominux 0.12.1</span>
+              <span class="tour-counter" data-tour-counter>01 / 10</span>
             </div>
             <div class="tour-viewport">
-          <figure class="tour-slide is-active" data-tour-slide role="tabpanel" id="tour-panel-desktop" aria-labelledby="tour-tab-desktop" aria-hidden="false">
+          <figure class="tour-slide is-active" data-tour-slide role="tabpanel" id="tour-panel-demo" aria-labelledby="tour-tab-demo" aria-hidden="false">
+            <video width="800" height="600" autoplay muted loop playsinline preload="metadata" poster="/assets/features/demo-poster.webp" aria-label="dominux boots from splash through the graphical login and session chooser to the i3 desktop, then opens a terminal and runs neofetch.">
+              <source src="/assets/features/demo.webm" type="video/webm">
+              <source src="/assets/features/demo.mp4" type="video/mp4">
+              dominux boots from splash to the i3 desktop and runs neofetch in a terminal.
+            </video>
+          </figure>
+          <figure class="tour-slide" data-tour-slide role="tabpanel" id="tour-panel-desktop" aria-labelledby="tour-tab-desktop" aria-hidden="true">
             <img src="/assets/features/desktop.webp" width="1280" height="800" alt="dominux desktop with the wallpaper, top bar, a terminal showing active subsystems and the Thunar file manager." loading="eager" decoding="async">
           </figure>
           <figure class="tour-slide" data-tour-slide role="tabpanel" id="tour-panel-dbus" aria-labelledby="tour-tab-dbus" aria-hidden="true">
@@ -383,13 +390,13 @@ file dominux
             </div>
           </div>
           <div class="tour-meta">
-            <p class="tour-kicker" data-tour-kicker>x11 / drm / vulkan</p>
-            <h3 class="tour-title" data-tour-title>A whole desktop in one binary</h3>
-            <p class="tour-copy" data-tour-copy>i3, the shader-drawn bar, notifications, a file manager and a terminal on a real X11 session. No Xorg. No compositor in the middle. The whole desktop comes out of one executable.</p>
+            <p class="tour-kicker" data-tour-kicker>boot · greeter · desktop</p>
+            <h3 class="tour-title" data-tour-title>From power-on to a terminal</h3>
+            <p class="tour-copy" data-tour-copy>A live capture on an 8-core VM: the boot splash, the graphical login with its session chooser, the i3 desktop with the shader-drawn bar, then a terminal launches and runs neofetch.</p>
             <ul class="tour-proof" data-tour-proof>
-              <li>X11 core + 19 extensions</li>
-              <li>Vulkan present, DRM/KMS scanout</li>
-              <li>i3, bar, launcher and terminal</li>
+              <li>boot splash → greeter → desktop</li>
+              <li>session chooser on the login screen</li>
+              <li></li>8-core VM · live 800×600 capture</li>
             </ul>
             <div class="tour-controls">
               <button class="tour-arrow" type="button" data-tour-prev aria-label="previous feature">←</button>
@@ -398,8 +405,14 @@ file dominux
             </div>
           </div>
         </div>
-        <div class="tour-icons" role="tablist" aria-label="features">
-        <button class="tour-icon-btn is-active" type="button" role="tab" id="tour-tab-desktop" aria-controls="tour-panel-desktop" aria-selected="true" tabindex="0" data-tour-tab="desktop">
+        <div class="tour-icons" role="tablist" aria-label="feature demo and screenshots">
+        <button class="tour-icon-btn is-active" type="button" role="tab" id="tour-tab-demo" aria-controls="tour-panel-demo" aria-selected="true" tabindex="0" data-tour-tab="demo">
+          <span class="tour-icon-chip">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M10 8.5l6 3.5-6 3.5z"/></svg>
+          </span>
+          <span class="tour-icon-label">demo</span>
+        </button>
+        <button class="tour-icon-btn" type="button" role="tab" id="tour-tab-desktop" aria-controls="tour-panel-desktop" aria-selected="false" tabindex="-1" data-tour-tab="desktop">
           <span class="tour-icon-chip">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="3.5" width="19" height="13.5" rx="2"/><path d="M8 21h8M12 17.5V21"/></svg>
           </span>

@@ -3,6 +3,13 @@ const noop = () => {}
 
 const FEATURES = [
   {
+    id: 'demo',
+    kicker: 'boot · greeter · desktop',
+    title: 'From power-on to a terminal',
+    copy: 'A live capture on an 8-core VM: the boot splash, the graphical login with its session chooser, the i3 desktop with the shader-drawn bar, then a terminal launches and runs neofetch.',
+    proof: ['boot splash → greeter → desktop', 'session chooser on the login screen', '8-core VM · live 800×600 capture'],
+  },
+  {
     id: 'desktop',
     kicker: 'x11 / drm / vulkan',
     title: 'A whole desktop in one binary',
@@ -73,10 +80,33 @@ const text_of = (element, value) => {
   if (element !== null) element.textContent = value
 }
 
+const prefers_reduced = () => globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true
+
+const pause_video = (video) => {
+  video.pause()
+  video.autoplay = false
+  if (video.readyState > 0 && video.currentTime !== 0) video.currentTime = 0
+}
+
+const play_video = (video, reduced) => {
+  if (reduced) return pause_video(video)
+  video.autoplay = true
+  const started = video.play()
+  if (started !== undefined) started.catch(noop)
+}
+
+const show_video = (slide, active, reduced) => {
+  const video = slide.querySelector('video')
+  if (video === null) return
+  if (active) return play_video(video, reduced)
+  pause_video(video)
+}
+
 const init_tour = (root) => {
   const slides = [...root.querySelectorAll('[data-tour-slide]')]
   const tabs = [...root.querySelectorAll('[data-tour-tab]')]
   if (slides.length === 0 || tabs.length === 0) return
+  const reduced = prefers_reduced()
   const kicker = root.querySelector('[data-tour-kicker]')
   const title = root.querySelector('[data-tour-title]')
   const copy = root.querySelector('[data-tour-copy]')
@@ -103,6 +133,7 @@ const init_tour = (root) => {
       const active = at === index
       slide.classList.toggle('is-active', active)
       slide.setAttribute('aria-hidden', active ? 'false' : 'true')
+      show_video(slide, active, reduced)
     })
     tabs.forEach((tab, at) => {
       const active = at === index

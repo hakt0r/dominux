@@ -1,0 +1,88 @@
+#!/bin/sh
+# dominux fetch: ASCII block-letter logo + live system info in truecolor.
+
+esc=$(printf '\033')
+teal="${esc}[38;2;34;211;238m"
+violet="${esc}[38;2;167;139;250m"
+amber="${esc}[38;2;251;191;36m"
+dim="${esc}[38;2;124;124;156m"
+bold="${esc}[1m"
+reset="${esc}[0m"
+
+L1='####   ###  #   # ##### #   # #   # #   #'
+L2='#   # #   # ## ##   #   ##  # #   #  # # '
+L3='#   # #   # # # #   #   # # # #   #   #  '
+L4='#   # #   # #   #   #   #  ## #   #  # # '
+L5='####   ###  #   # ##### #   # ##### #   #'
+COL='                                         '
+
+os="dominux 0.12.1 x86_64"
+host="QEMU Virtual Machine (KVM)"
+kernel=$(uname -r 2>/dev/null || echo unknown)
+up=$(cut -d. -f1 /proc/uptime 2>/dev/null || echo 0)
+case $up in ''|*[!0-9]*) up=0 ;; esac
+uptime="$((up / 3600))h $(((up % 3600) / 60))m $((up % 60))s"
+
+cores=$(grep -c '^processor' /proc/cpuinfo 2>/dev/null || true)
+case $cores in ''|*[!0-9]*) cores=1 ;; esac
+model=$(sed -n 's/^model name[[:space:]]*:[[:space:]]*//p' /proc/cpuinfo 2>/dev/null | sed -n '1p')
+case $model in
+    *"QEMU Virtual CPU"*) model="QEMU Virtual CPU" ;;
+    *) model=${model%% @*} ;;
+esac
+[ -n "$model" ] || model="unknown"
+cpu="$cores x $model"
+
+total_kb=$(sed -n 's/^MemTotal:[[:space:]]*\([0-9]*\).*/\1/p' /proc/meminfo 2>/dev/null | sed -n '1p')
+avail_kb=$(sed -n 's/^MemAvailable:[[:space:]]*\([0-9]*\).*/\1/p' /proc/meminfo 2>/dev/null | sed -n '1p')
+case $total_kb in ''|*[!0-9]*) total_kb=0 ;; esac
+case $avail_kb in ''|*[!0-9]*) avail_kb=0 ;; esac
+used_kb=$((total_kb - avail_kb))
+[ "$used_kb" -ge 0 ] || used_kb=0
+fmt_gib() {
+    printf '%d.%d GiB' "$(($1 / 10))" "$(($1 % 10))"
+}
+used_t=$((used_kb * 10 / 1048576))
+total_t=$((total_kb * 10 / 1048576))
+mem="$(fmt_gib "$used_t") / $(fmt_gib "$total_t")"
+
+rootinfo=$(xwininfo -root -display "${DISPLAY:-:0}" 2>/dev/null || true)
+res_w=$(printf '%s\n' "$rootinfo" | sed -n 's/.*Width: *\([0-9]*\).*/\1/p' | sed -n '1p')
+res_h=$(printf '%s\n' "$rootinfo" | sed -n 's/.*Height: *\([0-9]*\).*/\1/p' | sed -n '1p')
+if [ -n "$res_w" ] && [ -n "$res_h" ]; then
+    res="${res_w}x${res_h}"
+else
+    res="800x600"
+fi
+shell=${SHELL:-/bin/sh}
+shell=${shell##*/}
+
+kv() {
+    printf '%s%-11s%s%s' "$violet" "$1" "$reset" "$2"
+}
+side() {
+    printf '%s%s%s  %s\n' "$1" "$2" "$reset" "$3"
+}
+
+headline="${bold}${teal}dominux${dim}@${reset}${bold}${violet}dominux${reset}"
+rule="${dim}-------------------${reset}"
+
+side "$teal" "$L1" "$headline"
+side "$teal" "$L2" "$rule"
+side "$amber" "$L3" "$(kv 'OS' "$os")"
+side "$violet" "$L4" "$(kv 'Host' "$host")"
+side "$violet" "$L5" "$(kv 'Kernel' "$kernel")"
+side "$dim" "$COL" "$(kv 'Uptime' "$uptime")"
+side "$dim" "$COL" "$(kv 'WM' 'i3')"
+side "$dim" "$COL" "$(kv 'Terminal' 'xterm')"
+side "$dim" "$COL" "$(kv 'Shell' "$shell")"
+side "$dim" "$COL" "$(kv 'Resolution' "$res")"
+side "$dim" "$COL" "$(kv 'CPU' "$cpu")"
+side "$dim" "$COL" "$(kv 'Memory' "$mem")"
+side "$dim" "$COL" "$(kv 'Theme' 'dominux dark')"
+
+pal=''
+for rgb in '34;211;238' '167;139;250' '251;191;36' '248;113;113' '74;222;128' '96;165;250' '231;231;242' '124;124;156'; do
+    pal="${pal}${esc}[48;2;${rgb}m   ${reset} "
+done
+printf '\n%s\n' "$pal"

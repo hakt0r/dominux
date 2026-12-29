@@ -14,6 +14,7 @@ requests.
 | `tour.css` | feature carousel layout, active icon and slide transitions |
 | `tour.js` | feature carousel keyboard, swipe and icon navigation |
 | `assets/features/` | live dominux 0.12.1 screenshots (WebP) + `manifest.json` captions/proof notes |
+| `assets/features/demo.*` | boot-to-desktop demo video, 800×600: `demo.webm` (VP9), `demo.mp4` (H.264) and `demo-poster.webp`, the first carousel item |
 | `assets/logo.svg` | the gremlin with its doodles, vector, used by the project README |
 | `assets/logo_plain.svg` | the gremlin without the doodles, used by the homepage |
 | `assets/logo_mono.svg` | the mono stencil, used as the favicon |
