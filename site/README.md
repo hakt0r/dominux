@@ -13,7 +13,7 @@ requests.
 | `styles.css` | the whole visual system |
 | `tour.css` | feature carousel layout, active icon and slide transitions |
 | `tour.js` | feature carousel keyboard, swipe and icon navigation |
-| `assets/features/` | live dominux 0.11.10 screenshots (WebP) + `manifest.json` captions/proof notes |
+| `assets/features/` | live dominux 0.11.11 screenshots (WebP) + `manifest.json` captions/proof notes |
 | `assets/logo.svg` | the gremlin with its doodles, vector, used by the project README |
 | `assets/logo_plain.svg` | the gremlin without the doodles, used by the homepage |
 | `assets/logo_mono.svg` | the mono stencil, used as the favicon |
