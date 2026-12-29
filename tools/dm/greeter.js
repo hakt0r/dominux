@@ -120,7 +120,6 @@ const items = (state) => [
     label: `Start ${profile.label}`,
     hint: profile.description,
   })),
-  { id: 'console', label: 'Console login', hint: 'Isolate multi-user.target and drop to a text console.' },
   {
     id: 'restore',
     label: 'Restore previous display manager',
@@ -140,7 +139,6 @@ const restore_manager = async (screen, state) => {
   return code === 0
 }
 const ITEM_ACTIONS = Object.freeze({
-  console: () => run_system('isolate multi-user.target'),
   restore: restore_manager,
   reboot: () => run_system('reboot'),
   poweroff: () => run_system('poweroff'),
@@ -280,7 +278,7 @@ const prompt_lines = (state, width, detail) =>
     paint(state.prompt.masked, { color: palette.violet }),
   ]
 const footer = (state) =>
-  paint(state.prompt === null ? '↑↓ move   ⏎ start   u user   q console' : '⏎ sign in   Esc cancel', {
+  paint(state.prompt === null ? '↑↓ move   ⏎ start   u user' : '⏎ sign in   Esc cancel', {
     color: palette.dim,
   })
 const compose = (state, size) => {
@@ -316,7 +314,7 @@ const navigate = (state, key) => {
 const handle = async (screen, state, key, render) => {
   if (key.type === 'interrupt') return true
   if (key.type === 'enter') return activate(screen, state, items(state)[state.cursor], render)
-  if (key.type === 'escape' || key.char === 'q') return activate(screen, state, { id: 'console' })
+  if (key.type === 'escape' || key.char === 'q') return false
   navigate(state, key)
   await render()
   return false

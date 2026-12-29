@@ -33,9 +33,11 @@ verbs: install, enable, enable-now, make-default, disable, disable-now,
 The greeter verb owns the X server: it starts it on the configured display,
 runs \`dominux greeter --display :N --auth FILE\`, writes an MIT-MAGIC-COOKIE-1
 authority file under /run/dominux and attaches \`dominux session --attach :N\`
-as the chosen user. Logging out returns to the greeter without restarting the
-server. When no DRM display or graphical greeter is available it falls back to
-the console picker on the VT.
+as the chosen user. The graphical greeter offers the session profile chooser
+and returns the chosen profile in its login action. Logging out returns to the
+greeter without restarting the server. When no DRM display or graphical greeter
+is available it logs an error and exits nonzero instead of falling back to a
+console picker; \`--tui\` keeps the console picker for explicit debugging.
 
 flags:
   --graphical  force the graphical loop (persisted by enable)

@@ -30,7 +30,7 @@ import { open_channel } from './channel.js'
 import { as_false, as_true, the_error, the_null } from '../async.js'
 const BACKGROUND = '#08080f', COOKIE_NAME = 'MIT-MAGIC-COOKIE-1', FIRST_KEYCODE = 8, KEYCODE_COUNT = 248
 const X11_DIR = '/tmp/.X11-unix', DISPLAY_PATTERN = /^(?:unix\/)?([^:]*):(\d+)(?:\.\d+)?$/, SOCKET_PATTERN = /\/X(\d+)$/
-const KEY_PRESS = 2, EXPOSE = 12, FAMILY_LOCAL = 256, FAMILY_WILD = 0xffff
+const KEY_PRESS = 2, BUTTON_PRESS = 4, EXPOSE = 12, FAMILY_LOCAL = 256, FAMILY_WILD = 0xffff
 const CREATE_PIXMAP = 53, CREATE_CURSOR = 93, CW_CURSOR = 0x4000, AUX_ID = 0x0f0000
 export const default_sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 export const exists = (path, stat_of) => Promise.resolve().then(() => stat_of(path)).then(as_true, as_false)
@@ -140,7 +140,7 @@ export const open_surface = async (
       create_window({ window, parent: connection.root, x: 0, y: 0, width, height, background: pixel_of(BACKGROUND) }),
       ...hide_cursor({ window, root: connection.root, pixmap, gc, cursor }),
       change_window_attributes(window, CW_OVERRIDE_REDIRECT, [1]),
-      select_input(window, EVENT_MASK.KEY_PRESS | EVENT_MASK.EXPOSURE),
+      select_input(window, EVENT_MASK.KEY_PRESS | EVENT_MASK.EXPOSURE | EVENT_MASK.BUTTON_PRESS),
       map_window(window),
     ]),
   )
@@ -175,6 +175,9 @@ export const open_surface = async (
       }
       if (event.type === KEY_PRESS) messages.push(translator.key(await keymap(), event))
       else if (event.type === EXPOSE) messages.push({ type: 'expose' })
+      else if (event.type === BUTTON_PRESS) {
+        messages.push({ type: 'click', x: event.x, y: event.y, button: event.detail })
+      }
     }
     return messages
   }

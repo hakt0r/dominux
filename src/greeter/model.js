@@ -2,6 +2,7 @@ import { login_result } from './protocol.js'
 import { the_error } from '../async.js'
 export const SERVICE = 'dominux'
 const DEFAULT_USER = Object.freeze({ name: 'root', uid: 0, gid: 0, home: '/root', shell: '/bin/sh' })
+const DEFAULT_SESSION = Object.freeze({ name: 'dominux', label: 'dominux', description: '' })
 const DEFAULT_MESSAGE = 'Enter your password to sign in', MAX_PASSWORD = 256, MASK = '\u2022'
 export const MENU_ITEMS = Object.freeze([
   Object.freeze({ action: 'reboot', label: 'Reboot' }),
@@ -12,15 +13,28 @@ const wrap = (value, size) => ((value % size) + size) % size
 const printable = (text) =>
   [...String(text ?? '')].filter((character) => character >= ' ' && character !== '\u007f').join('')
 const users_of = (users) => (Array.isArray(users) && users.length > 0 ? users.slice() : [DEFAULT_USER])
+const sessions_of = (sessions) =>
+  (Array.isArray(sessions) && sessions.length > 0 ? sessions.slice() : [DEFAULT_SESSION])
 const index_of = (index, count) => {
   const value = Number(index)
   return Number.isInteger(value) ? wrap(value, count) : 0
 }
-export const create_model = ({ users = [], index = 0, message = DEFAULT_MESSAGE } = {}) => {
-  const list = users_of(users)
+const session_index_of = (sessions, index, name) => {
+  if (typeof name === 'string' && name !== '') {
+    const found = sessions.findIndex((entry) => entry?.name === name)
+    if (found >= 0) return found
+  }
+  return index_of(index, sessions.length)
+}
+export const create_model = (
+  { users = [], index = 0, sessions = [], sessionIndex = 0, session = null, message = DEFAULT_MESSAGE } = {},
+) => {
+  const list = users_of(users), choices = sessions_of(sessions)
   return {
     users: list,
     index: index_of(index, list.length),
+    sessions: choices,
+    sessionIndex: session_index_of(choices, sessionIndex, session),
     password: '',
     busy: false,
     menu: false,
@@ -30,7 +44,15 @@ export const create_model = ({ users = [], index = 0, message = DEFAULT_MESSAGE 
   }
 }
 export const current_user = (model) => model.users[model.index] ?? model.users[0] ?? DEFAULT_USER
+export const current_session = (model) =>
+  model.sessions[model.sessionIndex] ?? model.sessions[0] ?? DEFAULT_SESSION
 export const masked_of = (password) => MASK.repeat([...String(password ?? '')].length)
+const clear_error = (model) => {
+  if (model.tone !== 'bad') return false
+  model.message = ''
+  model.tone = 'dim'
+  return true
+}
 export const cycle_user = (model, delta = 1) => {
   if (model.busy || model.users.length <= 1) return false
   model.index = wrap(model.index + Math.trunc(delta), model.users.length)
@@ -40,11 +62,11 @@ export const cycle_user = (model, delta = 1) => {
   model.tone = 'dim'
   return true
 }
-const clear_error = (model) => {
-  if (model.tone === 'bad') {
-    model.message = ''
-    model.tone = 'dim'
-  }
+export const cycle_session = (model, delta = 1) => {
+  if (model.busy || model.menu || model.sessions.length <= 1) return false
+  model.sessionIndex = wrap(model.sessionIndex + Math.trunc(delta), model.sessions.length)
+  clear_error(model)
+  return true
 }
 export const type_text = (model, text) => {
   const clean = printable(text)
@@ -56,6 +78,12 @@ export const type_text = (model, text) => {
 export const backspace = (model) => {
   if (model.busy || model.menu || model.password === '') return false
   model.password = model.password.slice(0, -1)
+  clear_error(model)
+  return true
+}
+export const clear_input = (model) => {
+  if (model.password === '') return clear_error(model)
+  model.password = ''
   clear_error(model)
   return true
 }
@@ -100,10 +128,18 @@ export const finish_submit = (model, reply) => {
     return { result: null, error: reply }
   }
   if (reply?.ok === true) {
-    const user = current_user(model)
+    const user = current_user(model), session = current_session(model)
     model.message = ''
     model.tone = 'good'
-    return { result: login_result({ user: user.name, uid: user.uid ?? 0, gid: user.gid ?? 0 }), error: null }
+    return {
+      result: login_result({
+        user: user.name,
+        uid: user.uid ?? 0,
+        gid: user.gid ?? 0,
+        session: session.name,
+      }),
+      error: null,
+    }
   }
   model.message = denial_text(reply)
   model.tone = 'bad'
@@ -130,12 +166,14 @@ export const apply_key = (model, key) => {
       return changed(backspace(model))
     case 'user':
       return changed(cycle_user(model, key.delta ?? 1))
+    case 'session':
+      return changed(cycle_session(model, key.delta ?? 1))
     case 'move':
       return changed(model.menu ? move_menu(model, key.delta ?? 1) : cycle_user(model, key.delta ?? 1))
     case 'power':
       return changed(toggle_menu(model))
     case 'escape':
-      return model.menu ? changed(close_menu(model)) : act({ action: 'console' })
+      return changed(model.menu ? close_menu(model) : clear_input(model))
     case 'submit':
       return model.menu ? act({ action: menu_choice(model) }) : { changed: false, action: null, submit: true }
     default:

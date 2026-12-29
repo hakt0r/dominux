@@ -5,7 +5,9 @@ export const KEYVAL = Object.freeze({
   LEFT_TAB: 0xfe20,
   BACKSPACE: 0xff08,
   ESCAPE: 0xff1b,
+  LEFT: 0xff51,
   UP: 0xff52,
+  RIGHT: 0xff53,
   DOWN: 0xff54,
   F10: 0xffc7,
 })
@@ -16,6 +18,8 @@ const FIXED = new Map([
   [KEYVAL.KP_ENTER, { type: 'submit' }],
   [KEYVAL.BACKSPACE, { type: 'backspace' }],
   [KEYVAL.ESCAPE, { type: 'escape' }],
+  [KEYVAL.LEFT, { type: 'session', delta: -1 }],
+  [KEYVAL.RIGHT, { type: 'session', delta: 1 }],
   [KEYVAL.UP, { type: 'move', delta: -1 }],
   [KEYVAL.DOWN, { type: 'move', delta: 1 }],
   [KEYVAL.LEFT_TAB, { type: 'user', delta: -1 }],

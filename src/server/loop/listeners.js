@@ -1,6 +1,7 @@
 import { chmod, mkdir, readFile, remove, writeFile } from 'rt:io'
 import { noop, the_null } from '../../async.js'
 import { bind_tcp, tcp_host_of, tcp_port_of } from '../listen.js'
+const SOCKET_MODE = 0o777
 const socket_path = (display) => `/tmp/.X11-unix/X${display}`
 const lock_is_stale = async (text) => {
   const pid = Number.parseInt(text.trim(), 10)
@@ -23,7 +24,7 @@ const prepare_socket = async (config, log, shim) => {
 const bind_socket = async (shim, path, log) => {
   const fd = await shim.socket_unix()
   if (fd < 0) throw new Error(`dominux: socket(2) failed: ${await shim.strerror(await shim.errno())}`)
-  if ((await shim.bind_unix(fd, path, 0o660)) < 0) {
+  if ((await shim.bind_unix(fd, path, SOCKET_MODE)) < 0) {
     throw new Error(`dominux: bind(${path}) failed: ${await shim.strerror(await shim.errno())}`)
   }
   if ((await shim.listen(fd, 128)) < 0) throw new Error('dominux: listen(2) failed')

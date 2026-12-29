@@ -26,6 +26,8 @@ import {
 
 const PASSWD = [
   'root:x:0:0:root:/root:/bin/bash',
+  'sync:x:4:65534:sync:/bin:/bin/sync',
+  'systemuser:x:999:999:System User:/home/system:/bin/bash',
   'alice:x:1000:1000:Alice:/home/alice:/bin/bash',
   'gdm:x:120:120:Gnome Display Manager:/var/lib/gdm:/usr/sbin/nologin',
   'svc:x:1001:1001:Service:/srv:/bin/false',
@@ -72,9 +74,11 @@ await test('find_user returns the account and null for an unknown name', () => {
   assert.equal(find_user(PASSWD, 'nobody'), null)
 })
 
-await test('human_users excludes root, system accounts and nologin shells', () => {
+await test('human_users excludes root, system accounts and system shells like /bin/sync', () => {
   const names = human_users(PASSWD).map((user) => user.name)
   assert.deepEqual(names, ['alice'])
+  assert.equal(names.includes('sync'), false)
+  assert.equal(names.includes('systemuser'), false)
   assert.equal(human_users(PASSWD)[0].gid, 1000)
 })
 
@@ -101,10 +105,11 @@ await test('install writes the real unit under the requested system root', async
   assert.ok(text.includes('Alias=display-manager.service'))
   assert.ok(run.calls.some((argv) => argv.join(' ') === 'systemctl daemon-reload'))
   const pam = await readFile(`${root}/etc/pam.d/dominux`, { encoding: 'utf8' })
-  assert.ok(pam.includes('@include common-auth'))
-  assert.ok(pam.includes('@include common-account'))
-  assert.ok(pam.includes('@include common-password'))
-  assert.ok(pam.includes('@include common-session'))
+  assert.ok(pam.startsWith('#%PAM-1.0\n'))
+  assert.ok(pam.includes('auth'))
+  assert.ok(pam.includes('pam_unix.so'))
+  assert.equal(pam.includes('@include'), false)
+  assert.equal(pam.includes('include common-'), false)
   await remove(root, { recursive: true })
 })
 

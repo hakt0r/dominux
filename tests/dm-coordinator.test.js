@@ -230,8 +230,8 @@ await test('dry-run prints the broker and worker commands without spawning', asy
 await test('the fresh per-seat worker starts a fresh greeter cookie and server per login', async () => {
   const memory = memory_io()
   const actions = [
-    { action: 'login', user: 'alice' },
-    { action: 'console' },
+    { action: 'login', user: 'alice', session: 'bare' },
+    { action: 'poweroff' },
   ]
   const starts = []
   const stops = []
@@ -278,6 +278,7 @@ await test('the fresh per-seat worker starts a fresh greeter cookie and server p
       sessions.push(args)
       return { code: 0, signal: null }
     },
+    prepare_seat: async () => {},
     systemctl: async (argv) => systemctl.push(argv),
     tui: async () => 7,
     prefix: async () => ['dominux'],
@@ -306,8 +307,9 @@ await test('the fresh per-seat worker starts a fresh greeter cookie and server p
   assert.equal(sessions.length, 1)
   assert.equal(sessions[0].cookie, logins[0].user)
   assert.equal(sessions[0].seat.id, 'seat1')
+  assert.equal(sessions[0].profile, 'bare')
   assert.deepEqual(cleanups, [[logins[0].root, logins[0].user]])
-  assert.deepEqual(systemctl, [['isolate', 'multi-user.target']])
+  assert.deepEqual(systemctl, [['poweroff']])
   assert.deepEqual(stops, [500, 501, 502])
 
   assert.ok(memory.files.has('/run/dominux/seats/seat1.json'))

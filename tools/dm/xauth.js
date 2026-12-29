@@ -74,7 +74,7 @@ const entry_of = (family, [address, number, name, data]) => ({
   address: as_text(address),
   number: as_text(number),
   name: as_text(name),
-  data,
+  data: Uint8Array.from(data),
 })
 const read_entry = (bytes, offset) => {
   if (offset + 2 > bytes.length) return null

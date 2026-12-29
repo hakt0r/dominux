@@ -5,5 +5,10 @@ const display_of = (flags, positional) =>
 export const run = async (argv = [], flags = {}) => {
   const positional = argv.map(String)
   const display = display_of(flags, positional)
-  return (await run_greeter({ display, auth_file: value_of(flags.auth), scale: value_of(flags.scale) })) ?? 0
+  return (await run_greeter({
+    display,
+    auth_file: value_of(flags.auth),
+    scale: value_of(flags.scale),
+    session: value_of(flags.session),
+  })) ?? 0
 }

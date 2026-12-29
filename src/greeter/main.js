@@ -2,9 +2,11 @@ import { stat } from 'rt:io'
 import { display_path, read_display } from '../display.js'
 import { load_greeter_assets } from './assets.js'
 import { key_event } from './keys.js'
-import { apply_key, begin_submit, create_model, finish_submit, SERVICE } from './model.js'
+import { session_click } from './layout.js'
+import { apply_key, begin_submit, create_model, cycle_session, finish_submit, SERVICE } from './model.js'
 import { create_greeter_painter } from './paint.js'
 import { action_result, protocol_line, unavailable_result } from './protocol.js'
+import { load_sessions } from './sessions.js'
 import { default_sleep, exists, open_surface, socket_of_display, wait_for_socket } from './surface.js'
 import { load_users } from './users.js'
 import { as_false, the_error, the_null } from '../async.js'
@@ -32,7 +34,11 @@ const verify_password = async ({ model, auth, draw }) => {
   await draw()
   return null
 }
-export const run_loop = async ({ surface, model, auth, draw, sleep = default_sleep }) => {
+const click_delta = (layout, message) => {
+  if (layout === null || Number(message.button ?? 1) !== 1) return 0
+  return session_click(layout, Number(message.x) || 0, Number(message.y) || 0)
+}
+export const run_loop = async ({ surface, model, auth, draw, sleep = default_sleep, layout = null }) => {
   await draw()
   for (;;) {
     if (typeof surface.alive === 'function' && surface.alive() !== true) {
@@ -46,6 +52,11 @@ export const run_loop = async ({ surface, model, auth, draw, sleep = default_sle
     for (const message of messages) {
       if (message.type === 'expose') {
         await draw()
+        continue
+      }
+      if (message.type === 'click') {
+        const delta = click_delta(layout, message)
+        if (delta !== 0 && cycle_session(model, delta)) await draw()
         continue
       }
       if (message.type !== 'key') continue
@@ -67,8 +78,10 @@ export const run_greeter = async ({
   auth = null,
   auth_file = null,
   scale = null,
+  session = null,
   auth_of = load_auth,
   users_of = load_users,
+  sessions_of = load_sessions,
   assets_of = load_greeter_assets,
   surface_of = open_surface,
   wait_of = wait_for_socket,
@@ -103,17 +116,22 @@ export const run_greeter = async ({
     log('dominux greeter: the keyboard could not be grabbed')
   }
   const assets = await assets_of().catch(the_error), users = await users_of().catch(the_error)
+  const listed_users = users instanceof Error ? [] : users
+  const listed_sessions = await sessions_of({ users: listed_users }).catch(the_error)
+  const sessions = listed_sessions instanceof Error ? [] : listed_sessions
   const painter = create_greeter_painter({
     width: surface.width,
     height: surface.height,
     scale: await scale_of(scale),
     face: assets instanceof Error ? null : assets.face,
   })
-  const model = create_model({ users: users instanceof Error ? [] : users })
+  const model = create_model({ users: listed_users, sessions, session })
   const draw = async () => {
     if (await surface.present(painter.paint(model)) !== true) throw new Error('the X server rejected the greeter frame')
   }
-  const result = await run_loop({ surface, model, auth: runtime, draw, sleep }).catch(the_error)
+  const result = await run_loop({ surface, model, auth: runtime, draw, sleep, layout: painter.layout }).catch(
+    the_error,
+  )
   if (result instanceof Error) {
     log(`dominux greeter: ${result.message}`)
     await surface.close().catch(the_error)

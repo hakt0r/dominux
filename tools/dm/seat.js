@@ -1,4 +1,6 @@
+import { chmod, mkdir, remove } from 'rt:io'
 import { DEFAULT_PROFILE, DEFAULT_VT_MODE, is_seat_id, session_id, VT_MODES } from '../../src/seat/model.js'
+import { the_error } from '../../src/async.js'
 export const DEFAULT_SEAT_ID = 'seat0'
 export const DEFAULT_DISPLAY = 1
 export const DEFAULT_VT = 1
@@ -71,6 +73,21 @@ export const seat_descriptor = ({ flags = {}, state = {}, env = {}, runDir = nul
   return descriptor_from_flags({ flags, state, env, runDir })
 }
 export const pam_tty_of = (seat) => (seat.vt === null ? '' : `/dev/tty${seat.vt}`)
+export const SEAT_DIR_MODE = 0o1777
+export const prepare_seat_dir = async (seat, io = {}) => {
+  if (typeof seat?.seatDir !== 'string' || seat.seatDir === '') return null
+  const make = io.mkdir ?? mkdir, mode = io.chmod ?? chmod
+  await Promise.resolve().then(() => make(seat.seatDir)).catch(the_error)
+  await Promise.resolve().then(() => mode(seat.seatDir, SEAT_DIR_MODE)).catch(the_error)
+  return seat.seatDir
+}
+export const clear_display_file = async (seat, io = {}) => {
+  if (typeof seat?.displayFile !== 'string' || seat.displayFile === '') return null
+  const drop = io.remove ?? remove
+  await Promise.resolve().then(() => drop(seat.displayFile)).catch(the_error)
+  await Promise.resolve().then(() => drop(`${seat.displayFile}.tmp`)).catch(the_error)
+  return seat.displayFile
+}
 const add_if = (env, key, value, present = value !== null && value !== undefined && value !== '') => {
   if (present) env[key] = String(value)
   return env

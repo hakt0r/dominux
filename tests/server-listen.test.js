@@ -1,4 +1,5 @@
 import { assert, test } from 'test:runner'
+import { remove } from 'rt:io'
 import { bind_tcp, listener_name, tcp_host_of, tcp_port_of } from '../src/server/listen.js'
 import { prepare_listeners } from '../src/server/loop.js'
 
@@ -28,7 +29,7 @@ const mock_shim = (options = {}) => {
 
 const capture_log = () => {
   const records = []
-  const log = { info: (scope, message, extra) => records.push({ scope, message, extra }) }
+  const log = { info: (scope, message, extra) => records.push({ scope, message, extra }), debug: () => {} }
   return { log, records }
 }
 
@@ -103,4 +104,30 @@ await test('a failing host bind surfaces the bound address and strerror', async 
   assert.ok(error.message.includes('errno-13'))
   assert.equal(calls.bind_tcp_host.length, 1)
   assert.equal(calls.listen.length, 0, 'listen is not called after a failed bind')
+})
+
+await test('the unix X11 socket is bound world-writable so cookie auth admits non-root clients', async () => {
+  const display = 97
+  const calls = { bind: [] }
+  const shim = {
+    socket_unix: async () => 7,
+    bind_unix: async (fd, path, mode) => {
+      calls.bind.push({ fd, path, mode })
+      return 0
+    },
+    listen: async () => 0,
+    getpid: async () => 1234,
+    errno: async () => 13,
+    strerror: async (err) => `errno-${err}`,
+  }
+  const { log, records } = capture_log()
+  const prepared = await prepare_listeners({ display, listen: ['unix'] }, log, shim)
+  try {
+    assert.equal(prepared.unixPath, `/tmp/.X11-unix/X${display}`)
+    assert.deepEqual(calls.bind, [{ fd: 7, path: prepared.unixPath, mode: 0o777 }])
+    assert.equal(prepared.listeners[0].transport, 'unix')
+    assert.equal(records[0].message, 'listening')
+  } finally {
+    await remove(prepared.lock).catch(the_error)
+  }
 })

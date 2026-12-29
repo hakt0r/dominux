@@ -1,6 +1,15 @@
 import { assert, test } from 'test:runner'
-import { mkdir, readFile, remove, stat } from 'rt:io'
-import { DEFAULT_RUN_DIR, pam_tty_of, seat_descriptor, seat_environment, seat_paths } from '../tools/dm/seat.js'
+import { mkdir, readFile, remove, stat, writeFile } from 'rt:io'
+import {
+  clear_display_file,
+  DEFAULT_RUN_DIR,
+  pam_tty_of,
+  prepare_seat_dir,
+  SEAT_DIR_MODE,
+  seat_descriptor,
+  seat_environment,
+  seat_paths,
+} from '../tools/dm/seat.js'
 import { render_dm_unit } from '../tools/dm/units.js'
 import { session_environment } from '../tools/dm/greeter.js'
 import {
@@ -275,7 +284,7 @@ await test('the graphical DM passes the seat descriptor to cookie, server, greet
   const seen = []
   const actions = [
     { action: 'login', user: 'alice' },
-    { action: 'console' },
+    { action: 'poweroff' },
   ]
   const server = () => ({ pid: 4242, status: Promise.resolve({ code: 0, success: true, signal: null }) })
   const code = await run({ seat: 'seat1', display: ':2', vt: 2, vtMode: 'seat', session: 'minimal' }, {
@@ -285,6 +294,7 @@ await test('the graphical DM passes the seat descriptor to cookie, server, greet
       seen.push(['cookie', options])
       return `${options.root}/root-test`
     },
+    prepare_seat: async () => {},
     watch: () => {},
     start_server: async (args) => {
       seen.push(['start', args.display, args.cookie, args.seat.id, args.seat.vt, args.seat.log])
@@ -331,6 +341,19 @@ await test('the graphical DM passes the seat descriptor to cookie, server, greet
   assert.deepEqual(seen[3], ['give', '/run/dominux/seats/seat1/auth/root-test', 'seat1'])
   assert.deepEqual(seen[4], ['session', 2, '/run/dominux/seats/seat1/auth/root-test', 'seat1', 'minimal'])
   assert.ok(seen.some((entry) => entry[0] === 'stop'))
+})
+
+await test('the seat directory is sticky-writable and stale display files are cleared per login', async () => {
+  const root = await temp_root()
+  const seat = seat_descriptor({ flags: { seat: 'seat1', display: 1 }, runDir: root })
+  assert.equal(await prepare_seat_dir(seat), seat.seatDir)
+  assert.equal((await stat(seat.seatDir)).mode & 0o7777, SEAT_DIR_MODE)
+  await writeFile(seat.displayFile, '{}\n')
+  await writeFile(`${seat.displayFile}.tmp`, '{}\n')
+  assert.equal(await clear_display_file(seat), seat.displayFile)
+  assert.equal(await readFile(seat.displayFile).catch(() => null), null)
+  assert.equal(await readFile(`${seat.displayFile}.tmp`).catch(() => null), null)
+  await cleanup()
 })
 
 await test('per-display session locks are separate, valid and clearable', async () => {

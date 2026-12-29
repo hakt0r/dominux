@@ -20,6 +20,7 @@ export const face_of = (font) =>
     },
   }
 export const load_greeter_assets = async () => {
-  const bytes = await first_bytes(), font = bytes === null ? null : load_font(bytes)
+  const bytes = await first_bytes()
+  const font = bytes === null ? null : load_font(Uint8Array.from(bytes))
   return { face: font instanceof Error ? null : face_of(font) }
 }

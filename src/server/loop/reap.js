@@ -2,6 +2,7 @@ import { absolute_position, destroy_subtree } from 'rt:x11/server/windows.js'
 import { free_resource } from 'rt:x11/server/resources.js'
 import { mark_damage } from 'rt:x11/server/damage.js'
 import { notify_destroy } from 'rt:x11/server/events.js'
+import { clear_owner_of } from 'rt:x11/server/selections.js'
 import { release_client_grabs } from 'rt:x11/server/grabs.js'
 import { noop } from '../../async.js'
 import { release_client_id } from '../connection.js'
@@ -17,6 +18,7 @@ const outer_box = (state, window) => {
 export const destroy_window = (state, window, silent = false) => {
   const box = outer_box(state, window)
   if (!silent) notify_destroy(state, window)
+  clear_owner_of(state, window.id)
   destroy_subtree(state, window, destroy_window)
   drawable_destroy(state, window)
   free_resource(state, window.id)

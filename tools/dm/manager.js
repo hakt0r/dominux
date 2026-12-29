@@ -170,7 +170,7 @@ const execute_plan = async (flags, plan, detachWhenNeeded = false) => {
 const write_unit = (flags) =>
   write_system(flags, dm_paths(flags).unit, render_dm_unit(root_of(flags), { tty: flags.tty ?? 'tty1' }))
 const write_pam = async (flags) => {
-  const text = await read_pam_service()
+  const text = await read_pam_service({ root: sys_root(flags) })
   if (text instanceof Error) {
     console.error(`dominux: ${PAM_PATH} source is missing; PAM login will fall back to su`)
     return true

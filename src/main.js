@@ -132,7 +132,9 @@ const load_auth = async (config, log) => {
     log.warn('auth', 'Xauthority not readable; only -noauth clients can connect', { path: config.authFile })
     return null
   }
-  return parse_xauth(bytes)
+  // readFile returns an arena-backed view; parse_xauth keeps subarrays, so copy
+  // before the view is collected and its arena slot is released.
+  return parse_xauth(Uint8Array.from(bytes))
 }
 const banner = (log, config) =>
   log.info('dominux', presentation(), {

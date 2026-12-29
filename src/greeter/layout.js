@@ -1,4 +1,4 @@
-import { current_user, masked_of, MENU_ITEMS } from './model.js'
+import { current_session, current_user, masked_of, MENU_ITEMS } from './model.js'
 export const WORDMARK = Object.freeze({ title: 'dominux', tagline: 'X11  \u00b7  DRM  \u00b7  VULKAN' })
 const BASE = Object.freeze({
   mark: 40,
@@ -8,6 +8,7 @@ const BASE = Object.freeze({
   kicker: 11,
   label: 11,
   value: 22,
+  session: 18,
   status: 12,
   hint: 11,
   button: 13,
@@ -17,8 +18,10 @@ const BASE = Object.freeze({
 const GLYPH_RATIO = 0.62, MAX_DOTS = 64, HINT_ROOM = 110
 const run = (id, face, text, x, y, size, tone, limit) => ({ id, face, text, x, y, size, tone, limit })
 const right_run = (id, face, text, right, y, size, tone) => ({ id, face, text, right, y, size, tone, limit: right })
-const footer_text = 'TAB switch user      F10 power      ESC console'
+const footer_text = 'TAB user      LEFT/RIGHT session      F10 power'
 const user_hint = (model) => (model.users.length > 1 ? `TAB  ${model.index + 1} / ${model.users.length}` : 'TAB  USER')
+const session_hint = (model) =>
+  model.sessions.length > 1 ? `LEFT/RIGHT  ${model.sessionIndex + 1} / ${model.sessions.length}` : 'SESSION'
 const title_size = (ui, width, margin, mark, title) => {
   const room = Math.max(1, width - margin * 2 - mark - ui(18))
   return Math.max(
@@ -61,7 +64,7 @@ const layout_at = ({ width, height, text = WORDMARK } = {}, scale) => {
   const footer = { x: margin, right: w - margin, y: h - margin - ui(18), size: ui(BASE.hint) }
   const pad = ui(BASE.pad),
     cardWidth = Math.max(ui(300), Math.min(ui(BASE.card), w - margin * 2)),
-    cardHeight = pad + ui(198) + ui(46) + pad
+    cardHeight = pad + ui(228) + ui(46) + pad
   const roomTop = headerBottom + ui(24),
     roomBottom = footer.y - ui(22),
     cardY = Math.max(roomTop, Math.round(roomTop + Math.max(0, (roomBottom - roomTop - cardHeight) / 2)))
@@ -69,12 +72,13 @@ const layout_at = ({ width, height, text = WORDMARK } = {}, scale) => {
   const innerLeft = card.x + pad,
     innerRight = card.x + card.width - pad,
     innerWidth = Math.max(1, innerRight - innerLeft)
-  const button = { x: innerLeft, y: cardY + pad + ui(198), width: innerWidth, height: ui(46) },
-    rule = { x: innerLeft, y: cardY + pad + ui(78), width: innerWidth }
+  const button = { x: innerLeft, y: cardY + pad + ui(228), width: innerWidth, height: ui(46) },
+    rule = { x: innerLeft, y: cardY + pad + ui(120), width: innerWidth }
   const sizes = {
     kicker: ui(BASE.kicker),
     label: ui(BASE.label),
     value: ui(BASE.value),
+    session: ui(BASE.session),
     status: ui(BASE.status),
     hint: ui(BASE.hint),
     button: ui(BASE.button),
@@ -110,14 +114,22 @@ const layout_at = ({ width, height, text = WORDMARK } = {}, scale) => {
     button,
     footer,
     menu,
+    sessionBox: {
+      x: innerLeft,
+      y: cardY + pad + ui(74),
+      width: innerWidth,
+      height: ui(46),
+    },
     dots: Math.max(8, Math.min(MAX_DOTS, Math.floor(innerWidth / Math.max(1, Math.round(sizes.value * 0.62))))),
     rows: {
       kicker: cardY + pad,
       userLabel: cardY + pad + ui(24),
       userValue: cardY + pad + ui(40),
-      passLabel: cardY + pad + ui(102),
-      passValue: cardY + pad + ui(118),
-      status: cardY + pad + ui(162),
+      sessionLabel: cardY + pad + ui(78),
+      sessionValue: cardY + pad + ui(92),
+      passLabel: cardY + pad + ui(138),
+      passValue: cardY + pad + ui(154),
+      status: cardY + pad + ui(194),
     },
   }
 }
@@ -146,6 +158,38 @@ const user_runs = (layout, model) => {
     ),
     right_run('user-hint', 'body', user_hint(model), layout.inner.right, hintY, layout.sizes.hint, 'dim'),
   ]
+}
+const session_runs = (layout, model) => {
+  const session = current_session(model), valueY = layout.rows.sessionValue,
+    hintY = valueY + Math.round(layout.sizes.session * 0.34)
+  return [
+    run(
+      'session-label',
+      'body',
+      'SESSION',
+      layout.inner.left,
+      layout.rows.sessionLabel,
+      layout.sizes.label,
+      'dim',
+      layout.inner.right,
+    ),
+    run(
+      'session-value',
+      'body',
+      String(session.label ?? session.name ?? ''),
+      layout.inner.left,
+      valueY,
+      layout.sizes.session,
+      'text',
+      layout.inner.right - layout.ui(HINT_ROOM),
+    ),
+    right_run('session-hint', 'body', session_hint(model), layout.inner.right, hintY, layout.sizes.hint, 'dim'),
+  ]
+}
+export const session_click = (layout, x, y) => {
+  const box = layout.sessionBox
+  if (x < box.x || x >= box.x + box.width || y < box.y || y >= box.y + box.height) return 0
+  return x < box.x + box.width / 2 ? -1 : 1
 }
 const password_runs = (layout, model) => {
   const masked = masked_of(model.password).slice(0, layout.dots)
@@ -227,6 +271,7 @@ export const greeter_runs = (layout, model) => {
       layout.inner.right,
     ),
     ...user_runs(layout, model),
+    ...session_runs(layout, model),
     ...password_runs(layout, model),
     run(
       'status',

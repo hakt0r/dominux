@@ -3,8 +3,8 @@ import { write_state } from '../../src/seat/state.js'
 import { attempt, noop, the_error } from '../../src/async.js'
 import { display_of } from './actions.js'
 import { command_prefix } from './greeter.js'
-import { fresh_login_cycle } from './graphical.js'
-import { seat_descriptor } from './seat.js'
+import { create_live_state, fresh_login_cycle } from './graphical.js'
+import { prepare_seat_dir, seat_descriptor } from './seat.js'
 export const seat_state_record = (seat, state, extra = {}) => ({
   seat: seat.id,
   sessionId: seat.sessionId,
@@ -44,18 +44,19 @@ const open_cookie = (io, seat) =>
   attempt(() => io.cookie({ display: seat.display, seat: seat.id, root: seat.authDir, stem: 'root' }))
 const spawn_greeter = (io, { seat, state, live, cookie }) =>
   attempt(() => io.start_server({ display: seat.display, cookie, state, live, seat }))
-const ask_action = (io, { prefix, seat, live, cookie }) =>
-  attempt(() => io.ask({ prefix, display: seat.display, cookie, live, seat }))
+const ask_action = (io, { prefix, seat, live, cookie, profile }) =>
+  attempt(() => io.ask({ prefix, display: seat.display, cookie, live, seat, profile }))
 const login_outcome = async ({ io, seat, state, profile, live, prefix, pid, action }) => {
   await mark_seat(io, seat, 'session', { dmPid: pid })
   return fresh_login_cycle({ io, seat, state, profile, live, prefix, action })
 }
-const handle_action = async ({ io, seat, state, profile, live, flags, prefix, pid, greeter, action }) => {
+const handle_action = async ({ io, seat, state, profile, live, prefix, pid, greeter, action }) => {
   await stop_greeter(io, seat, live, greeter)
-  if (action === null || action === undefined || action.action === 'unavailable') return { result: await io.tui(flags) }
+  if (action === null || action === undefined || action.action === 'unavailable') {
+    return { result: new Error('the graphical greeter did not return an action') }
+  }
   if (action.action !== 'login') {
-    const argv = action.action === 'console' ? ['isolate', 'multi-user.target'] : [action.action]
-    await io.systemctl(argv)
+    await io.systemctl([action.action])
     return { result: 0 }
   }
   const action_input = { io, seat, state, profile, live, prefix, pid, action }
@@ -76,15 +77,15 @@ const greeter_round = async (context) => {
   }
   if (greeter instanceof Error) {
     await mark_seat(io, seat, 'failed', { dmPid: pid })
-    return { result: await io.tui(flags) }
+    return { result: new Error(greeter.message) }
   }
   await mark_seat(io, seat, 'greeter', { dmPid: pid, serverPid: server_pid_of(greeter), cookieRoot: cookie })
-  const action = await ask_action(io, { prefix, seat, live, cookie })
+  const action = await ask_action(io, { prefix, seat, live, cookie, profile: context.profile })
   if (live.stopped) {
     await stop_greeter(io, seat, live, greeter)
     return { result: 0 }
   }
-  const action_input = { io, seat, state, profile: context.profile, live, flags, prefix, pid, greeter, action }
+  const action_input = { io, seat, state, profile: context.profile, live, prefix, pid, greeter, action }
   return handle_action(action_input)
 }
 const fresh_worker_loop = async (context) => {
@@ -112,6 +113,7 @@ const DEFAULTS = Object.freeze({
   login_cookies: null,
   cleanup_cookies: null,
   watch: () => noop,
+  prepare_seat: ({ seat }) => prepare_seat_dir(seat),
   start_server: async () => new Error('no server'),
   stop_server: async () => {},
   ask: async () => ({ action: 'unavailable' }),
@@ -123,7 +125,7 @@ const DEFAULTS = Object.freeze({
 })
 const worker_defaults = (io = {}) => ({ ...DEFAULTS, ...io })
 const live_context = (io) => {
-  const live = { stopped: false, children: new Set() }
+  const live = create_live_state()
   return { live, unwatch: io.watch(live) }
 }
 const seat_for = (flags, state, display) =>
@@ -137,10 +139,14 @@ const worker_context = (io) => ({
   write_state: (target, name, extra) => write_seat_state(target, name, extra, io),
   pid: io.pid ?? null,
 })
-const run_seat_worker = async ({ flags, io, context, state, seat, live }) => {
+const run_seat_worker = async ({ io, context, state, seat, live }) => {
   const prefix = await attempt(() => context.prefix())
-  if (prefix instanceof Error) return io.tui(flags)
-  const result = await fresh_worker_loop({ io: context, seat, state, profile: seat.profile, live, flags, prefix })
+  if (prefix instanceof Error) {
+    console.error(`dominux: seat ${seat.id}: ${prefix.message}`)
+    return 1
+  }
+  const loop = { io: context, seat, state, profile: seat.profile, live, prefix }
+  const result = await fresh_worker_loop(loop)
   if (!(result instanceof Error)) return result
   console.error(`dominux: seat ${seat.id}: ${result.message}`)
   return 1
@@ -149,13 +155,19 @@ export const run_fresh_seat = async (flags = {}, overrides = {}) => {
   const io = worker_defaults(overrides)
   const state = await io.read_state(flags)
   if (flags.list === true) return io.tui(flags)
-  if (await io.mode(flags, state) !== 'graphical') return io.tui(flags)
+  const mode = await io.mode(flags, state)
+  if (mode !== 'graphical') {
+    if (mode === 'tui') return io.tui(flags)
+    console.error('dominux: no graphical display or greeter is available; refusing to start the console picker')
+    return 1
+  }
   const display = display_of(flags, state)
   if (display === null) {
     console.error(`dominux: bad display: ${flags.display ?? state.display}`)
-    return io.tui(flags)
+    return 1
   }
   const seat = seat_for(flags, state, display)
+  await io.prepare_seat({ seat })
   const { live, unwatch } = live_context(io)
   const context = { flags, io, context: worker_context(io), state, seat, live }
   try {
