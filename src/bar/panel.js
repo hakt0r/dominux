@@ -31,6 +31,7 @@ import {
   MOTION_NOTIFY,
   open_dock,
   pacing_ms,
+  poll_providers,
   providers_of,
   RECONNECT_MAX_MS,
   RECONNECT_MS,
@@ -122,6 +123,7 @@ export const create_panel = async (
     })
     : null
   const registry = strip ? create_registry(providers_of(strip, notifications)) : null
+  let last_poll = poll_providers(registry, null, Date.now())
   if (service_mode && strip) {
     tray_backend = create_tray_backend({
       mode: 'service',
@@ -270,6 +272,7 @@ export const create_panel = async (
   if (tray_backend !== null) tray_backend.set_context({ dockRect: bar.dock_rect() })
   while (stop.value === 0 && interrupt.value === 0) {
     const now = Date.now()
+    last_poll = poll_providers(registry, last_poll, now)
     if (tray_backend !== null) {
       await tray_backend.poll().catch(the_error)
       sync_service()
@@ -284,28 +287,6 @@ export const create_panel = async (
       }
     }
     if (watcher !== null) bar.set_icons(icons_of(watcher.items()))
-    if (now - last_sensors >= SENSOR_MS && !sensors_busy) {
-      sensors_busy = true
-      last_sensors = now - (now % SENSOR_MS)
-      bar.update().then(done_sensors, done_sensors)
-    }
-    if (i3 === null && now >= next_i3) {
-      i3 = await connect(env('I3SOCK'))
-      next_i3 = now + retry_ms
-      retry_ms = i3 === null ? Math.min(RECONNECT_MAX_MS, retry_ms * 2) : RECONNECT_MS
-    }
-    if (i3 !== null) {
-      const status = await i3.poll().catch(as_closed)
-      if (status?.closed === true) {
-        i3.close()
-        i3 = null
-        next_i3 = now + retry_ms
-        retry_ms = Math.min(RECONNECT_MAX_MS, retry_ms * 2)
-      } else if (status !== null) {
-        retry_ms = RECONNECT_MS
-        bar.set_status(status)
-      }
-    }
     for (const event of await surface.pump()) {
       if (event.type === MOTION_NOTIFY) {
         bar.hover(event.x, event.y)
@@ -332,18 +313,40 @@ export const create_panel = async (
       }
       if (dock !== null) await dock.handle(event)
     }
+    if (host !== null) {
+      const message = await host.poll()
+      if (message !== null) trace('page', { ...message, host_seq: host.seq, handle: host.has_handle })
+    }
     if (online) await bus.pump().catch(the_error)
-    // The loop polls raw fds directly; a timer turn lets pending sensor reads complete.
-    if (sensors_busy) await sleep(1)
+    if (now - last_sensors >= SENSOR_MS && !sensors_busy) {
+      sensors_busy = true
+      last_sensors = now - (now % SENSOR_MS)
+      bar.update().then(done_sensors, done_sensors)
+    }
     if (notifications !== null) await notifications.pump(now).catch(the_error)
     if (notifications !== null && typeof notifications.summary === 'function') {
       const summary = await Promise.resolve().then(() => notifications.summary()).catch(the_error)
       if (!(summary instanceof Error)) bar.set_notify(summary)
     }
-    if (host !== null) {
-      const message = await host.poll()
-      if (message !== null) trace('page', { ...message, host_seq: host.seq, handle: host.has_handle })
+    if (i3 === null && now >= next_i3) {
+      i3 = await connect(env('I3SOCK'))
+      next_i3 = now + retry_ms
+      retry_ms = i3 === null ? Math.min(RECONNECT_MAX_MS, retry_ms * 2) : RECONNECT_MS
     }
+    if (i3 !== null) {
+      const status = await i3.poll().catch(as_closed)
+      if (status?.closed === true) {
+        i3.close()
+        i3 = null
+        next_i3 = now + retry_ms
+        retry_ms = Math.min(RECONNECT_MAX_MS, retry_ms * 2)
+      } else if (status !== null) {
+        retry_ms = RECONNECT_MS
+        bar.set_status(status)
+      }
+    }
+    // The loop polls raw fds directly; a timer turn lets pending sensor reads complete.
+    if (sensors_busy) await sleep(1)
     const active = centres() ? 'notify' : host?.open_id ?? ''
     bar.set_active(active)
     if (dock !== null) {

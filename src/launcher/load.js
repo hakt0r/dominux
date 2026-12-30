@@ -1,5 +1,5 @@
 import { build_catalog, merge_objects } from './catalog.js'
-import { read_catalog_cache, write_catalog_cache } from './cache.js'
+import { CACHE_TTL_MS, read_catalog_cache, write_catalog_cache } from './cache.js'
 import { scan_collections } from './catalogs/collections.js'
 import { scan_desktop } from './catalogs/desktop.js'
 import { catalog_walk, scan_files } from './catalogs/files.js'
@@ -40,5 +40,15 @@ export const load_catalog_cached = async (config, { cachePath = null, now, ttl, 
   const catalog = await load_catalog(config, scanners)
   if (cachePath !== null) await write_catalog_cache(cachePath, catalog.objects, { config, now })
   return catalog
+}
+export const load_catalog_snapshot = async (
+  config,
+  { cachePath = null, now, read, ttl = CACHE_TTL_MS } = {},
+) => {
+  if (cachePath === null) return null
+  const fresh = await read_catalog_cache(cachePath, { config, now, read, ttl })
+  if (fresh !== null) return { catalog: build_catalog(fresh), fresh: true }
+  const stale = await read_catalog_cache(cachePath, { config, now, read, ttl: Number.POSITIVE_INFINITY })
+  return stale === null ? null : { catalog: build_catalog(stale), fresh: false }
 }
 export const reindex = (config, options = {}) => load_catalog_cached(config, { ...options, force: true })

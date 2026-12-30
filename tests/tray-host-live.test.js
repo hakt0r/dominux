@@ -63,6 +63,20 @@ test('a provider menu re-renders in place when a poll sees a changed model', asy
   await host.close()
 })
 
+test('menu_proxy lists provider and SNI ids for prewarming', () => {
+  const providers = [{ id: 'net' }, { id: 'bt' }]
+  const menus = new Map([['org.example.Item:/StatusNotifierItem', model_of('One')]])
+  const proxy = create_menu_proxy({
+    registry: { list: providers, has: (id) => id === 'net' || id === 'bt', menu: () => null, act: async () => false },
+    sni_menus: menus,
+    watcher_of: () => null,
+  })
+  assert.deepEqual(
+    proxy.list.map((entry) => (typeof entry === 'object' ? entry.id : entry)),
+    ['net', 'bt', 'org.example.Item:/StatusNotifierItem'],
+  )
+})
+
 test('menu_proxy only refetches an SNI menu when the client reports dirty', async () => {
   let dirty = false
   let fetches = 0

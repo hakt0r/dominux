@@ -39,6 +39,7 @@ void dx_apply_job(const struct dx_job *job)
     case DX_JOB_CLOSE:
         if (dx_trace()) g_printerr("dxpopup: CLOSE visible=%d\n", dx_window_visible());
         dx_hide_window();
+        dx_prefetch_pump();
         break;
     case DX_JOB_PREFETCH:
         dx_prefetch_window(job);
@@ -76,6 +77,15 @@ void dx_show_window(const struct dx_job *job)
     dx_open_flag = 1;
     pthread_mutex_unlock(&dx_lock);
     if (dx_window == NULL && dx_build_window(job->width, job->height) < 0) return;
+    dx_prefetch_release(job->html, job->width, job->height);
+    if (dx_cache_has(job->html, job->width, job->height)) {
+        dx_pending_geometry = 0;
+        dx_apply_geometry(job->x, job->y, job->width, job->height);
+        if (dx_cache_adopt(job->html, job->width, job->height)) {
+            if (dx_trace()) g_printerr("dxpopup: OPEN cached %dx%d\n", job->width, job->height);
+            return;
+        }
+    }
     fresh = !dx_document_is(job->html, job->width, job->height);
     if (!fresh) dx_document_adopt_seq(job->html);
     /* A resident view settled at its reported size, which may differ from the
@@ -174,23 +184,7 @@ gboolean dx_show_timeout(gpointer data)
     return G_SOURCE_REMOVE;
 }
 
-void dx_prefetch_window(const struct dx_job *job)
-{
-    /* The open flag is raised when the open job is queued, before the prefetch
-       that precedes it is applied; only a mapped window must not be reloaded. */
-    if (dx_window_visible()) return;
-    if (dx_window == NULL && dx_build_window(job->width, job->height) < 0) return;
-    dx_apply_geometry(0, 0, job->width, job->height);
-    if (!dx_document_is(job->html, job->width, job->height))
-        dx_set_document(job->html, job->width, job->height);
-    else if (!dx_offscreen_fits(job->width, job->height)) {
-        /* Same document, new window size: the rebuilt view starts empty, so the
-           document has to be loaded again to produce a snapshot of that size. */
-        dx_fit_offscreen(job->width, job->height);
-        dx_load_html(dx_document_html);
-    }
-    gtk_widget_hide(dx_window);
-}
+
 
 void dx_apply_geometry(int x, int y, int width, int height)
 {
@@ -447,6 +441,11 @@ void dx_destroy_all(void)
     dx_view_height = 0;
     dx_snapshot_seq += 1;
     dx_show_timer_stop();
+    dx_prefetch_queue_clear();
+    dx_cache_clear();
+    dx_document_epoch += 1;
+    dx_load_done = 0;
+    dx_load_snapshot = 1;
     pthread_mutex_lock(&dx_lock);
     dx_open_flag = 0;
     pthread_mutex_unlock(&dx_lock);

@@ -1,4 +1,5 @@
 import { noop, the_error } from '../../async.js'
+import { create_refresher } from '../provider.js'
 import { sleep } from '../sleep.js'
 import { system_bus } from '../system-bus.js'
 import { create_agent } from './agent.js'
@@ -30,7 +31,6 @@ export const create_bt = (options = {}) => {
   let started = false
   let starting = null
   let last_error = ''
-  let last_refresh = -Infinity
   let reconnect_at = 0
   let context = ''
   let known_open = false
@@ -243,23 +243,30 @@ export const create_bt = (options = {}) => {
     }
     return result !== null
   }
+  const load = async (now) => {
+    await ensure(now)
+    await pump_bus()
+    if (backend !== null) {
+      backend.tick(now)
+      pairer.tick(now)
+      if (context !== '' && backend.device(context) === null) context = ''
+    }
+    return true
+  }
+  const refresh = create_refresher({
+    interval,
+    due: () => dirty,
+    run: (now) => {
+      dirty = false
+      return load(now)
+    },
+  })
   return Object.freeze({
     id: 'bt',
     title: TITLE,
     icon: ICON_GLYPH,
     interval,
-    async refresh(now = Date.now(), force = false) {
-      if (!force && !dirty && now - last_refresh < interval) return
-      dirty = false
-      last_refresh = now
-      await ensure(now)
-      await pump_bus()
-      if (backend !== null) {
-        backend.tick(now)
-        pairer.tick(now)
-        if (context !== '' && backend.device(context) === null) context = ''
-      }
-    },
+    refresh,
     element: () => element_of(state()),
     menu: () => menu_of(state()),
     act,

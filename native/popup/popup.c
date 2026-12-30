@@ -82,6 +82,9 @@ int dx_pending_show;
    may the window be mapped, or the compositor would draw it empty. */
 int dx_presented;
 int dx_load_done;
+int dx_load_snapshot = 1;
+int dx_document_epoch;
+int dx_snapshot_epoch;
 int dx_show_ready;
 guint dx_show_timer;
 int dx_closing;

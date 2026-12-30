@@ -10,7 +10,6 @@ import { model_key } from './dirty.js'
 import { gauge_hit } from './geometry.js'
 import { create_sensors } from './sensors.js'
 import { DEFAULT_THEME } from './theme.js'
-import { the_error } from '../async.js'
 const EMPTY_SENSORS = Object.freeze({ user: 'user', host: 'dominux' }),
   EMPTY_ICONS = Object.freeze([]),
   EMPTY_GAUGES = Object.freeze([])
@@ -75,13 +74,38 @@ export const create_bar = async (
   let model = bar_model({ sensors: EMPTY_SENSORS, now: new Date(clock()), title, theme, elements: initial_elements })
   let revision = model_key(model), active_menu = '', hover_gauge = null, hover_icon = '', last_sample = -Infinity
   let shown_gauges = EMPTY_GAUGES, shown_at = null, layout_revision = -1, layout_dock = null, layout_cache = null
-  let dock_icons = dock_count, tooltip_cache = null, tooltip_key = ''
+  let dock_icons = dock_count, tooltip_cache = null, tooltip_key = '', last_sensors = EMPTY_SENSORS
   const adopt = (next) => {
     const key = model_key(next)
     if (key === revision) return false
     model = next
     revision = key
     return true
+  }
+  const sync_elements = (push_levels = false) => {
+    const elements = elements_of(),
+      audio = elements.find((element) => String(element.id ?? '') === 'audio') ?? null
+    notify_element = elements.find((element) => String(element.id ?? '') === 'notify') ?? null
+    levels_active = audio?.levels !== null && audio?.levels !== undefined
+    if (push_levels && levels_active) levels.push(audio.levels)
+    return adopt(
+      bar_model({
+        sensors: last_sensors,
+        now: new Date(clock()),
+        title: model.title,
+        workspaces: model.workspaces,
+        elements,
+        icons,
+        theme,
+        active_menu,
+        hover_gauge,
+        hover_icon,
+        notify_summary,
+      }),
+    )
+  }
+  if (tray && registry !== null && typeof registry.on_change === 'function') {
+    registry.on_change(() => sync_elements())
   }
   const step_gauges = (time) => {
     const target = model.gauges ?? EMPTY_GAUGES
@@ -219,27 +243,8 @@ export const create_bar = async (
       adopt({ ...model, notify: notify_of(notify_element === null ? [] : [notify_element], next) })
     },
     async update() {
-      const snapshot = await sensors.read()
-      if (tray && registry !== null) await registry.refresh().catch(the_error)
-      const elements = elements_of(), audio = elements.find((element) => String(element.id ?? '') === 'audio') ?? null
-      notify_element = elements.find((element) => String(element.id ?? '') === 'notify') ?? null
-      levels_active = audio?.levels !== null && audio?.levels !== undefined
-      if (levels_active) levels.push(audio.levels)
-      adopt(
-        bar_model({
-          sensors: snapshot,
-          now: new Date(clock()),
-          title: model.title,
-          workspaces: model.workspaces,
-          elements,
-          icons,
-          theme,
-          active_menu,
-          hover_gauge,
-          hover_icon,
-          notify_summary,
-        }),
-      )
+      last_sensors = await sensors.read()
+      sync_elements(true)
       return sampled()
     },
     async frame(time = clock() / 1000) {

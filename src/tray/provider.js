@@ -1,3 +1,4 @@
+import { noop } from '../async.js'
 import { text_of } from './value.js'
 export const KINDS = Object.freeze([
   'action',
@@ -118,6 +119,39 @@ const require_function = (name, value) => {
   if (typeof value !== 'function') throw new Error(`tray: provider ${name} must be a function`)
   return value
 }
+export const create_refresher = ({ interval = DEFAULT_INTERVAL, run, due = null }) => {
+  let updated_at = null
+  let running = null
+  let pending = null
+  const is_due = (now, force) =>
+    force || (due !== null && due(now) === true) || updated_at === null || now - updated_at >= interval
+  const start = (now) => {
+    updated_at = now
+    const task = (async () => run(now))()
+    const settled = task.finally(() => {
+      if (running === settled) running = null
+    })
+    running = settled
+    return settled
+  }
+  const refresher = (now = Date.now(), force = false) => {
+    if (running === null) return is_due(now, force) ? start(now) : Promise.resolve(false)
+    if (!is_due(now, force)) return Promise.resolve(false)
+    if (pending === null) {
+      const request = { now, force }
+      request.promise = running.catch(noop).then(() => {
+        pending = null
+        return refresher(request.now, request.force)
+      })
+      pending = request
+    } else {
+      pending.now = Math.max(pending.now, now)
+      pending.force = pending.force || force
+    }
+    return pending.promise
+  }
+  return refresher
+}
 export const create_provider = (spec = {}) => {
   const id = require_id(spec.id)
   const update = spec.update === undefined ? null : require_function('update', spec.update)
@@ -125,18 +159,21 @@ export const create_provider = (spec = {}) => {
   const element_of = require_function('element', spec.element)
   const act = spec.act === undefined ? null : require_function('act', spec.act)
   const interval = Math.max(MIN_INTERVAL, Number(spec.interval) || DEFAULT_INTERVAL)
-  let updated_at = null
+  const refresher = update === null
+    ? () => Promise.resolve(false)
+    : create_refresher({
+      interval,
+      run: async (now) => {
+        await update({ now })
+        return true
+      },
+    })
   return Object.freeze({
     id,
     title: text_of(spec.title ?? id),
     icon: text_of(spec.icon),
     interval,
-    async refresh(now = Date.now(), force = false) {
-      if (update === null) return
-      if (!force && updated_at !== null && now - updated_at < interval) return
-      updated_at = now
-      await update({ now })
-    },
+    refresh: refresher,
     element() {
       return normalize_element(element_of())
     },

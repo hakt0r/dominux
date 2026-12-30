@@ -83,6 +83,65 @@ const drive = (overrides = {}) => {
 
 const key = (keyval, state = 0, text = '') => ({ type: 'key', keyval, state, text })
 
+test('a hidden daemon prewarms a frame and reuses it for the first mapped show', async () => {
+  const session = drive({ prewarm: true })
+  session.control.verbs.push('toggle', 'quit')
+  await session.promise
+  assert.equal(session.fake.calls.presents.length, 2)
+  assert.deepEqual(session.fake.calls.presents[0], {})
+  assert.deepEqual(session.fake.calls.presents[1], { map: true })
+  assert.equal(session.views.length, 1, 'the prewarmed frame is mapped without repainting')
+  assert.equal(session.fake.calls.grabbed, 1)
+})
+
+test('the first show inside the known scale window does not probe the display', async () => {
+  let probes = 0
+  const session = drive({
+    rebuild: async () => {
+      probes += 1
+      return null
+    },
+    now: () => 0,
+  })
+  session.control.verbs.push('toggle', 'quit')
+  await session.promise
+  assert.equal(probes, 0)
+  assert.equal(session.fake.calls.presents.length, 1)
+})
+
+test('a stale catalog refresh starts in the background after the first show', async () => {
+  let release = null
+  let scans = 0
+  const pending = new Promise((resolve) => {
+    release = resolve
+  })
+  const session = drive({
+    visible: true,
+    refresh_now: true,
+    refresh: async () => {
+      scans += 1
+      return pending
+    },
+  })
+  session.control.verbs.push('quit')
+  await session.promise
+  assert.equal(scans, 1)
+  assert.equal(session.fake.calls.presents.length, 1)
+  assert.equal(session.views.length, 1)
+  release(null)
+})
+
+test('a background catalog refresh repaints a visible launcher when it lands', async () => {
+  const session = drive({
+    visible: true,
+    refresh_now: true,
+    refresh: async () => create_command({ objects: [], actions: verbs }),
+  })
+  session.control.verbs.push(null, 'quit')
+  await session.promise
+  assert.ok(session.views.length >= 2)
+})
+
 test('a hidden daemon maps a painted window on toggle and unmaps it again', async () => {
   const session = drive()
   session.control.verbs.push('toggle', 'toggle', 'quit')

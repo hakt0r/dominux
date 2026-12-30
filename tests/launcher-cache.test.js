@@ -4,7 +4,7 @@ import { assert, test } from 'test:runner'
 import { remove } from 'rt:io'
 import { CACHE_TTL_MS, read_catalog_cache, write_catalog_cache } from '../src/launcher/cache.js'
 import { normalize_config } from '../src/launcher/config.js'
-import { load_catalog_cached, reindex } from '../src/launcher/load.js'
+import { load_catalog_cached, load_catalog_snapshot, reindex } from '../src/launcher/load.js'
 
 const config = { sources: { desktop: true, path: false, hosts: false }, desktopEnv: null }
 const object = (id) => ({ id, type: 'application', label: id })
@@ -70,6 +70,25 @@ test('a failed write is reported rather than thrown', async () => {
     },
   })
   assert.equal(ok, false)
+})
+
+test('a cached snapshot is served immediately, stale or fresh, without scanning', async () => {
+  const { text } = await written([object('app:a'), object('cmd:b')])
+  const fresh = await load_catalog_snapshot(config, {
+    cachePath: '/tmp/d/catalog.json',
+    now: () => NOW,
+    read: async () => text,
+  })
+  assert.equal(fresh.fresh, true)
+  assert.deepEqual(fresh.catalog.objects.map((entry) => entry.id), ['app:a', 'cmd:b'])
+  const stale = await load_catalog_snapshot(config, {
+    cachePath: '/tmp/d/catalog.json',
+    now: () => NOW + 2 * CACHE_TTL_MS,
+    read: async () => text,
+  })
+  assert.equal(stale.fresh, false)
+  assert.deepEqual(stale.catalog.objects.map((entry) => entry.id), ['app:a', 'cmd:b'])
+  assert.equal(await load_catalog_snapshot(config, { cachePath: '/tmp/d/catalog.json', read: async () => '' }), null)
 })
 
 test('force bypasses a fresh cache and rewrites it, and reindex is that alias', async () => {

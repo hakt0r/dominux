@@ -7,7 +7,7 @@ import { open_control, send_command } from './control.js'
 import { apply_script, launcher_document } from './document.js'
 import { perform as perform_exec } from './exec.js'
 import { key_event } from './keys.js'
-import { load_catalog_cached, reindex } from './load.js'
+import { load_catalog_cached, load_catalog_snapshot, reindex } from './load.js'
 import { create_painter, metrics_of } from './paint.js'
 import { resolve_browse } from './scope.js'
 import { control_path_of, surface_socket } from './socket.js'
@@ -15,8 +15,9 @@ import { open_surface } from './surface.js'
 import { create_trace } from './trace.js'
 import { create_usage, read_usage, save_usage } from './usage.js'
 import { run_warm } from './warm.js'
-import { as_false, as_true, the_error, the_null } from '../async.js'
+import { as_false, as_true, the_error, the_null, noop } from '../async.js'
 const WIDTH = metrics_of(1000).width, GUTTER = 24, POLL_MS = 1, POPUP_POLL_MS = 4
+const EMPTY_CATALOG = Object.freeze({ objects: Object.freeze([]), actions: Object.freeze([]) })
 const default_sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 export { parse, read_config, resolve_browse }
 
@@ -117,6 +118,8 @@ export const run_ui = async (
     command,
     config = {},
     popup = null,
+    refresh = null,
+    refresh_initial = false,
     perform = (effect) => perform_effect(effect, config),
     browse = (effect) => resolve_browse(effect),
     save = as_true,
@@ -134,24 +137,32 @@ export const run_ui = async (
   })
   if (handle === null) return false
   await handle.grab(true)
-  let closed = false
+  let closed = false, current = command
   const shutdown = async () => {
     if (closed) return
     closed = true
     await close_popup(handle)
   }
   const push = async () => {
-    const view = command.view()
+    const view = current.view()
     if (await handle.eval(apply_script(view)) === false) await handle.update(launcher_document(view))
   }
+  const refresh_now = async () => {
+    if (refresh === null || closed) return
+    const next = await Promise.resolve().then(refresh).catch(the_null)
+    if (next === null || closed) return
+    current = next
+    await push()
+  }
+  if (refresh_initial) Promise.resolve().then(refresh_now).catch(noop)
   const apply = async (event) => {
-    const outcome = command.key(event)
+    const outcome = current.key(event)
     if (outcome.effect === null) {
       if (outcome.changed) await push()
       return false
     }
     if (outcome.effect.type === 'browse') {
-      if (await browse_into(command, outcome.effect, browse)) await push()
+      if (await browse_into(current, outcome.effect, browse)) await push()
       return false
     }
     if (outcome.effect.type === 'run') {
@@ -198,12 +209,21 @@ const open_fitted = async ({ socket, width, height, visible }) => {
 }
 const build_command = (catalog, usage) =>
   create_command({ objects: catalog?.objects ?? [], actions: catalog?.actions ?? [], usage })
+const make_refresh = (config, usage) => async () => {
+  const next = await load_catalog_cached(config, { cachePath: catalog_path() }).catch(the_null)
+  return next === null ? null : build_command(next, usage)
+}
 const make_painter = async ({ width, height, milli }) => {
-  const metrics = metrics_of(milli), typeface = await create_typeface({ height: metrics.face }),
-    small = await create_typeface({ height: metrics.small })
+  const metrics = metrics_of(milli)
+  const [typeface, small] = await Promise.all([
+    create_typeface({ height: metrics.face }),
+    create_typeface({ height: metrics.small }),
+  ])
   return { typeface, painter: create_painter({ width, height, typeface, small, milli }) }
 }
-export const run_resident = async ({ command, usage, config, flags, save, trace = () => {} }) => {
+export const run_resident = async (
+  { command, usage, config, flags, save, refresh = null, initial_refresh = false, trace = () => {} },
+) => {
   const socket = surface_socket(flags), { milli } = await read_display(display_path()), metrics = metrics_of(milli)
   const surface = await open_fitted({
     socket,
@@ -218,17 +238,19 @@ export const run_resident = async ({ command, usage, config, flags, save, trace 
   trace('surface')
   const control = await open_control(control_path_of(flags)).catch(the_null)
   if (control === null) return run_once({ command, surface, config, save, trace, milli })
-  const refresh = async () => {
-    const next = await load_catalog_cached(config, { cachePath: catalog_path() }).catch(the_null)
-    return next === null ? null : build_command(next, usage)
-  }
+  const refresh_command = typeof refresh === 'function' ? refresh : make_refresh(config, usage)
   const reindex = async () => {
     const next = await reindex_catalog(config)
     return next === null ? null : build_command(next, usage)
   }
-  const { typeface, painter } = await make_painter({ width: surface.width, height: surface.height, milli })
+  const [made, hotkey] = await Promise.all([
+    make_painter({ width: surface.width, height: surface.height, milli }),
+    surface.grab_hotkey().catch(as_false),
+  ])
+  const { typeface, painter } = made
   trace(typeface === null ? 'font bitmap' : 'font truetype')
   trace('painter')
+  trace(hotkey ? 'hotkey' : 'no hotkey')
   let scaled_to = milli
   const rebuild = async () => {
     const scale = await read_display(display_path())
@@ -246,18 +268,18 @@ export const run_resident = async ({ command, usage, config, flags, save, trace 
     trace(`rescaled ${scale.milli}`)
     return { surface: next, painter: made.painter, hotkey: grabbed }
   }
-  const hotkey = await surface.grab_hotkey().catch(as_false)
-  trace(hotkey ? 'hotkey' : 'no hotkey')
   const failure = await run_warm({
     command,
     surface,
     painter,
     control,
-    refresh,
+    refresh: refresh_command,
+    refresh_now: initial_refresh,
     reindex,
     browse: (effect) => resolve_browse(effect),
     rebuild,
     visible: flags.daemon !== true,
+    prewarm: flags.daemon === true,
     hotkey,
     perform: (effect) => perform_effect(effect, config),
     save,
@@ -298,11 +320,18 @@ export const run = async (argv = [], { toggled = false } = {}) => {
     trace('reindex')
     return outcome === 'failed' ? 1 : 0
   }
-  const catalog = await load_catalog_cached(config, { cachePath: catalog_path() })
+  let catalog, refresh_initial = false
+  if (flags.print !== null) catalog = await load_catalog_cached(config, { cachePath: catalog_path() })
+  else {
+    const snapshot = await load_catalog_snapshot(config, { cachePath: catalog_path() }).catch(the_null)
+    catalog = snapshot === null ? EMPTY_CATALOG : snapshot.catalog
+    refresh_initial = snapshot === null || snapshot.fresh === false
+  }
   trace('catalog')
-  const usage = create_usage({ entries: await read_usage(config.usagePath ?? usage_path()) }),
+  const usage_file = config.usagePath ?? usage_path()
+  const usage = create_usage({ entries: await read_usage(usage_file) }),
     command = build_command(catalog, usage)
-  const save = () => save_usage(config.usagePath ?? usage_path(), usage.snapshot()).then(as_true, as_true)
+  const save = () => save_usage(usage_file, usage.snapshot()).then(as_true, as_true)
   if (flags.print !== null) {
     command.key({ type: 'query', text: flags.print })
     if (flags.html) console.log(launcher_document(command.view()))
@@ -310,11 +339,13 @@ export const run = async (argv = [], { toggled = false } = {}) => {
     return 0
   }
   if (flags.webkit) {
-    if (!await run_ui({ command, config, save })) {
+    const refresh = make_refresh(config, usage)
+    if (!await run_ui({ command, config, save, refresh, refresh_initial })) {
       console.error('dominux launcher: the popup could not open (is WebKitGTK available?)')
       return 1
     }
     return 0
   }
-  return run_resident({ command, usage, config, flags, save, trace })
+  const refresh = make_refresh(config, usage)
+  return run_resident({ command, usage, config, flags, save, refresh, initial_refresh: refresh_initial, trace })
 }

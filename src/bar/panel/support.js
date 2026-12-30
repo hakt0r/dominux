@@ -11,7 +11,7 @@ import { connect_i3 } from '../i3.js'
 import { connect as connect_bus } from '../../dbus/index.js'
 import { tooltip_text } from '../model.js'
 import { the_error } from '../../async.js'
-export const SENSOR_MS = 250, RECONNECT_MS = 3000, RECONNECT_MAX_MS = 60000, ACTIVE_MS = 16
+export const SENSOR_MS = 250, PROVIDER_POLL_MS = 250, RECONNECT_MS = 3000, RECONNECT_MAX_MS = 60000, ACTIVE_MS = 16
 export const BUTTON_PRESS = 4, MOTION_NOTIFY = 6, LEAVE_NOTIFY = 8
 const DEFAULT_BACKGROUND = '#12121d'
 const ICON_GLYPH = '󰐃'
@@ -63,6 +63,12 @@ export const bus_or_error = async (dock, notifications, sni) =>
   !notifications && !(dock && sni) ? new Error('no D-Bus roles are enabled') : connect_bus().catch(the_error)
 export const pacing_ms = (throttled, frame_ms, since) =>
   frame_ms > 0 || throttled ? Math.max(1, Math.ceil(frame_ms - since)) : ACTIVE_MS
+const kick_poll = (registry, now) => {
+  registry.poll(now).catch(the_error)
+  return now
+}
+export const poll_providers = (registry, last_poll, now) =>
+  registry === null || (last_poll !== null && now - last_poll < PROVIDER_POLL_MS) ? last_poll : kick_poll(registry, now)
 export const connect = async (socket) => {
   const connected = await connect_i3(socket).catch(the_error)
   if (!(connected instanceof Error)) return connected

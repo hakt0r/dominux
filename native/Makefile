@@ -83,7 +83,7 @@ POPUP_PC := $(shell pkg-config --exists gtk+-3.0 webkit2gtk-4.1 2>/dev/null && e
 POPUP_PKG_CFLAGS := $(shell pkg-config --cflags gtk+-3.0 webkit2gtk-4.1 2>/dev/null)
 POPUP_PKG_LIBS := $(shell pkg-config --libs gtk+-3.0 webkit2gtk-4.1 2>/dev/null)
 POPUP_OBJECTS = $(BUILD)/popup.o $(BUILD)/popup_document.o $(BUILD)/popup_window.o \
-	$(BUILD)/popup_focus.o $(BUILD)/popup_input.o $(BUILD)/popup_snapshot.o
+	$(BUILD)/popup_focus.o $(BUILD)/popup_input.o $(BUILD)/popup_snapshot.o $(BUILD)/popup_cache.o
 
 AUDIO_OBJECTS = $(BUILD)/audio/audio.o $(BUILD)/audio/audio_device.o $(BUILD)/audio/audio_device_scan.o \
 	$(BUILD)/audio/audio_engine.o $(BUILD)/audio/audio_stream.o \

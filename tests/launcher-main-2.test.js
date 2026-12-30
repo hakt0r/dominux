@@ -36,6 +36,21 @@ test('without eval the view is pushed by reloading the document', async () => {
   assert.equal(await session.run, true)
   assert.ok(session.fake.seen.documents.length >= 2)
 })
+test('a stale catalog refresh is pushed into the open popup without blocking it', async () => {
+  let release = null
+  const pending = new Promise((resolve) => {
+    release = resolve
+  })
+  const refreshed = create_command({ objects: [], actions: verbs })
+  const session = ui([{ type: 'dismiss' }], {
+    refresh_now: true,
+    refresh: async () => pending,
+  })
+  assert.equal(await session.run, true)
+  assert.ok(session.fake.seen.opened.document.includes('dominux launcher'))
+  release(refreshed)
+})
+
 test('a popup that cannot open is reported, not thrown', async () => {
   const popup = { open: async () => null }
   const command = create_command({ objects: app, actions: verbs })

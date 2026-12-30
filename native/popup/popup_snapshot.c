@@ -22,6 +22,7 @@ void dx_request_snapshot(void)
     dx_snapshot_busy = 1;
     dx_snapshot_dirty = 0;
     dx_snapshot_started = g_get_monotonic_time();
+    dx_snapshot_epoch = dx_document_epoch;
     seq = dx_snapshot_seq + 1;
     if (seq == 0) seq = 1;
     dx_snapshot_seq = seq;
@@ -68,11 +69,15 @@ void dx_frame_clear(void)
     pthread_mutex_unlock(&dx_lock);
 }
 
-void dx_surface_store(cairo_surface_t *surface, guint seq)
+static guint dx_store_serial;
+
+void dx_surface_store(cairo_surface_t *surface)
 {
     if (dx_surface != NULL) cairo_surface_destroy(dx_surface);
     dx_surface = surface;
-    dx_surface_seq = seq;
+    dx_store_serial += 1;
+    if (dx_store_serial == 0) dx_store_serial = 1;
+    dx_surface_seq = dx_store_serial;
     dx_present_invalidate();
     if (dx_window_width == dx_target_width && dx_window_height == dx_target_height) dx_shape_sync();
     /* Every announced frame must carry the whole window: the client uploads it
@@ -177,18 +182,18 @@ void dx_on_snapshot(GObject *source, GAsyncResult *result, gpointer data)
     surface = webkit_web_view_get_snapshot_finish(WEBKIT_WEB_VIEW(source), result, &error);
     if (error != NULL) g_error_free(error);
     if (surface == NULL) return;
-    if (seq != dx_snapshot_seq || source != G_OBJECT(dx_view) || seq < dx_accept_seq) {
+    if (seq != dx_snapshot_seq || source != G_OBJECT(dx_view) || seq < dx_accept_seq ||
+        dx_snapshot_epoch != dx_document_epoch) {
         if (dx_trace())
             g_printerr("dxpopup: SNAPSHOT seq=%u %dx%d dropped (accept>=%u current=%u)\n", seq,
                        dx_surface_width(surface), dx_surface_height(surface), dx_accept_seq, dx_snapshot_seq);
         cairo_surface_destroy(surface);
     } else {
         fits = dx_surface_fits_target(surface);
-        if (dx_pending_show != 0 && dx_show_ready && !dx_load_done) {
+        if (!dx_load_done) {
             if (dx_trace()) g_printerr("dxpopup: SNAPSHOT seq=%u before load, dropped\n", seq);
             cairo_surface_destroy(surface);
-            dx_accept_seq = dx_snapshot_seq + 1;
-            g_idle_add(dx_snapshot_idle, NULL);
+            dx_snapshot_dirty = 1;
             return;
         }
         if (dx_trace())
@@ -197,7 +202,8 @@ void dx_on_snapshot(GObject *source, GAsyncResult *result, gpointer data)
                        dx_accept_seq, again ? " dirty" : "");
         if (!fits) {
             cairo_surface_destroy(surface);
-            if (dx_pending_show != 0 && dx_show_ready && dx_snapshot_retries++ < 12) {
+            if (((dx_pending_show != 0 && dx_show_ready) || dx_prefetch_current()) &&
+                dx_snapshot_retries++ < 12) {
                 dx_accept_seq = dx_snapshot_seq + 1;
                 dx_request_snapshot();
             }
@@ -211,7 +217,12 @@ void dx_on_snapshot(GObject *source, GAsyncResult *result, gpointer data)
             g_idle_add(dx_snapshot_idle, NULL);
             return;
         }
-        dx_surface_store(surface, seq);
+        dx_surface_store(surface);
+        dx_cache_store(dx_document_html, dx_document_width, dx_document_height, dx_surface);
+        if (dx_prefetch_ready(dx_document_html, dx_document_width, dx_document_height)) {
+            dx_prefetch_pump_soon();
+            return;
+        }
         if (dx_pending_show != 0 && dx_show_ready) {
             if (dx_window_visible()) {
                 dx_pending_show = 0;

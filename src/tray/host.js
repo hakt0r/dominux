@@ -7,6 +7,7 @@ import { mark } from './timing.js'
 const DISMISS = '__dismiss'
 const MAX_HEIGHT_FRACTION = 0.75
 const DEFAULT_WIDTH = 340
+const WARM_REFRESH_MS = 1000
 const tracing = env('DOMINUX_BAR_TRACE') === '1'
 const trace = (...args) => {
   if (tracing) console.error('dominux host:', ...args)
@@ -62,7 +63,15 @@ const logical_width_of = (model) => {
   return Number.isFinite(width) && width > 0 ? width : DEFAULT_WIDTH
 }
 export const create_host = (
-  { registry, theme = {}, popup = create_popup(), anchor = { height: 24 }, milli = 1000, screen = null },
+  {
+    registry,
+    theme = {},
+    popup = create_popup(),
+    anchor = { height: 24 },
+    milli = 1000,
+    screen = null,
+    now = Date.now,
+  },
 ) => {
   const state = {
     id: null,
@@ -72,13 +81,15 @@ export const create_host = (
     height: 0,
     handle: null,
     seq: 0,
-    warm: null,
     key: null,
     generation: 0,
     opening: null,
     refreshing: false,
   }
   let chain = Promise.resolve()
+  const warmed = new Map()
+  let warming = null
+  let last_warm_check = now()
   const metrics = menu_metrics(milli)
   const output = output_rect_of(anchor, screen)
   const screen_width = Number(screen?.width) || 0
@@ -89,6 +100,11 @@ export const create_host = (
   const position = anchor.position === 'bottom' ? 'bottom' : 'top'
   const fit_height = (height) => Math.max(1, Math.min(Math.round(height), screen_limit))
   const window_height = () => (Number.isFinite(screen_limit) ? screen_limit : null)
+  const box_for = (model) => {
+    const logical_width = logical_width_of(model)
+    const width = menu_window_width(logical_width, milli)
+    return { logical_width, width, height: window_height() ?? fit_height(menu_height(model, milli)) }
+  }
   const serialize = (task) => {
     const run = chain.then(task, task)
     chain = run.catch(noop)
@@ -141,18 +157,18 @@ export const create_host = (
   }
   // The last document is rendered hidden again after a close so the next open maps an accepted frame.
   const close_now = async (token) => {
-    const warm = state.warm
+    const held = state.id === null ? undefined : warmed.get(state.id)
     const was_open = state.handle !== null
     await shutdown()
     if (stale(token)) return null
-    if (was_open && warm !== null) await prefetch(warm.document, warm.width, warm.height)
+    if (was_open && held !== undefined) await prefetch(held.document, held.width, held.height)
     return null
   }
   const close = () => {
     const token = begin()
     return serialize(() => close_now(token))
   }
-  const show_document = async (document, box, token) => {
+  const show_document = async (document, box, token, warmed_document) => {
     if (state.handle !== null) {
       const moved = await state.handle.move(box).catch(as_false)
       if (stale(token)) return null
@@ -164,7 +180,7 @@ export const create_host = (
     }
     await shutdown()
     if (stale(token)) return null
-    await prefetch(document, box.width, box.height)
+    if (!warmed_document) await prefetch(document, box.width, box.height)
     if (stale(token)) return null
     const handle = await popup.open({ document, ...box })
     if (handle === null) return null
@@ -186,7 +202,7 @@ export const create_host = (
     const written = await state.handle.update(document).catch(as_false)
     if (stale(token) || !written) return null
     state.key = menu_key(model)
-    if (state.warm !== null) state.warm = { ...state.warm, id, key: state.key, document }
+    warmed.set(id, { id, key: state.key, document, width: state.width, height: state.height })
     return id
   }
   const refresh_of = (id) =>
@@ -207,22 +223,23 @@ export const create_host = (
       return null
     }
     const refresh = refresh_of(id)
-    const logical_width = logical_width_of(model)
+    const { logical_width, width, height } = box_for(model)
     const document = document_of(model, logical_width)
-    const width = menu_window_width(logical_width, milli)
-    const height = window_height() ?? fit_height(menu_height(model, milli))
     const left = clamp_x(x, width)
     const top = top_of(y, height)
+    const key = menu_key(model)
+    const held = warmed.get(id)
+    const warm_hit = held !== undefined && held.key === key && held.width === width && held.height === height
     mark('document', `${id} ${width}x${height}`)
-    const shown = await show_document(document, { x: left, y: top, width, height }, token)
+    const shown = await show_document(document, { x: left, y: top, width, height }, token, warm_hit)
     if (shown === null || stale(token)) return null
     state.id = id
     state.x = left
     state.y = top
     state.width = width
     state.height = height
-    state.key = menu_key(model)
-    state.warm = { id, key: state.key, document, width, height }
+    state.key = key
+    warmed.set(id, { id, key, document, width, height })
     if (refresh !== null) refresh.then(() => serialize(() => refresh_changed(id, token))).catch(noop)
     return state.id
   }
@@ -307,7 +324,10 @@ export const create_host = (
   }
   const poll = async () => {
     const handle = state.handle
-    if (handle === null) return null
+    if (handle === null) {
+      if (state.opening === null && now() - last_warm_check >= WARM_REFRESH_MS) schedule_warm()
+      return null
+    }
     const message = await handle.poll().catch(the_error)
     refresh_live()
     if (message === null || message instanceof Error) return null
@@ -316,29 +336,54 @@ export const create_host = (
   }
   const warm = async (id) => {
     if (state.handle !== null || state.opening !== null) return false
-    const model = id === null ? null : registry.menu(id)
-    if (id !== null && model === null) return false
-    const logical_width = model === null ? DEFAULT_WIDTH : logical_width_of(model)
-    const width = menu_window_width(logical_width, milli)
-    const height = window_height() ?? fit_height(model === null ? 200 : menu_height(model, milli))
-    const key = model === null ? null : menu_key(model)
-    const warm_state = state.warm
-    if (
-      warm_state !== null && warm_state.id === id && warm_state.key === key && warm_state.width === width &&
-      warm_state.height === height
-    ) return as_true()
-    const document = model === null
-      ? '<!doctype html><html><body></body></html>'
-      : menu_document(model, theme, 0, logical_width, { bottom: position === 'bottom' })
+    const model = registry.menu(id)
+    if (model === null) return false
+    const { logical_width, width, height } = box_for(model)
+    const key = menu_key(model)
+    const held = warmed.get(id)
+    if (held !== undefined && held.key === key && held.width === width && held.height === height) return as_true()
+    const document = menu_document(model, theme, 0, logical_width, { bottom: position === 'bottom' })
+    const record = { id, key, document, width, height }
+    warmed.set(id, record)
     const done = await prefetch(document, width, height)
-    if (id !== null && done) state.warm = { id, key, document, width, height }
+    if (!done && warmed.get(id) === record) warmed.delete(id)
     return done
   }
-  const warm_first = () => {
-    const first = Array.isArray(registry.list) ? registry.list[0] : null
-    return warm(first === null || first === undefined ? null : first.id)
+  const list_ids = () => {
+    const list = Array.isArray(registry.list) ? registry.list : []
+    const ids = list.map((entry) => (entry !== null && typeof entry === 'object' ? entry.id : entry))
+    return [...new Set(ids.filter((id) => id !== null && id !== undefined && String(id) !== '').map(String))]
   }
-  Promise.resolve().then(warm_first).catch(noop)
+  const warm_all = () => {
+    if (warming !== null) return warming
+    const run = (async () => {
+      for (const id of list_ids()) {
+        if (state.handle !== null || state.opening !== null) {
+          last_warm_check = Number.NEGATIVE_INFINITY
+          return true
+        }
+        await warm(id).catch(as_false)
+      }
+      last_warm_check = now()
+      return true
+    })()
+    warming = run
+    run.then(() => { if (warming === run) warming = null }, noop)
+  }
+  const schedule_warm = () => {
+    last_warm_check = now()
+    Promise.resolve().then(warm_all).catch(noop)
+  }
+  const registry_changed = () => {
+    if (state.handle === null && state.opening === null) return schedule_warm()
+    last_warm_check = Number.NEGATIVE_INFINITY
+    if (state.handle === null || state.id === null) return
+    const id = state.id
+    const token = state.generation
+    serialize(() => refresh_changed(id, token)).catch(noop)
+  }
+  if (typeof registry.on_change === 'function') registry.on_change(registry_changed)
+  Promise.resolve().then(warm_all).catch(noop)
   return {
     get open_id() {
       return state.id

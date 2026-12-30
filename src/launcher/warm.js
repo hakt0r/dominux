@@ -14,19 +14,24 @@ export const run_warm = async (options = {}) => {
     browse = null,
     rebuild = null,
     visible = false,
+    prewarm = false,
+    refresh_now = false,
     now = Date.now,
     sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     should_stop = () => false,
     trace = () => {},
   } = options
   let surface = options.surface, painter = options.painter, hotkey = options.hotkey === true
-  let current = command, shown = false, open = true, scanned = now(), rescaled = 0, refreshing = false, dirty = false
+  let current = command, shown = false, open = true, scanned = now(), rescaled = now(), refreshing = false
+  let dirty = false, prepared = null
   let last_toggle = Number.NEGATIVE_INFINITY, x_ready = typeof surface.wait !== 'function'
-  const paint = (options) => surface.present(painter.paint(current.view({ row_limit: VIEW_ROW_LIMIT })), options)
+  const view_frame = () => painter.paint(current.view({ row_limit: VIEW_ROW_LIMIT }))
+  const paint = (options) => surface.present(view_frame(), options)
   const idle = (ms) => (typeof surface.wait === 'function' ? surface.wait(ms) : sleep(ms))
   const adopt = (next) => {
     if (next === null) return
     current = next
+    prepared = null
     dirty = true
   }
   const settle = () => {
@@ -37,23 +42,32 @@ export const run_warm = async (options = {}) => {
     refreshing = true
     Promise.resolve().then(job).then(adopt).then(settle, settle)
   }
+  const scale_due = () => rebuild !== null && now() - rescaled > RESCALE_MS
   const swap = async () => {
+    rescaled = now()
     if (rebuild === null) return false
     const next = await rebuild().catch(the_null)
     if (next === null) return false
     const previous = surface
     surface = next.surface
     painter = next.painter
+    prepared = null
     if (typeof next.hotkey === 'boolean') hotkey = next.hotkey
     await previous.close().catch(noop)
     return true
   }
+  const prepaint = async () => {
+    current.reset()
+    prepared = view_frame()
+    await Promise.resolve().then(() => surface.present(prepared)).catch(the_null)
+  }
   const show = async () => {
     if (typeof trace.reset === 'function') trace.reset()
-    await swap()
+    if (scale_due()) await swap()
     current.reset()
+    const frame = prepared ?? view_frame()
+    prepared = null
     dirty = false
-    const frame = painter.paint(current.view({ row_limit: VIEW_ROW_LIMIT }))
     trace('painted')
     const presented = await surface.present(frame, { map: true })
     trace('presented')
@@ -149,6 +163,8 @@ export const run_warm = async (options = {}) => {
     if (changed) await paint()
     return messages.length
   }
+  if (prewarm && !visible) await prepaint()
+  if (refresh_now) refresh_in_background()
   if (visible) await show()
   while (open && !should_stop()) {
     if (!(await request()) || !surface.alive()) break
@@ -168,10 +184,7 @@ export const run_warm = async (options = {}) => {
       x_ready = true
       continue
     }
-    if (rebuild !== null && !shown && now() - rescaled > RESCALE_MS) {
-      rescaled = now()
-      await swap()
-    }
+    if (!shown && scale_due()) await swap()
     if (!shown && now() - scanned > RESCAN_MS) {
       scanned = now()
       refresh_in_background()

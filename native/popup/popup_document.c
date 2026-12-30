@@ -171,17 +171,9 @@ const char *dx_after_seq(const char *html)
 
 int dx_document_is(const char *html, int width, int height)
 {
-    const char *tail;
-    const char *mine;
-
     if (html == NULL || dx_document_html == NULL || width != dx_document_width || height != dx_document_height)
         return 0;
-    if (strcmp(dx_document_html, html) == 0) return 1;
-    mine = dx_after_seq(dx_document_html);
-    tail = dx_after_seq(html);
-    if (mine == NULL || tail == NULL) return 0;
-    return (size_t)(mine - dx_document_html) == (size_t)(tail - html) &&
-           strncmp(dx_document_html, html, (size_t)(tail - html)) == 0 && strcmp(mine, tail) == 0;
+    return dx_html_same(dx_document_html, html);
 }
 
 guint dx_document_seq_of(const char *html)
@@ -199,7 +191,16 @@ void dx_document_adopt_seq(const char *html)
     dx_document_seq_known = strstr(html, DX_SEQ_KEY) != NULL;
 }
 
-void dx_set_document(const char *html, int width, int height)
+static void dx_load_html_mode(const char *html, int snapshot)
+{
+    if (dx_view == NULL || html == NULL) return;
+    dx_load_done = 0;
+    dx_load_snapshot = snapshot;
+    webkit_web_view_load_html(dx_view, html, NULL);
+    if (snapshot) dx_request_snapshot();
+}
+
+void dx_document_load(const char *html, int width, int height, int quiet, int snapshot)
 {
     char *copy;
     int same;
@@ -217,7 +218,10 @@ void dx_set_document(const char *html, int width, int height)
         dx_document_height = height;
         dx_document_adopt_seq(html);
     }
-    if (dx_is_open()) {
+    dx_document_epoch += 1;
+    if (quiet) {
+        dx_accept_seq = 0;
+    } else {
         dx_pending_show = 1;
         dx_show_ready = 0;
         dx_snapshot_retries = 0;
@@ -227,19 +231,20 @@ void dx_set_document(const char *html, int width, int height)
         dx_accept_seq = 0;
         dx_show_timer_arm();
         if (dx_trace()) g_printerr("dxpopup: LOAD seq=%u %dx%d pending=1\n", dx_document_seq, width, height);
-    } else
-        dx_accept_seq = 0;
-    dx_load_html(html);
-    dx_request_focus();
+    }
+    dx_load_html_mode(html, snapshot);
+    if (!quiet) dx_request_focus();
 }
 
-void dx_load_html(const char *html)
+void dx_set_document(const char *html, int width, int height)
 {
-    if (dx_view == NULL || html == NULL) return;
-    dx_load_done = 0;
-    webkit_web_view_load_html(dx_view, html, NULL);
-    dx_request_snapshot();
+    if (html == NULL) return;
+    if (dx_cache_adopt(html, width, height)) return;
+    dx_prefetch_release(html, width, height);
+    dx_document_load(html, width, height, 0, 1);
 }
+
+void dx_load_html(const char *html) { dx_load_html_mode(html, 1); }
 
 void dx_on_load_changed(WebKitWebView *view, WebKitLoadEvent event, gpointer data)
 {
@@ -247,7 +252,10 @@ void dx_on_load_changed(WebKitWebView *view, WebKitLoadEvent event, gpointer dat
     (void)data;
     if (event == WEBKIT_LOAD_FINISHED) {
         dx_load_done = 1;
-        dx_request_snapshot();
+        if (dx_load_snapshot || dx_snapshot_dirty) {
+            dx_snapshot_dirty = 0;
+            dx_request_snapshot();
+        }
         dx_request_focus();
     }
 }
