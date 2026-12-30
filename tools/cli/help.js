@@ -175,7 +175,7 @@ install this tree into ~/.local/share/dominux/versions/<version>, write the
 per-file manifest, point current/ at it and link ~/.local/bin/dominux.
 
 flags:
-  --prefix DIR    install prefix (default ~/.local/share/dominux)
+  --prefix DIR    install prefix (default: this install's prefix, else ~/.local/share/dominux)
   --system        install the systemd units to the system scope
   --no-service    do not touch systemd
   --manager       install and enable dominux-dm as the display manager
@@ -206,7 +206,8 @@ flags:
   --json          machine-readable output
   --force         reinstall the current version
   --version V     install a specific published version
-  --prefix DIR    verify an explicit tree (verify)
+  --prefix DIR    install prefix to update (default: this install's prefix)
+                  (verify also accepts --prefix to check an explicit tree)
   --manager       refresh the display manager after updating
   --bootsplash    refresh the boot splash after updating
   --dry-run       show the plan without network or writes

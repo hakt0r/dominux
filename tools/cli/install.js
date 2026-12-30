@@ -12,6 +12,7 @@ import {
   DOC_ITEMS,
   exe_path,
   flag_set,
+  install_prefix_of,
   instantiate,
   is_compiled,
   module_names,
@@ -225,28 +226,29 @@ export const install_system = async (flags = {}) => {
   return wants_splash ? await install_bootsplash(flags) : 0
 }
 const run_install = async (flags = {}) => {
-  const prefix = data_dir(flags),
-    meta = (await read_manifest_share(SOURCE_SHARE)) ?? {},
-    version = meta.version ?? VERSION
+  const prefix = await install_prefix_of(flags)
+  const scoped = { ...flags, prefix }
+  const meta = (await read_manifest_share(SOURCE_SHARE)) ?? {}
+  const version = meta.version ?? VERSION
   const staging = `${versions_dir(prefix)}/.install-${await self_pid()}`
   if (await running_version(version)) {
     console.error(`dominux: version ${version} is running; stop the session before reinstalling`)
     return 1
   }
   console.log(`dominux: installing ${version} into ${version_root(prefix, version)}`)
-  if (!flags.dryRun) await remove(staging, { recursive: true }).catch(the_error)
-  if (!flags.dryRun) await mkdir(staging)
-  if (is_compiled()) await copy_share_docs(staging, flags)
-  else await copy_tree(staging, flags)
-  await copy_binary(staging, flags)
-  await copy_libraries(staging, flags)
-  await copy_modules(staging, flags)
-  await ensure_wrapper(staging, flags)
-  await write_install_manifest(staging, meta, { version, flags })
-  if (!await publish(staging, prefix, version, flags)) return 1
-  await install_pam(flags)
-  if (flags.dryRun) {
-    await install_system(flags)
+  if (!scoped.dryRun) await remove(staging, { recursive: true }).catch(the_error)
+  if (!scoped.dryRun) await mkdir(staging)
+  if (is_compiled()) await copy_share_docs(staging, scoped)
+  else await copy_tree(staging, scoped)
+  await copy_binary(staging, scoped)
+  await copy_libraries(staging, scoped)
+  await copy_modules(staging, scoped)
+  await ensure_wrapper(staging, scoped)
+  await write_install_manifest(staging, meta, { version, flags: scoped })
+  if (!await publish(staging, prefix, version, scoped)) return 1
+  await install_pam(scoped)
+  if (scoped.dryRun) {
+    await install_system(scoped)
     return 0
   }
   await mkdir(`${env('HOME') ?? '/'}/.local/bin`).catch(the_error)
@@ -256,10 +258,10 @@ const run_install = async (flags = {}) => {
     return 1
   }
   console.log(`dominux: ${version} installed; run \`dominux doctor\``)
-  await install_service(flags)
-  const integration = await install_system(flags)
-  if (flag_set(flags, 'system') && !flag_set(flags, 'manager')) {
-    say(flags, `display manager: sudo ${prefix}/current/bin/dominux dm enable --now --prefix ${prefix}`)
+  await install_service(scoped)
+  const integration = await install_system(scoped)
+  if (flag_set(scoped, 'system') && !flag_set(scoped, 'manager')) {
+    say(scoped, `display manager: sudo ${prefix}/current/bin/dominux dm enable --now --prefix ${prefix}`)
   }
   return integration
 }

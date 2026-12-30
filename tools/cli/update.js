@@ -7,8 +7,10 @@ import {
   copy_path,
   current_link,
   data_dir,
+  dm_prefix,
   first_mismatch,
   flag_set,
+  install_prefix_of,
   instantiate,
   native_lib_mismatch,
   pid_alive,
@@ -250,7 +252,22 @@ const refresh_flags = (flags) => {
   if (flag_set(flags, 'now') && flag_set(flags, 'manager')) extras.push('--now')
   return extras
 }
+const display_manager_note = async (prefix, version, flags, updated) => {
+  if (flags.json === true) return
+  const dm = await dm_prefix()
+  if (dm === null) return
+  if (dm !== prefix) {
+    console.warn(`dominux: note: the display manager uses ${dm}/current, not ${prefix}`)
+    console.warn(`dominux: update the desktop install with: sudo ${dm}/current/bin/dominux update`)
+    return
+  }
+  if (updated) {
+    console.log(`dominux: display manager uses this install; restart dominux-dm.service or log out for ${version}`)
+  }
+}
 const perform = async (argv, flags) => {
+  const prefix = await install_prefix_of(flags)
+  const scoped = { ...flags, prefix }
   const latest = await read_latest()
   const requested = requested_version(argv, flags)
   const version = requested ?? latest.version
@@ -258,9 +275,10 @@ const perform = async (argv, flags) => {
   const same = version === latest.version
   const url = same ? latest.url : String(latest.url ?? '').replace(latest.version, version)
   const expected = same ? latest.sha256 : null
-  const installed = await stat(`${version_root(data_dir(flags), version)}/bin/dominux`).catch(the_error)
+  const installed = await stat(`${version_root(prefix, version)}/bin/dominux`).catch(the_error)
   if (requested === null && version === VERSION && !(installed instanceof Error)) {
     console.log(`dominux ${version} is up to date`)
+    await display_manager_note(prefix, version, scoped, false)
     return 0
   }
   if (flags.dryRun) {
@@ -268,7 +286,7 @@ const perform = async (argv, flags) => {
     console.log(`would: download ${url}`)
     if (expected) console.log(`would: verify sha256 ${expected}`)
     console.log('would: verify the artifact against latest.json')
-    console.log(`would: point ${current_link(data_dir(flags))} at versions/${version}`)
+    console.log(`would: point ${current_link(prefix)} at versions/${version}`)
     const extras = refresh_flags(flags)
     if (extras.length > 0) console.log(`would: refresh the install with ${extras.join(' ')}`)
     return 0
@@ -309,21 +327,22 @@ const perform = async (argv, flags) => {
     if (mismatch !== null && mismatch !== undefined) throw new Error(`release verification failed: ${mismatch.path}`)
   } else if (is_packed(name)) await stage_packed(stage, archive)
   else await stage_binary(stage, archive)
-  const target = await install_version(stage, version, flags)
+  const target = await install_version(stage, version, scoped)
   await remove(stage, { recursive: true }).catch(the_error)
   const refresh = await spawn([
     `${target}/bin/dominux`,
     'install',
     '--no-service',
     '--prefix',
-    data_dir(flags),
-    ...refresh_flags(flags),
+    prefix,
+    ...refresh_flags(scoped),
   ])
   if (refresh === null || refresh instanceof Error || !refresh.success) {
     throw new Error('the new binary could not finish its install')
   }
   if (flags.json) console.log(JSON.stringify({ ok: true, from: VERSION, to: version, installed: target, url }, null, 2))
   else console.log(`dominux: updated ${VERSION} -> ${version} (${target})`)
+  await display_manager_note(prefix, version, scoped, true)
   return 0
 }
 

@@ -156,6 +156,13 @@ against its manifest, and only then is `current` moved. A failure leaves the
 old version in place. `--version V` installs a published version other than
 latest.
 
+`update` targets the install it is running from (the prefix above
+`versions/<version>/bin/dominux`), so the system install under `/opt/dominux`
+updates with `sudo /opt/dominux/current/bin/dominux update`. If a
+`dominux-dm.service` is installed for another prefix, `update` points that out
+and prints the exact command to update the desktop install; restart the
+display manager (or log out and back in) to switch sessions to the new version.
+
 Paranoid mode: set `DOMINUX_REQUIRE_SIGNATURE=1` and keep a minisign public key
 in `latest.json` (`minisign`/`sig`); the updater then fails closed if the
 signature cannot be verified. The build side signs with

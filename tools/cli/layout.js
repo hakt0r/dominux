@@ -84,6 +84,21 @@ export const exe_path = async () => {
   }
   return env('DOMINUX_JSREX') ?? 'jsrex'
 }
+export const versioned_prefix = (exe) => {
+  const match = /^(.*)\/versions\/[^/]+\/bin\/dominux$/.exec(String(exe ?? ''))
+  return match === null ? null : match[1]
+}
+export const install_prefix_of = async (flags = {}) => {
+  if (typeof flags.prefix === 'string' && flags.prefix !== '') return flags.prefix
+  const exe = await exe_path()
+  return versioned_prefix(exe) ?? data_dir(flags)
+}
+export const dm_prefix_of = (text) => {
+  const match = /^ExecStart=(.*)\/current\/bin\/dominux(?:\s|$)/m.exec(String(text ?? ''))
+  return match === null ? null : match[1]
+}
+export const dm_prefix = async () =>
+  dm_prefix_of(await readFile('/etc/systemd/system/dominux-dm.service', { encoding: 'utf8' }).catch(the_null))
 export const server_bin = async () => {
   const candidate = `${dirname(await exe_path())}/${SERVER_BINARY}`
   return (await stat_of(candidate)) instanceof Error ? null : candidate
