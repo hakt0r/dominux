@@ -65,7 +65,6 @@ const active_mode = (state) =>
   state.backend?.kms?.mode ??
     state.backend?.outputs?.find((output) => output.active === true)?.mode ??
     state.backend?.display?.outputs?.[0]?.mode ?? null
-const dri3_modifiers = (state) => state.backend?.planeModifiers ?? []
 const render = {
   copy,
   fill,
@@ -112,7 +111,7 @@ export const create_hooks = (overrides = {}) => ({
   present: { notify_configure, notify_msc, present, queue_present, select_input },
   cursor: { cursor_from_pixmaps, hide_cursor, set_cursor, show_cursor },
   ext: {
-    dri3: { free_gpu: free_gpu_image, load_shim, modifiers: dri3_modifiers, read_gpu },
+    dri3: { free_gpu: free_gpu_image, load_shim, read_gpu },
     glyphs: { ensure_atlas, glyph_rect, release_glyph, upload_glyph },
     input: {
       add_master,
