@@ -63,11 +63,10 @@ await test('snapshots round-trip through the inspect directory and ignore malfor
   }
 })
 
-await test('inspect_base follows DOMINUX_DISPLAY and its explicit override', () => {
-  assert.equal(
-    inspect_base((key) => key === 'DOMINUX_DISPLAY' ? '/run/dominux/seats/seat0/display.json' : null),
-    '/run/dominux/seats/seat0',
-  )
+await test('inspect_base uses a tmpfs path per display and honours the override', () => {
+  assert.equal(inspect_base((key) => key === 'DISPLAY' ? ':7' : null), '/dev/shm/dominux-inspect-7')
+  assert.equal(inspect_base(() => null, 3), '/dev/shm/dominux-inspect-3')
+  assert.equal(inspect_base(() => null), '/dev/shm/dominux-inspect-0')
   assert.equal(
     inspect_base((key) => key === 'DOMINUX_INSPECT_DIR' ? '/tmp/inspect-here' : null),
     '/tmp/inspect-here',

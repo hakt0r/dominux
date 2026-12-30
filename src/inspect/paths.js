@@ -1,12 +1,15 @@
 import { env } from 'rt:io'
-import { display_path } from '../display.js'
 
-export const inspect_base = (read_env = env, display_path_of = null) => {
+const display_number = (value) => {
+  const match = /^:(\d+)/.exec(String(value ?? ''))
+  return match === null ? null : match[1]
+}
+
+export const inspect_base = (read_env = env, display = null) => {
   const explicit = read_env('DOMINUX_INSPECT_DIR')
   if (typeof explicit === 'string' && explicit !== '') return explicit
-  const source = display_path_of ?? display_path(read_env)
-  const cut = String(source).lastIndexOf('/')
-  return cut > 0 ? String(source).slice(0, cut) : '/tmp'
+  const number = display === null || display === undefined ? display_number(read_env('DISPLAY')) : display_number(display) ?? String(display)
+  return `/dev/shm/dominux-inspect-${number ?? '0'}`
 }
 
 export const inspect_name = (kind, pid = 0) => {

@@ -40,7 +40,7 @@ usage. Flags accept both `--flag value` and `--flag=value`.
 | `~/.local/bin/dominux` | symlink to `current/bin/dominux` |
 | `~/.config/dominux/session.json` | session configuration, including the remembered `dpi` |
 | `$XDG_RUNTIME_DIR/dominux/display.json` | live UI scale the server watches |
-| next to `display.json` (`inspect-*.json`) | live server, bar, tray and overlay snapshots for `inspect`/`overlay` |
+| `/dev/shm/dominux-inspect-<N>` (`inspect-*.json`) | tmpfs server, bar, tray and overlay snapshots for `inspect`/`overlay` |
 | `~/.config/dominux/sessions/<name>.json` | editable session profiles |
 | `~/.config/dominux/bar.json` | the status bar's height, position, fps, tray and theme |
 | `~/.config/dominux/theme/` | editable copies of the bundled theme assets |
@@ -175,7 +175,7 @@ signature cannot be verified. The build side signs with
 ## Inspect and overlay
 
 `dominux inspect` reads the live `inspect-*.json` snapshots written next to the
-display file: server tick work and phase costs, composition time and damage
+tmpfs directory `/dev/shm/dominux-inspect-<N>`: server tick work and phase costs, composition time and damage
 rect count, scanout flip intervals, p95 and dropped frames per head, per-bar
 render/present cost and the last tray menu timing marks. `--watch` refreshes
 continuously (`--interval MS`), `--json` prints the raw summary, and `--dir`

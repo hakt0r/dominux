@@ -170,7 +170,7 @@ export async function main(argv) {
   banner(log, config)
   const state = create_state({ width: config.width ?? 1920, height: config.height ?? 1080, config })
   state.metrics = create_server_metrics({
-    base: inspect_base(env, config.displayFile ?? display_path()),
+    base: inspect_base(env, config.display),
     pid: await self_pid(),
     display: config.display,
     version: VERSION,

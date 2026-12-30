@@ -1,4 +1,4 @@
-import { mkdir, readDir, readFile, remove, rename, writeFile } from 'rt:io'
+import { chmod, mkdir, readDir, readFile, remove, rename, writeFile } from 'rt:io'
 import { noop, the_error } from '../async.js'
 
 const PREFIX = 'inspect-'
@@ -11,6 +11,9 @@ export const write_snapshot = async (base, name, record, io = {}) => {
   const remove_file = io.remove ?? remove
   const make = io.mkdir ?? mkdir
   await Promise.resolve().then(() => make(base)).catch(noop)
+  if (String(base).startsWith('/dev/shm/')) {
+    await Promise.resolve().then(() => chmod(base, 0o1777)).catch(noop)
+  }
   serial += 1
   const path = `${base}/${name}`
   const temp = `${path}.${process_id()}.${serial}.tmp`

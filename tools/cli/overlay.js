@@ -28,8 +28,8 @@ export const run = async (argv = [], flags = {}, options = {}) => {
     err(`dominux: unknown overlay verb '${verb}'`)
     return 2
   }
-  const base = flags.dir ?? options.base ?? inspect_base(options.read_env ?? env)
   const display = display_of(flags, argv)
+  const base = flags.dir ?? options.base ?? inspect_base(options.read_env ?? env, display)
   const action = verb === 'on' ? overlay_start : verb === 'off' ? overlay_stop : verb === 'toggle' ? overlay_toggle : null
   if (action === null) {
     const status = await overlay_status({ base })
