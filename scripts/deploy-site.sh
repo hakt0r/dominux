@@ -17,6 +17,9 @@ MIRROR_BASE=${DOMINUX_MIRROR_BASE:-https://hakt0r.github.io/dominux}
 MIRROR_REMOTE=${DOMINUX_MIRROR_REMOTE:-github}
 MIRROR_DIST=$SITE/dist-mirror
 MIRROR_SCRIPT=$ROOT/scripts/site-mirror.sh
+RELEASE_REPO=${DOMINUX_RELEASE_REPO:-hakt0r/dominux}
+RELEASE_SCRIPT=$ROOT/scripts/publish-release.sh
+PUBLISH_RELEASE=1
 
 usage() {
   cat <<'EOF'
@@ -31,6 +34,8 @@ usage: deploy-site.sh [options]
   --no-mirror      skip the GitHub Pages gh-pages mirror
   --mirror-base URL  public mirror base (default: https://hakt0r.github.io/dominux)
   --mirror-remote NAME  git remote for gh-pages (default: github)
+  --release-repo OWNER/REPO  GitHub repository for the artifact (default: hakt0r/dominux)
+  --no-release     do not publish the artifact to GitHub Releases
 EOF
 }
 
@@ -70,6 +75,8 @@ while [ "$#" -gt 0 ]; do
     --host) need_value "$@"; HOST=$2; shift 2 ;;
     --mirror-base) need_value "$@"; MIRROR_BASE=$2; shift 2 ;;
     --mirror-remote) need_value "$@"; MIRROR_REMOTE=$2; shift 2 ;;
+    --release-repo) need_value "$@"; RELEASE_REPO=$2; shift 2 ;;
+    --no-release) PUBLISH_RELEASE=0; shift ;;
     -h|--help) usage; exit 0 ;;
     *) die "unknown argument: $1" ;;
   esac
@@ -105,7 +112,7 @@ command -v sha256sum >/dev/null 2>&1 || die "missing dependency: sha256sum"
 TARBALL_NAME=${TARBALL##*/}
 SHA=$(sha256sum "$TARBALL" | awk '{print $1}')
 SIZE=$(wc -c < "$TARBALL" | tr -d ' ')
-URL=https://$HOST/releases/$TARBALL_NAME
+URL=https://github.com/$RELEASE_REPO/releases/download/v$VERSION/$TARBALL_NAME
 
 BUILT_AT=
 COMMIT=
@@ -122,13 +129,13 @@ fi
 if [ -z "$BUILT_AT" ]; then
   BUILT_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 fi
-if [ -z "$COMMIT" ]; then
-  COMMIT=$(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null || true)
+if [ -z "$COMMIT" ] || ! git -C "$ROOT" merge-base --is-ancestor "$COMMIT" HEAD 2>/dev/null; then
+  COMMIT=$(git -C "$ROOT" rev-parse HEAD 2>/dev/null || true)
 fi
 
 say "staging $DIST"
 rm -rf "$DIST"
-mkdir -p "$DIST/releases"
+mkdir -p "$DIST"
 
 cp "$SITE/index.html" "$DIST/index.html"
 cp "$SITE/styles.css" "$DIST/styles.css"
@@ -137,9 +144,7 @@ cp "$SITE/tour.js" "$DIST/tour.js"
 cp "$SITE/install.sh" "$DIST/install.sh"
 cp "$SITE/app/index.js" "$DIST/index.js"
 cp -R "$SITE/assets" "$DIST/assets"
-cp "$TARBALL" "$DIST/releases/$TARBALL_NAME"
 chmod 0644 "$DIST/install.sh"
-chmod 0755 "$DIST/releases/$TARBALL_NAME"
 
 printf '{"version":"%s","url":"%s","sha256":"%s","size":%s,"builtAt":"%s","commit":"%s","notes":"%s"}\n' \
   "$(json_escape "$VERSION")" \
@@ -168,12 +173,12 @@ fi
 [ -s "$DIST/assets/features/manifest.json" ] || die "staging has no feature screenshots"
 [ -s "$DIST/install.sh" ] || die "staging has no install.sh"
 
-STAGED_SHA=$(sha256sum "$DIST/releases/$TARBALL_NAME" | awk '{print $1}')
-[ "$STAGED_SHA" = "$SHA" ] || die "staged tarball digest does not match the built tarball"
 MANIFEST_SHA=$(json_string sha256 "$DIST/latest.json")
 [ "$MANIFEST_SHA" = "$SHA" ] || die "latest.json sha256 does not match the tarball"
 MANIFEST_VERSION=$(json_string version "$DIST/latest.json")
 [ "$MANIFEST_VERSION" = "$VERSION" ] || die "latest.json version does not match $VERSION"
+MANIFEST_URL=$(json_string url "$DIST/latest.json")
+[ "$MANIFEST_URL" = "$URL" ] || die "latest.json url is $MANIFEST_URL, expected $URL"
 
 if [ "$MIRROR" -eq 1 ]; then
   [ -f "$MIRROR_SCRIPT" ] || die "missing mirror script: $MIRROR_SCRIPT"
@@ -204,6 +209,9 @@ say "staging verified"
 if [ "$DRY_RUN" -eq 1 ]; then
   say ""
   say "dry run: not deploying"
+  if [ "$PUBLISH_RELEASE" -eq 1 ]; then
+    say "  sh scripts/publish-release.sh --version $VERSION --release-dir $BUILD_RELEASE --repo $RELEASE_REPO --target $COMMIT"
+  fi
   say "  jsrex token mint ${NODE:-<node>} --preset deploy --ttl 3600"
   say "  jsrex deploy $DIST --host $HOST --node ${NODE:-<node>} --entry index.js"
   if [ "$MIRROR" -eq 1 ]; then
@@ -222,6 +230,13 @@ command -v jsrex >/dev/null 2>&1 || die "jsrex not found"
 command -v curl >/dev/null 2>&1 || die "missing dependency: curl"
 if [ "$MIRROR" -eq 1 ]; then
   command -v git >/dev/null 2>&1 || die "missing dependency: git"
+fi
+
+if [ "$PUBLISH_RELEASE" -eq 1 ]; then
+  [ -f "$RELEASE_SCRIPT" ] || die "missing release script: $RELEASE_SCRIPT"
+  say ""
+  say "publishing the artifact to GitHub Releases ($RELEASE_REPO)"
+  sh "$RELEASE_SCRIPT" --version "$VERSION" --release-dir "$BUILD_RELEASE" --repo "$RELEASE_REPO" --target "$COMMIT"
 fi
 
 say ""
@@ -243,7 +258,7 @@ REMOTE_SHA=$(json_string sha256 "$REMOTE")
 [ "$REMOTE_SHA" = "$SHA" ] || die "remote latest.json sha256 is $REMOTE_SHA, expected $SHA"
 REMOTE_VERSION=$(json_string version "$REMOTE")
 [ "$REMOTE_VERSION" = "$VERSION" ] || die "remote latest.json version is $REMOTE_VERSION, expected $VERSION"
-curl -fsSI "$URL" >/dev/null || die "tarball HEAD failed: $URL"
+curl -fsSI -L "$URL" >/dev/null || die "tarball HEAD failed: $URL"
 
 say ""
 say "verified https://$HOST/latest.json and $URL"

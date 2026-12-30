@@ -67,10 +67,13 @@ dist/release/
 
 ```json
 {"version":"0.10.0",
- "url":"https://dominux.hktr.de/releases/dominux-0.10.0-linux-x86_64.gz",
+ "url":"https://github.com/hakt0r/dominux/releases/download/v0.10.0/dominux-0.10.0-linux-x86_64.gz",
  "sha256":"<hex>","size":12345678,"builtAt":"2026-12-25T00:00:00Z",
  "commit":"<40 hex>","notes":"dominux 0.10.0 (x86_64), commit <short>"}
 ```
+
+`DOMINUX_RELEASE_REPO` (default `hakt0r/dominux`) selects the GitHub repository
+in `url`; the tag is `v<version>`.
 
 With `--sign`, `"minisign":"minisign"` and `"sig"` (the detached signature) are
 added.
@@ -90,16 +93,25 @@ The toolchain (`cargo`, `rustc`, `cc`, `ld`, `git`, `make`, `tar`, `gzip`,
 `strip`) is recorded in `audit.log`. The binary bytes are reproducible only for
 the same input tree, toolchain, libc and build path.
 
-## Publish to the homepage and GitHub Pages mirror
+## Publish to GitHub Releases, the homepage and the Pages mirror
 
-`scripts/deploy-site.sh` stages `site/dist/`, verifies the artifact against the
-staged manifest, mints a short-lived deploy token and pushes the canonical
-site, then stages and publishes the GitHub Pages mirror:
+`scripts/deploy-site.sh` stages `site/dist/`, verifies the manifest against the
+built artifact, publishes the artifact to GitHub Releases, mints a short-lived
+deploy token and pushes the canonical site, then stages and publishes the
+GitHub Pages mirror:
 
 ```sh
 sh scripts/deploy-site.sh --version 0.10.0
 # or: make site
 ```
+
+`scripts/publish-release.sh` creates (or reuses) the release tagged
+`v<version>` in `hakt0r/dominux` and uploads the artifact, `SHA256SUMS`,
+`latest.json`, any `.minisig` files and any rig tarball listed by
+`SHA256SUMS`. It authenticates with `GITHUB_TOKEN`, `GH_TOKEN` or
+`gh auth token`; `--force` replaces existing assets and `--dry-run` validates
+and lists the upload plan without calling the API. The manifest `url` must be
+the GitHub Releases asset URL written by `build-release.sh`.
 
 Set the canonical deploy node in the environment (or pass `--node`), then the
 canonical push runs:
@@ -110,7 +122,8 @@ jsrex token mint "$NODE" --preset deploy --ttl 3600
 jsrex deploy site/dist --host dominux.hktr.de --node "$NODE" --entry index.js
 ```
 
-It then checks `https://dominux.hktr.de/latest.json` and the artifact URL.
+It then checks `https://dominux.hktr.de/latest.json` and the release asset
+URL.
 
 `scripts/site-mirror.sh` stages `site/dist-mirror/` from `site/dist/`: the
 canonical base is rewritten to `https://hakt0r.github.io/dominux` in
@@ -118,20 +131,21 @@ canonical base is rewritten to `https://hakt0r.github.io/dominux` in
 manifest never point at the canonical host), `.nojekyll` is added, and the tree
 is pushed with `--force` to the `github` remote's generated `gh-pages` branch
 from a temporary git repository. The working tree and `main` are not touched.
-The mirror includes the page, assets, `install.sh`, `latest.json`, `SHA256SUMS`
-and the release artifact under `releases/`; GitHub Pages allows 100 MB per
-file and the gzipped release is ~39 MB.
+The mirror includes the page, assets, `install.sh`, `latest.json` and
+`SHA256SUMS`; the artifact is served from GitHub Releases.
 
 After the push the script checks `https://hakt0r.github.io/dominux/latest.json`.
 If GitHub Pages is not enabled yet it warns and the canonical release still
 succeeds: enable it once under repository Settings → Pages → Deploy from a
 branch → `gh-pages` / `(root)` (or the Pages API with a token).
 
-`--dry-run` stages both trees and prints both push commands without deploying;
-`--no-deploy` stages and verifies both trees only; `--no-mirror` skips the
-GitHub Pages mirror. `DOMINUX_MIRROR_BASE` and `DOMINUX_MIRROR_REMOTE` (or
-`--mirror-base` / `--mirror-remote`) override the mirror base and remote.
-`site/dist/` and `site/dist-mirror/` are generated and never committed.
+`--dry-run` stages both trees and prints the release and push commands without
+deploying; `--no-deploy` stages and verifies both trees only; `--no-mirror`
+skips the GitHub Pages mirror; `--no-release` skips the GitHub Release upload.
+`DOMINUX_MIRROR_BASE`, `DOMINUX_MIRROR_REMOTE` and `DOMINUX_RELEASE_REPO` (or
+`--mirror-base` / `--mirror-remote` / `--release-repo`) override the mirror
+base, remote and release repository. `site/dist/` and `site/dist-mirror/` are
+generated and never committed.
 
 ## Verify a published release
 

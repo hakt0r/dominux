@@ -70,11 +70,12 @@ verify_mirror() {
   [ -s "$TARGET/assets/logo.svg" ] || die "mirror has no assets"
   _url=$(json_string url "$TARGET/latest.json")
   case "$_url" in
-    "$BASE"/releases/*) ;;
-    *) die "mirror latest.json url is not under $BASE: $_url" ;;
+    https://*) ;;
+    *) die "mirror latest.json url is not an absolute https URL: $_url" ;;
   esac
-  _artifact=${_url##*/}
-  [ -s "$TARGET/releases/$_artifact" ] || die "mirror has no artifact: releases/$_artifact"
+  case "$_url" in
+    "$BASE"/*) die "mirror latest.json url still points at the mirror: $_url" ;;
+  esac
   grep -Fq "HOMEPAGE=\${DOMINUX_HOMEPAGE:-$BASE}" "$TARGET/install.sh" ||
     die "mirror install.sh does not default to $BASE"
   for _canonical in $CANONICALS; do

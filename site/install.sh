@@ -107,17 +107,17 @@ sha=${DOMINUX_SHA256:-$manifest_sha}
 if [ -n "${DOMINUX_VERSION:-}" ] && [ -n "$manifest_version" ] && [ "$DOMINUX_VERSION" != "$manifest_version" ]; then
   if [ -z "${DOMINUX_URL:-}" ] || [ -z "${DOMINUX_SHA256:-}" ]; then
     [ -n "$manifest_url" ] || die "manifest has no url; cannot derive $DOMINUX_VERSION"
-    old_name=${manifest_url##*/}
-    old_name=${old_name%%\?*}
     escaped=$(printf '%s' "$manifest_version" | sed 's/[][\.*^$]/\\&/g')
-    new_name=$(printf '%s' "$old_name" | sed "s/${escaped}/${DOMINUX_VERSION}/")
-    [ "$new_name" != "$old_name" ] || die "cannot derive a tarball name for $DOMINUX_VERSION from $old_name"
-    release_dir=${manifest_url%/*}
+    derived_url=$(printf '%s' "$manifest_url" | sed "s/${escaped}/${DOMINUX_VERSION}/g")
+    [ "$derived_url" != "$manifest_url" ] || die "cannot derive a release URL for $DOMINUX_VERSION from $manifest_url"
+    new_name=${derived_url##*/}
+    new_name=${new_name%%\?*}
+    release_dir=${derived_url%/*}
     sums=$work/SHA256SUMS
     fetch "${release_dir}/SHA256SUMS" "$sums" || die "no SHA256SUMS published for $DOMINUX_VERSION"
     sha=$(awk -v name="$new_name" '$2 == name || $2 == "*" name { print $1; exit }' "$sums")
     [ -n "$sha" ] || die "SHA256SUMS has no entry for $new_name"
-    url="${release_dir}/${new_name}"
+    url=$derived_url
   fi
 fi
 

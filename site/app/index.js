@@ -24,7 +24,6 @@ const media_type = (pathname) => {
 }
 
 const cache_for = (pathname) => {
-  if (pathname.startsWith('/releases/')) return 'public, max-age=31536000, immutable'
   if (pathname === '/latest.json' || pathname === '/SHA256SUMS') return 'no-store'
   return 'public, max-age=300'
 }

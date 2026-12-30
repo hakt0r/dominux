@@ -42,6 +42,7 @@ environment:
   DOMINUX_FEATURES          default native feature list (--features overrides)
   DOMINUX_MINISIGN_KEY      secret key path used by --sign (never copied)
   DOMINUX_RELEASE_NOTES     notes string for latest.json
+  DOMINUX_RELEASE_REPO      GitHub owner/repo for artifact URLs (default: hakt0r/dominux)
   DOMINUX_KERNEL_SHA256     kernel tarball SHA-256 for a cold --rig build
   DOMINUX_REBUILD_SHADERS   set to 1 to regenerate src/backend/vk/spirv.js
   JSREX_ROOT                jsrex source root (default: two levels above this repo)
@@ -812,7 +813,8 @@ else
 fi
 
 LATEST=$OUT/latest.json
-url=https://dominux.hktr.de/releases/$NAME
+release_repo=${DOMINUX_RELEASE_REPO:-hakt0r/dominux}
+url=https://github.com/$release_repo/releases/download/v$VERSION/$NAME
 notes=${DOMINUX_RELEASE_NOTES:-dominux $VERSION ($ARCH), commit $commit}
 printf '{"version":"%s","url":"%s","sha256":"%s","size":%s,"builtAt":"%s","commit":"%s","notes":"%s"%s}\n' \
     "$(json_escape "$VERSION")" "$(json_escape "$url")" "$artifact_digest" "$artifact_size" \
@@ -834,6 +836,7 @@ audit "binary size:      $artifact_size bytes"
 audit "binary sha256:    $artifact_digest"
 audit "sha256sums:       $SUMS"
 audit "latest:           $LATEST"
+audit "artifact url:     $url"
 audit "build log:        $OUT/build.log"
 audit ""
 audit "key commands:"

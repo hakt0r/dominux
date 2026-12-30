@@ -41,6 +41,19 @@ const newer = (candidate, current) => {
   }
   return false
 }
+export const version_url = (url, from, to) => {
+  if (typeof url !== 'string' || url === '') return url
+  const source = String(from ?? ''), target = String(to ?? '')
+  if (source === '' || source === target) return url
+  const pattern = source.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  return url.replace(new RegExp(pattern, 'g'), target)
+}
+export const sums_url = (url) => {
+  const text = String(url ?? '')
+  if (!text.includes('/releases/download/')) return null
+  const slash = text.lastIndexOf('/')
+  return slash < 0 ? null : `${text.slice(0, slash)}/SHA256SUMS`
+}
 export const check = async () => {
   const latest = await read_latest()
   return {
@@ -203,6 +216,18 @@ export const move = async (from, to) => {
 const is_archive = (name) => /\.(tar\.gz|tgz|tar)$/.test(String(name ?? '')),
   is_packed = (name) => /\.gz$/.test(String(name ?? ''))
 const artifact_name = (url) => String(url ?? '').split('/').pop().split('?')[0]
+const sums_digest = async (url, name) => {
+  if (url === null || name === '') return null
+  const response = await fetch(url, { timeoutMs: 30000 }).catch(the_error)
+  if (response instanceof Error || !response.ok) return null
+  const text = await response.text().catch(the_error)
+  if (text instanceof Error) return null
+  for (const line of String(text).split('\n')) {
+    const match = /^([0-9a-fA-F]{64})\s+\*?(.+)$/.exec(line.trim())
+    if (match !== null && match[2] === name) return match[1].toLowerCase()
+  }
+  return null
+}
 const run_ok = async (argv, message) => {
   const result = await spawn(argv)
   if (result === null || result instanceof Error || !result.success) throw new Error(message)
@@ -362,8 +387,8 @@ const perform = async (argv, flags) => {
   const version = requested ?? latest.version
   if (version == null) throw new Error('latest.json has no version')
   const same = version === latest.version
-  const url = same ? latest.url : String(latest.url ?? '').replace(latest.version, version)
-  const expected = same ? latest.sha256 : null
+  const url = same ? latest.url : version_url(latest.url, latest.version, version)
+  const expected = same ? latest.sha256 : await sums_digest(sums_url(url), artifact_name(url))
   const installed = await stat(`${version_root(prefix, version)}/bin/dominux`).catch(the_error)
   if (requested === null && version === VERSION && !(installed instanceof Error)) {
     console.log(`dominux ${version} is up to date`)
@@ -380,7 +405,7 @@ const perform = async (argv, flags) => {
     if (extras.length > 0) console.log(`would: refresh the install with ${extras.join(' ')}`)
     return 0
   }
-  if (expected == null) console.warn('dominux: latest.json carries no sha256; relying on the artifact signature')
+  if (expected == null) console.warn('dominux: no sha256 for this release; relying on the artifact signature')
   const size = await terminal_size()
   const progress = create_progress({
     label: `dominux ${VERSION} -> ${version}`,

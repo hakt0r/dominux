@@ -12,7 +12,7 @@ Reference pages and the hardware verification record.
 | [`BACKEND.md`](./BACKEND.md) | The native shim and feature-library ABI, struct offsets, ioctl numbers, DRM/KMS flow and Vulkan entry points. |
 | [`XKB.md`](./XKB.md) | Keyboard layout compilation with libxkbcommon, configuration precedence, dead keys and state. |
 | [`VT.md`](./VT.md) | Console VT ownership, the `VT_PROCESS` handshake, sysfs active-VT watcher and DRM master handover. |
-| [`RELEASE.md`](./RELEASE.md) | Reproducible release build, output manifest and homepage publication. |
+| [`RELEASE.md`](./RELEASE.md) | Reproducible release build, GitHub Releases and homepage publication. |
 | [`BUNDLES.md`](./BUNDLES.md) | Session profiles, the inherit → builtin → system → bundle policy, and the systemd display manager. |
 | [`CLI.md`](./CLI.md) | The user-facing `dominux` CLI, config, systemd units, launcher keys and troubleshooting. |
 | [`AUDIO.md`](./AUDIO.md) | Built-in sound server config, formats/resampling, ALSA device handling, latency diagnostics and Bluetooth A2DP. |
