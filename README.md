@@ -1,5 +1,7 @@
 # Codename: Project Gremlin
 
+[![License: MITNC-1.1](https://img.shields.io/badge/License-MITNC--1.1-red.svg)](https://github.com/the-shop/mitnc/blob/v1.1/LICENSE)
+
 This is not another display server for soydevs, corporate slaves, or people who think "Vulkan support" means linking nine libraries, keeping the software rasteriser warm and calling the whole pile "portable". [Homepage](https://dominux.hktr.de) — Beware: real HTML, no CDN!
 
 <img alt="tom the trollish gremlin" src="./site/assets/logo.svg" width="200" style="float: right" />
@@ -338,9 +340,9 @@ The age of cope is over.
 
 © 2025–2026 the absolute madlads who actually ship code instead of blogging about it.
 
-MIT. See [`LICENSE`](./LICENSE).
+MITNC-1.1. See [`LICENSE`](./LICENSE).
 
-This program is free software: use it, fork it, sell it, put it in your distro,
+This program is source-available: use it, fork it, sell it, put it in your distro,
 we do not care. Just do not come back crying when a `git pull` changes the
 pipeline layout and your patched-out fork stops building.
 

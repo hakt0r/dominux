@@ -15,7 +15,7 @@ kernel ABI glue.
 | Mgmt/EIR/SDP/ATT/GATT/AVDTP profiles and BlueZ D-Bus objects | **b** (JS) | `src/bt/*`; no BlueZ daemon, no `libbluetooth`. |
 | Audio/media data plane and SBC | M5 (deferred) | Not built yet; `dxbt_media_*` and `dxbt_audio_caps()` return `DXBT_ERR_UNSUPPORTED`. HID works without them. |
 
-License: MIT (dominux). No third-party native code is linked or vendored.
+License: MITNC-1.1 (dominux). No third-party native code is linked or vendored.
 
 ## Build
 

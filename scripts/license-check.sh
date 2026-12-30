@@ -103,7 +103,7 @@ check_license_expression() {
             ;;
     esac
     case "$upper" in
-        *MIT*|*BSD*|*ISC*|*APACHE-2.0*|*APACHE*|*ZLIB*|*CC0*|*UNLICENSE*|*0BSD*|*BSL-1.0*|*PUBLIC\ DOMAIN*|*PD*|*LGPL*|*MPL-2.0*|*AFL*)
+        *MIT*|*MITNC*|*BSD*|*ISC*|*APACHE-2.0*|*APACHE*|*ZLIB*|*CC0*|*UNLICENSE*|*0BSD*|*BSL-1.0*|*PUBLIC\ DOMAIN*|*PD*|*LGPL*|*MPL-2.0*|*AFL*)
             ;;
         *)
             fail "$name: license '$license' is not on the allowed list"
@@ -215,8 +215,8 @@ if [ -n "$STAGE" ]; then
     if [ ! -f "$STAGE/jsrex/third-party-notices.md" ]; then
         fail "stage $STAGE: missing jsrex/third-party-notices.md"
     fi
-    if [ -f "$JSREX_ROOT/LICENSE-MIT" ] && [ ! -f "$STAGE/jsrex/LICENSE-MIT" ]; then
-        fail "stage $STAGE: missing jsrex/LICENSE-MIT"
+    if [ -f "$JSREX_ROOT/LICENSE" ] && [ ! -f "$STAGE/jsrex/LICENSE" ]; then
+        fail "stage $STAGE: missing jsrex/LICENSE"
     fi
     if [ ! -f "$STAGE/modules/modules.manifest" ]; then
         fail "stage $STAGE: missing modules/modules.manifest"

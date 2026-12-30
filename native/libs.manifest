@@ -8,7 +8,7 @@
       "linkage": "static",
       "required": true,
       "symbols": ["dx_*"],
-      "license": "MIT",
+      "license": "LicenseRef-MITNC-1.1",
       "sha256": null
     },
     {
@@ -18,7 +18,7 @@
       "linkage": "static",
       "required": false,
       "symbols": ["dxwl_*"],
-      "license": "MIT",
+      "license": "LicenseRef-MITNC-1.1",
       "vendor": ["wayland", "libffi"],
       "sha256": null
     },
@@ -29,7 +29,7 @@
       "linkage": "static",
       "required": false,
       "symbols": ["dx_popup_*"],
-      "license": "MIT",
+      "license": "LicenseRef-MITNC-1.1",
       "sha256": null
     },
     {
@@ -39,7 +39,7 @@
       "linkage": "static",
       "required": false,
       "symbols": ["dxa_*"],
-      "license": "MIT",
+      "license": "LicenseRef-MITNC-1.1",
       "sha256": null
     },
     {
@@ -49,7 +49,7 @@
       "linkage": "static",
       "required": false,
       "symbols": ["dxbt_*"],
-      "license": "MIT",
+      "license": "LicenseRef-MITNC-1.1",
       "sha256": null
     },
     {
@@ -59,7 +59,7 @@
       "linkage": "static",
       "required": false,
       "symbols": ["dxicon_*"],
-      "license": "MIT",
+      "license": "LicenseRef-MITNC-1.1",
       "sha256": null
     }
   ]

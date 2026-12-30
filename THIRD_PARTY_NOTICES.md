@@ -1,6 +1,6 @@
 # Third-party notices
 
-dominux is distributed under the MIT License (see [`LICENSE`](./LICENSE)).
+dominux is distributed under the MIT + No Capture License (MITNC-1.1) (see [`LICENSE`](./LICENSE)).
 This file records attribution and provenance for the components embedded in or
 loaded by a dominux release; it is validated against `native/libs.manifest` and
 `native/vendor/manifest.json` by `scripts/license-check.sh`.
@@ -8,16 +8,16 @@ loaded by a dominux release; it is validated against `native/libs.manifest` and
 ## dominux native libraries
 
 All dominux native libraries are built from dominux's own C sources and carry
-the dominux MIT license.
+the dominux MITNC-1.1 license.
 
 | Component | Version | Upstream URL | Source SHA-256 | SPDX | Linkage | Path | Patches |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `libdominux.so.1` (`libdominux.so`) | dominux | local repository | pinned by git commit | MIT | built as a shared library, embedded | [`native/dominux_shim.c`](./native/dominux_shim.c) | none |
-| `libdominux-wl.so.1` (`libdominux-wl.so`) | dominux | local repository | pinned by git commit | MIT | built as a shared library, embedded; statically links vendored `wayland` (MIT) and `libffi` (MIT) | [`native/wayland/`](./native/wayland) | none |
-| `libdominux-popup.so.1` (`libdominux-popup.so`) | dominux | local repository | pinned by git commit | MIT | built as a shared library, embedded; optional runtime `dlopen` of system GTK 3 / WebKitGTK 4.1 | [`native/popup/`](./native/popup) | none |
-| `libdominux-audio.so.1` (`libdominux-audio.so`) | dominux | local repository | pinned by git commit | MIT | built as a shared library, embedded; optional runtime `dlopen` of system ALSA (`libasound.so.2`, not redistributed) | [`native/audio/`](./native/audio) | none |
-| `libdominux-bt.so.1` (`libdominux-bt.so`) | dominux | local repository | pinned by git commit | MIT | built as a shared library, embedded; no BlueZ, `libbluetooth` or kernel headers copied or linked | [`native/bt/`](./native/bt) | none |
-| `libdominux-icon.so.1` (`libdominux-icon.so`) | dominux | local repository | pinned by git commit | MIT | built as a shared library, embedded; statically links vendored `stb_image` (MIT) and `nanosvg` (Zlib) | [`native/icon/`](./native/icon) | none |
+| `libdominux.so.1` (`libdominux.so`) | dominux | local repository | pinned by git commit | LicenseRef-MITNC-1.1 | built as a shared library, embedded | [`native/dominux_shim.c`](./native/dominux_shim.c) | none |
+| `libdominux-wl.so.1` (`libdominux-wl.so`) | dominux | local repository | pinned by git commit | LicenseRef-MITNC-1.1 | built as a shared library, embedded; statically links vendored `wayland` (MIT) and `libffi` (MIT) | [`native/wayland/`](./native/wayland) | none |
+| `libdominux-popup.so.1` (`libdominux-popup.so`) | dominux | local repository | pinned by git commit | LicenseRef-MITNC-1.1 | built as a shared library, embedded; optional runtime `dlopen` of system GTK 3 / WebKitGTK 4.1 | [`native/popup/`](./native/popup) | none |
+| `libdominux-audio.so.1` (`libdominux-audio.so`) | dominux | local repository | pinned by git commit | LicenseRef-MITNC-1.1 | built as a shared library, embedded; optional runtime `dlopen` of system ALSA (`libasound.so.2`, not redistributed) | [`native/audio/`](./native/audio) | none |
+| `libdominux-bt.so.1` (`libdominux-bt.so`) | dominux | local repository | pinned by git commit | LicenseRef-MITNC-1.1 | built as a shared library, embedded; no BlueZ, `libbluetooth` or kernel headers copied or linked | [`native/bt/`](./native/bt) | none |
+| `libdominux-icon.so.1` (`libdominux-icon.so`) | dominux | local repository | pinned by git commit | LicenseRef-MITNC-1.1 | built as a shared library, embedded; statically links vendored `stb_image` (MIT) and `nanosvg` (Zlib) | [`native/icon/`](./native/icon) | none |
 
 `libdominux-popup.so.1` is the single rung-e exception: on a host that has
 GTK 3 and WebKitGTK 4.1 it loads those system-provided libraries through its
@@ -30,12 +30,12 @@ and all other dominux features continue to work.
 
 A dominux release embeds the jsrex runtime, compiled from the sibling jsrex
 workspace. Its complete attribution is shipped verbatim as
-[`jsrex/third-party-notices.md`](./jsrex/third-party-notices.md); the jsrex MIT
-license is shipped as `jsrex/LICENSE-MIT`.
+[`jsrex/third-party-notices.md`](./jsrex/third-party-notices.md); the jsrex MITNC-1.1
+license is shipped as `jsrex/LICENSE`.
 
 | Component | Version | Upstream URL | Source SHA-256 | SPDX | Linkage | Path | Notes |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| jsrex runtime | jsrex pin | sibling jsrex workspace | pinned by git commit | MIT | embedded runtime | `jsrex/third-party-notices.md`, `jsrex/LICENSE-MIT` | see jsrex notices |
+| jsrex runtime | jsrex pin | sibling jsrex workspace | pinned by git commit | LicenseRef-MITNC-1.1 | embedded runtime | `jsrex/third-party-notices.md`, `jsrex/LICENSE` | see jsrex notices |
 | V8 | embedded | https://v8.dev/ | pinned by jsrex | BSD-3-Clause | statically linked in jsrex runtime | jsrex notices | JavaScript engine |
 | ICU | embedded | https://icu.unicode.org/ | pinned by jsrex | Unicode-3.0 | statically linked in jsrex runtime | jsrex notices | Unicode data and i18n |
 | `deno_core` and Rust crates | pinned | https://crates.io/ | pinned by jsrex `Cargo.lock` | MIT / Apache-2.0 / BSD / ISC | statically linked in jsrex runtime | jsrex notices | see `jsrex/third-party-notices.md` |

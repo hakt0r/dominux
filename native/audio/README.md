@@ -10,13 +10,13 @@ I/O, mixing, format conversion, rings, levels, snapshots and events.
 
 | Capability | Rung | Decision |
 | --- | --- | --- |
-| Sound server core, mix graph, rings, snapshots | **b** (own C) | Own implementation in this directory; MIT. No PulseAudio `libpulsecore`, no embedded PipeWire/WirePlumber daemon. |
+| Sound server core, mix graph, rings, snapshots | **b** (own C) | Own implementation in this directory; MITNC-1.1. No PulseAudio `libpulsecore`, no embedded PipeWire/WirePlumber daemon. |
 | ALSA hardware backend | **e** (conditional LGPL) | `dlopen("libasound.so.2")` + checked `dlsym` table (`audio_alsa.c`, `audio_load.c`). Never linked with `-lasound`; never static in this `.so`. Missing library or required symbol returns `DXA_NO_LIB` (-2) and the engine continues on the null backend (`audio_none.c`). |
 | Resampling / DSP | **b** (own C) | Own windowed-sinc polyphase resampler in `audio_convert.c` (no external vendor library); equal rates bypass it. |
 | Kernel PCM fallback | **a/b** (deferred) | `/dev/snd` kernel PCM backend for hosts without libasound is not implemented yet; the null backend covers degraded operation. |
 | Pulse client compatibility | **b** (JS) | Pulse wire codec/session in pure JS (`src/audio/pulse/*`), no `libpulse`. |
 
-License: MIT (dominux). ALSA-lib is a host system library loaded only through
+License: MITNC-1.1 (dominux). ALSA-lib is a host system library loaded only through
 `dlopen`; it is not redistributed by dominux and remains LGPL-2.1+ on the host.
 
 ## Build

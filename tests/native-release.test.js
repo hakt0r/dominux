@@ -140,7 +140,7 @@ const staging_fixture = async () => {
   await write_fixture(`${root}/native/vendor/sample/LICENSE`, 'MIT\n')
   await write_fixture(`${root}/native/vendor/sample/SOURCE`, 'sample\n')
   await write_fixture(`${jsroot}/third-party-notices.md`, '# jsrex notices\n')
-  await write_fixture(`${jsroot}/LICENSE-MIT`, 'MIT\n')
+  await write_fixture(`${jsroot}/LICENSE`, 'MIT\n')
   for (
     const name of [
       'libdominux.so',
@@ -196,7 +196,7 @@ await test('shared staging helpers write all 5 native libs, manifest, notices, j
       'native/vendor/sample/LICENSE',
       'native/vendor/sample/SOURCE',
       'jsrex/third-party-notices.md',
-      'jsrex/LICENSE-MIT',
+      'jsrex/LICENSE',
       'modules/modules.manifest',
     ]
   ) {

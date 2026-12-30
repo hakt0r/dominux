@@ -365,8 +365,8 @@ stage_release_docs() {
         done
     fi
     run install -m 0644 "$JSREX_ROOT/third-party-notices.md" "$tree/jsrex/third-party-notices.md"
-    if [ -f "$JSREX_ROOT/LICENSE-MIT" ]; then
-        run install -m 0644 "$JSREX_ROOT/LICENSE-MIT" "$tree/jsrex/LICENSE-MIT"
+    if [ -f "$JSREX_ROOT/LICENSE" ]; then
+        run install -m 0644 "$JSREX_ROOT/LICENSE" "$tree/jsrex/LICENSE"
     fi
     run install -m 0644 "$ROOT/LICENSE" "$tree/LICENSE"
     if [ -f "$ROOT/README.md" ]; then
