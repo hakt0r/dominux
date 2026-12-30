@@ -75,8 +75,8 @@ export const create_view = ({ state, centre, theme, open_popup, get_display, tok
   }
   const place = async (popup, id, document, box) => {
     if (usable()) {
-      const updated = await state.handle.update(document).catch(the_error)
       const moved = await state.handle.move(box).catch(the_error)
+      const updated = await state.handle.update(document).catch(the_error)
       if (updated !== false && moved !== false && !(updated instanceof Error) && !(moved instanceof Error)) {
         state.top_id = id
         return true

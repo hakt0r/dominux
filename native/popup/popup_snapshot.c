@@ -59,7 +59,7 @@ void dx_surface_store(cairo_surface_t *surface, guint seq)
     dx_surface = surface;
     dx_surface_seq = seq;
     dx_present_invalidate();
-    dx_shape_sync();
+    if (dx_window_width == dx_target_width && dx_window_height == dx_target_height) dx_shape_sync();
     /* Every announced frame must carry the whole window: the client uploads it
        into a two-slot ring, and a changed-row band alone leaves the other slot's
        untouched rows undefined, which composited as wallpaper on the first
@@ -113,9 +113,9 @@ void dx_shape_sync(void)
     XFlush(display);
 }
 
-int dx_surface_fits_window(cairo_surface_t *surface)
+int dx_surface_fits_target(cairo_surface_t *surface)
 {
-    return dx_surface_width(surface) == dx_window_width && dx_surface_height(surface) == dx_window_height;
+    return dx_surface_width(surface) == dx_target_width && dx_surface_height(surface) == dx_target_height;
 }
 
 /* WebKit hands over a snapshot of a page it has not painted yet: an ARGB
@@ -168,7 +168,7 @@ void dx_on_snapshot(GObject *source, GAsyncResult *result, gpointer data)
                        dx_surface_width(surface), dx_surface_height(surface), dx_accept_seq, dx_snapshot_seq);
         cairo_surface_destroy(surface);
     } else {
-        fits = dx_surface_fits_window(surface);
+        fits = dx_surface_fits_target(surface);
         if (dx_pending_show != 0 && dx_show_ready && !dx_load_done) {
             if (dx_trace()) g_printerr("dxpopup: SNAPSHOT seq=%u before load, dropped\n", seq);
             cairo_surface_destroy(surface);
@@ -233,8 +233,8 @@ void dx_present_invalidate(void)
 cairo_surface_t *dx_composite_frame(void)
 {
     cairo_t *cr;
-    int width = dx_window_width;
-    int height = dx_window_height;
+    int width = dx_target_width;
+    int height = dx_target_height;
     int source_width;
     int source_height;
 

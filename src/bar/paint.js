@@ -10,7 +10,7 @@ export const MARQUEE_SPEED = 60, MARQUEE_FADE = 48
 const PULSE_HZ = 0.8, PULSE_BASE = 0.2, PULSE_GAIN = 0.3
 const GAUGE_GLYPHS = { C: '󰍛', M: '󰑭', T: '󰔐' }
 const SEMANTIC_TONES = Object.freeze(['good', 'warn', 'bad'])
-const GLYPH_LIMIT = 1024, RECT_LIMIT = 256, ICON_LIMIT = 32, RING_LIMIT = 16, TOOLTIP_FILL = 0.12, TOOLTIP_INSET = 0.5
+const GLYPH_LIMIT = 1024, RECT_LIMIT = 256, ICON_LIMIT = 32, RING_LIMIT = 16
 export const pack = (color) => ((color[0] & 0xff) << 16) | ((color[1] & 0xff) << 8) | (color[2] & 0xff)
 const push_glyph = (draws, atlas, character, x, baseline, color, sink = draws.glyphs) => {
   const glyph = atlas.glyph(character)
@@ -163,8 +163,8 @@ const emit_gauge_glyphs = (draws, atlas, gauges, layout, palette) => {
     center_glyph(draws, atlas, glyph, slot.x, slot.y, color)
   }
 }
-const emit_rings = (draws, atlas, layout, palette, baseline, height) => {
-  const half = provider_ring_half(height), radius = provider_ring_radius(layout.line_height)
+const emit_rings = (draws, atlas, layout, palette, height) => {
+  const half = provider_ring_half(height), radius = provider_ring_radius(height)
   for (const slot of layout.slots) {
     if (slot.level === null || slot.level === undefined) continue
     const glyph = atlas.glyph(Array.from(String(slot.text))[0] ?? '')
@@ -172,7 +172,7 @@ const emit_rings = (draws, atlas, layout, palette, baseline, height) => {
     const color = SEMANTIC_TONES.includes(slot.tone) ? palette[slot.tone] : level_color(slot.level, palette)
     push_ring(draws, {
       x: slot.x + glyph.left + glyph.width / 2,
-      y: baseline - glyph.top + glyph.height / 2,
+      y: height / 2 - 0.5,
       radius,
       half,
       color,
@@ -237,57 +237,6 @@ const emit_marquee = (draws, atlas, marquee, layout, palette, baseline, time, sc
   }
   return true
 }
-const tooltip_box = (atlas, layout, slot, text, width, height) => {
-  const right_limit = layout.dock.width > 0 ? layout.dock.x : width,
-    box_width = Math.min(right_limit, Math.round(atlas.width_of(text) + layout.pad * 2)),
-    box_height = Math.min(height, Math.round(layout.line_height + layout.pad))
-  return {
-    x: Math.max(0, Math.min(right_limit - box_width, Math.round(slot.x - box_width / 2))),
-    y: Math.max(0, Math.round((height - box_height) / 2)),
-    width: box_width,
-    height: box_height,
-  }
-}
-const tooltip_of = (layout, model) => {
-  const index = model.hover_gauge
-  if (Number.isInteger(index) && index >= 0 && index < layout.gauge_slots.length) {
-    const slot = layout.gauge_slots[index], text = String(slot.title ?? '')
-    if (text !== '') return { slot, text }
-  }
-  const key = String(model.hover_icon ?? '')
-  if (key === '') return null
-  const slot = layout.sni.slots.find((entry) => entry.key === key) ?? null
-  if (slot === null) return null
-  const icon = (model.icons ?? []).find((entry) => String(entry.key ?? '') === key) ?? null
-  if (icon === null) return null
-  const text = String(icon.tooltip ?? '')
-  return text === '' ? null : { slot, text }
-}
-const emit_tooltip = (draws, atlas, layout, model, palette, height, width) => {
-  const found = tooltip_of(layout, model)
-  if (found === null) return
-  const box = tooltip_box(atlas, layout, found.slot, found.text, width, height)
-  const baseline = box.y + Math.round((box.height - layout.line_height) * TOOLTIP_INSET) + atlas.ascent
-  push_rect(
-    draws,
-    box.x,
-    box.y,
-    box.width,
-    box.height,
-    pack(mix(palette.panel, palette.text, TOOLTIP_FILL)),
-    draws.overlay_rects,
-  )
-  push_text(
-    draws,
-    atlas,
-    found.text,
-    box.x + layout.pad,
-    baseline,
-    pack(palette.text),
-    box.x + box.width - layout.pad,
-    draws.overlay_glyphs,
-  )
-}
 export const create_draws = () => ({
   glyphs: [],
   rects: [],
@@ -320,12 +269,11 @@ export const bar_draws = (
   emit_elements(draws, atlas, placed, model, palette, baseline, height)
   emit_icons(draws, atlas, placed.sni, model.icons ?? [], palette)
   emit_gauge_glyphs(draws, atlas, model.gauges ?? [], placed, palette)
-  emit_rings(draws, atlas, placed, palette, baseline, height)
+  emit_rings(draws, atlas, placed, palette, height)
   emit_notify(draws, atlas, placed, model.notify ?? null, palette, baseline, time, height)
   emit_clock(draws, atlas, placed, palette, baseline)
   if (!emit_marquee(draws, atlas, marquee, placed, palette, baseline, time, scale)) {
     emit_title(draws, atlas, model.title ?? '', placed, palette, baseline)
   }
-  emit_tooltip(draws, atlas, placed, model, palette, height, width)
   return draws
 }

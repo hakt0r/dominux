@@ -14,9 +14,12 @@ import {
 } from './state.js'
 const TITLE = 'Audio'
 const ICON = '󰕾'
-const WIDTH = 340
 const BACK = 'audio:collapse'
 const UP = 'audio:back'
+const WIDTH_MIN = 380
+const WIDTH_MAX = 620
+const WIDTH_OVERHEAD = 292
+const CHAR_WIDTH = 7.2
 const clamp_unit = (value) => Math.max(0, Math.min(1, Number(value) || 0))
 const route_of = (node) => node.label || node.description || node.name
 const percent_of = (node) => `${node.percent}%`
@@ -29,19 +32,53 @@ const glyph_of = (node, target) =>
     ? node.mute ? SOURCE_MUTED_GLYPH : SOURCE_GLYPH
     : node.mute ? MUTED_GLYPH : SINK_GLYPH
 const mute_action = (target) => target === 'source' ? 'audio:mute:source' : 'audio:mute'
-const meter_row = (node, label, target) =>
+const volume_action = (target) => target === 'source' ? 'audio:source-volume-set' : 'audio:volume-set'
+const direction_of = (node) => node.kind === 'source' ? 'input' : 'output'
+const clean_text = (value) => String(value ?? '').trim()
+const unique_join = (...parts) => {
+  const kept = []
+  for (const part of parts.map(clean_text)) {
+    if (part !== '' && !kept.includes(part)) kept.push(part)
+  }
+  return kept.join(' · ')
+}
+const capitalized = (text) => (text === '' ? '' : `${text[0].toUpperCase()}${text.slice(1)}`)
+const current_profile = (device) =>
+  device.profiles.find((entry) => entry.index === device.profile) ?? null
+const profile_label = (device) => {
+  const profile = current_profile(device)
+  return profile === null ? '' : profile.description || profile.name
+}
+const port_label = (device, direction) => {
+  const port = active_port(device, direction)
+  return port === null ? '' : port.description || port.name
+}
+const device_detail = (device, node) => {
+  const fallback = node.kind === 'source' ? 'Input device' : 'Output device'
+  if (device === null) return fallback
+  const detail = unique_join(profile_label(device), port_label(device, direction_of(node)))
+  return detail === '' ? clean_text(device.description) || fallback : detail
+}
+const volume_detail = (state, node) => {
+  const device = device_for(state, node)
+  return device === null ? '' : device_detail(device, node)
+}
+const volume_row = (state, node, target) =>
   item({
-    kind: 'meter',
-    action: mute_action(target),
-    label,
-    detail: route_of(node),
+    kind: 'slider',
+    action: volume_action(target),
+    icon_action: mute_action(target),
+    icon_accessible: node.mute ? `Unmute ${route_of(node)}` : `Mute ${route_of(node)}`,
+    label: route_of(node),
+    detail: volume_detail(state, node),
     icon: glyph_of(node, target),
     trailing: percent_of(node),
     value: clamp_unit(node.percent / 100),
+    max: 1,
     tone: tone_of(node),
     checked: node.mute,
     more: `audio:more-node:${node.id}`,
-    accessible: node.mute ? `Unmute ${label}` : `Mute ${label}`,
+    accessible: `${route_of(node)} volume`,
   })
 const volume_step = (target, delta, label, icon) =>
   item({
@@ -50,24 +87,29 @@ const volume_step = (target, delta, label, icon) =>
     icon,
     tone: 'dim',
   })
-const default_rows = (node, label, target, expanded) => {
+const default_rows = (state, node, target, expanded) => {
   if (node === null) return []
-  const rows = [meter_row(node, label, target)]
+  const rows = [volume_row(state, node, target)]
   return expanded === `node:${node.id}`
     ? [...rows, volume_step(target, -5, 'Volume -5%', '−'), volume_step(target, 5, 'Volume +5%', '+'), back_row()]
     : rows
 }
 const stream_row = (node) =>
   item({
-    kind: 'toggle',
-    action: `audio:stream-mute:${node.id}`,
-    more: `audio:more:${node.id}`,
+    kind: 'slider',
+    action: `audio:stream-volume-set:${node.id}`,
+    icon_action: `audio:stream-mute:${node.id}`,
+    icon_accessible: node.mute ? `Unmute ${stream_label(node)}` : `Mute ${stream_label(node)}`,
     icon: glyph_of(node, 'sink'),
     label: stream_label(node),
     detail: [node.media, node.state_name].filter((part) => part !== '').join(' · '),
     trailing: percent_of(node),
-    checked: !node.mute,
+    value: clamp_unit(node.percent / 100),
+    max: 1,
+    checked: node.mute,
     tone: node.mute || node.corked ? 'dim' : 'text',
+    more: `audio:more:${node.id}`,
+    accessible: `${stream_label(node)} volume`,
   })
 const stream_context = (node) => [
   item({ action: `audio:stream-volume:${node.id}:-5`, label: 'Volume -5%', icon: '−', tone: 'dim' }),
@@ -78,18 +120,20 @@ const stream_rows = (state, expanded) =>
   sort_streams(state.nodes).flatMap((
     node,
   ) => [stream_row(node), ...(expanded === `stream:${node.id}` ? stream_context(node) : [])])
-const device_row = (state, node) =>
-  item({
+const device_row = (state, node) => {
+  const device = device_for(state, node)
+  return item({
     kind: 'radio',
     action: `audio:${node.kind}:${node.id}`,
     more: `audio:more-device:${node.id}`,
     icon: glyph_of(node, node.kind),
     label: route_of(node),
-    detail: node.kind === 'source' ? 'input' : 'output',
+    detail: device_detail(device, node),
     trailing: percent_of(node),
     tone: tone_of(node),
     checked: node.name === (node.kind === 'source' ? state.source : state.sink),
   })
+}
 const devices_row = (state) => {
   const devices = selectable(state)
   const sinks = devices.filter((node) => node.kind === 'sink').length
@@ -97,33 +141,39 @@ const devices_row = (state) => {
   return item({
     action: 'audio:devices',
     more: 'audio:devices',
+    icon: '󰍹',
     label: `Devices (${devices.length})`,
     detail: `${sinks} outputs · ${sources} inputs`,
   })
 }
-const current_profile = (device) =>
-  device.profiles.find((entry) => entry.index === device.profile) ?? null
-const device_header = (device, node) => {
-  const profile = current_profile(device)
-  const port = active_port(device, node.kind === 'source' ? 'input' : 'output')
-  return item({
+const device_header = (device, node) =>
+  item({
     kind: 'label',
+    icon: glyph_of(node, node.kind),
     label: route_of(node),
-    detail: profile === null ? '' : profile.description || profile.name,
-    trailing: port === null ? '' : port.description || port.name,
+    detail: unique_join(device.description, profile_label(device), port_label(device, direction_of(node))),
+    trailing: percent_of(node),
+    tone: tone_of(node),
   })
-}
 const profile_rows = (device) =>
   device.profiles.slice(0, 10).map((profile) =>
     item({
       kind: 'radio',
       action: `audio:profile:${device.id}:${profile.index}`,
       label: profile.description || profile.name,
-      detail: profile.available === 'no' ? 'unavailable' : '',
+      detail: profile.available === 'no'
+        ? 'unavailable'
+        : profile.name !== '' && profile.name !== (profile.description || profile.name)
+        ? profile.name
+        : '',
       checked: profile.index === device.profile,
       disabled: profile.available === 'no',
     })
   )
+const port_detail = (port) =>
+  port.name !== '' && port.name !== (port.description || port.name)
+    ? port.name
+    : `${capitalized(port.direction)} port`
 const port_rows = (device) =>
   device.ports.filter((port) => port.available !== 'no' && port.active !== true).slice(0, 8)
     .map((port) =>
@@ -131,7 +181,7 @@ const port_rows = (device) =>
         kind: 'radio',
         action: `audio:port:${device.id}:${port.index}`,
         label: port.description || port.name,
-        detail: `${port.direction} port`,
+        detail: port_detail(port),
       })
     )
 const device_sections = (state, expanded) => {
@@ -142,11 +192,11 @@ const device_sections = (state, expanded) => {
   if (node === null || device === null) return null
   const header = device_header(device, node)
   const view = match[2] ?? ''
-  if (view === 'profiles') return [section('', [header, ...profile_rows(device), back_row(UP)])]
-  if (view === 'ports') return [section('', [header, ...port_rows(device), back_row(UP)])]
+  if (view === 'profiles') return [section('Profiles', [header, ...profile_rows(device), back_row(UP)])]
+  if (view === 'ports') return [section('Ports', [header, ...port_rows(device), back_row(UP)])]
   const profile = current_profile(device)
-  const port = active_port(device, node.kind === 'source' ? 'input' : 'output')
-  return [section('', [
+  const port = active_port(device, direction_of(node))
+  return [section('Device', [
     header,
     item({
       action: `audio:device-profiles:${node.id}`,
@@ -161,36 +211,70 @@ const device_sections = (state, expanded) => {
     back_row(UP),
   ])]
 }
-const body_sections = (state, expanded) => {
+const empty_row = (label, detail, icon = '󰝟') =>
+  item({ kind: 'label', label, detail, icon, tone: 'dim' })
+const volume_section = (state, title, node, target, expanded) => {
+  if (node === null) {
+    const kind = target === 'source' ? 'input' : 'output'
+    return section(title, [empty_row(`No ${kind} device`, 'Choose one in Devices', glyph_of({ mute: true }, target))])
+  }
+  return section(title, default_rows(state, node, target, expanded))
+}
+const applications_section = (state, expanded) => {
   const streams = stream_rows(state, expanded)
+  const rows = streams.length === 0
+    ? [empty_row('No applications playing', 'Active audio streams appear here', '󰝚')]
+    : streams
+  return section('Applications', rows)
+}
+const has_audio = (state) =>
+  selectable(state).length > 0 || sort_streams(state.nodes).length > 0 ||
+  default_sink(state) !== null || default_source(state) !== null
+const body_sections = (state, expanded) => {
   const devices = selectable(state)
   return [
-    section('', default_rows(default_sink(state), 'Output', 'sink', expanded)),
-    section('', default_rows(default_source(state), 'Input', 'source', expanded)),
-    ...(streams.length === 0 ? [] : [section('Streams', streams)]),
-    section('', devices.length === 0 ? [] : [devices_row(state)]),
-  ].filter((entry) => entry.items.length > 0)
+    volume_section(state, 'Output', default_sink(state), 'sink', expanded),
+    volume_section(state, 'Input', default_source(state), 'source', expanded),
+    applications_section(state, expanded),
+    ...(devices.length === 0 ? [] : [section('Devices', [devices_row(state)])]),
+  ]
+}
+const devices_sections = (state) => {
+  const devices = selectable(state)
+  const rows = devices.length === 0
+    ? [empty_row('No devices', 'No outputs or inputs found', '󰝟')]
+    : devices.map((node) => device_row(state, node))
+  return [section('Devices', [...rows, back_row()])]
 }
 const view_sections = (state, expanded) => {
-  if (expanded === 'devices') {
-    return [section('', [...selectable(state).map((node) => device_row(state, node)), back_row()])]
-  }
-  return device_sections(state, expanded) ?? body_sections(state, expanded)
+  if (expanded === 'devices') return devices_sections(state)
+  const device = device_sections(state, expanded)
+  if (device !== null) return device
+  return has_audio(state) ? body_sections(state, expanded) : []
 }
 const subtitle_of = (state) => {
   const sink = default_sink(state)
   if (sink === null) return 'no output device'
   return `${route_of(sink)} · ${percent_of(sink)}`
 }
+const text_units = (text) =>
+  [...String(text ?? '')].reduce((sum, char) => sum + (char.codePointAt(0) > 0xff ? 1.8 : 1), 0)
+const section_width = (entry) =>
+  entry.items.reduce((widest, row) => Math.max(widest, text_units(row.label), text_units(row.detail)), 0)
+const menu_width = (sections) => {
+  const widest = sections.reduce((max, entry) => Math.max(max, section_width(entry)), 0)
+  return Math.max(WIDTH_MIN, Math.min(WIDTH_MAX, Math.round(widest * CHAR_WIDTH + WIDTH_OVERHEAD)))
+}
 export const audio_menu = (state, { failure = '', expanded = '' } = {}) => {
   const sections = []
-  if (failure !== '') sections.push(section('', [item({ kind: 'label', label: failure, tone: 'bad' })]))
+  if (failure !== '') sections.push(section('', [item({ kind: 'label', icon: '󰅚', label: failure, tone: 'bad' })]))
   const body = view_sections(state, expanded)
   if (body.length === 0) {
     sections.push(section('', [item({
       kind: 'label',
+      icon: '󰝟',
       label: 'No audio devices',
-      detail: 'no outputs or inputs found',
+      detail: 'No outputs or inputs found',
       tone: 'dim',
     })]))
   }
@@ -199,7 +283,7 @@ export const audio_menu = (state, { failure = '', expanded = '' } = {}) => {
     title: TITLE,
     subtitle: subtitle_of(state),
     icon: ICON,
-    width: WIDTH,
+    width: menu_width(sections),
     sections,
   })
 }

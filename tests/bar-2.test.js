@@ -22,6 +22,7 @@ import { create_engine } from '../src/bar/engine.js'
 import { create_bar } from '../src/bar/index.js'
 import { create_shader_surface, write_params } from '../src/bar/gpu.js'
 import { DEFAULT_THEME, mix, palette_of } from '../src/bar/theme.js'
+import { gauge_half, gauge_radius } from '../src/bar/geometry.js'
 import { focused_title, i3_frame, workspace_of } from '../src/bar/i3.js'
 import { DEFAULT_CONFIG, normalize_config, parse_config, sample_config } from '../src/bar/config.js'
 import { u32_at } from 'rt:x11/wire.js'
@@ -219,6 +220,11 @@ await test('a provider level draws a subtle ring behind its own icon', () => {
   assert.equal(draws.rings.length, 2)
   assert.deepEqual(draws.rings[0].color, palette.good, 'the element tone overrides the ramp')
   assert.deepEqual(draws.rings[1].color, palette.bad, '0.9 is on the bad end of the ramp')
+  assert.ok(
+    draws.rings.every((ring) => ring.radius === gauge_radius(24) && ring.half === gauge_half(24)),
+    'provider rings are exact analogues of the sensor gauges',
+  )
+  assert.ok(draws.rings.every((ring) => ring.y === 24 / 2 - 0.5), 'rings share the sensor gauge centreline')
   assert.ok(draws.rings.every((ring) => ring.half < ring.radius), 'the ring is a thin arc, not a disc')
   assert.ok(draws.rings.every((ring) => ring.value >= 0 && ring.value <= 1))
 })
@@ -246,6 +252,8 @@ await test('provider rings share one badge radius and stay inside the right padd
   assert.equal(draws.rings.length, 3, 'audio, net and energy carry a ring; bluetooth has no level')
   const first = draws.rings[0]
   assert.ok(draws.rings.every((ring) => ring.radius === first.radius && ring.half === first.half), 'one badge size')
+  assert.equal(first.radius, gauge_radius(61), 'HiDPI provider rings use the sensor gauge radius')
+  assert.equal(first.half, gauge_half(61), 'HiDPI provider rings use the sensor gauge stroke')
   for (const ring of draws.rings) {
     assert.ok(ring.x - ring.radius - ring.half >= 0, 'the ring stays on the bar')
     assert.ok(ring.x + ring.radius + ring.half <= layout.right_limit, 'the ring clears the right padding')

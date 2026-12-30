@@ -1,5 +1,15 @@
 import { text_of } from './value.js'
-const KINDS = Object.freeze(['action', 'radio', 'toggle', 'meter', 'label', 'input', 'secret', 'select'])
+export const KINDS = Object.freeze([
+  'action',
+  'radio',
+  'toggle',
+  'meter',
+  'slider',
+  'label',
+  'input',
+  'secret',
+  'select',
+])
 export const TONES = Object.freeze(['accent', 'text', 'dim', 'violet', 'good', 'warn', 'bad'])
 export const FIELD_KINDS = Object.freeze(['input', 'secret', 'select'])
 const ID_SHAPE = /^[a-z][a-z0-9-]*$/
@@ -35,13 +45,26 @@ const options_of = (raw) =>
       })
     ))
     : EMPTY_OPTIONS
-const value_of = (raw) => (FIELD_KINDS.includes(raw.kind) ? text_of(raw.value) : optional_unit(raw.value))
+const slider_max = (raw) => {
+  const max = Number(raw.max)
+  return Number.isFinite(max) && max > 0 ? max : 1
+}
+const slider_value = (raw, max) => {
+  const value = Number(raw.value)
+  return Number.isFinite(value) ? Math.max(0, Math.min(max, value)) : 0
+}
+const value_of = (raw, kind, max) => {
+  if (FIELD_KINDS.includes(kind)) return text_of(raw.value)
+  return kind === 'slider' ? slider_value(raw, max) : optional_unit(raw.value)
+}
 const section_of = (entry) =>
   Array.isArray(entry) ? section('', entry) : section(entry?.title ?? '', entry?.items ?? [])
 const submenu_of = (raw) => !Array.isArray(raw) || raw.length === 0 ? EMPTY_OPTIONS : Object.freeze(raw.map(section_of))
 export const normalize_item = (raw = {}) => {
+  const kind = KINDS.includes(raw.kind) ? raw.kind : 'action'
+  const max = kind === 'slider' ? slider_max(raw) : undefined
   const normalized = {
-    kind: KINDS.includes(raw.kind) ? raw.kind : 'action',
+    kind,
     action: text_of(raw.action),
     name: text_of(raw.name),
     label: text_of(raw.label),
@@ -49,13 +72,14 @@ export const normalize_item = (raw = {}) => {
     icon: text_of(raw.icon),
     trailing: text_of(raw.trailing),
     more: text_of(raw.more),
-    value: value_of(raw),
+    value: value_of(raw, kind, max),
     options: options_of(raw.options),
     tone: tone_of(raw.tone),
     checked: optional_flag(raw.checked),
     disabled: raw.disabled === true,
   }
-  for (const key of ['image', 'mnemonic', 'accessible']) {
+  if (max !== undefined) normalized.max = max
+  for (const key of ['image', 'mnemonic', 'accessible', 'icon_action', 'icon_accessible']) {
     const value = text_of(raw[key])
     if (value !== '') normalized[key] = value
   }
@@ -72,7 +96,7 @@ export const menu = (raw = {}) => {
     title: text_of(raw.title),
     subtitle: text_of(raw.subtitle),
     icon: text_of(raw.icon),
-    width: Math.max(220, Math.min(420, Number(raw.width) || 320)),
+    width: Math.max(220, Math.min(640, Number(raw.width) || 320)),
     sections: Object.freeze(sections.map(section_of)),
   })
 }

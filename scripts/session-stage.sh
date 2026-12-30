@@ -136,14 +136,13 @@ EOF
 # Stage 1 only: the greeter runs outside the chroot, so its imports have to
 # live in the initramfs root even when the desktop rootfs is a disk image.
 stage_greeter() {
-    mkdir -p "$STAGE/usr/lib/dominux/scripts" "$STAGE/usr/lib/dominux/tools/dm"
+    mkdir -p "$STAGE/usr/lib/dominux/scripts"
     cp "$PROJECT/scripts/session-greeter.js" "$STAGE/usr/lib/dominux/scripts/session-greeter.js"
     cp "$PROJECT/scripts/session-fontprobe.js" "$STAGE/usr/lib/dominux/scripts/session-fontprobe.js"
-    cp "$PROJECT/tools/dm/xauth.js" "$STAGE/usr/lib/dominux/tools/dm/xauth.js"
-    cp "$PROJECT/tools/dm/users.js" "$STAGE/usr/lib/dominux/tools/dm/users.js"
+    rm -rf "$STAGE/usr/lib/dominux/tools"
+    cp -R "$PROJECT/tools" "$STAGE/usr/lib/dominux/tools"
     chmod 0644 "$STAGE/usr/lib/dominux/scripts/session-greeter.js" \
-        "$STAGE/usr/lib/dominux/scripts/session-fontprobe.js" \
-        "$STAGE/usr/lib/dominux/tools/dm/xauth.js" "$STAGE/usr/lib/dominux/tools/dm/users.js"
+        "$STAGE/usr/lib/dominux/scripts/session-fontprobe.js"
 }
 
 # Stage 2: everything the session process needs. The CLI resolves an installed
@@ -170,6 +169,27 @@ stage_runtime() {
     mkdir -p "$DESKTOP/home/dominux"
 }
 
+stage_vm_support() {
+    modules="$(dirname "$JSREX")/modules"
+    if [ -d "$modules" ]; then
+        rm -rf "$STAGE/usr/bin/modules" "$DESKTOP/usr/bin/modules"
+        cp -R "$modules" "$STAGE/usr/bin/modules"
+        cp -R "$modules" "$DESKTOP/usr/bin/modules"
+    fi
+    for root in "$STAGE" "$DESKTOP"; do
+        mkdir -p "$root/usr/lib/dominux/native"
+        cp -L "$PROJECT"/native/libdominux*.so* "$root/usr/lib/dominux/native/"
+    done
+}
+
+stage_software_vk() {
+    for root in "$STAGE" "$DESKTOP"; do
+        file="$root/usr/lib/dominux/src/backend/vulkan.js"
+        [ -f "$file" ] || continue
+        grep -q '0x10005' "$file" && continue
+        sed -i 's/^const card_matches = (device, card) => {$/const card_matches = (device, card) => {\n  if (Number(device.vendorID) === 0x10005 \&\& Number(device.deviceID) === 0) return true/' "$file"
+    done
+}
 
 stage_font() {
     for root in "$STAGE" "$DESKTOP"; do
@@ -291,6 +311,10 @@ stage_pam
 stage_accounts
 stage_greeter
 stage_runtime
+stage_vm_support
+if [ "$CLIENT_ICD" = virtio_icd.json ]; then
+    stage_software_vk
+fi
 stage_font
 stage_clockfix
 stage_webkit

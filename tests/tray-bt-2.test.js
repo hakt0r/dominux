@@ -2,6 +2,7 @@
 // BlueZ interfaces: ObjectManager objects, Properties.Set and Agent1 callbacks.
 
 import { assert, test } from 'test:runner'
+import { error_text } from '../src/tray/bt/error.js'
 import { create_bt } from '../src/tray/bt/index.js'
 import {
   ADAPTER_IFACE,
@@ -16,10 +17,12 @@ import {
   by_action,
   by_more,
   create_bus,
+  device_props,
   dialog_item,
   flat,
   KEYBOARD,
   KEYBOARD_PATH,
+  managed,
   MOUSE,
   MOUSE_PATH,
   named,
@@ -183,6 +186,33 @@ await test('RequestConfirmation and AuthorizeService answer with an empty body',
   assert.equal(answer.replySerial, 41)
   assert.equal(answer.signature, '')
   assert.deepEqual(answer.body, [])
+})
+
+await test('error text hides the D-Bus service name', () => {
+  const failed = Object.assign(new Error('org.bluez.Error.Failed: adapter busy'), {
+    name: 'org.bluez.Error.Failed',
+  })
+  assert.equal(error_text(failed), 'adapter busy')
+  assert.equal(error_text('org.bluez.Error.Unknown: nope'), 'nope')
+  assert.equal(error_text('org.bluez.Error.Unknown'), 'Bluetooth error')
+  assert.equal(error_text(failed).toLowerCase().includes('bluez'), false)
+})
+
+await test('a long device name widens the menu within its cap', async () => {
+  const address = '44:44:44:44:44:99'
+  const name = 'A very long Bluetooth headset name that cannot fit'
+  const objects = managed()
+  objects.set(`/org/bluez/hci0/dev_44_44_44_44_44_99`, new Map([[
+    DEVICE_IFACE,
+    device_props({ address, name, icon: 'audio-headset', connected: true, paired: true }),
+  ]]))
+  const { provider } = await setup({ bus: create_bus({ objects }) })
+  const model = provider.menu()
+  const row = by_more(model, `bt:more:${address}`)
+  assert.equal(row.label, name)
+  assert.ok(model.width > 320, `menu widens for long names, got ${model.width}`)
+  assert.ok(model.width <= 420, `menu stays within the width cap, got ${model.width}`)
+  assert.equal(JSON.stringify(model).toLowerCase().includes('bluez'), false)
 })
 
 await test('create_bt exposes the tray contract', () => {

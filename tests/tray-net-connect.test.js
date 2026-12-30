@@ -225,5 +225,6 @@ await test('a failing connect surfaces NetworkManager text and never throws', as
 
   const label = rows(provider.menu()).find((entry) => entry.kind === 'label' && entry.tone === 'bad')
   assert.ok(label.label.includes('no carrier'))
+  assert.equal(label.label.includes('org.freedesktop'), false)
   assert.equal(adds(bus).length, 1)
 })

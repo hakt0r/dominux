@@ -185,6 +185,62 @@ await test('the context menu owns per-network actions and adds at most five rows
   assert.ok(rows(model).length - collapsed.length <= 5, `context adds ${rows(model).length - collapsed.length} rows`)
 })
 
+await test('details report status, address, security, band and signal', async () => {
+  const provider = create_net({ bus: wifi_fixture() })
+  await provider.refresh(0)
+  await provider.act('net:details:Home')
+  const model = provider.menu()
+  assert.equal(model.subtitle, 'Details')
+  const detail = rows(model)
+  assert.equal(detail.find((entry) => entry.label === 'Status').trailing, 'Connected')
+  assert.equal(detail.find((entry) => entry.label === 'IP address').detail, '192.168.1.42')
+  assert.equal(detail.find((entry) => entry.label === 'Security').trailing, 'WPA2')
+  assert.equal(detail.find((entry) => entry.label === 'Band').trailing, '5 GHz')
+  assert.equal(detail.find((entry) => entry.kind === 'meter').value, 0.72)
+  assert.ok(by_action(model, 'nav:back'))
+})
+
+await test('long network names widen the menu within its cap and stay readable', async () => {
+  const name = 'The Very Long Coffee Shop Guest Network Name'
+  const bus = fake_bus({
+    properties: new Map([
+      [NM, manager()],
+      [device(1), wifi_device()],
+      [`${device(1)}|${WIRELESS}`, wireless()],
+      [ip4(1), address()],
+      [ap(1), access_point({ Ssid: bytes(name) })],
+      [ap(2), access_point({ Ssid: bytes('Neighbour'), Strength: 40, Frequency: 2437 })],
+      [active(1), active_connection({ Id: name })],
+    ]),
+  })
+  const provider = create_net({ bus })
+  await provider.refresh(0)
+  const model = provider.menu()
+  const row = rows(model).find((entry) => entry.kind === 'label' && entry.label === name)
+  assert.ok(row !== undefined)
+  assert.ok(model.width > 340, `menu widens for long names, got ${model.width}`)
+  assert.ok(model.width <= 420, `menu stays within the width cap, got ${model.width}`)
+  await provider.act('net:details:' + name)
+  assert.ok(rows(provider.menu()).some((entry) => entry.label === 'IP address'))
+})
+
+await test('an empty scan list explains itself and still offers a rescan', async () => {
+  const bus = fake_bus({
+    properties: new Map([
+      [NM, manager({ ActiveConnections: [], PrimaryConnection: '/', WirelessEnabled: true })],
+      [device(1), wifi_device({ State: 30, ActiveConnection: '/', Ip4Config: '/' })],
+      [`${device(1)}|${WIRELESS}`, wireless({ AccessPoints: [], ActiveAccessPoint: '/' })],
+    ]),
+  })
+  const provider = create_net({ bus })
+  await provider.refresh(0)
+  assert.ok(by_action(provider.menu(), 'net:expand:networks'))
+  await provider.act('net:expand:networks')
+  const model = provider.menu()
+  assert.ok(rows(model).some((entry) => entry.kind === 'label' && entry.label === 'No networks found'))
+  assert.ok(by_action(model, 'wifi:rescan'))
+})
+
 await test('a context menu exists for an unsaved neighbour too', async () => {
   const provider = create_net({ bus: wifi_fixture() })
   await provider.refresh(0)

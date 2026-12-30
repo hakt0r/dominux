@@ -50,7 +50,7 @@ await test('the picked child and QueryTree agree, so a frame walk reaches the re
   assert.equal(wm.closed, false, 'the window manager survives')
 })
 
-await test('grab and ungrab emit Grab and Ungrab crossings and suppress physical ones', () => {
+await test('grab and ungrab emit Grab and Ungrab crossings while a core grab masks physical ones', () => {
   const { state, client, other, target } = scene()
   const outside = add_window(state, other, other.base | 6, { x: 400, y: 100 })
   const observer = add_observer(state)
@@ -64,12 +64,12 @@ await test('grab and ungrab emit Grab and Ungrab crossings and suppress physical
   assert.deepEqual(crossings(observer), [
     { type: EVENT.LeaveNotify, detail: NOTIFY_DETAIL.Ancestor, event: target.id, child: 0, mode: NOTIFY_MODE.Grab },
     { type: EVENT.EnterNotify, detail: NOTIFY_DETAIL.Inferior, event: ROOT_WINDOW, child: 0, mode: NOTIFY_MODE.Grab },
-  ], 'the grab warps logically from the target to the grab window')
-  assert.equal(state.input.pointer.window, ROOT_WINDOW, 'the tracked pointer window becomes the grab window')
+  ], 'the grab crosses from the physical window to the grab window')
+  assert.equal(state.input.pointer.window, target.id, 'the pointer still tracks the physical window under the grab')
 
   motion(state, 450, 150)
-  assert.deepEqual(crossings(observer), [], 'motion over another window while grabbed emits no crossing')
-  assert.equal(state.input.pointer.window, ROOT_WINDOW, 'the grab keeps the logical pointer window')
+  assert.deepEqual(crossings(observer), [], 'the core grab mask omits Enter and Leave')
+  assert.equal(state.input.pointer.window, outside.id, 'motion follows the physical window under the grab')
 
   ungrab(state, client)
   assert.deepEqual(crossings(observer), [
@@ -81,8 +81,8 @@ await test('grab and ungrab emit Grab and Ungrab crossings and suppress physical
       mode: NOTIFY_MODE.Ungrab,
     },
     { type: EVENT.EnterNotify, detail: NOTIFY_DETAIL.Ancestor, event: outside.id, child: 0, mode: NOTIFY_MODE.Ungrab },
-  ], 'ungrab restores the physical window with Ungrab crossings')
-  assert.equal(state.input.pointer.window, outside.id, 'the tracked pointer returns to the physical window')
+  ], 'ungrab crosses back to the physical window')
+  assert.equal(state.input.pointer.window, outside.id, 'the tracked pointer stays on the physical window')
 })
 
 await test('releasing a closed client grab emits Ungrab crossings back to the physical window', () => {

@@ -24,6 +24,7 @@
 #include <sys/syscall.h>
 #include <sys/time.h>
 #include <sys/un.h>
+#include <time.h>
 #include <unistd.h>
 #include <webkit2/webkit2.h>
 
@@ -49,6 +50,8 @@ struct dx_job {
     int y;
     int width;
     int height;
+    int sync;
+    unsigned long sync_seq;
     struct dx_job *next;
 };
 
@@ -91,6 +94,16 @@ extern int dx_snapshot_busy;
 extern int dx_snapshot_dirty;
 extern int dx_window_width;
 extern int dx_window_height;
+extern int dx_window_x;
+extern int dx_window_y;
+extern int dx_target_width;
+extern int dx_target_height;
+extern int dx_pending_geometry;
+extern int dx_pending_x;
+extern int dx_pending_y;
+extern int dx_pending_width;
+extern int dx_pending_height;
+extern int dx_reload_pending;
 extern int dx_view_width;
 extern int dx_view_height;
 extern char *dx_document_html;
@@ -131,6 +144,8 @@ int dx_try_argb(GtkWidget *window);
 void dx_prefetch_window(const struct dx_job *job);
 int dx_window_visible(void);
 void dx_apply_geometry(int x, int y, int width, int height);
+void dx_apply_visible_geometry(int x, int y, int width, int height);
+void dx_commit_geometry(void);
 void dx_place_window(int x, int y, int width, int height);
 void dx_show_window(const struct dx_job *job);
 void dx_show_now(void);
@@ -160,7 +175,7 @@ void dx_on_snapshot(GObject *source, GAsyncResult *result, gpointer data);
 void dx_surface_store(cairo_surface_t *surface, guint seq);
 void dx_surface_clear(void);
 void dx_shape_sync(void);
-int dx_surface_fits_window(cairo_surface_t *surface);
+int dx_surface_fits_target(cairo_surface_t *surface);
 void dx_present_invalidate(void);
 gboolean dx_on_draw(GtkWidget *widget, cairo_t *cr, gpointer data);
 void dx_frame_capture(int force_full);
@@ -193,6 +208,7 @@ void dx_on_realize(GtkWidget *widget, gpointer data);
 void dx_json_escape(char *out, size_t capacity, const char *text);
 void dx_center_window(int *x, int *y, int width, int height);
 int dx_push_job(enum dx_job_kind kind, const char *html, int x, int y, int width, int height);
+int dx_push_job_wait(enum dx_job_kind kind, const char *html, int x, int y, int width, int height);
 int dx_trace(void);
 int dx_offscreen_fits(int width, int height);
 const char *dx_after_seq(const char *html);

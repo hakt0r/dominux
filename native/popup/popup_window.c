@@ -9,8 +9,9 @@ void dx_apply_job(const struct dx_job *job)
         dx_show_window(job);
         break;
     case DX_JOB_UPDATE:
-        if (dx_trace()) g_printerr("dxpopup: UPDATE %dx%d\n", dx_window_width, dx_window_height);
-        dx_set_document(job->html, dx_window_width, dx_window_height);
+        if (dx_trace()) g_printerr("dxpopup: UPDATE %dx%d\n", dx_target_width, dx_target_height);
+        dx_set_document(job->html, dx_target_width > 0 ? dx_target_width : dx_window_width,
+                        dx_target_height > 0 ? dx_target_height : dx_window_height);
         break;
     case DX_JOB_MOVE:
         dx_place_window(job->x, job->y, job->width, job->height);
@@ -82,13 +83,14 @@ void dx_show_window(const struct dx_job *job)
         width = dx_window_width;
         height = dx_window_height;
     }
+    dx_pending_geometry = 0;
     dx_apply_geometry(job->x, job->y, width, height);
     /* Realised, not mapped: the client needs the popup's XID before a frame can
        be announced, and the window must stay uncomposited until that Present
        lands. Realising here lets the first snapshot be announced at once
        instead of after the 250 ms show fallback. */
     if (!gtk_widget_get_realized(dx_window)) gtk_widget_realize(dx_window);
-    if (!fresh && dx_surface != NULL && dx_surface_fits_window(dx_surface)) {
+    if (!fresh && dx_surface != NULL && dx_surface_fits_target(dx_surface)) {
         if (dx_trace())
             g_printerr("dxpopup: OPEN resident %dx%d seq=%u\n", dx_window_width, dx_window_height, dx_surface_seq);
         dx_show_now();
@@ -121,7 +123,7 @@ void dx_show_now(void)
     /* Realised, not mapped: the client needs the XID to present into, and the
        window must not be composited before that Present lands. */
     if (!gtk_widget_get_realized(dx_window)) gtk_widget_realize(dx_window);
-    if (!dx_surface_fits_window(dx_surface)) {
+    if (!dx_surface_fits_target(dx_surface)) {
         /* The accepted snapshot belongs to another layout. Presenting it would
            put a scaled or truncated frame on screen, so wait for one this
            window can show instead. */
@@ -135,8 +137,8 @@ void dx_show_now(void)
     /* A remapped window has no retained pixels below or above a partial band.
        A prefetch already captured this surface; copying it again would put a
        full-frame memcpy back on the click path. */
-    if (!dx_frame_changed || dx_frame_seq != dx_surface_seq || dx_frame_width != dx_window_width ||
-        dx_frame_height != dx_window_height)
+    if (!dx_frame_changed || dx_frame_seq != dx_surface_seq || dx_frame_width != dx_target_width ||
+        dx_frame_height != dx_target_height)
         dx_frame_capture(1);
     dx_frame_announce();
     if (dx_presented && !dx_window_visible()) {
@@ -201,40 +203,117 @@ void dx_apply_geometry(int x, int y, int width, int height)
     gtk_widget_set_size_request(GTK_WIDGET(dx_view), width, height);
     gtk_widget_queue_resize(GTK_WIDGET(dx_view));
     gtk_window_move(GTK_WINDOW(dx_window), x, y);
-    if (width != dx_window_width || height != dx_window_height) {
-        dx_window_width = width;
-        dx_window_height = height;
-        dx_present_invalidate();
+    dx_window_x = x;
+    dx_window_y = y;
+    dx_window_width = width;
+    dx_window_height = height;
+    dx_target_width = width;
+    dx_target_height = height;
+    dx_pending_geometry = 0;
+    dx_reload_pending = 0;
+    dx_present_invalidate();
+}
+
+void dx_apply_visible_geometry(int x, int y, int width, int height)
+{
+    GdkWindow *gdk;
+
+    if (dx_window == NULL || dx_area == NULL) return;
+    if (width <= 0) width = 1;
+    if (height <= 0) height = 1;
+    if (x < 0 && y < 0) dx_center_window(&x, &y, width, height);
+    gtk_widget_set_size_request(dx_area, width, height);
+    gtk_window_resize(GTK_WINDOW(dx_window), width, height);
+    gtk_window_move(GTK_WINDOW(dx_window), x, y);
+    gdk = gtk_widget_get_window(dx_window);
+    if (gdk != NULL) {
+        gdk_window_move_resize(gdk, x, y, width, height);
+        gdk_display_flush(gdk_window_get_display(gdk));
     }
+    dx_window_x = x;
+    dx_window_y = y;
+    dx_window_width = width;
+    dx_window_height = height;
+    dx_target_width = width;
+    dx_target_height = height;
+}
+
+void dx_commit_geometry(void)
+{
+    int x = dx_pending_x;
+    int y = dx_pending_y;
+    int width = dx_pending_width;
+    int height = dx_pending_height;
+
+    if (dx_window == NULL || dx_surface == NULL || !dx_surface_fits_target(dx_surface)) return;
+    dx_pending_geometry = 0;
+    dx_apply_visible_geometry(x, y, width, height);
+    dx_shape_sync();
+    if (dx_window_visible()) dx_catcher_show();
+    if (dx_trace())
+        g_printerr("dxpopup: COMMIT %dx%d at %d,%d\n", width, height, x, y);
+}
+
+static gboolean dx_reload_idle_cb(gpointer data)
+{
+    (void)data;
+    if (!dx_reload_pending) return G_SOURCE_REMOVE;
+    dx_reload_pending = 0;
+    if (dx_document_html != NULL) dx_load_html(dx_document_html);
+    return G_SOURCE_REMOVE;
 }
 
 void dx_place_window(int x, int y, int width, int height)
 {
-    int changed = width != dx_window_width || height != dx_window_height;
+    int size_changed;
+    int same_window;
 
-    dx_apply_geometry(x, y, width, height);
-    if (changed && dx_document_html != NULL) {
-        /* The hidden WebView does not reflow to a new request; rebuild it at the
-           final size and reload the same document so the snapshot can fit. */
-        dx_rebuild_offscreen(width, height);
+    if (width <= 0 || height <= 0) return;
+    if (dx_pending_geometry && x == dx_pending_x && y == dx_pending_y && width == dx_pending_width &&
+        height == dx_pending_height) {
+        dx_commit_geometry();
+        return;
+    }
+    if (!dx_pending_geometry && x == dx_window_x && y == dx_window_y && width == dx_window_width &&
+        height == dx_window_height) {
+        if (dx_trace()) g_printerr("dxpopup: MOVE %dx%d (unchanged)\n", width, height);
+        return;
+    }
+    size_changed = width != dx_target_width || height != dx_target_height;
+    same_window = width == dx_window_width && height == dx_window_height;
+    dx_pending_geometry = 1;
+    dx_pending_x = x;
+    dx_pending_y = y;
+    dx_pending_width = width;
+    dx_pending_height = height;
+    if (size_changed) {
+        dx_target_width = width;
+        dx_target_height = height;
+        if (!dx_offscreen_fits(width, height))
+            dx_rebuild_offscreen(width, height);
+        else
+            dx_surface_clear();
         dx_document_width = width;
         dx_document_height = height;
-        dx_load_html(dx_document_html);
-    }
-    if (dx_pending_show == 2) {
-        dx_show_ready = 1;
-        dx_snapshot_retries = 0;
-    }
-    if (changed || dx_pending_show != 0) {
-        /* Only a snapshot asked for after this resize may be painted; anything
-           already in flight belongs to the old layout. */
         dx_accept_seq = dx_snapshot_seq + 1;
+        if (x == dx_window_x && y == dx_window_y && width == dx_window_width && height == dx_window_height)
+            dx_pending_geometry = 0;
+        /* An update queued straight after the move supersedes the old document;
+           reloading it first would publish a frame of stale content. */
+        dx_reload_pending = 1;
+        g_idle_add_full(G_PRIORITY_DEFAULT_IDLE + 10, dx_reload_idle_cb, NULL, NULL);
+        if (dx_pending_show == 2) {
+            dx_show_ready = 1;
+            dx_snapshot_retries = 0;
+        }
         if (dx_trace())
-            g_printerr("dxpopup: MOVE %dx%d changed=%d ready=%d accept>=%u\n", width, height, changed, dx_show_ready,
-                       dx_accept_seq);
-        g_idle_add(dx_snapshot_idle, NULL);
-    } else if (dx_trace())
-        g_printerr("dxpopup: MOVE %dx%d (layout unchanged)\n", width, height);
+            g_printerr("dxpopup: MOVE target %dx%d at %d,%d ready=%d accept>=%u\n", width, height, x, y,
+                       dx_show_ready, dx_accept_seq);
+        return;
+    }
+    if (same_window) dx_commit_geometry();
+    else if (dx_trace())
+        g_printerr("dxpopup: MOVE pending %dx%d at %d,%d\n", width, height, x, y);
 }
 
 void dx_hide_window(void)
@@ -253,6 +332,14 @@ void dx_hide_window(void)
     }
     dx_ungrab_seat();
     if (dx_window != NULL) gtk_widget_hide(dx_window);
+    dx_reload_pending = 0;
+    if (dx_pending_geometry) {
+        dx_pending_geometry = 0;
+        dx_target_width = dx_window_width;
+        dx_target_height = dx_window_height;
+        dx_document_width = 0;
+        dx_document_height = 0;
+    }
     dx_restore_focus();
     dx_closing = 0;
     pthread_mutex_lock(&dx_lock);
@@ -327,6 +414,16 @@ void dx_destroy_all(void)
     dx_snapshot_dirty = 0;
     dx_window_width = 0;
     dx_window_height = 0;
+    dx_window_x = 0;
+    dx_window_y = 0;
+    dx_target_width = 0;
+    dx_target_height = 0;
+    dx_pending_geometry = 0;
+    dx_pending_x = 0;
+    dx_pending_y = 0;
+    dx_pending_width = 0;
+    dx_pending_height = 0;
+    dx_reload_pending = 0;
     dx_view_width = 0;
     dx_view_height = 0;
     dx_snapshot_seq += 1;

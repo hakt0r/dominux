@@ -76,8 +76,10 @@ const SNAPSHOT = {
 }
 
 const rows = (model) => model.sections.flatMap((entry) => entry.items)
-const row_of = (model, action) => rows(model).find((entry) => entry.action === action) ?? null
-const meter_of = (model, label) => rows(model).find((entry) => entry.kind === 'meter' && entry.label === label)
+const row_of = (model, action) =>
+  rows(model).find((entry) => entry.action === action || entry.icon_action === action) ?? null
+const slider_of = (model, action) =>
+  rows(model).find((entry) => entry.kind === 'slider' && entry.action === action) ?? null
 const failure_of = (model) => rows(model).find((entry) => entry.kind === 'label' && entry.tone === 'bad') ?? null
 
 const backend_of = (options = {}) => {
@@ -194,7 +196,7 @@ test('switching the default sink calls set_default with the node name', async ()
   calls.length = 0
   await provider.act('audio:sink:61')
   assert.deepEqual(calls, [['default', 'hdmi', false]])
-  assert.equal(meter_of(provider.menu(), 'Output').detail, 'HDMI')
+  assert.equal(slider_of(provider.menu(), 'audio:volume-set').label, 'HDMI')
   assert.equal(row_of(provider.menu(), 'audio:mute').checked, true)
   assert.equal(called(calls, 'poll').length, 0)
 })
@@ -222,7 +224,7 @@ test('volume steps use the cubic scale, not raw linear addition', async () => {
   assert.equal(calls[0][0], 'volume')
   assert.equal(calls[0][1], 63)
   assert.ok(Math.abs(calls[0][2] - volume_of(46)) < 1e-9)
-  assert.equal(meter_of(provider.menu(), 'Output').value, 0.46)
+  assert.equal(slider_of(provider.menu(), 'audio:volume-set').value, 0.46)
   await provider.act('audio:more-node:63')
   assert.equal(row_of(provider.menu(), 'audio:volume:5').kind, 'action')
 
@@ -249,7 +251,7 @@ test('per-stream mute and volume address the stream node', async () => {
   calls.length = 0
   await provider.act('audio:stream-mute:70')
   assert.deepEqual(calls, [['mute', 70, true]])
-  assert.equal(row_of(provider.menu(), 'audio:stream-mute:70').checked, false)
+  assert.equal(row_of(provider.menu(), 'audio:stream-mute:70').checked, true)
   calls.length = 0
   await provider.act('audio:stream-volume:70:-10')
   assert.equal(calls[0][0], 'volume')

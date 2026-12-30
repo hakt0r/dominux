@@ -16,6 +16,9 @@ __attribute__((constructor)) static void dx_disable_a11y_bridge(void)
 }
 
 pthread_mutex_t dx_lock = PTHREAD_MUTEX_INITIALIZER;
+pthread_cond_t dx_sync_cond = PTHREAD_COND_INITIALIZER;
+unsigned long dx_sync_queued;
+unsigned long dx_sync_done;
 struct dx_job *dx_jobs_head;
 struct dx_job *dx_jobs_tail;
 int dx_idle_posted;
@@ -54,6 +57,16 @@ int dx_snapshot_busy;
 int dx_snapshot_dirty;
 int dx_window_width;
 int dx_window_height;
+int dx_window_x;
+int dx_window_y;
+int dx_target_width;
+int dx_target_height;
+int dx_pending_geometry;
+int dx_pending_x;
+int dx_pending_y;
+int dx_pending_width;
+int dx_pending_height;
+int dx_reload_pending;
 /* The layout size of the offscreen WebView. A hidden WebView keeps the layout
    it was last shown at, so this is what its snapshots will measure. */
 int dx_view_width;
@@ -170,7 +183,7 @@ int dx_popup_move(int x, int y, int width, int height)
         errno = EINVAL;
         return -1;
     }
-    return dx_push_job(DX_JOB_MOVE, NULL, x, y, width, height);
+    return dx_push_job_wait(DX_JOB_MOVE, NULL, x, y, width, height);
 }
 
 int dx_popup_eval(const char *script)
@@ -277,6 +290,52 @@ int dx_is_open(void)
     return open;
 }
 
+static struct dx_job *dx_job_make(enum dx_job_kind kind, const char *html, int x, int y, int width, int height)
+{
+    struct dx_job *job;
+
+    job = calloc(1, sizeof(*job));
+    if (job == NULL) return NULL;
+    if (html != NULL) {
+        job->html = strdup(html);
+        if (job->html == NULL) {
+            free(job);
+            return NULL;
+        }
+    }
+    job->kind = kind;
+    job->x = x;
+    job->y = y;
+    job->width = width;
+    job->height = height;
+    return job;
+}
+
+static int dx_job_post_locked(struct dx_job *job, int *wait)
+{
+    int post;
+
+    if (dx_jobs_tail == NULL)
+        dx_jobs_head = job;
+    else
+        dx_jobs_tail->next = job;
+    dx_jobs_tail = job;
+    post = !dx_idle_posted;
+    dx_idle_posted = 1;
+    *wait = post;
+    return 0;
+}
+
+static int dx_jobs_posted(int post)
+{
+    if (!post) return 0;
+    if (g_idle_add(dx_on_drain, NULL) != 0) return 0;
+    pthread_mutex_lock(&dx_lock);
+    dx_idle_posted = 0;
+    pthread_mutex_unlock(&dx_lock);
+    return -1;
+}
+
 int dx_push_job(enum dx_job_kind kind, const char *html, int x, int y, int width, int height)
 {
     struct dx_job *job;
@@ -286,34 +345,41 @@ int dx_push_job(enum dx_job_kind kind, const char *html, int x, int y, int width
         errno = EINVAL;
         return -1;
     }
-    job = calloc(1, sizeof(*job));
+    job = dx_job_make(kind, html, x, y, width, height);
     if (job == NULL) return -1;
-    if (html != NULL) {
-        job->html = strdup(html);
-        if (job->html == NULL) {
-            free(job);
-            return -1;
-        }
-    }
-    job->kind = kind;
-    job->x = x;
-    job->y = y;
-    job->width = width;
-    job->height = height;
     pthread_mutex_lock(&dx_lock);
-    if (dx_jobs_tail == NULL)
-        dx_jobs_head = job;
-    else
-        dx_jobs_tail->next = job;
-    dx_jobs_tail = job;
-    post = !dx_idle_posted;
-    dx_idle_posted = 1;
+    dx_job_post_locked(job, &post);
     pthread_mutex_unlock(&dx_lock);
-    if (post && g_idle_add(dx_on_drain, NULL) == 0) {
-        pthread_mutex_lock(&dx_lock);
-        dx_idle_posted = 0;
-        pthread_mutex_unlock(&dx_lock);
+    return dx_jobs_posted(post);
+}
+
+int dx_push_job_wait(enum dx_job_kind kind, const char *html, int x, int y, int width, int height)
+{
+    struct dx_job *job;
+    struct timespec deadline;
+    unsigned long seq;
+    int post;
+
+    if (kind != DX_JOB_CLOSE && kind != DX_JOB_PREFETCH && !dx_is_open()) {
+        errno = EINVAL;
+        return -1;
     }
+    job = dx_job_make(kind, html, x, y, width, height);
+    if (job == NULL) return -1;
+    pthread_mutex_lock(&dx_lock);
+    job->sync = 1;
+    seq = ++dx_sync_queued;
+    job->sync_seq = seq;
+    dx_job_post_locked(job, &post);
+    pthread_mutex_unlock(&dx_lock);
+    if (dx_jobs_posted(post) < 0) return -1;
+    clock_gettime(CLOCK_REALTIME, &deadline);
+    deadline.tv_sec += 5;
+    pthread_mutex_lock(&dx_lock);
+    while (dx_sync_done < seq) {
+        if (pthread_cond_timedwait(&dx_sync_cond, &dx_lock, &deadline) != 0) break;
+    }
+    pthread_mutex_unlock(&dx_lock);
     return 0;
 }
 
@@ -332,6 +398,12 @@ gboolean dx_on_drain(gpointer data)
     while (job != NULL) {
         next = job->next;
         dx_apply_job(job);
+        if (job->sync) {
+            pthread_mutex_lock(&dx_lock);
+            dx_sync_done = job->sync_seq;
+            pthread_cond_broadcast(&dx_sync_cond);
+            pthread_mutex_unlock(&dx_lock);
+        }
         free(job->html);
         free(job);
         job = next;

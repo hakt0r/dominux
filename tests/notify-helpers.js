@@ -94,16 +94,19 @@ const fake_popup = () => {
         closed: false,
         updates: [],
         moves: [],
+        events: [],
         inbox: [],
       }
       record.handle = {
         async update(document) {
           record.updates.push(document)
+          record.events.push('update')
           record.document = document
           return true
         },
         async move(next) {
           record.moves.push(next)
+          record.events.push('move')
           record.x = next.x
           record.y = next.y
           record.width = next.width

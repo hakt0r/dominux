@@ -19,7 +19,14 @@ import {
   patch_autoconnect,
   patch_settings,
 } from './settings.js'
-import { active_connection, best_access_point, profile_for, wifi_devices, wired_devices } from './status.js'
+import {
+  active_connection,
+  best_access_point,
+  error_text,
+  profile_for,
+  wifi_devices,
+  wired_devices,
+} from './status.js'
 import { ACTIVATED, ETHERNET, WIFI } from './types.js'
 const ENCODER = new TextEncoder()
 const DECODER = new TextDecoder()
@@ -27,7 +34,7 @@ const EMPTY = '/'
 const SESSION_PERSIST = 'volatile'
 const SAVED_PERSIST = 'disk'
 const CONNECT = 'wifi:connect'
-const failure = (error) => ({ error: String(error ?? 'network action failed') })
+const failure = (error) => ({ error: error_text(error) })
 const settled = (value) => (value instanceof Error ? failure(value.message) : { refresh: true })
 const bytes = (value) => ENCODER.encode(String(value ?? ''))
 const text = (value) => String(value ?? '')

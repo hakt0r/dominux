@@ -5,6 +5,7 @@ import { create_history } from './history.js'
 import { create_levels } from './levels.js'
 import { bar_model, normalize_icon, notify_of } from './model.js'
 import { bar_draws, bar_layout, MARQUEE_SPEED } from './paint.js'
+import { tooltip_scene } from './tooltip.js'
 import { model_key } from './dirty.js'
 import { gauge_hit } from './geometry.js'
 import { create_sensors } from './sensors.js'
@@ -60,6 +61,7 @@ export const create_bar = async (
     on_element = null,
     on_icon = null,
     text = null,
+    position = 'top',
   } = {},
 ) => {
   if (surface === null || surface === undefined) throw new Error('the bar needs a shader surface')
@@ -73,7 +75,7 @@ export const create_bar = async (
   let model = bar_model({ sensors: EMPTY_SENSORS, now: new Date(clock()), title, theme, elements: initial_elements })
   let revision = model_key(model), active_menu = '', hover_gauge = null, hover_icon = '', last_sample = -Infinity
   let shown_gauges = EMPTY_GAUGES, shown_at = null, layout_revision = -1, layout_dock = null, layout_cache = null
-  let dock_icons = dock_count
+  let dock_icons = dock_count, tooltip_cache = null, tooltip_key = ''
   const adopt = (next) => {
     const key = model_key(next)
     if (key === revision) return false
@@ -117,6 +119,21 @@ export const create_bar = async (
     layout_dock = dock_icons
     return layout_cache
   }
+  const tooltip_of_bar = () => {
+    const key = `${revision}:${dock_icons}:${hover_gauge}:${hover_icon}`
+    if (key === tooltip_key) return tooltip_cache
+    tooltip_key = key
+    tooltip_cache = tooltip_scene({
+      atlas,
+      layout: layout_of(),
+      model,
+      palette: engine.palette,
+      width: engine.width,
+      height: engine.height,
+      position,
+    })
+    return tooltip_cache
+  }
   const hit_test = (x, y) => {
     const layout = layout_of(), notify = layout.notify
     if (notify !== null && x >= notify.x && x < notify.x + notify.width) return { kind: 'provider', id: 'notify' }
@@ -155,6 +172,7 @@ export const create_bar = async (
     hover,
     click,
     layout: layout_of,
+    tooltip: tooltip_of_bar,
     dock_rect() {
       const dock = layout_of().dock
       return dock.width > 0 ? { x: dock.x, width: dock.width } : null

@@ -145,6 +145,10 @@ int dx_build_window(int width, int height)
     dx_window = window;
     dx_window_width = width;
     dx_window_height = height;
+    dx_target_width = width;
+    dx_target_height = height;
+    dx_pending_geometry = 0;
+    dx_reload_pending = 0;
     dx_motion_x = -1;
     dx_motion_y = -1;
     return 0;
@@ -189,6 +193,7 @@ void dx_set_document(const char *html, int width, int height)
     char *copy;
 
     if (html == NULL) return;
+    dx_reload_pending = 0;
     dx_fit_offscreen(width, height);
     copy = strdup(html);
     if (copy != NULL) {

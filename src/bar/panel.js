@@ -18,6 +18,7 @@ import { create_theme_resolver } from '../icon/theme.js'
 import { resolve_roles } from './roles.js'
 import { backend_icons_of, create_backend_watcher, tray_mode_of } from './tray.js'
 import { create_presenter } from './present.js'
+import { create_tooltip_window } from './tooltip-window.js'
 import { create_hover_warm } from './hover.js'
 import { create_host } from '../tray/host.js'
 import { sleep } from '../tray/sleep.js'
@@ -67,6 +68,14 @@ export const create_panel = async (
     await surface.close()
     return 1
   }
+  const overlay = await create_tooltip_window({
+    connection: surface.connection,
+    id_base: surface.id_base,
+    root: surface.root,
+    depth: surface.depth,
+  }).catch(the_error)
+  if (overlay instanceof Error) console.error(`dominux bar: tooltip overlay unavailable: ${overlay.message}`)
+  const tooltip = overlay instanceof Error ? null : overlay
   const rect = output === null
     ? { x: 0, y: 0, width: surface.screen_width, height: surface.screen_height }
     : { x: output.x, y: output.y, width: output.width, height: output.height }
@@ -193,6 +202,7 @@ export const create_panel = async (
     dock_width: owns_dock ? config.dock_width : 0,
     on_element: open_element,
     on_icon: open_icon,
+    position: config.position,
   })
   const sync_service = () => {
     const snapshot = tray_backend.state()
@@ -340,6 +350,20 @@ export const create_panel = async (
       await dock.set_active(active !== '')
       await dock.place(bar.dock_rect())
     }
+    if (tooltip !== null) {
+      const scene = active === '' ? bar.tooltip() : null
+      if (scene === null) await tooltip.hide()
+      else {
+        await tooltip.show({
+          x: surface.x + scene.box.x,
+          y: surface.y + scene.box.y,
+          width: scene.box.width,
+          height: scene.box.height,
+          pixels: scene.pixels,
+          key: scene.key,
+        })
+      }
+    }
     const ready = frame_ms === 0 || last_present === 0 || now - last_present >= frame_ms, throttled = !ready
     const drew = throttled ? false : await bar.frame(now / 1000)
     if (drew) {
@@ -361,6 +385,7 @@ export const create_panel = async (
   if (host !== null) await host.close()
   if (online) await bus.close().catch(the_error)
   if (dock !== null) await dock.release()
+  if (tooltip !== null) await tooltip.close()
   await presenter.close().catch(the_error)
   await surface.close()
   stop.dispose?.()

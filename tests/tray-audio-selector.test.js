@@ -71,7 +71,8 @@ const BUILTIN_SNAPSHOT = {
 }
 
 const rows = (model) => model.sections.flatMap((entry) => entry.items)
-const row_of = (model, action) => rows(model).find((entry) => entry.action === action) ?? null
+const row_of = (model, action) =>
+  rows(model).find((entry) => entry.action === action || entry.icon_action === action) ?? null
 
 const selector_options = (overrides = {}) => {
   const calls = { service: [], pipewire: 0 }
@@ -193,7 +194,7 @@ test('the builtin snapshot normalizes defaults, devices, ports, streams and leve
   assert.equal(state.devices[0].ports[1].active, true)
 })
 
-test('the menu header names the device without a footer and the mute control lives on the meter row', () => {
+test('the menu header names the device and the mute control is an icon action on each slider', () => {
   const state = normalize_state(BUILTIN_SNAPSHOT)
   const builtin = audio_menu(state)
   assert.equal(builtin.footer, undefined)
@@ -202,6 +203,7 @@ test('the menu header names the device without a footer and the mute control liv
   assert.equal(row_of(builtin, 'audio:mute:source').checked, false)
   assert.equal(row_of(builtin, 'audio:mute').icon, '󰕾')
   assert.equal(row_of(builtin, 'audio:mute:source').icon, '󰍬')
+  assert.equal(row_of(builtin, 'audio:mute').kind, 'slider')
   assert.equal(audio_menu(state).footer, undefined)
 })
 

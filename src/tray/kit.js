@@ -70,11 +70,31 @@ const meter_ratio = (entry) => {
   return Math.max(0, Math.min(1, ratio))
 }
 const meter_html = (entry) =>
-  entry.kind !== 'meter' && entry.kind !== 'slider'
+  entry.kind !== 'meter' ? '' : `<span class="track"><i style="width:${
+    Math.round(meter_ratio(entry) * 100)
+  }%"></i></span>`
+const slider_html = (entry) => {
+  const ratio = meter_ratio(entry)
+  const percent = Math.round(ratio * 100)
+  const label = entry.accessible || entry.label
+  return `<span class="track slider" data-slider="true" data-action="${escape_html(entry.action)}" data-value="${
+    Number(ratio.toFixed(4))
+  }" data-max="1" data-percent="${percent}" role="slider" tabindex="0" aria-valuemin="0" aria-valuemax="100"
+    aria-valuenow="${percent}" aria-valuetext="${percent}%" aria-label="${escape_html(label)}"${
+    entry.disabled ? ' aria-disabled="true" data-disabled="true"' : ''
+  }><i style="width:${percent}%"></i></span>`
+}
+const icon_button_html = (entry) => {
+  const glyph = icon_html(entry.icon, entry.image)
+  if (entry.icon_action === undefined || entry.icon_action === '') return glyph
+  const label = entry.icon_accessible || entry.accessible || entry.label
+  const pressed = entry.checked === null || entry.checked === undefined
     ? ''
-    : `<span class="track${entry.kind === 'slider' ? ' slider' : ''}"><i style="width:${
-      Math.round(meter_ratio(entry) * 100)
-    }%"></i></span>`
+    : ` aria-pressed="${entry.checked === true}"`
+  return `<button type="button" class="ico-btn" data-action="${
+    escape_html(entry.icon_action)
+  }" aria-label="${escape_html(label)}"${pressed}${entry.disabled ? ' disabled' : ''}>${glyph}</button>`
+}
 const trailing_html = (entry) => (entry.trailing === '' ? '' : `<span class="tr">${escape_html(entry.trailing)}</span>`)
 const badge_html = (entry) => {
   const badge = entry.badge
@@ -116,10 +136,11 @@ const row_html = (entry) => {
   const action = has_submenu && String(entry.action ?? '').startsWith('menu:')
     ? `menu-open:${String(entry.action).slice('menu:'.length)}`
     : entry.action
+  const has_icon_button = entry.icon_action !== undefined && entry.icon_action !== ''
   const inner = [
-    icon_html(entry.icon, entry.image),
+    icon_button_html(entry),
     text_html(entry.label, detail_of(entry)),
-    meter_html(entry),
+    entry.kind === 'slider' ? slider_html(entry) : meter_html(entry),
     trailing_html(entry),
     badge_html(entry),
     marker_html(entry),
@@ -129,18 +150,19 @@ const row_html = (entry) => {
   const common = {
     disabled: entry.disabled,
     'aria-disabled': entry.disabled === true ? 'true' : undefined,
-    'aria-checked': entry.checked,
+    'aria-checked': entry.kind === 'slider' ? undefined : entry.checked,
     'aria-label': entry.accessible,
     'data-disabled': entry.disabled === true ? 'true' : undefined,
     'data-submenu': has_submenu ? 'true' : undefined,
   }
-  if (entry.kind === 'label' || entry.kind === 'meter' || entry.kind === 'slider' || action === '') {
+  if (entry.kind === 'slider') return `<div class="${classes.join(' ')}"${attributes(common)}>${inner}</div>`
+  if (entry.kind === 'label' || entry.kind === 'meter' || action === '') {
     const interactive = entry.kind === 'meter' && action !== '' && !entry.disabled
     return `<div class="${classes.join(' ')}"${action === '' ? '' : ` data-action="${escape_html(action)}"`}${
       interactive ? ' role="button" tabindex="0" data-row="true"' : ''
     }${attributes(common)}>${inner}</div>`
   }
-  if (entry.more !== '') {
+  if (entry.more !== '' || has_icon_button) {
     return `<div class="${classes.join(' ')}" role="button" tabindex="0" data-row="true" data-action="${
       escape_html(action)
     }"${attributes(common)}>${inner}</div>`
@@ -204,7 +226,7 @@ section{display:flex;flex-direction:column;gap:2px;flex:none}
 section+section{margin-top:8px;padding-top:8px;border-top:1px solid var(--border)}
 h2{display:flex;align-items:center;gap:6px;margin:4px 8px;font-size:10px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;color:var(--dim)}
 h2::before{content:"";flex:none;width:2px;height:9px;border-radius:1px;background:var(--accent);opacity:.8}
-.row{display:flex;align-items:center;gap:10px;width:100%;min-height:${metrics.row}px;padding:6px 8px;border:0;border-radius:8px;background:transparent;color:var(--text);font:inherit;text-align:left;cursor:default;transition:background 90ms ease,box-shadow 90ms ease}
+.row{display:flex;align-items:center;gap:10px;width:100%;min-width:0;min-height:${metrics.row}px;padding:6px 8px;border:0;border-radius:8px;background:transparent;color:var(--text);font:inherit;text-align:left;cursor:default;transition:background 90ms ease,box-shadow 90ms ease}
 button.row,.row[role="button"]{cursor:pointer}
 button.row{appearance:none}
 .row[data-action]:hover:not(.is-off),.row.hover:not(.is-off),.row[role="button"]:hover:not(.is-off){background:rgba(255,255,255,.055)}
@@ -213,6 +235,10 @@ button.row{appearance:none}
 .row.is-off{opacity:.42}
 .ico{flex:none;width:18px;height:18px;display:inline-flex;align-items:center;justify-content:center;text-align:center;color:var(--dim);font-size:14px;line-height:1;border-radius:5px}
 .ico.img{display:block;width:18px;height:18px;object-fit:contain;border-radius:4px}
+.ico-btn{flex:none;width:26px;height:26px;display:inline-flex;align-items:center;justify-content:center;padding:0;border:0;border-radius:7px;background:transparent;color:inherit;cursor:pointer;transition:background 90ms ease,box-shadow 90ms ease}
+.ico-btn:hover{background:rgba(255,255,255,.08)}
+.ico-btn:focus-visible{outline:none;box-shadow:inset 0 0 0 1px var(--accent)}
+.ico-btn:disabled{opacity:.42;cursor:default}
 .tone-accent .ico{color:var(--accent)}
 .tone-good .ico{color:var(--good)}
 .tone-warn .ico{color:var(--warn)}
@@ -221,6 +247,7 @@ button.row{appearance:none}
 .txt{display:flex;flex-direction:column;min-width:0;flex:1;gap:1px}
 .lb{font-size:13px;font-weight:500;letter-spacing:.005em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .dt{color:var(--dim);font-size:11px;line-height:1.3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kind-label .lb{white-space:normal;overflow:visible;overflow-wrap:anywhere}
 .kind-label .dt,.tone-bad .dt,.tone-warn .dt{white-space:normal;overflow-wrap:anywhere}
 .tone-dim .lb{color:var(--dim)}
 .kind-label.tone-accent .lb{color:var(--accent)}
@@ -245,9 +272,13 @@ button.row{appearance:none}
 .tone-good .track i{background:var(--good)}
 .tone-warn .track i{background:var(--warn)}
 .tone-bad .track i{background:var(--bad)}
-.track.slider{position:relative;overflow:visible}
-.track.slider i{position:relative;overflow:visible}
+.track.slider{position:relative;flex:0 1 112px;width:112px;min-width:72px;height:6px;cursor:pointer;touch-action:none;overflow:visible}
+.track.slider:hover{background:rgba(255,255,255,.14)}
+.track.slider:focus-visible{outline:none;box-shadow:0 0 0 2px color-mix(in srgb,var(--accent) 35%,transparent)}
+.track.slider i{position:relative;min-width:0;overflow:visible}
 .track.slider i::after{content:"";position:absolute;top:50%;right:-5px;width:10px;height:10px;margin-top:-5px;border-radius:50%;background:var(--accent);box-shadow:0 0 0 2px var(--panel)}
+.kind-slider .txt{flex:1 1 auto}
+.kind-slider .tr{min-width:4ch;text-align:right}
 .mk.radio,.mk.switch{flex:none;position:relative;display:inline-flex;align-items:center}
 .mk.radio{width:16px;height:16px;border-radius:50%;border:1px solid var(--border);background:rgba(255,255,255,.02);transition:border-color 90ms ease,background 90ms ease}
 .mk.radio[data-on="true"]{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 16%,transparent)}
@@ -268,31 +299,55 @@ section[data-fields]{gap:10px;padding:8px}
 .field input:focus,.field select:focus{border-color:var(--accent);outline:none;box-shadow:0 0 0 2px color-mix(in srgb,var(--accent) 22%,transparent)}
 .field input::placeholder{color:var(--dim)}
 .fd{color:var(--dim);font-size:10.5px;line-height:1.3}
-@media (prefers-reduced-motion:reduce){.row,.mk.switch,.mk.switch i,.close,.more{transition:none}}
+@media (prefers-reduced-motion:reduce){.row,.mk.switch,.mk.switch i,.close,.more,.ico-btn{transition:none}}
 `
 const CLIENT = `
 const send = (message) => { const bridge = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.dominux; const seq = window.__dominux_seq; const body = JSON.stringify(seq === undefined ? message : { ...message, seq }); if (bridge) bridge.postMessage(body); else if (window.dominux_send) window.dominux_send(body) }
 const fields_of = (row) => { const scope = typeof row.closest === 'function' ? row.closest('section[data-fields]') : null; const fields = {}; if (scope === null) return fields; for (const field of scope.querySelectorAll('[data-field]')) fields[field.dataset.field] = field.value; return fields }
 const disabled = (node) => node !== null && node.dataset !== undefined && node.dataset.disabled === 'true'
 const activate = (row) => { if (disabled(row)) return; send({ type: 'action', action: row.dataset.action, fields: fields_of(row) }) }
-const target_of = (event) => event.target === null ? null : event.target.closest('[data-action]')
-document.addEventListener('click', (event) => { const row = target_of(event); if (row === null || disabled(row)) return; event.preventDefault(); activate(row) })
-document.addEventListener('keydown', (event) => { if (event.key === 'Escape') { send({ type: 'dismiss' }); return } if (event.key !== 'Enter') return; const field = event.target.closest('[data-field]'); const section = field === null ? null : field.closest('section[data-fields]'); const button = section === null ? null : section.querySelector('[data-action]'); if (button !== null) { event.preventDefault(); activate(button) } })
+const target_of = (event) => event.target === null || event.target === undefined ? null : event.target.closest('[data-action]')
+const closest_of = (node, selector) => node !== null && node !== undefined && typeof node.closest === 'function' ? node.closest(selector) : null
+const slider_of = (node) => closest_of(node, '[data-slider]')
+const clamp_percent = (value) => { const parsed = Number(value); return Number.isFinite(parsed) ? Math.max(0, Math.min(100, Math.round(parsed))) : 0 }
+const slider_max = (slider) => { const max = Number(slider.dataset.max); return Number.isFinite(max) && max > 0 ? max : 1 }
+const slider_ratio = (slider) => { const value = Number(slider.dataset.value) || 0; return Math.max(0, Math.min(1, value / slider_max(slider))) }
+const slider_percent = (slider) => clamp_percent(slider_ratio(slider) * 100)
+const paint_slider = (slider, percent) => { const next = clamp_percent(percent); slider.dataset.percent = String(next); slider.dataset.value = String(next / 100); if (typeof slider.setAttribute === 'function') { slider.setAttribute('aria-valuenow', String(next)); slider.setAttribute('aria-valuetext', next + '%') } const fill = typeof slider.querySelector === 'function' ? slider.querySelector('i') : null; if (fill !== null && fill.style !== undefined) fill.style.width = next + '%' }
+const send_slider = (slider, percent) => { const action = String(slider.dataset.action || ''); if (action === '') return; send({ type: 'action', action: action + ':' + clamp_percent(percent), fields: fields_of(slider) }) }
+const commit_slider = (slider, percent) => { paint_slider(slider, percent); send_slider(slider, percent) }
+const slider_at = (slider, client_x) => { const rect = typeof slider.getBoundingClientRect === 'function' ? slider.getBoundingClientRect() : null; if (rect === null || rect.width <= 0 || !Number.isFinite(Number(client_x))) return null; return clamp_percent(((Number(client_x) - rect.left) / rect.width) * 100) }
+const adjust_slider = (slider, delta) => { if (slider === null || disabled(slider)) return false; commit_slider(slider, slider_percent(slider) + delta); return true }
+let dragging = null
+let skip_click = false
+const drag_event = (event) => { if (dragging === null) return; const percent = slider_at(dragging, event.clientX); if (percent !== null) paint_slider(dragging, percent) }
+const end_drag = (event) => { if (dragging === null) return; drag_event(event); const slider = dragging; dragging = null; skip_click = true; setTimeout(() => { skip_click = false }, 0); send_slider(slider, slider_percent(slider)) }
+document.addEventListener('click', (event) => { if (skip_click) { skip_click = false; return } const slider = slider_of(event.target); if (slider !== null) { event.preventDefault(); if (disabled(slider)) return; const percent = slider_at(slider, event.clientX); if (percent !== null) commit_slider(slider, percent); return } const row = target_of(event); if (row === null || disabled(row)) return; event.preventDefault(); activate(row) })
+document.addEventListener('pointerdown', (event) => { const slider = slider_of(event.target); if (slider === null || disabled(slider)) return; event.preventDefault(); dragging = slider; const percent = slider_at(slider, event.clientX); if (percent !== null) paint_slider(slider, percent) })
+document.addEventListener('pointermove', drag_event)
+document.addEventListener('pointerup', end_drag)
+document.addEventListener('pointercancel', end_drag)
+document.addEventListener('keydown', (event) => { if (event.key === 'Escape') { send({ type: 'dismiss' }); return } const slider = slider_of(event.target); if (slider !== null) { if (event.key === 'ArrowLeft' || event.key === 'ArrowDown') { event.preventDefault(); adjust_slider(slider, -5); return } if (event.key === 'ArrowRight' || event.key === 'ArrowUp') { event.preventDefault(); adjust_slider(slider, 5); return } if (event.key === 'Home') { event.preventDefault(); commit_slider(slider, 0); return } if (event.key === 'End') { event.preventDefault(); commit_slider(slider, 100); return } } if (event.key !== 'Enter') return; const field = closest_of(event.target, '[data-field]'); const section = field === null ? null : field.closest('section[data-fields]'); const button = section === null ? null : section.querySelector('[data-action]'); if (button !== null) { event.preventDefault(); activate(button) } })
 const hover = (row) => { for (const entry of document.querySelectorAll('.row.hover')) entry.classList.remove('hover'); if (row !== null) row.classList.add('hover') }
 const row_of = (node) => node === null ? null : typeof node.closest === 'function' ? node.closest('.row') ?? node : node
 const ratio = () => window.devicePixelRatio || 1
-window.__dominux_hit = (x, y, kind) => { const scale = ratio(); const element = document.elementFromPoint(x / scale, y / scale); const row = element === null ? null : element.closest('[data-action]'); if (kind === 'move') hover(row === null ? null : row_of(row)); else if (row === null) send({ type: 'dismiss' }); else activate(row) }
+window.__dominux_hit = (x, y, kind) => { const scale = ratio(); const element = document.elementFromPoint(x / scale, y / scale); if (kind === 'move') { const row = closest_of(element, '[data-action]'); hover(row === null ? null : row_of(row)); return } const slider = slider_of(element); if (slider !== null) { if (disabled(slider)) return; const percent = slider_at(slider, x / scale); if (percent !== null) commit_slider(slider, percent); return } const row = closest_of(element, '[data-action]'); if (row === null) send({ type: 'dismiss' }); else activate(row) }
 window.__dominux_scroll = (delta) => { const main = document.querySelector('main'); if (main !== null) main.scrollTop += delta / ratio(); send({ type: 'scroll', top: main === null ? -1 : Math.round(main.scrollTop), max: main === null ? -1 : Math.round(main.scrollHeight - main.clientHeight) }) }
 const rows = () => [...document.querySelectorAll('[data-row]')].filter((row) => !disabled(row))
 const move_hover = (step) => { const list = rows(); if (list.length === 0) return; const current = document.querySelector('.row.hover'); const at = list.indexOf(current); const next = at < 0 ? (step > 0 ? 0 : list.length - 1) : (at + step + list.length) % list.length; hover(list[next]); if (typeof list[next].focus === 'function') list[next].focus({ preventScroll: true }); if (typeof list[next].scrollIntoView === 'function') list[next].scrollIntoView({ block: 'nearest' }) }
-const hovered_action = () => { const row = document.querySelector('.row.hover') || document.activeElement; return row === null || typeof row.closest !== 'function' ? null : row.closest('[data-action]') }
+const hovered_slider = () => { const row = document.querySelector('.row.hover') || document.activeElement; if (row === null || row === undefined) return null; const direct = slider_of(row); if (direct !== null) return direct; return typeof row.querySelector === 'function' ? row.querySelector('[data-slider]') : null }
+const hovered_action = () => { const row = document.querySelector('.row.hover') || document.activeElement; if (row === null || typeof row.closest !== 'function') return null; if (slider_of(row) !== null) return null; if (typeof row.querySelector === 'function' && row.querySelector('[data-slider]') !== null) return null; return row.closest('[data-action]') }
 window.__dominux_key = (message) => {
   const keyval = Number(message && message.keyval) || 0; const state = Number(message && message.state) || 0
   if (keyval === 0xff1b) { send({ type: 'dismiss' }); return true }
-  if (keyval === 0xff0d || keyval === 0xff8d) { const button = hovered_action(); if (button !== null) { activate(button); return true } return false }
+  if (keyval === 0xff0d || keyval === 0xff8d) { if (hovered_slider() !== null) return false; const button = hovered_action(); if (button !== null) { activate(button); return true } return false }
   if (keyval === 0xff52) { move_hover(-1); return true }
   if (keyval === 0xff54) { move_hover(1); return true }
   if (keyval === 0xff09) { move_hover((state & 1) !== 0 ? -1 : 1); return true }
+  const slider = hovered_slider()
+  if (keyval === 0xff50 && slider !== null) { commit_slider(slider, 0); return true }
+  if (keyval === 0xff57 && slider !== null) { commit_slider(slider, 100); return true }
+  if ((keyval === 0xff51 || keyval === 0xff53) && slider !== null) { adjust_slider(slider, keyval === 0xff51 ? -5 : 5); return true }
   if (keyval === 0xff53) { const row = document.querySelector('.row.hover'); if (row !== null && row.dataset && row.dataset.submenu) { activate(row); return true } return false }
   if (keyval === 0xff51) { const row = document.querySelector('.row.hover'); const action = row === null || !row.dataset ? '' : String(row.dataset.action || ''); if (action.startsWith('menu-open:')) { send({ type: 'action', action: 'menu-close:' + action.slice('menu-open:'.length), fields: {} }); return true } return false }
   const text = String((message && message.text) || ''); const input = document.activeElement

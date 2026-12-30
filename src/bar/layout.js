@@ -130,7 +130,8 @@ export const bar_layout = (
   const left = left_block({ model, painter, start: left_placed.next, gap, height })
   const space_width = painter.width(' ')
   const advance = Number.isFinite(space_width) && space_width > 0 ? space_width : line_height / 2
-  const ring_inset = Math.max(0, Math.ceil(provider_ring_reach(height, line_height) - advance / 2))
+  const has_ring = right_elements.some((element) => element.level !== null && element.level !== undefined)
+  const ring_inset = has_ring ? Math.max(0, Math.ceil(provider_ring_reach(height) - advance / 2)) : 0
   const provider_gap = cluster_gap + gap
   const dock_max = tray ? Math.max(0, Math.round(dock_width)) : 0
   const cluster = right_cluster({

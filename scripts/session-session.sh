@@ -44,6 +44,8 @@ export DOMINUX_PRESENT=putimage
 
 LOG=/var/log/dominux-session.log
 SESSION_LOG=/root/.local/state/dominux/dominux.log
+DISPLAY_NUMBER=${DISPLAY#:}
+BAR_LOG=/root/.local/state/dominux/logs/dominux-${DISPLAY_NUMBER}/bar.log
 CONSOLE=/dev/console
 SOCKET=/tmp/.X11-unix/X0
 CLI=/usr/lib/dominux/tools/dominux.js
@@ -123,7 +125,7 @@ wait_window() {
 wait_bar_log() {
     waited=0
     while [ "$waited" -lt 40 ]; do
-        bar_line=$(grep -m1 'dominux bar: .* top ' "$LOG" 2>/dev/null | tail -n1)
+        bar_line=$(grep -m1 'dominux bar: .* top ' "$LOG" "$SESSION_LOG" "$BAR_LOG" 2>/dev/null | tail -n1)
         [ -n "$bar_line" ] && return 0
         kill -0 "$SESSION_PID" 2>/dev/null || return 1
         sleep 1
@@ -141,7 +143,7 @@ window_geometry() {
 wait_window 'dominux bar' 180 || fail "the dominux bar window never appeared"
 mark "WM_READY pid=$SESSION_PID"
 wait_bar_log || true
-[ -n "$bar_line" ] || bar_line=$(grep -m1 'dominux bar: .* bottom ' "$LOG" 2>/dev/null | tail -n1)
+[ -n "$bar_line" ] || bar_line=$(grep -m1 'dominux bar: .* bottom ' "$LOG" "$SESSION_LOG" "$BAR_LOG" 2>/dev/null | tail -n1)
 mark "BAR_STARTED"
 mark "BAR_LOG ${bar_line:-missing}"
 case $bar_line in

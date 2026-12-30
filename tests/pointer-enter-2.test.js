@@ -3,7 +3,7 @@
 
 import { assert, test } from 'test:runner'
 import { CORE, EVENT, EVENT_MASK, NOTIFY_DETAIL, NOTIFY_MODE } from 'rt:x11/server/protocol/opcodes.js'
-import { XI2_EVENT_MASK, XINPUT_EVENT } from 'rt:x11/server/protocol/xinput.js'
+import { XINPUT, XI2_EVENT_MASK, XINPUT_EVENT } from 'rt:x11/server/protocol/xinput.js'
 import { button, motion } from '../src/server/input.js'
 import { request, send, u16, u32 } from './wire.js'
 import {
@@ -159,4 +159,70 @@ await test('entering a window delivers Enter before motion and before a button p
   const button_types = seen.out.map((bytes) => bytes[0])
   assert.deepEqual(button_types, [EVENT.EnterNotify, EVENT.ButtonPress], 'Enter precedes the button press')
   assert.equal(parse_crossing(seen.out[0]).state, 0, 'the crossing is emitted before the button becomes held')
+})
+
+const grab_body = (window, mask) => [
+  ...u32(window),
+  ...u32(0),
+  ...u32(0),
+  ...u16(2),
+  1,
+  1,
+  1,
+  0,
+  ...u16(mask.length),
+  ...mask.flatMap(u32),
+]
+
+await test('an XI2 grab receives Normal crossings through its grab mask', () => {
+  const { state, client, root, parent, child } = tree()
+  const seen = observer(state)
+  const major = major_of(state, client)
+  place(state, 120, 130)
+  for (const window of [root, parent, child]) {
+    select_xi(state, seen, major, window.id, XI2_EVENT_MASK.Enter | XI2_EVENT_MASK.Leave)
+  }
+  seen.out.length = 0
+  send(
+    state,
+    client,
+    request(major, XINPUT.XIGrabDevice, grab_body(root.id, [XI2_EVENT_MASK.Enter | XI2_EVENT_MASK.Leave])),
+  )
+  seen.out.length = 0
+  client.out.length = 0
+
+  motion(state, 600, 600)
+  const grabbed = xi_crossings(client)
+  assert.deepEqual(grabbed.map((event) => [event.evtype, event.event, event.mode]), [
+    [XINPUT_EVENT.Leave, child.id, NOTIFY_MODE.Normal],
+    [XINPUT_EVENT.Leave, parent.id, NOTIFY_MODE.Normal],
+    [XINPUT_EVENT.Enter, root.id, NOTIFY_MODE.Normal],
+  ], 'the grab owner sees physical crossings the grab mask selects')
+  assert.deepEqual(xi_crossings(seen), [], 'window selections do not receive crossed events under an XI2 grab')
+})
+
+await test('mapping a window under the pointer during an XI2 grab reports Normal crossings to the grab owner', () => {
+  const { state, client, root } = tree()
+  const grabber = observer(state)
+  const major = major_of(state, client)
+  const grab_window = add_window(state, client, root, client.base | 0x130, { x: -100, y: -100, width: 10, height: 10 })
+  const popup = add_window(
+    state,
+    client,
+    root,
+    client.base | 0x131,
+    { x: 100, y: 100, width: 100, height: 100 },
+    false,
+  )
+  place(state, 120, 130)
+  const reply = send(state, grabber, request(major, XINPUT.XIGrabDevice,
+    grab_body(grab_window.id, [XI2_EVENT_MASK.Enter | XI2_EVENT_MASK.Leave]))).bytes
+  assert.equal(reply[8], 0, 'the XI2 grab is installed')
+  grabber.out.length = 0
+
+  send(state, client, request(CORE.MapWindow, 0, u32(popup.id)))
+  const crossed = xi_crossings(grabber).filter((event) => event.evtype === XINPUT_EVENT.Enter)
+  assert.deepEqual(crossed.map((event) => [event.event, event.mode]), [
+    [popup.id, NOTIFY_MODE.Normal],
+  ], 'the mapped window receives a Normal Enter through the grab mask')
 })

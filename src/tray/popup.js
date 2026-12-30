@@ -60,6 +60,9 @@ export const create_popup = ({ native = shim_native, device = null, frames = nul
   let current = null
   let geometry_of = null
   let expected = null
+  let committed = null
+  let target = null
+  let pending = null
   let unmatched = 0
   let opened_at = 0
   let open_seq = 0
@@ -69,16 +72,53 @@ export const create_popup = ({ native = shim_native, device = null, frames = nul
     chain = run.catch(the_error)
     return run
   }
+  const box_of = ({ x, y, width, height }) => ({ x, y, width, height })
+  const same_box = (a, b) =>
+    a !== null && b !== null && a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height
   const settled = (message) =>
     expected !== null && message.width === expected.width && message.height === expected.height
+  const native_move = async (box) => {
+    const value = await Promise.resolve()
+      .then(() => native.move(box.x, box.y, box.width, box.height))
+      .catch(the_error)
+    if (value instanceof Error) {
+      console.error('dominux popup: move failed', value.message)
+      return false
+    }
+    if (value === null || Number(value) < 0) {
+      console.error('dominux popup: move rejected', value)
+      return false
+    }
+    return true
+  }
+  const commit_pending = async () => {
+    if (pending === null) return true
+    const box = pending
+    const moved = await native_move(box)
+    if (!moved) return false
+    committed = box
+    pending = null
+    return true
+  }
+  const present_before = async (frame) => {
+    const first = await commit_pending()
+    if (!first) throw new Error('the popup geometry could not be committed')
+    if (typeof geometry_of === 'function') {
+      await Promise.resolve().then(() => geometry_of(frame)).catch(the_error)
+    }
+    const second = await commit_pending()
+    if (!second) throw new Error('the popup geometry could not be committed')
+    return null
+  }
   // Only a frame at the size the host asked for may reach the screen; a frame
   // that never agrees is still shown after a few tries so a menu cannot fail to open.
   const present = async (message) => {
-    if (!settled(message) && ++unmatched < UNMATCHED_LIMIT) return null
+    const mismatched = !settled(message)
+    if (mismatched && (pending !== null || ++unmatched < UNMATCHED_LIMIT)) return null
     unmatched = 0
     mark('frame', `${message.width}x${message.height} seq=${message.seq} +${(now() - opened_at).toFixed(2)}ms`)
     mark('frame-deliver', `${message.width}x${message.height}`)
-    const outcome = await pipe.deliver(message, geometry_of).catch(the_error)
+    const outcome = await pipe.deliver(message, present_before).catch(the_error)
     mark('frame-delivered')
     if (outcome instanceof Error) console.error(`dominux popup: frame present failed: ${outcome.message}`)
     else if (outcome !== null) {
@@ -98,18 +138,16 @@ export const create_popup = ({ native = shim_native, device = null, frames = nul
       async update(document) {
         return closed ? false : ok(await settle(() => native.update(document)))
       },
-      async move({ x, y, width, height }) {
+      async move(box) {
         if (closed) return false
-        expected = { width, height }
-        const value = await Promise.resolve().then(() => native.move(x, y, width, height)).catch(the_error)
-        if (value instanceof Error) {
-          console.error('dominux popup: move failed', value.message)
-          return false
-        }
-        if (value === null || Number(value) < 0) {
-          console.error('dominux popup: move rejected', value)
-          return false
-        }
+        const next = box_of(box)
+        expected = { width: next.width, height: next.height }
+        if (same_box(next, target) && pending !== null) return true
+        target = next
+        unmatched = 0
+        const moved = await native_move(next)
+        if (!moved) return false
+        pending = same_box(next, committed) ? null : next
         return true
       },
       async eval(script) {
@@ -135,7 +173,14 @@ export const create_popup = ({ native = shim_native, device = null, frames = nul
       _close_now: async () => {
         if (closed) return true
         closed = true
-        if (current === handle) current = null
+        if (current === handle) {
+          current = null
+          expected = null
+          committed = null
+          target = null
+          pending = null
+          unmatched = 0
+        }
         const code = await settle(() => native.close())
         if (seq === open_seq && typeof pipe.close === 'function') {
           await Promise.resolve().then(() => pipe.close())
@@ -154,10 +199,14 @@ export const create_popup = ({ native = shim_native, device = null, frames = nul
     const seq = open_seq
     return serialize(async () => {
       if (seq !== open_seq) return null
+      if (current !== null) await current._close_now()
+      const box = box_of({ x, y, width, height })
       expected = { width, height }
+      committed = box
+      target = box
+      pending = null
       unmatched = 0
       opened_at = now()
-      if (current !== null) await current._close_now()
       if (typeof native.frame === 'function') {
         // A resident popup re-announces its frame; a fresh open must present it again at the same sequence.
         pipe.reset()

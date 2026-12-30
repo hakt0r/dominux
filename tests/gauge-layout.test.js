@@ -1,6 +1,7 @@
 import { assert, test } from 'test:runner'
 import { bar_model } from '../src/bar/model.js'
 import { bar_draws, bar_layout, GAUGE_GLYPH_FADE, pack } from '../src/bar/paint.js'
+import { tooltip_scene } from '../src/bar/tooltip.js'
 import { gauge_hit, GAUGE_RADIUS_RATIO } from '../src/bar/geometry.js'
 import { create_atlas } from '../src/bar/atlas.js'
 import { DEFAULT_THEME, mix, palette_of } from '../src/bar/theme.js'
@@ -106,7 +107,7 @@ await test('the shader draws rings before glyphs and overlay glyphs last', () =>
   assert.ok(source_text.includes('params.view.x'), 'the history graph is offset to its layout slot')
 })
 
-await test('a hovered gauge draws its title over a background rect', () => {
+await test('a hovered gauge tooltip renders below the bar, not over the strip', () => {
   const model = model_of(2)
   const layout = layout_of(model)
   const palette = palette_of(DEFAULT_THEME)
@@ -122,11 +123,15 @@ await test('a hovered gauge draws its title over a background rect', () => {
     text: source(),
     layout,
   })
-  assert.equal(draws.overlay_rects.length, 1)
-  assert.ok(draws.overlay_glyphs.length > 0, 'the tooltip text is drawn after its background')
-  assert.deepEqual(draws.rects.length, 0)
-  const box = draws.overlay_rects[0]
-  assert.ok(box.x + box.width <= layout.dock.x, 'the tooltip stays clear of the dock child window')
+  assert.equal(draws.overlay_rects.length, 0, 'the bar surface carries no tooltip overlay')
+  assert.equal(draws.overlay_glyphs.length, 0)
+  const scene = tooltip_scene({ atlas, layout, model, palette, width: 960, height: 24, position: 'top' })
+  assert.ok(scene !== null)
+  assert.equal(scene.text, 'Temperature 40 C')
+  assert.ok(scene.box.y >= 24, 'the tooltip box sits just below the bar strip')
+  assert.ok(scene.box.x >= 0 && scene.box.x + scene.box.width <= 960, 'the tooltip stays inside the strip')
+  assert.ok(scene.glyphs.length > 0, 'the tooltip text is laid out inside the box')
+  assert.equal(scene.pixels.length, scene.box.width * scene.box.height * 4)
 })
 
 await test('a gauge glow icon is centred and bright enough to read', () => {

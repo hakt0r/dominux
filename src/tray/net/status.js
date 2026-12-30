@@ -3,7 +3,18 @@ import { ACTIVATED, ACTIVATING, DEACTIVATED, ETHERNET, WIFI } from './types.js'
 const SIGNAL_GLYPHS = Object.freeze(['󰤯', '󰤟', '󰤢', '󰤥', '󰤨'])
 const VPN_TYPES = Object.freeze(['vpn', 'wireguard'])
 export const join = (...parts) => parts.filter((part) => part !== '' && part !== null && part !== undefined).join(' · ')
-export const unavailable = (error = 'NetworkManager is not running') => ({
+const clean_error = (error) => {
+  const text = String(error ?? '').trim()
+  if (!text.startsWith('org.')) return text
+  const at = text.indexOf(':')
+  return at < 0 ? '' : text.slice(at + 1).trim()
+}
+export const error_text = (error) => {
+  const raw = error instanceof Error ? error.message : error
+  const detail = clean_error(raw)
+  return detail === '' ? 'network action failed' : detail
+}
+export const unavailable = (error = 'network service unavailable') => ({
   available: false,
   error,
   wireless_enabled: false,
