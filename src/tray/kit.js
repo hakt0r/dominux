@@ -320,18 +320,24 @@ const slider_at = (slider, client_x) => { const rect = typeof slider.getBounding
 const adjust_slider = (slider, delta) => { if (slider === null || disabled(slider)) return false; commit_slider(slider, slider_percent(slider) + delta); return true }
 let dragging = null
 let skip_click = false
-const drag_event = (event) => { if (dragging === null) return; const percent = slider_at(dragging, event.clientX); if (percent !== null) paint_slider(dragging, percent) }
-const end_drag = (event) => { if (dragging === null) return; drag_event(event); const slider = dragging; dragging = null; skip_click = true; setTimeout(() => { skip_click = false }, 0); send_slider(slider, slider_percent(slider)) }
+const drag_to = (client_x) => { if (dragging === null) return; const percent = slider_at(dragging, client_x); if (percent !== null) paint_slider(dragging, percent) }
+const begin_drag = (slider, client_x) => { if (slider === null || disabled(slider)) return false; dragging = slider; drag_to(client_x); return true }
+const stop_drag = (client_x) => { if (dragging === null) return null; drag_to(client_x); const slider = dragging; dragging = null; return slider }
+const finish_drag = (client_x) => { const slider = stop_drag(client_x); if (slider !== null) send_slider(slider, slider_percent(slider)); return slider }
+const drag_event = (event) => drag_to(event.clientX)
+const end_pointer_drag = (event) => { if (finish_drag(event.clientX) === null) return; skip_click = true; setTimeout(() => { skip_click = false }, 0) }
 document.addEventListener('click', (event) => { if (skip_click) { skip_click = false; return } const slider = slider_of(event.target); if (slider !== null) { event.preventDefault(); if (disabled(slider)) return; const percent = slider_at(slider, event.clientX); if (percent !== null) commit_slider(slider, percent); return } const row = target_of(event); if (row === null || disabled(row)) return; event.preventDefault(); activate(row) })
-document.addEventListener('pointerdown', (event) => { const slider = slider_of(event.target); if (slider === null || disabled(slider)) return; event.preventDefault(); dragging = slider; const percent = slider_at(slider, event.clientX); if (percent !== null) paint_slider(slider, percent) })
+document.addEventListener('pointerdown', (event) => { const slider = slider_of(event.target); if (!begin_drag(slider, event.clientX)) return; event.preventDefault() })
 document.addEventListener('pointermove', drag_event)
-document.addEventListener('pointerup', end_drag)
-document.addEventListener('pointercancel', end_drag)
+document.addEventListener('pointerup', end_pointer_drag)
+document.addEventListener('pointercancel', end_pointer_drag)
 document.addEventListener('keydown', (event) => { if (event.key === 'Escape') { send({ type: 'dismiss' }); return } const slider = slider_of(event.target); if (slider !== null) { if (event.key === 'ArrowLeft' || event.key === 'ArrowDown') { event.preventDefault(); adjust_slider(slider, -5); return } if (event.key === 'ArrowRight' || event.key === 'ArrowUp') { event.preventDefault(); adjust_slider(slider, 5); return } if (event.key === 'Home') { event.preventDefault(); commit_slider(slider, 0); return } if (event.key === 'End') { event.preventDefault(); commit_slider(slider, 100); return } } if (event.key !== 'Enter') return; const field = closest_of(event.target, '[data-field]'); const section = field === null ? null : field.closest('section[data-fields]'); const button = section === null ? null : section.querySelector('[data-action]'); if (button !== null) { event.preventDefault(); activate(button) } })
 const hover = (row) => { for (const entry of document.querySelectorAll('.row.hover')) entry.classList.remove('hover'); if (row !== null) row.classList.add('hover') }
 const row_of = (node) => node === null ? null : typeof node.closest === 'function' ? node.closest('.row') ?? node : node
 const ratio = () => window.devicePixelRatio || 1
-window.__dominux_hit = (x, y, kind) => { const scale = ratio(); const element = document.elementFromPoint(x / scale, y / scale); if (kind === 'move') { const row = closest_of(element, '[data-action]'); hover(row === null ? null : row_of(row)); return } const slider = slider_of(element); if (slider !== null) { if (disabled(slider)) return; const percent = slider_at(slider, x / scale); if (percent !== null) commit_slider(slider, percent); return } const row = closest_of(element, '[data-action]'); if (row === null) send({ type: 'dismiss' }); else activate(row) }
+const hover_at = (element) => { const row = closest_of(element, '[data-action]'); hover(row === null ? null : row_of(row)) }
+const press_at = (element, client_x) => { const slider = slider_of(element); if (slider !== null) { begin_drag(slider, client_x); return } const row = closest_of(element, '[data-action]'); if (row !== null) activate(row) }
+window.__dominux_hit = (x, y, kind) => { const scale = ratio(); const client_x = x / scale; const element = document.elementFromPoint(client_x, y / scale); if (kind === 'move') { hover_at(element); return } if (kind === 'drag') { drag_to(client_x); return } if (kind === 'release') { finish_drag(client_x); return } if (kind === 'press') press_at(element, client_x) }
 window.__dominux_scroll = (delta) => { const main = document.querySelector('main'); if (main !== null) main.scrollTop += delta / ratio(); send({ type: 'scroll', top: main === null ? -1 : Math.round(main.scrollTop), max: main === null ? -1 : Math.round(main.scrollHeight - main.clientHeight) }) }
 const rows = () => [...document.querySelectorAll('[data-row]')].filter((row) => !disabled(row))
 const move_hover = (step) => { const list = rows(); if (list.length === 0) return; const current = document.querySelector('.row.hover'); const at = list.indexOf(current); const next = at < 0 ? (step > 0 ? 0 : list.length - 1) : (at + step + list.length) % list.length; hover(list[next]); if (typeof list[next].focus === 'function') list[next].focus({ preventScroll: true }); if (typeof list[next].scrollIntoView === 'function') list[next].scrollIntoView({ block: 'nearest' }) }

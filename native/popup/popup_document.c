@@ -99,10 +99,12 @@ int dx_build_window(int width, int height)
     G_GNUC_BEGIN_IGNORE_DEPRECATIONS gtk_widget_set_double_buffered(area, FALSE);
     G_GNUC_END_IGNORE_DEPRECATIONS
     gtk_widget_set_can_focus(area, TRUE);
-    gtk_widget_add_events(area, GDK_BUTTON_PRESS_MASK | GDK_POINTER_MOTION_MASK | GDK_SCROLL_MASK);
+    gtk_widget_add_events(area, GDK_BUTTON_PRESS_MASK | GDK_POINTER_MOTION_MASK | GDK_BUTTON1_MOTION_MASK |
+                                    GDK_SCROLL_MASK);
     g_signal_connect(area, "draw", G_CALLBACK(dx_on_draw), NULL);
     g_signal_connect_after(area, "realize", G_CALLBACK(dx_on_realize), NULL);
     g_signal_connect(area, "button-press-event", G_CALLBACK(dx_on_button), NULL);
+    g_signal_connect(area, "button-release-event", G_CALLBACK(dx_on_button_release), NULL);
     g_signal_connect(area, "motion-notify-event", G_CALLBACK(dx_on_motion), NULL);
     g_signal_connect(area, "scroll-event", G_CALLBACK(dx_on_scroll), NULL);
     window = gtk_window_new(GTK_WINDOW_POPUP);
@@ -134,6 +136,7 @@ int dx_build_window(int width, int height)
     g_signal_connect(window, "unmap-event", G_CALLBACK(dx_on_unmap), NULL);
     g_signal_connect(window, "scroll-event", G_CALLBACK(dx_on_scroll), NULL);
     g_signal_connect(window, "button-press-event", G_CALLBACK(dx_on_button), NULL);
+    g_signal_connect(window, "button-release-event", G_CALLBACK(dx_on_button_release), NULL);
     g_signal_connect(window, "key-press-event", G_CALLBACK(dx_on_key_press), NULL);
     gtk_window_set_focus(GTK_WINDOW(window), area);
     css = gtk_css_provider_new();
@@ -151,6 +154,7 @@ int dx_build_window(int width, int height)
     dx_reload_pending = 0;
     dx_motion_x = -1;
     dx_motion_y = -1;
+    dx_drag_active = 0;
     return 0;
 }
 

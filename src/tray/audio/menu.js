@@ -77,23 +77,9 @@ const volume_row = (state, node, target) =>
     max: 1,
     tone: tone_of(node),
     checked: node.mute,
-    more: `audio:more-node:${node.id}`,
     accessible: `${route_of(node)} volume`,
   })
-const volume_step = (target, delta, label, icon) =>
-  item({
-    action: target === 'source' ? `audio:source-volume:${delta}` : `audio:volume:${delta}`,
-    label,
-    icon,
-    tone: 'dim',
-  })
-const default_rows = (state, node, target, expanded) => {
-  if (node === null) return []
-  const rows = [volume_row(state, node, target)]
-  return expanded === `node:${node.id}`
-    ? [...rows, volume_step(target, -5, 'Volume -5%', '−'), volume_step(target, 5, 'Volume +5%', '+'), back_row()]
-    : rows
-}
+const default_rows = (state, node, target) => node === null ? [] : [volume_row(state, node, target)]
 const stream_row = (node) =>
   item({
     kind: 'slider',
@@ -108,18 +94,9 @@ const stream_row = (node) =>
     max: 1,
     checked: node.mute,
     tone: node.mute || node.corked ? 'dim' : 'text',
-    more: `audio:more:${node.id}`,
     accessible: `${stream_label(node)} volume`,
   })
-const stream_context = (node) => [
-  item({ action: `audio:stream-volume:${node.id}:-5`, label: 'Volume -5%', icon: '−', tone: 'dim' }),
-  item({ action: `audio:stream-volume:${node.id}:5`, label: 'Volume +5%', icon: '+', tone: 'dim' }),
-  back_row(),
-]
-const stream_rows = (state, expanded) =>
-  sort_streams(state.nodes).flatMap((
-    node,
-  ) => [stream_row(node), ...(expanded === `stream:${node.id}` ? stream_context(node) : [])])
+const stream_rows = (state) => sort_streams(state.nodes).map(stream_row)
 const device_row = (state, node) => {
   const device = device_for(state, node)
   return item({
@@ -213,15 +190,15 @@ const device_sections = (state, expanded) => {
 }
 const empty_row = (label, detail, icon = '󰝟') =>
   item({ kind: 'label', label, detail, icon, tone: 'dim' })
-const volume_section = (state, title, node, target, expanded) => {
+const volume_section = (state, title, node, target) => {
   if (node === null) {
     const kind = target === 'source' ? 'input' : 'output'
     return section(title, [empty_row(`No ${kind} device`, 'Choose one in Devices', glyph_of({ mute: true }, target))])
   }
-  return section(title, default_rows(state, node, target, expanded))
+  return section(title, default_rows(state, node, target))
 }
-const applications_section = (state, expanded) => {
-  const streams = stream_rows(state, expanded)
+const applications_section = (state) => {
+  const streams = stream_rows(state)
   const rows = streams.length === 0
     ? [empty_row('No applications playing', 'Active audio streams appear here', '󰝚')]
     : streams
@@ -230,12 +207,12 @@ const applications_section = (state, expanded) => {
 const has_audio = (state) =>
   selectable(state).length > 0 || sort_streams(state.nodes).length > 0 ||
   default_sink(state) !== null || default_source(state) !== null
-const body_sections = (state, expanded) => {
+const body_sections = (state) => {
   const devices = selectable(state)
   return [
-    volume_section(state, 'Output', default_sink(state), 'sink', expanded),
-    volume_section(state, 'Input', default_source(state), 'source', expanded),
-    applications_section(state, expanded),
+    volume_section(state, 'Output', default_sink(state), 'sink'),
+    volume_section(state, 'Input', default_source(state), 'source'),
+    applications_section(state),
     ...(devices.length === 0 ? [] : [section('Devices', [devices_row(state)])]),
   ]
 }
@@ -250,7 +227,7 @@ const view_sections = (state, expanded) => {
   if (expanded === 'devices') return devices_sections(state)
   const device = device_sections(state, expanded)
   if (device !== null) return device
-  return has_audio(state) ? body_sections(state, expanded) : []
+  return has_audio(state) ? body_sections(state) : []
 }
 const subtitle_of = (state) => {
   const sink = default_sink(state)

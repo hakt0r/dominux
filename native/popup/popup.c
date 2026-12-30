@@ -106,6 +106,7 @@ int dx_trace(void)
 
 int dx_motion_x = -1;
 int dx_motion_y = -1;
+int dx_drag_active;
 
 int dx_ensure_thread(void)
 {

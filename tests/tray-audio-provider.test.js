@@ -217,17 +217,14 @@ test('mute toggles the default sink and dims the element', async () => {
   assert.equal(provider.element().tone, 'dim')
 })
 
-test('volume steps use the cubic scale, not raw linear addition', async () => {
+test('volume sliders use the cubic scale, not raw linear addition', async () => {
   const { provider, calls } = await provider_of()
   calls.length = 0
-  await provider.act('audio:volume:5')
+  await provider.act('audio:volume-set:46')
   assert.equal(calls[0][0], 'volume')
   assert.equal(calls[0][1], 63)
   assert.ok(Math.abs(calls[0][2] - volume_of(46)) < 1e-9)
   assert.equal(slider_of(provider.menu(), 'audio:volume-set').value, 0.46)
-  await provider.act('audio:more-node:63')
-  assert.equal(row_of(provider.menu(), 'audio:volume:5').kind, 'action')
-
   calls.length = 0
   await provider.act('audio:volume-set:100')
   assert.equal(calls[0][2], 1)
@@ -236,7 +233,7 @@ test('volume steps use the cubic scale, not raw linear addition', async () => {
 test('input volume and mute target the default source', async () => {
   const { provider, calls } = await provider_of()
   calls.length = 0
-  await provider.act('audio:source-volume:10')
+  await provider.act('audio:source-volume-set:100')
   assert.deepEqual(calls[0], ['volume', 65, 1])
   calls.length = 0
   await provider.act('audio:source-volume-set:50')
@@ -253,7 +250,7 @@ test('per-stream mute and volume address the stream node', async () => {
   assert.deepEqual(calls, [['mute', 70, true]])
   assert.equal(row_of(provider.menu(), 'audio:stream-mute:70').checked, true)
   calls.length = 0
-  await provider.act('audio:stream-volume:70:-10')
+  await provider.act('audio:stream-volume-set:70:40')
   assert.equal(calls[0][0], 'volume')
   assert.ok(Math.abs(calls[0][2] - volume_of(40)) < 1e-9)
   assert.equal(row_of(provider.menu(), 'audio:stream-mute:70').trailing, '40%')
@@ -295,10 +292,6 @@ test('expansion actions move the menu without touching the backend', async () =>
   assert.equal(row_of(provider.menu(), 'audio:sink:63').kind, 'radio')
   await provider.act('audio:collapse')
   assert.equal(row_of(provider.menu(), 'audio:devices').label, 'Devices (3)')
-  await provider.act('audio:more:70')
-  assert.equal(row_of(provider.menu(), 'audio:stream-volume:70:-5').label, 'Volume -5%')
-  await provider.act('audio:collapse')
-  assert.equal(row_of(provider.menu(), 'audio:stream-volume:70:-5'), null)
   assert.deepEqual(calls, [])
 })
 

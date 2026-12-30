@@ -1,4 +1,4 @@
-import { adjusted_percent, clamp_percent, volume_of } from './scale.js'
+import { clamp_percent, volume_of } from './scale.js'
 import { default_sink, default_source } from './state.js'
 const failed = (state, message) => ({ state, error: new Error(message) })
 const with_node = (state, id, patch) => ({
@@ -48,8 +48,7 @@ const set_volume = async (state, client, node, percent) => {
 const device_volume = async (state, client, parsed) => {
   const node = parsed.target === 'source' ? default_source(state) : default_sink(state)
   if (node === null) return failed(state, `no default ${parsed.target}`)
-  const percent = parsed.kind === 'volume-set' ? parsed.percent : adjusted_percent(node.volume, parsed.delta)
-  return set_volume(state, client, node, percent)
+  return set_volume(state, client, node, parsed.percent)
 }
 const stream_action = async (state, client, parsed) => {
   const node = node_by_id(state, parsed.id)
@@ -59,8 +58,7 @@ const stream_action = async (state, client, parsed) => {
     const error = await client.set_mute(node.id, mute)
     return error === null ? { state: with_node(state, node.id, { mute }), error } : { state, error }
   }
-  const percent = parsed.kind === 'stream-volume-set' ? parsed.percent : adjusted_percent(node.volume, parsed.delta)
-  return set_volume(state, client, node, percent)
+  return set_volume(state, client, node, parsed.percent)
 }
 const profile_action = async (state, client, parsed) => {
   const device = device_by_id(state, parsed.device)
@@ -83,10 +81,8 @@ const HANDLERS = {
   sink: (state, client, parsed) => select_default(state, client, parsed.id, false),
   source: (state, client, parsed) => select_default(state, client, parsed.id, true),
   mute: (state, client, parsed) => toggle_mute(state, client, parsed.target),
-  volume: device_volume,
   'volume-set': device_volume,
   'stream-mute': stream_action,
-  'stream-volume': stream_action,
   'stream-volume-set': stream_action,
   profile: profile_action,
   port: port_action,

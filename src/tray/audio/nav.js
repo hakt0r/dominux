@@ -2,8 +2,6 @@ const BACK = 'audio:back'
 const COLLAPSE = 'audio:collapse'
 const DEVICES = 'audio:devices'
 const TARGETS = Object.freeze([
-  [/^audio:more:(\d+)$/, 'stream:'],
-  [/^audio:more-node:(\d+)$/, 'node:'],
   [/^audio:more-device:(\d+)$/, 'device:'],
   [/^audio:device-profiles:(\d+)$/, (id) => `device:${id}:profiles`],
   [/^audio:device-ports:(\d+)$/, (id) => `device:${id}:ports`],

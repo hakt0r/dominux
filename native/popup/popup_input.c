@@ -2,6 +2,10 @@
 
 #include "popup_internal.h"
 
+#define DX_DRAG_INTERVAL_US 16000
+
+static gint64 dx_drag_sent_at;
+
 void dx_json_escape(char *out, size_t capacity, const char *text)
 {
     size_t at = 0;
@@ -88,6 +92,140 @@ gboolean dx_on_draw(GtkWidget *widget, cairo_t *cr, gpointer data)
     return TRUE;
 }
 
+static void dx_pointer_motion(int x, int y)
+{
+    gint64 now;
+
+    if (x == dx_motion_x && y == dx_motion_y) return;
+    if (dx_drag_active) {
+        now = g_get_monotonic_time();
+        if (dx_drag_sent_at != 0 && now - dx_drag_sent_at < DX_DRAG_INTERVAL_US) return;
+        dx_drag_sent_at = now;
+        dx_motion_x = x;
+        dx_motion_y = y;
+        dx_hit(x, y, "drag");
+        return;
+    }
+    dx_motion_x = x;
+    dx_motion_y = y;
+    dx_hit(x, y, "move");
+}
+
+static void dx_wheel_press(const XButtonEvent *button)
+{
+    if (button->window == dx_catcher) {
+        dx_push_message("{\"type\":\"dismiss\"}");
+        return;
+    }
+    if (button->button == 4 || button->button == 5) {
+        if (dx_trace()) g_printerr("dxpopup: wheel %u\n", (unsigned)button->button);
+        dx_scroll_by(button->button == 4 ? -1 : 1);
+        return;
+    }
+    if (button->button != 1) return;
+    dx_drag_active = 1;
+    dx_drag_sent_at = 0;
+    dx_motion_x = (int)button->x;
+    dx_motion_y = (int)button->y;
+    if (dx_trace()) g_printerr("dxpopup: press %d,%d\n", (int)button->x, (int)button->y);
+    dx_hit(button->x, button->y, "press");
+}
+
+static void dx_wheel_release(const XButtonEvent *button)
+{
+    if (button->window == dx_catcher || button->button != 1) return;
+    if (dx_trace()) g_printerr("dxpopup: release %d,%d\n", (int)button->x, (int)button->y);
+    dx_drag_active = 0;
+    dx_hit(button->x, button->y, "release");
+}
+
+/* GDK keeps buttons on XI2 here and never re-emits wheel buttons, so a
+   second connection selects the core pointer events it does receive. */
+void dx_watch_wheel(Window xid)
+{
+    const unsigned long motion_mask = PointerMotionMask | ButtonMotionMask | Button1MotionMask;
+    int button;
+
+    if (dx_wheel_display != NULL || xid == None) return;
+    dx_wheel_display = XOpenDisplay(NULL);
+    if (dx_wheel_display == NULL) {
+        if (dx_trace()) g_printerr("dxpopup: wheel watch failed (no display)\n");
+        return;
+    }
+    /* The popup owns its input directly: GTK gets buttons over XI2 but does not
+       surface them to the widget, so all five are grabbed here. */
+    XSelectInput(dx_wheel_display, xid, (long)motion_mask);
+    for (button = 1; button <= 5; button++)
+        XGrabButton(dx_wheel_display, (unsigned)button, AnyModifier, xid, False,
+                    ButtonPressMask | ButtonReleaseMask | motion_mask, GrabModeAsync, GrabModeAsync, None, None);
+    XFlush(dx_wheel_display);
+    dx_wheel_channel = g_io_channel_unix_new(ConnectionNumber(dx_wheel_display));
+    dx_wheel_source = g_io_add_watch(dx_wheel_channel, G_IO_IN | G_IO_HUP, dx_on_wheel_io, NULL);
+    if (dx_trace())
+        g_printerr("dxpopup: wheel watch xid=0x%lx fd=%d\n", (unsigned long)xid, ConnectionNumber(dx_wheel_display));
+}
+
+void dx_catcher_ensure(void)
+{
+    XSetWindowAttributes attributes;
+
+    if (dx_catcher != None || dx_wheel_display == NULL) return;
+    attributes.override_redirect = True;
+    attributes.event_mask = ButtonPressMask | ButtonReleaseMask;
+    dx_catcher = XCreateWindow(dx_wheel_display, DefaultRootWindow(dx_wheel_display), 0, 0, 1, 1, 0, 0, InputOnly,
+                               CopyFromParent, CWOverrideRedirect | CWEventMask, &attributes);
+}
+
+/* The popup is an override-redirect window that is kept above ordinary
+   windows; the catcher is mapped one stacking position below it so a press on
+   the menu reaches the menu and a press anywhere else reaches the catcher. It
+   starts at the popup's top edge, leaving the bar strip above it clickable. */
+void dx_catcher_show(void)
+{
+    Display *display = dx_wheel_display;
+    Window popup = dx_popup_xid();
+    XWindowAttributes attributes;
+    int screen;
+
+    dx_catcher_ensure();
+    if (dx_catcher == None || popup == None) return;
+    if (!XGetWindowAttributes(display, popup, &attributes)) return;
+    screen = DefaultScreen(display);
+    XMoveResizeWindow(display, dx_catcher, 0, attributes.y, DisplayWidth(display, screen),
+                      DisplayHeight(display, screen) - attributes.y);
+    /* Raise the catcher over the tiled windows, then put the popup back on top
+       of it. Stacking it directly below the popup is not enough: the window
+       manager keeps the popup above the frames, so its sibling would stay
+       below them and never see a click. */
+    XMapRaised(display, dx_catcher);
+    XRaiseWindow(display, popup);
+    XFlush(display);
+}
+
+void dx_catcher_hide(void)
+{
+    if (dx_catcher == None || dx_wheel_display == NULL) return;
+    XUnmapWindow(dx_wheel_display, dx_catcher);
+    XFlush(dx_wheel_display);
+}
+
+gboolean dx_on_wheel_io(GIOChannel *channel, GIOCondition cond, gpointer data)
+{
+    (void)channel;
+    (void)data;
+    while (dx_wheel_display != NULL && XPending(dx_wheel_display) > 0) {
+        XEvent event;
+        XNextEvent(dx_wheel_display, &event);
+        if (event.type == MotionNotify)
+            dx_pointer_motion(event.xmotion.x, event.xmotion.y);
+        else if (event.type == ButtonPress)
+            dx_wheel_press(&event.xbutton);
+        else if (event.type == ButtonRelease)
+            dx_wheel_release(&event.xbutton);
+    }
+    return (cond & (G_IO_HUP | G_IO_ERR)) == 0 ? TRUE : FALSE;
+}
+
 int dx_popup_outside(const GdkEventButton *event)
 {
     GdkWindow *window;
@@ -106,13 +244,11 @@ gboolean dx_on_button(GtkWidget *widget, GdkEventButton *event, gpointer data)
 {
     (void)widget;
     (void)data;
+    if (dx_wheel_display != NULL) return TRUE;
     if (dx_trace())
         g_printerr("dxpopup: button %u at %.0f,%.0f widget=%s\n", (unsigned)event->button, event->x, event->y,
                    widget == dx_area ? "area" : "window");
     if (dx_popup_outside(event)) {
-        dx_hit(-1, -1, "click");
-        /* Pages that do not implement the hit test (toasts, the launcher) must
-           still receive the dismissal; a missing function cannot send one. */
         dx_push_message("{\"type\":\"dismiss\"}");
         return TRUE;
     }
@@ -123,7 +259,17 @@ gboolean dx_on_button(GtkWidget *widget, GdkEventButton *event, gpointer data)
     }
     if (event->button != 1) return FALSE;
     dx_request_focus();
-    dx_hit(event->x, event->y, "click");
+    dx_hit(event->x, event->y, "press");
+    return TRUE;
+}
+
+gboolean dx_on_button_release(GtkWidget *widget, GdkEventButton *event, gpointer data)
+{
+    (void)widget;
+    (void)data;
+    if (dx_wheel_display != NULL) return TRUE;
+    if (event->button != 1) return FALSE;
+    dx_hit(event->x, event->y, "release");
     return TRUE;
 }
 
@@ -171,10 +317,11 @@ gboolean dx_on_motion(GtkWidget *widget, GdkEventMotion *event, gpointer data)
     int y = (int)event->y;
     (void)widget;
     (void)data;
+    if (dx_wheel_display != NULL) return TRUE;
     if (x == dx_motion_x && y == dx_motion_y) return TRUE;
     dx_motion_x = x;
     dx_motion_y = y;
-    dx_hit(event->x, event->y, "move");
+    dx_hit(event->x, event->y, (event->state & GDK_BUTTON1_MASK) != 0 ? "drag" : "move");
     return TRUE;
 }
 

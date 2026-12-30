@@ -1,4 +1,5 @@
 import {
+  change_window_attributes,
   concat,
   configure_window,
   create_gc,
@@ -16,9 +17,10 @@ import {
 } from 'rt:x11/wire.js'
 import { the_error, the_null } from '../async.js'
 const TOOLTIP_WINDOW_OFFSET = 2, TOOLTIP_GC_OFFSET = 0x0e0000
-const FREE_GC = 60, SHAPE_RECTANGLES = 1, SHAPE_OP_SET = 0, SHAPE_KIND_INPUT = 2
+const FREE_GC = 60, SHAPE_RECTANGLES = 1, SHAPE_OP_SET = 0, SHAPE_KIND_INPUT = 2, CW_BACK_PIXMAP = 1
 const REQUEST_MARGIN = 64, DEFAULT_MAX_REQUEST = 65535
 const send = (connection, packet) => Promise.resolve().then(() => connection.send(packet)).catch(the_error)
+const no_background = (window) => change_window_attributes(window, CW_BACK_PIXMAP, [0])
 const shape_major = async (connection) => {
   const reply = await connection.roundtrip(query_extension('SHAPE')).catch(the_null)
   if (reply === null) return 0
@@ -87,6 +89,7 @@ export const create_tooltip_window = async (
         override_redirect: true,
         event_mask: 0,
       }),
+      no_background(window),
       create_gc(gc, root),
       shape === 0 ? new Uint8Array(0) : input_shape(shape, window),
     ]),

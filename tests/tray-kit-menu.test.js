@@ -234,9 +234,11 @@ test('the DOM keydown listener adjusts a focused slider with arrow keys', () => 
   assert.deepEqual(view.sent, [{ type: 'action', action: 'audio:volume-set:46', fields: {} }])
 })
 
-test('a native hit on a slider sets volume instead of dismissing', () => {
+test('a native press and release on a slider sets volume instead of dismissing', () => {
   const slider = slider_element()
   const view = page({ hit: () => slider })
-  view.window.__dominux_hit(30, 10, 'click')
+  view.window.__dominux_hit(30, 10, 'press')
+  assert.deepEqual(view.sent, [])
+  view.window.__dominux_hit(30, 10, 'release')
   assert.deepEqual(view.sent, [{ type: 'action', action: 'audio:volume-set:30', fields: {} }])
 })

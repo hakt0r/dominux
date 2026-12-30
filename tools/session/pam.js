@@ -3,7 +3,14 @@ import { env } from 'rt:io'
 import { as_false, attempt, the_null } from '../../src/async.js'
 const DEFAULT_SERVICE = 'dominux'
 
-const SESSION_OWNED = new Set(['DISPLAY', 'XDG_RUNTIME_DIR', 'XDG_SEAT', 'XDG_SESSION_TYPE', 'XDG_VTNR'])
+const SESSION_OWNED = new Set([
+  'DISPLAY',
+  'XDG_RUNTIME_DIR',
+  'XDG_SEAT',
+  'XDG_SESSION_TYPE',
+  'XDG_VTNR',
+  'DBUS_SESSION_BUS_ADDRESS',
+])
 const load_auth = () => import('rt:auth').catch(the_null)
 const field = (key) => env(key) ?? ''
 export const pam_env = (pairs) =>
@@ -23,7 +30,7 @@ export const close_session = (session) => {
     })
     .catch(report_close_error)
 }
-const empty_session = () => ({ auth: null, id: null, env: [] })
+export const empty_session = () => ({ auth: null, id: null, env: [] })
 const service_for = (overrides) => {
   const configured = overrides.service ?? field('DOMINUX_PAM_SERVICE')
   return configured !== '' ? configured : overrides.user === undefined ? '' : DEFAULT_SERVICE
@@ -46,6 +53,7 @@ const open_pam = async (auth, display, overrides, service) => {
   return { auth, id: opened.id, env: Array.isArray(opened.env) ? opened.env : [] }
 }
 export const open_session = async (display, overrides = {}) => {
+  if (overrides.child === true) return empty_session()
   const service = service_for(overrides)
   if (service === '') return empty_session()
   const auth = await load_auth()

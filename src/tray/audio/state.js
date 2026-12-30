@@ -4,6 +4,8 @@ const SINK_CLASS = 'Audio/Sink'
 const SOURCE_CLASS = 'Audio/Source'
 const STREAM_PREFIX = 'Stream/'
 const ROLE_NAME = /HiFi__([A-Za-z0-9]+)__(?:sink|source)/
+const PRO_ROUTE = /\.pro-(?:output|input)-(\d+)$/
+const KIND_ORDER = Object.freeze({ sink: 0, source: 1, 'stream-sink': 2, 'stream-source': 2, other: 3 })
 const AVAILABILITY = ['unknown', 'no', 'yes']
 const DIRECTIONS = ['input', 'output']
 const STATES = ['error', 'creating', 'suspended', 'idle', 'running']
@@ -15,6 +17,8 @@ const number_of = (value) => (Number.isFinite(Number(value)) ? Number(value) : 0
 const id_of = (value) => Math.max(0, Math.trunc(number_of(value)))
 const record = (value) => (value !== null && typeof value === 'object' ? value : {})
 const list_of = (value) => (Array.isArray(value) ? value : [])
+const compare_text = (left, right) => (left < right ? -1 : left > right ? 1 : 0)
+const rank_of = (preferred) => (preferred ? 0 : 1)
 const clamp_unit = (value) => Math.max(0, Math.min(1, number_of(value)))
 const channel_pair = (value) => {
   if (!Array.isArray(value) || value.length === 0) return null
@@ -52,19 +56,48 @@ const port_of = (raw) => {
     active: value.active === true,
   })
 }
+const profile_identity = (profile) => profile.name || profile.description || `index:${profile.index}`
+const port_identity = (port) => port.name || port.description || `index:${port.index}`
+const profile_choice = (active) => (left, right) =>
+  rank_of(left.index === active) - rank_of(right.index === active) || left.index - right.index
+const port_choice = (left, right) =>
+  rank_of(left.active) - rank_of(right.active) || left.index - right.index
+const profile_order = (left, right) =>
+  rank_of(left.name === 'off') - rank_of(right.name === 'off') || compare_text(left.name, right.name) ||
+  compare_text(left.description, right.description) || left.index - right.index
+const unique_by = (items, identity, compare) => {
+  const kept = new Map()
+  const unkeyed = []
+  for (const item of items) {
+    const key = identity(item)
+    if (key === null) unkeyed.push(item)
+    else if (!kept.has(key) || compare(item, kept.get(key)) < 0) kept.set(key, item)
+  }
+  return [...kept.values(), ...unkeyed]
+}
+const profiles_of = (raw, active) =>
+  Object.freeze(unique_by(list_of(raw).map(profile_of), profile_identity, profile_choice(active)).sort(profile_order))
+const ports_of = (raw) =>
+  Object.freeze(unique_by(list_of(raw).map(port_of), port_identity, port_choice).sort(by_index))
 const device_of = (raw) => {
   const value = record(raw)
+  const profile = number_of(value.profile)
   return Object.freeze({
     id: id_of(value.id),
     name: text_of(value.name),
     description: text_of(value.description),
     class: text_of(value.class),
     form_factor: text_of(value.formFactor),
-    profile: number_of(value.profile),
-    profiles: Object.freeze(list_of(value.profiles).map(profile_of).sort(by_index)),
-    ports: Object.freeze(list_of(value.ports).map(port_of).sort(by_index)),
+    profile,
+    profiles: profiles_of(value.profiles, profile),
+    ports: ports_of(value.ports),
   })
 }
+const device_identity = (device) => device.name || device.description || `id:${device.id}`
+const device_order = (left, right) =>
+  compare_text(left.name, right.name) || compare_text(left.description, right.description) || left.id - right.id
+const devices_of = (raw) =>
+  Object.freeze(unique_by(list_of(raw).map(device_of), device_identity, device_order).sort(device_order))
 const node_kind = (klass) =>
   klass === SINK_CLASS
     ? 'sink'
@@ -101,14 +134,35 @@ const node_of = (raw) => {
     corked: stream && state === 1,
   })
 }
+const route_base = (node) => (node.name === '' ? node.description : node.name.replace(PRO_ROUTE, ''))
+const route_index = (node) => {
+  const match = PRO_ROUTE.exec(node.name)
+  return match === null ? -1 : Number(match[1])
+}
+const node_identity = (node) => {
+  if (node.kind !== 'sink' && node.kind !== 'source') return null
+  const base = route_base(node)
+  return base === '' ? null : `${node.kind}:${base}`
+}
+const default_rank = (node, defaults) => rank_of(node.name === defaults[node.kind])
+const node_choice = (defaults) => (left, right) =>
+  default_rank(left, defaults) - default_rank(right, defaults) || route_index(left) - route_index(right) ||
+  compare_text(left.name, right.name) || compare_text(left.description, right.description) || left.id - right.id
+const node_order = (left, right) =>
+  KIND_ORDER[left.kind] - KIND_ORDER[right.kind] || compare_text(left.description, right.description) ||
+  compare_text(left.name, right.name) || left.id - right.id
+const nodes_of = (raw, defaults) =>
+  Object.freeze(unique_by(list_of(raw).map(node_of), node_identity, node_choice(defaults)).sort(node_order))
 export const normalize_state = (raw = {}) => {
   const value = record(raw)
+  const sink = text_of(value.sink)
+  const source = text_of(value.source)
   return Object.freeze({
-    sink: text_of(value.sink),
-    source: text_of(value.source),
+    sink,
+    source,
     levels: normalize_levels(value.levels),
-    devices: Object.freeze(list_of(value.devices).map(device_of).sort((left, right) => left.id - right.id)),
-    nodes: Object.freeze(list_of(value.nodes).map(node_of)),
+    devices: devices_of(value.devices),
+    nodes: nodes_of(value.nodes, { sink, source }),
   })
 }
 export const empty_state = () =>
@@ -122,7 +176,6 @@ export const active_port = (device, direction) => {
   if (device === null || device === undefined) return null
   return device.ports.find((port) => port.active && port.direction === direction) ?? null
 }
-const compare_text = (left, right) => (left < right ? -1 : left > right ? 1 : 0)
 export const stream_label = (node) => node.app || node.description || node.name
 export const sort_streams = (nodes) =>
   nodes.filter((node) => node.stream === true).sort((left, right) =>

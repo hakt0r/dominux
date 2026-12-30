@@ -322,6 +322,7 @@ void dx_hide_window(void)
     dx_pending_show = 0;
     dx_show_ready = 0;
     dx_presented = 0;
+    dx_drag_active = 0;
     if (dx_focus_timer != 0) {
         g_source_remove(dx_focus_timer);
         dx_focus_timer = 0;
@@ -403,6 +404,7 @@ void dx_destroy_all(void)
     dx_frame_last_stride = 0;
     dx_document_width = 0;
     dx_document_height = 0;
+    dx_drag_active = 0;
     dx_surface_seq = 0;
     dx_present_width = 0;
     dx_present_height = 0;

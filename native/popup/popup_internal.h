@@ -129,6 +129,7 @@ extern Window dx_prior_focus;
 extern int dx_prior_focus_valid;
 extern int dx_motion_x;
 extern int dx_motion_y;
+extern int dx_drag_active;
 
 void dx_destroy_all(void);
 void dx_hide_window(void);
@@ -182,6 +183,7 @@ void dx_frame_capture(int force_full);
 void dx_frame_announce(void);
 cairo_surface_t *dx_composite_frame(void);
 gboolean dx_on_button(GtkWidget *widget, GdkEventButton *event, gpointer data);
+gboolean dx_on_button_release(GtkWidget *widget, GdkEventButton *event, gpointer data);
 gboolean dx_on_motion(GtkWidget *widget, GdkEventMotion *event, gpointer data);
 gboolean dx_on_scroll(GtkWidget *widget, GdkEventScroll *event, gpointer data);
 void dx_hit(double x, double y, const char *kind);

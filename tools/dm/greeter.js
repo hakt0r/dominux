@@ -210,9 +210,8 @@ const run_as_user = async (screen, state, profile, as_root, user) => {
   const authority = await prepare_authority(user, state.display, as_root, state.seat).catch(the_error)
   if (authority instanceof Error) console.error(`dominux: Xauthority: ${authority.message}`)
   const child_env = session_environment(user, state.display, authority instanceof Error ? null : authority, state.seat)
-  const options = as_root ? { uid: user.uid, gid: user.gid, env: child_env } : { env: child_env }
   const shell_argv = session_tail(state.prefix, profile, state.seat)
-  state.status = status_of(await handoff(screen, () => run_as(shell_argv, options)))
+  state.status = status_of(await handoff(screen, () => run_as(shell_argv, { env: child_env })))
   return false
 }
 const finish_start = async (screen, state, profile, { as_root, current }) => {

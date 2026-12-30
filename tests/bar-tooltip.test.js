@@ -7,6 +7,7 @@ import { create_atlas } from '../src/bar/atlas.js'
 import { bitmap_source } from '../src/bar/bitmap.js'
 import { tooltip_box } from '../src/bar/tooltip.js'
 import { create_tooltip_window } from '../src/bar/tooltip-window.js'
+import { u16_at, u32_at } from 'rt:x11/wire.js'
 
 const no_sensors = async () => ({ user: 'u', host: 'h', cpu: 0, cores: [0], memory: 0, net: 0 })
 
@@ -117,6 +118,15 @@ await test('hovering a sensor gauge places its tooltip under the bar', async () 
   bar.hover(-1, -1)
   assert.equal(bar.tooltip(), null)
 })
+const packets_of = (bytes) => {
+  const list = []
+  for (let at = 0; at < bytes.length;) {
+    const length = u16_at(bytes, at + 2) * 4
+    list.push(bytes.subarray(at, at + length))
+    at += length
+  }
+  return list
+}
 await test('the tooltip window is override-redirect, input-empty and maps below the bar', async () => {
   const packets = []
   const connection = {
@@ -136,8 +146,13 @@ await test('the tooltip window is override-redirect, input-empty and maps below 
   const tooltip = await create_tooltip_window({ connection, id_base: 0x200000, root: 0x100, depth: 24 })
   assert.ok(!(tooltip instanceof Error))
   assert.equal(tooltip.window, (0x200000 | 2) >>> 0)
-  const created = packets[0]
+  const created = packets[0], created_requests = packets_of(created)
   assert.equal(created[0], 1, 'the first request creates the popup window')
+  const background = created_requests[1]
+  assert.equal(background[0], 2, 'the tooltip clears its server background')
+  assert.equal(u32_at(background, 4), tooltip.window, 'the background change names the tooltip window')
+  assert.equal(u32_at(background, 8), 1, 'CWBackPixmap')
+  assert.equal(u32_at(background, 12), 0, 'background pixmap None')
   let shape_at = -1
   for (let at = 0; at + 3 < created.length; at++) {
     if (created[at] === 135 && created[at + 1] === 1 && created[at + 2] === 4 && created[at + 3] === 0) {

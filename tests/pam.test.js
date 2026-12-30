@@ -30,6 +30,7 @@ await test('pam_env keeps the session id and drops keys the runner owns', () => 
     ['XDG_VTNR', '1'],
     ['XDG_SESSION_TYPE', 'x11'],
     ['DISPLAY', ':0'],
+    ['DBUS_SESSION_BUS_ADDRESS', 'unix:path=/run/user/1000/bus'],
   ])
   assert.deepEqual(merged, { XDG_SESSION_ID: '3' })
 })

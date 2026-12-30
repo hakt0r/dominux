@@ -200,18 +200,15 @@ export const session_argv = (prefix, display, profile, user, seat = null) => [
   user,
   ...(seat === null ? [] : ['--seat', seat.id]),
 ]
-const spawn_session = (argv, user, child_env) =>
-  attempt(() =>
-    new Command(argv[0], {
-      args: argv.slice(1),
-      uid: user.uid,
-      gid: user.gid,
-      env: child_env,
-      stdin: 'inherit',
-      stdout: 'inherit',
-      stderr: 'inherit',
-    }).spawn()
-  )
+export const session_spawn_options = (argv, child_env) => ({
+  args: argv.slice(1),
+  env: child_env,
+  stdin: 'inherit',
+  stdout: 'inherit',
+  stderr: 'inherit',
+})
+const spawn_session = (argv, child_env) =>
+  attempt(() => new Command(argv[0], session_spawn_options(argv, child_env)).spawn())
 const exit_status = async (child) => {
   const status = await child.status.catch(the_error)
   return status instanceof Error ? status : { code: status.code, signal: status.signal }
@@ -220,7 +217,7 @@ const run_session = async ({ prefix, display, cookie, profile, user, live, seat 
   await clear_display_file(seat)
   const argv = session_argv(prefix, display, profile, user.name, seat)
   const child_env = { ...session_environment(user, display, cookie, seat), DOMINUX_DISPLAY: seat.displayFile }
-  const child = await spawn_session(argv, user, child_env)
+  const child = await spawn_session(argv, child_env)
   if (child instanceof Error) return child
   track(live, child)
   return exit_status(child)

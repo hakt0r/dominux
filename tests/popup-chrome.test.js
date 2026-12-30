@@ -183,3 +183,15 @@ test('the native popup requests transparent snapshots and shapes a 24-bit fallba
   const makefile = await source_of('../native/Makefile')
   assert.ok(makefile.includes('-lXext'))
 })
+
+test('the native popup drives press, drag and release from its input connection', async () => {
+  const input = await source_of('../native/popup/popup_input.c')
+  assert.ok(input.includes('PointerMotionMask | ButtonMotionMask | Button1MotionMask'))
+  assert.ok(input.includes('dx_hit(button->x, button->y, "press")'))
+  assert.ok(input.includes('dx_hit(x, y, "drag")'))
+  assert.ok(input.includes('dx_hit(button->x, button->y, "release")'))
+  assert.ok(input.includes('DX_DRAG_INTERVAL_US'))
+  assert.ok(!input.includes('"click"'))
+  const focus = await source_of('../native/popup/popup_focus.c')
+  assert.ok(!focus.includes('"click"'))
+})

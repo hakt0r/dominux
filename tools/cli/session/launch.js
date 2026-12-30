@@ -15,6 +15,7 @@ import {
 import { shell_join } from '../../session/plan.js'
 import { kill_quietly, pump } from '../../session/children.js'
 import { close_session, merge_pam_env, open_session, pam_env } from '../../session/pam.js'
+import { child_requested, keep_session } from '../../session/keeper.js'
 import { attach_display, attach_plan, missing_socket, socket_of } from '../../session/attach.js'
 import { exists, find_display, release_display, stop_session } from '../../session/display-lock.js'
 import {
@@ -127,6 +128,15 @@ const supervise_launch = async (prepared, child_env, wm_env, bar_env, child, dis
   }
   return code
 }
+const plan_launch = async (config, flags, display) => {
+  const prepared = await prepare(config, flags, display)
+  if (prepared instanceof Error) {
+    console.error(`dominux: ${prepared.message}`)
+    return 1
+  }
+  print_plan({ ...prepared, session: prepared.profile.name, argv: prepared.argv, log: LOG })
+  return 0
+}
 const launch = async (config, flags) => {
   const requested = flags.display !== undefined ? Number(flags.display) : Number(config.display)
   const display = await free_display(Number.isInteger(requested) ? requested : 1)
@@ -137,17 +147,18 @@ const launch = async (config, flags) => {
   if (flag_set(flags, 'nested')) config.nested = true
   if (flag_set(flags, 'headless')) config.headless = true
   if (flags.refresh !== undefined) config.refresh = Number(flags.refresh)
+  if (flags.dryRun || flag_set(flags, 'plan')) return await plan_launch(config, flags, display)
+  const is_child = child_requested(flags)
+  const kept = await keep_session(display, { user: flags.user, child: is_child })
+  if (kept !== null) return kept
   const prepared = await prepare(config, flags, display)
   if (prepared instanceof Error) {
     console.error(`dominux: ${prepared.message}`)
     return 1
   }
   const argv = prepared.argv
-  if (flags.dryRun || flag_set(flags, 'plan')) {
-    print_plan({ ...prepared, session: prepared.profile.name, argv, log: LOG })
-    return 0
-  }
-  const pam = await open_session(display), child_env = merge_pam_env(prepared.base_child_env, pam.env)
+  const pam = await open_session(display, { child: is_child })
+  const child_env = merge_pam_env(prepared.base_child_env, pam.env)
   const wm_env = prepared.wayland.active ? merge_pam_env(prepared.base_wm_env, pam.env) : child_env
   const bar_env = shimmed(child_env, prepared.shim_path)
   try {
@@ -194,6 +205,11 @@ const attach = async (config, flags) => {
     console.error(missing_socket(display))
     return 1
   }
+  const is_child = child_requested(flags)
+  if (!(flags.dryRun || flag_set(flags, 'plan'))) {
+    const kept = await keep_session(display, { user: flags.user, child: is_child })
+    if (kept !== null) return kept
+  }
   const prepared = await prepare(config, flags, display, true)
   if (prepared instanceof Error) {
     console.error(`dominux: ${prepared.message}`)
@@ -203,7 +219,7 @@ const attach = async (config, flags) => {
     print_plan(attach_plan({ ...prepared, session: prepared.profile.name, argv: null, log: LOG }))
     return 0
   }
-  const pam = await open_session(display, { user: flags.user })
+  const pam = await open_session(display, { user: flags.user, child: is_child })
   const child_env = merge_pam_env(prepared.base_child_env, pam.env)
   const wm_env = prepared.wayland.active ? merge_pam_env(prepared.base_wm_env, pam.env) : child_env
   const bar_env = shimmed(child_env, prepared.shim_path)
