@@ -34,8 +34,8 @@ directory.
 
 ```json
 {
-  "version": "0.12.2",
-  "url": "https://dominux.hktr.de/releases/dominux-0.12.2-linux-x86_64.gz",
+  "version": "0.12.3",
+  "url": "https://dominux.hktr.de/releases/dominux-0.12.3-linux-x86_64.gz",
   "sha256": "…64 hex…",
   "size": 12345678,
   "builtAt": "2026-12-25T12:00:00Z",
@@ -74,7 +74,7 @@ the published `SHA256SUMS`.
 Build and stage the release first (`docs/RELEASE.md`), then:
 
 ```sh
-scripts/deploy-site.sh --version 0.12.2
+scripts/deploy-site.sh --version 0.12.3
 # or: make site
 ```
 
@@ -90,7 +90,7 @@ jsrex deploy site/dist --host dominux.hktr.de --node node1 --entry index.js
 
 Without `--tarball`, the script uses `dist/release/dominux-$VERSION-linux-x86_64.gz`
 when it exists, otherwise the artifact named by `dist/release/latest.json`
-(for example `dominux-0.12.2-linux-x86_64.gz`). The staged manifest is
+(for example `dominux-0.12.3-linux-x86_64.gz`). The staged manifest is
 regenerated from the artifact, keeping `builtAt`, `commit` and `notes` from the
 build when present.
 
