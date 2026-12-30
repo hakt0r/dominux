@@ -258,6 +258,8 @@ REMOTE_SHA=$(json_string sha256 "$REMOTE")
 [ "$REMOTE_SHA" = "$SHA" ] || die "remote latest.json sha256 is $REMOTE_SHA, expected $SHA"
 REMOTE_VERSION=$(json_string version "$REMOTE")
 [ "$REMOTE_VERSION" = "$VERSION" ] || die "remote latest.json version is $REMOTE_VERSION, expected $VERSION"
+REMOTE_URL=$(json_string url "$REMOTE")
+[ "$REMOTE_URL" = "$URL" ] || die "remote latest.json url is $REMOTE_URL, expected $URL"
 curl -fsSI -L "$URL" >/dev/null || die "tarball HEAD failed: $URL"
 
 say ""
@@ -275,10 +277,11 @@ if [ "$MIRROR" -eq 1 ]; then
   if curl -fsS --max-time 15 "$MIRROR_BASE/latest.json" -o "$work/mirror-latest.json" 2>/dev/null; then
     MIRROR_SHA=$(json_string sha256 "$work/mirror-latest.json")
     MIRROR_VERSION=$(json_string version "$work/mirror-latest.json")
-    if [ "$MIRROR_SHA" = "$SHA" ] && [ "$MIRROR_VERSION" = "$VERSION" ]; then
+    MIRROR_URL=$(json_string url "$work/mirror-latest.json")
+    if [ "$MIRROR_SHA" = "$SHA" ] && [ "$MIRROR_VERSION" = "$VERSION" ] && [ "$MIRROR_URL" = "$URL" ]; then
       say "verified $MIRROR_BASE/latest.json"
     else
-      say "warning: mirror latest.json is $MIRROR_VERSION/$MIRROR_SHA, expected $VERSION/$SHA"
+      say "warning: mirror latest.json is $MIRROR_VERSION/$MIRROR_SHA ($MIRROR_URL), expected $VERSION/$SHA ($URL)"
     fi
   else
     say "warning: $MIRROR_BASE/latest.json is not reachable yet"
