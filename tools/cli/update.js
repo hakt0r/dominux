@@ -2,7 +2,7 @@ import { chmod, env, mkdir, readDir, readFile, remove, rename, stat, writeFile }
 import { CACHE_DIR, is_tty, STATE_DIR, terminal_size, VERSION } from './paths.js'
 import { create_progress } from '../tui/progress.js'
 import { MANUAL_UPDATE_HINT, read_latest, sha256_file } from './manifest.js'
-import { has, run as spawn, run_trimmed } from './exec.js'
+import { has, run as spawn, run_inherit, run_trimmed, succeeded } from './exec.js'
 import {
   copy_path,
   current_link,
@@ -16,13 +16,15 @@ import {
   pid_alive,
   read_lock,
   read_manifest_at,
+  result_detail,
   root_of_share,
   self_pid,
   SOURCE_SHARE,
   version_root,
   versions_dir,
 } from './layout.js'
-import { as_true, attempt, noop, the_error, the_null } from '../../src/async.js'
+import { current_uid, paths_writable, quote } from './system-root.js'
+import { attempt, noop, the_error, the_null } from '../../src/async.js'
 const STALL_MS = 20000,
   FETCH_TIMEOUT_MS = 900000
 export { MANUAL_UPDATE_HINT, sha256_file }
@@ -190,10 +192,13 @@ const verify_stage = async (stage, version) => {
     ? { path: 'share/dominux/manifest.json', missing: true }
     : (await first_mismatch(root, manifest)) ?? await native_lib_mismatch(root)
 }
-const move = async (from, to) => {
-  if (await rename(from, to).then(as_true, the_error) !== false) return true
+export const move = async (from, to) => {
+  const renamed = await rename(from, to).then(the_null, the_error)
+  if (renamed === null) return null
   const result = await spawn(['mv', from, to])
-  return result !== null && !(result instanceof Error) && result.success === true
+  if (succeeded(result)) return null
+  const detail = result_detail(result)
+  return new Error(`could not move ${from} to ${to}: ${detail === '' ? renamed.message : detail}`)
 }
 const is_archive = (name) => /\.(tar\.gz|tgz|tar)$/.test(String(name ?? '')),
   is_packed = (name) => /\.gz$/.test(String(name ?? ''))
@@ -219,6 +224,18 @@ const stage_packed = async (stage, archive) => {
   await run_ok(['sh', '-c', `gzip -dc ${quoted(archive)} > ${quoted(target)}`], `could not decompress ${archive}`)
   await chmod(target, 0o755).catch(the_error)
 }
+const archive_existing = async (target) => {
+  const existing = await stat(target).catch(the_error)
+  if (existing instanceof Error) return { error: null, moved: false }
+  await remove(`${target}.old`, { recursive: true }).catch(the_error)
+  const moved = await rename(target, `${target}.old`).then(the_null, the_error)
+  if (moved !== null) return { error: new Error(`could not set aside ${target}: ${moved.message}`), moved: false }
+  return { error: null, moved: true }
+}
+const restore_archived = async (target, moved) => {
+  await remove(target, { recursive: true }).catch(the_error)
+  if (moved) await rename(`${target}.old`, target).catch(the_error)
+}
 const install_version = async (stage, version, flags) => {
   const prefix = data_dir(flags)
   const target = version_root(prefix, version)
@@ -226,22 +243,94 @@ const install_version = async (stage, version, flags) => {
   if (lock !== null && lock.version === version && await pid_alive(lock.pid)) {
     throw new Error(`version ${version} is running; stop the session before updating`)
   }
-  const existing = await spawn(['test', '-e', target])
-  if (existing !== null && !(existing instanceof Error) && existing.success) {
-    await remove(`${target}.old`, { recursive: true }).catch(the_error)
-    await rename(target, `${target}.old`)
+  const archive = await archive_existing(target)
+  if (archive.error !== null) throw archive.error
+  const made = await mkdir(versions_dir(prefix)).catch(the_error)
+  if (made instanceof Error) {
+    await restore_archived(target, archive.moved)
+    throw new Error(`could not create ${versions_dir(prefix)}: ${made.message}`)
   }
-  await mkdir(versions_dir(prefix))
-  await mkdir(`${env('HOME') ?? '/'}/.local/bin`).catch(the_error)
   const root = await stage_root(stage, version)
-  if (root === null) throw new Error(`the artifact has no versions/${version} tree`)
-  if (!await move(root, target)) {
-    await rename(`${target}.old`, target).catch(the_error)
-    throw new Error(`could not move the release into ${target}`)
+  if (root === null) {
+    await restore_archived(target, archive.moved)
+    throw new Error(`the artifact has no versions/${version} tree`)
+  }
+  const moved = await move(root, target)
+  if (moved instanceof Error) {
+    await restore_archived(target, archive.moved)
+    throw new Error(`could not move the release into ${target}: ${moved.message}`)
+  }
+  if ((await stat(target).catch(the_error)) instanceof Error) {
+    await restore_archived(target, archive.moved)
+    throw new Error(`the release was not installed at ${target}`)
+  }
+  const links = await instantiate(prefix, version)
+  if (links instanceof Error) {
+    await restore_archived(target, archive.moved)
+    throw links
   }
   await remove(`${target}.old`, { recursive: true }).catch(the_error)
-  if (!await instantiate(prefix, version)) throw new Error('could not update the current/bin links')
   return target
+}
+const FORWARD_FLAGS = Object.freeze({
+  prefix: '--prefix',
+  version: '--version',
+  check: '--check',
+  json: '--json',
+  force: '--force',
+  manager: '--manager',
+  bootsplash: '--bootsplash',
+  now: '--now',
+  dryRun: '--dry-run',
+  system: '--system',
+  noService: '--no-service',
+  root: '--root',
+})
+const flag_argv = (argv, flags) => {
+  const out = []
+  for (const [key, value] of Object.entries(flags)) {
+    const flag = FORWARD_FLAGS[key]
+    if (flag === undefined) continue
+    if (key === 'version' && value === true) {
+      const version = requested_version(argv, flags)
+      if (version !== null) out.push(flag, String(version))
+      continue
+    }
+    if (value === true) out.push(flag)
+    else if (typeof value === 'string' && value !== '') out.push(flag, value)
+  }
+  return out
+}
+export const sudo_update_argv = (prefix, argv, flags = {}) => [
+  'sudo',
+  `${prefix}/current/bin/dominux`,
+  'update',
+  ...flag_argv(argv, flags),
+]
+export const needs_elevation = async (flags = {}, prefix = data_dir(flags)) => {
+  if (flags.dryRun === true || flag_set(flags, 'check')) return false
+  const uid = await current_uid(flags)
+  if (uid === 0) return false
+  return !await paths_writable(flags, [prefix, versions_dir(prefix)], uid)
+}
+const elevation_runner = (flags) => flags.run ?? flags.run_inherit ?? run_inherit
+export const elevate_update = async (argv, flags = {}) => {
+  const prefix = await install_prefix_of(flags)
+  if (!await needs_elevation(flags, prefix)) return null
+  const command = sudo_update_argv(prefix, argv, flags)
+  const result = await attempt(() => elevation_runner(flags)(command))
+  if (succeeded(result)) return result.code ?? 0
+  const hint = command.map(quote).join(' ')
+  const detail = result_detail(result)
+  return new Error(
+    `could not update ${prefix} without root${detail === '' ? '' : `: ${detail}`}; rerun: ${hint}`,
+  )
+}
+const report_failure = (error, flags) => {
+  const message = with_update_hint(error.message)
+  if (flags.json) console.log(JSON.stringify({ error: message }))
+  else console.error(`dominux: update failed: ${message}`)
+  return 1
 }
 
 const refresh_flags = (flags) => {
@@ -397,12 +486,10 @@ export const run = async (argv, flags = {}) => {
     }
     return report_check(result, flags.json === true)
   }
+  const elevated = await elevate_update(argv, flags).catch(the_error)
+  if (elevated instanceof Error) return report_failure(elevated, flags)
+  if (elevated !== null) return elevated
   const code = await perform(argv, flags).catch(the_error)
-  if (code instanceof Error) {
-    const message = with_update_hint(code.message)
-    if (flags.json) console.log(JSON.stringify({ error: message }))
-    else console.error(`dominux: update failed: ${message}`)
-    return 1
-  }
+  if (code instanceof Error) return report_failure(code, flags)
   return code
 }

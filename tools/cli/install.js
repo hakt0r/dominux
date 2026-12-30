@@ -1,4 +1,4 @@
-import { chmod, env, mkdir, readFile, remove, rename, writeFile } from 'rt:io'
+import { chmod, mkdir, readFile, remove, rename, writeFile } from 'rt:io'
 import { STATE_DIR, VERSION } from './paths.js'
 
 import { PAM_PATH, read_pam_service } from './pam.js'
@@ -32,8 +32,8 @@ import {
 } from './layout.js'
 import { install_bootsplash } from './install-bootsplash.js'
 import { install_manager } from './install-manager.js'
-import { needs_root, sys_root, under, warn_root } from './system-root.js'
-import { as_true, the_error } from '../../src/async.js'
+import { current_uid, needs_root, paths_writable, sys_root, under, warn_root } from './system-root.js'
+import { the_error, the_null } from '../../src/async.js'
 const WRAPPER = `#!/bin/sh
 set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
@@ -143,23 +143,31 @@ const ensure_wrapper = async (staging, flags) => {
   await writeFile(path, WRAPPER)
   await chmod(path, 0o755).catch(the_error)
 }
-const publish = async (staging, prefix, version, flags) => {
+export const publish = async (staging, prefix, version, flags = {}) => {
   const target = version_root(prefix, version)
-  if (!flags.dryRun) await mkdir(versions_dir(prefix))
+  if (!flags.dryRun) {
+    const made = await mkdir(versions_dir(prefix)).catch(the_error)
+    if (made instanceof Error) return new Error(`could not create ${versions_dir(prefix)}: ${made.message}`)
+  }
+  let archived = false
   if (await exists(target)) {
     say(flags, `replace ${target}`)
-    if (!flags.dryRun) await remove(`${target}.old`, { recursive: true }).catch(the_error)
-    if (!flags.dryRun) await rename(target, `${target}.old`)
+    if (!flags.dryRun) {
+      await remove(`${target}.old`, { recursive: true }).catch(the_error)
+      const moved = await rename(target, `${target}.old`).then(the_null, the_error)
+      if (moved !== null) return new Error(`could not set aside ${target}: ${moved.message}`)
+      archived = true
+    }
   }
   say(flags, `move ${staging} -> ${target}`)
-  if (flags.dryRun) return true
-  if (await rename(staging, target).then(as_true, the_error) === false) {
-    await rename(`${target}.old`, target).catch(the_error)
-    console.error('dominux: could not move the staging tree into place')
-    return false
+  if (flags.dryRun) return null
+  const placed = await rename(staging, target).then(the_null, the_error)
+  if (placed !== null) {
+    if (archived) await rename(`${target}.old`, target).catch(the_error)
+    return new Error(`could not move ${staging} to ${target}: ${placed.message}`)
   }
   await remove(`${target}.old`, { recursive: true }).catch(the_error)
-  return true
+  return null
 }
 export const write_install_manifest = async (staging, meta = {}, { version = VERSION, flags = {} } = {}) => {
   if (flags.dryRun) return null
@@ -225,19 +233,35 @@ export const install_system = async (flags = {}) => {
   }
   return wants_splash ? await install_bootsplash(flags) : 0
 }
+const prefix_writable = async (flags, prefix) => {
+  if (flags.dryRun === true) return true
+  const uid = await current_uid(flags)
+  if (uid === 0) return true
+  return await paths_writable(flags, [prefix, versions_dir(prefix)], uid)
+}
 const run_install = async (flags = {}) => {
   const prefix = await install_prefix_of(flags)
   const scoped = { ...flags, prefix }
   const meta = (await read_manifest_share(SOURCE_SHARE)) ?? {}
   const version = meta.version ?? VERSION
   const staging = `${versions_dir(prefix)}/.install-${await self_pid()}`
+  if (!await prefix_writable(scoped, prefix)) {
+    warn_root(scoped, `writing ${prefix}`)
+    return 1
+  }
   if (await running_version(version)) {
     console.error(`dominux: version ${version} is running; stop the session before reinstalling`)
     return 1
   }
   console.log(`dominux: installing ${version} into ${version_root(prefix, version)}`)
-  if (!scoped.dryRun) await remove(staging, { recursive: true }).catch(the_error)
-  if (!scoped.dryRun) await mkdir(staging)
+  if (!scoped.dryRun) {
+    await remove(staging, { recursive: true }).catch(the_error)
+    const made = await mkdir(staging).catch(the_error)
+    if (made instanceof Error) {
+      console.error(`dominux: could not create ${staging}: ${made.message}`)
+      return 1
+    }
+  }
   if (is_compiled()) await copy_share_docs(staging, scoped)
   else await copy_tree(staging, scoped)
   await copy_binary(staging, scoped)
@@ -245,16 +269,19 @@ const run_install = async (flags = {}) => {
   await copy_modules(staging, scoped)
   await ensure_wrapper(staging, scoped)
   await write_install_manifest(staging, meta, { version, flags: scoped })
-  if (!await publish(staging, prefix, version, scoped)) return 1
+  const published = await publish(staging, prefix, version, scoped)
+  if (published instanceof Error) {
+    console.error(`dominux: ${published.message}`)
+    return 1
+  }
   await install_pam(scoped)
   if (scoped.dryRun) {
     await install_system(scoped)
     return 0
   }
-  await mkdir(`${env('HOME') ?? '/'}/.local/bin`).catch(the_error)
-  await mkdir(prefix).catch(the_error)
-  if (!await instantiate(prefix, version)) {
-    console.error('dominux: could not update the current/bin links')
+  const links = await instantiate(prefix, version)
+  if (links instanceof Error) {
+    console.error(`dominux: ${links.message}`)
     return 1
   }
   console.log(`dominux: ${version} installed; run \`dominux doctor\``)
@@ -265,4 +292,11 @@ const run_install = async (flags = {}) => {
   }
   return integration
 }
-export const run = async (argv, flags = {}) => run_install(flags)
+export const run = async (argv, flags = {}) => {
+  const code = await run_install(flags).catch(the_error)
+  if (code instanceof Error) {
+    console.error(`dominux: install failed: ${code.message}`)
+    return 1
+  }
+  return code
+}

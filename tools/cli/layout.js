@@ -55,7 +55,15 @@ export const version_root = (prefix, version) => `${prefix}/versions/${version}`
 export const current_link = (prefix) => `${prefix}/current`
 export const share_root = (root) => `${root}/share/dominux`
 const manifest_file = (root) => `${share_root(root)}/${MANIFEST_NAME}`
-const bin_link = () => `${env('HOME') ?? '/'}/.local/bin/dominux`
+const trim_home = (home) => String(home ?? '').replace(/\/+$/, '')
+// A system install updated through sudo must not replace a user's ~/.local/bin/dominux symlink.
+export const bin_link_applies = (prefix, home = env('HOME') ?? '') => {
+  const root = trim_home(home)
+  if (root === '' || root === '/') return false
+  const target = trim_home(prefix)
+  return target === root || target.startsWith(`${root}/`)
+}
+const bin_link = (home) => `${trim_home(home)}/.local/bin/dominux`
 export const root_of_share = (share = SOURCE_SHARE) => share.replace(/\/share\/dominux\/?$/, '')
 const is_directory = async (path) => {
   const info = await stat_of(path)
@@ -308,16 +316,55 @@ export const copy_path = async (from, to) => {
   const info = await stat_of(from)
   await chmod(to, info instanceof Error ? 0o644 : info.mode & 0o777).catch(the_error)
 }
-const symlink_atomic = async (target, link) => {
+export const result_detail = (result) => {
+  if (result instanceof Error) return result.message
+  const raw = result?.stderr
+  const text = typeof raw === 'string' ? raw : raw instanceof Uint8Array ? new TextDecoder().decode(raw) : ''
+  const detail = text.trim()
+  if (detail !== '') return detail
+  return result?.code === null || result?.code === undefined ? '' : `exit ${result.code}`
+}
+export const symlink_atomic = async (target, link, options = {}) => {
+  const runner = options.run ?? run
   const tmp = `${link}.tmp-${Date.now()}`
   await remove(tmp).catch(the_error)
-  const result = await run(['ln', '-s', target, tmp])
-  if (result === null || result instanceof Error || !result.success) return false
-  return (await rename(tmp, link).then(as_true, the_error)) !== false
+  const linked = await attempt(() => runner(['ln', '-s', target, tmp]))
+  if (linked === null || linked instanceof Error || linked.success !== true) {
+    await remove(tmp).catch(the_error)
+    const detail = result_detail(linked)
+    return new Error(`could not create link ${link} -> ${target}: ${detail === '' ? 'ln failed' : detail}`)
+  }
+  const renamed = await rename(tmp, link).then(the_null, the_error)
+  if (renamed !== null) {
+    await remove(tmp).catch(the_error)
+    return new Error(`could not update link ${link}: ${renamed.message}`)
+  }
+  return null
 }
-export const instantiate = async (prefix, version) =>
-  await symlink_atomic(`versions/${version}`, current_link(prefix)) &&
-  symlink_atomic(`${prefix}/current/bin/dominux`, bin_link())
+const link_target = async (link) => {
+  const target = await run_trimmed(['readlink', link])
+  return target === null || target === '' ? null : target
+}
+const restore_link = async (link, previous, options) => {
+  if (previous === null) {
+    await remove(link).catch(the_error)
+    return
+  }
+  await symlink_atomic(previous, link, options)
+}
+export const instantiate = async (prefix, version, options = {}) => {
+  const link = current_link(prefix)
+  const previous = await link_target(link)
+  const current = await symlink_atomic(`versions/${version}`, link, options)
+  if (current instanceof Error) return current
+  const home = options.home ?? env('HOME') ?? ''
+  if (!bin_link_applies(prefix, home)) return null
+  await mkdir(dirname(bin_link(home))).catch(the_error)
+  const bin = await symlink_atomic(`${prefix}/current/bin/dominux`, bin_link(home), options)
+  if (!(bin instanceof Error)) return null
+  await restore_link(link, previous, options)
+  return bin
+}
 export const first_mismatch = async (root, manifest) => {
   for (const [path, sha256] of file_digests(manifest)) {
     const actual = await sha256_file(`${root}/${path}`).catch(the_error)
