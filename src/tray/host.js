@@ -72,7 +72,6 @@ export const create_host = (
     height: 0,
     handle: null,
     seq: 0,
-    pending: null,
     warm: null,
     key: null,
     generation: 0,
@@ -133,7 +132,7 @@ export const create_host = (
     return Math.round(origin_y + Math.max(Number(y) || 0, bar))
   }
   const forget = () => {
-    Object.assign(state, { id: null, handle: null, pending: null, key: null, x: 0, y: 0, width: 0, height: 0 })
+    Object.assign(state, { id: null, handle: null, key: null, x: 0, y: 0, width: 0, height: 0 })
   }
   const shutdown = async () => {
     const handle = state.handle
@@ -153,19 +152,14 @@ export const create_host = (
     const token = begin()
     return serialize(() => close_now(token))
   }
-  const apply_pending = async () => {
-    if (state.pending === null || state.handle === null) return
-    const next = state.pending
-    state.pending = null
-    await state.handle.move(next).catch(noop)
-  }
   const show_document = async (document, box, token) => {
     if (state.handle !== null) {
-      const written = await state.handle.update(document).catch(as_false)
+      const moved = await state.handle.move(box).catch(as_false)
       if (stale(token)) return null
-      if (written) {
-        state.pending = box
-        return state.handle
+      if (moved) {
+        const written = await state.handle.update(document).catch(as_false)
+        if (stale(token)) return null
+        if (written) return state.handle
       }
     }
     await shutdown()
@@ -263,7 +257,6 @@ export const create_host = (
     if (state.handle === null || stale_message(message)) return null
     // The page's size supersedes the model estimate queued at open; geometry is
     // re-sent unchanged so the popup never resizes while mapped.
-    state.pending = null
     const moved = await state.handle.move({ x: state.x, y: state.y, width: state.width, height: state.height })
     trace('resize', message.seq, state.seq, state.width, state.height, moved, state.handle.closed)
     return state.id
@@ -321,7 +314,6 @@ export const create_host = (
     await Promise.resolve(dispatch(message)).catch(the_error)
     return message
   }
-  if (typeof popup.set_geometry === 'function') popup.set_geometry(apply_pending)
   const warm = async (id) => {
     if (state.handle !== null || state.opening !== null) return false
     const model = id === null ? null : registry.menu(id)

@@ -102,6 +102,8 @@ test('the page floats on the theme palette with a translucent panel', () => {
   assert.ok(css.includes('box-shadow:0 24px 60px'))
   assert.ok(css.includes('background:linear-gradient'))
   assert.ok(css.includes('--panel:#12121d;'))
+  assert.ok(css.includes('--panel-alpha:rgba(18,18,29,0.92);'))
+  assert.ok(css.includes('var(--panel-alpha)'))
 })
 
 test('only the active pane has rows', () => {

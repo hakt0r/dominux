@@ -65,9 +65,11 @@ test('a size report from a replaced document is ignored', async () => {
   assert.equal(moved.width, menu_window_width(320, 2000))
   assert.equal(moved.height, Math.round(1800 * 0.75))
   await host.open('bt', 90, 24)
+  const switched = kind_calls(popup, 'move').pop()[1]
+  assert.equal(switched.width, menu_window_width(280, 2000))
   popup.inbox.push({ type: 'size', seq: 1, width: 560, height: 240 })
   await host.poll()
-  assert.equal(kind_calls(popup, 'move').length, 1)
+  assert.equal(kind_calls(popup, 'move').length, 2)
 })
 
 test('menu_metrics at 1x are today’s numbers', () => {

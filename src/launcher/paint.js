@@ -3,7 +3,17 @@ import { mix, palette_of } from '../bar/theme.js'
 import { GLYPH_HEIGHT } from '../backend/font8x8.js'
 import { metrics_of } from './metrics.js'
 import { fill_box, fill_rect, fill_round_rect } from './raster.js'
-import { ARROW, FORM_HINT, glyph_of, HINTS, KIND_LABELS, PLACEHOLDERS, ROLES, STAGES } from './style.js'
+import {
+  ARROW,
+  FORM_HINT,
+  glyph_of,
+  HINTS,
+  KIND_LABELS,
+  PANEL_ALPHA,
+  PLACEHOLDERS,
+  ROLES,
+  STAGES,
+} from './style.js'
 export { metrics_of }
 const TONES = Object.freeze({ host: 'violet', command: 'good', folder: 'warn', collection: 'neon', media: 'violet' })
 const blank_pane = (role) => ({
@@ -344,18 +354,7 @@ export const create_painter = ({ width, height, theme = {}, typeface = null, sma
     right_text(`${count} ${label}`, inner_right, y, palette.dim, small, inner_x + at(180))
   }
   const paint = (view) => {
-    fill_rect(frame, width, height, 0, 0, width, height, palette.bg)
-    fill_round_rect(
-      frame,
-      width,
-      height,
-      panel.x + line,
-      panel.y + at(3),
-      panel.w,
-      panel.h,
-      metrics.radius,
-      mix(palette.bg, [0, 0, 0], 0.45),
-    )
+    frame.fill(0)
     fill_box(
       frame,
       width,
@@ -368,6 +367,7 @@ export const create_painter = ({ width, height, theme = {}, typeface = null, sma
       palette.panel,
       palette.border,
       line,
+      PANEL_ALPHA,
     )
     header(view)
     panes(view)

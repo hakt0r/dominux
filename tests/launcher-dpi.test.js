@@ -5,6 +5,7 @@ import { create_painter, metrics_of } from '../src/launcher/paint.js'
 import { view_height } from '../src/launcher/main.js'
 import { normalize_config, scaled_geometry } from '../src/bar/config.js'
 import { mix } from '../src/bar/theme.js'
+import { PANEL_ALPHA } from '../src/launcher/style.js'
 
 const pane = (overrides = {}) => ({
   role: 'object',
@@ -36,6 +37,8 @@ const pixel = (frame, width, x, y) => {
   const at = (y * width + x) * 4
   return [frame[at + 2], frame[at + 1], frame[at]]
 }
+const alpha_at = (frame, width, x, y) => frame[(y * width + x) * 4 + 3]
+const premult = (color, alpha = PANEL_ALPHA) => color.map((component) => Math.round((component * alpha) / 255))
 
 test('metrics at 1x follow the 4/8 spacing grid', () => {
   assert.deepEqual(metrics_of(1000), {
@@ -119,9 +122,12 @@ test('the painter sizes the frame by the scaled window and paints a 3-pane view'
   const painter = create_painter({ width: 1140, height: 840, milli: 1500, typeface: null })
   const frame = painter.paint(three_panes())
   assert.equal(frame.length, 1140 * 840 * 4)
-  assert.deepEqual(pixel(frame, 1140, 100, 0), painter.palette.bg)
+  assert.deepEqual(pixel(frame, 1140, 100, 0), [0, 0, 0])
+  assert.equal(alpha_at(frame, 1140, 100, 0), 0, 'the margin outside the panel is transparent')
   assert.deepEqual(pixel(frame, 1140, metrics.margin, 400), painter.palette.border)
-  assert.deepEqual(pixel(frame, 1140, metrics.margin + metrics.line, 400), painter.palette.panel)
+  assert.equal(alpha_at(frame, 1140, metrics.margin, 400), 255, 'the border is opaque')
+  assert.deepEqual(pixel(frame, 1140, metrics.margin + metrics.line, 400), premult(painter.palette.panel))
+  assert.equal(alpha_at(frame, 1140, metrics.margin + metrics.line, 400), PANEL_ALPHA, 'the panel is 92% opaque')
 })
 
 test('a row at 2x lands inside the rounded selection box', () => {
@@ -134,7 +140,7 @@ test('a row at 2x lands inside the rounded selection box', () => {
   const highlight = mix(painter.palette.panel, painter.palette.text, 0.08)
   const x = metrics.margin + metrics.pad - 5
   assert.deepEqual(pixel(frame, width, x, top + 20), highlight)
-  assert.deepEqual(pixel(frame, width, x, top - 8), painter.palette.panel)
+  assert.deepEqual(pixel(frame, width, x, top - 8), premult(painter.palette.panel))
 })
 
 test('the painter fills in omitted panes so the sentence never collapses', () => {
@@ -157,8 +163,29 @@ test('a 2.53x wide frame stays intact and uses the generic floor for narrow text
   const frame = painter.paint({ title: 't', stage: 0, panes: [many_rows(3)] })
   assert.equal(frame.length, 1920 * 800 * 4)
   assert.equal(metrics.width, 1923)
-  assert.deepEqual(pixel(frame, 1920, 0, 0), painter.palette.bg)
+  assert.deepEqual(pixel(frame, 1920, 0, 0), [0, 0, 0])
+  assert.equal(alpha_at(frame, 1920, 0, 0), 0)
   assert.deepEqual(pixel(frame, 1920, metrics.margin, 400), painter.palette.border)
+})
+
+test('the frame has transparent corners, a translucent panel and opaque text', () => {
+  const metrics = metrics_of(1500)
+  const width = 1140, height = 840
+  const painter = create_painter({ width, height, milli: 1500, typeface: null })
+  const frame = painter.paint(three_panes())
+  assert.equal(alpha_at(frame, width, 0, 0), 0, 'the outer corner is transparent')
+  assert.equal(alpha_at(frame, width, metrics.margin, metrics.margin), 0, 'the rounded corner is transparent')
+  const centre_x = Math.round(width / 2), clear_y = 400
+  assert.equal(alpha_at(frame, width, centre_x, clear_y), PANEL_ALPHA)
+  assert.deepEqual(pixel(frame, width, centre_x, clear_y), premult(painter.palette.panel))
+  const text = painter.palette.text
+  let glyph_pixels = 0
+  for (let at = 0; at < frame.length; at += 4) {
+    if (frame[at + 2] !== text[0] || frame[at + 1] !== text[1] || frame[at] !== text[2]) continue
+    assert.equal(frame[at + 3], 255, 'text pixels stay fully opaque')
+    glyph_pixels += 1
+  }
+  assert.ok(glyph_pixels > 0, 'the view paints text')
 })
 
 test('bar geometry scales height and dock width', () => {

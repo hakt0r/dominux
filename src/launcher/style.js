@@ -7,6 +7,7 @@ export const HINTS = Object.freeze([
   'enter run · shift+tab back · esc close',
 ])
 export const FORM_HINT = 'enter submit · tab field · esc cancel'
+export const PANEL_ALPHA = 235
 export const ARROW = '→'
 export const KIND_LABELS = Object.freeze(['results', 'actions', 'targets'])
 export const monogram = (label) => {

@@ -192,21 +192,30 @@ guint dx_document_seq_of(const char *html)
     return (guint)strtoul(at + strlen(DX_SEQ_KEY), NULL, 10);
 }
 
+void dx_document_adopt_seq(const char *html)
+{
+    if (html == NULL) return;
+    dx_document_seq = dx_document_seq_of(html);
+    dx_document_seq_known = strstr(html, DX_SEQ_KEY) != NULL;
+}
+
 void dx_set_document(const char *html, int width, int height)
 {
     char *copy;
+    int same;
 
     if (html == NULL) return;
+    same = dx_document_is(html, width, height);
     dx_reload_pending = 0;
     dx_fit_offscreen(width, height);
+    if (!same) dx_surface_clear();
     copy = strdup(html);
     if (copy != NULL) {
         free(dx_document_html);
         dx_document_html = copy;
         dx_document_width = width;
         dx_document_height = height;
-        dx_document_seq = dx_document_seq_of(html);
-        dx_document_seq_known = strstr(html, DX_SEQ_KEY) != NULL;
+        dx_document_adopt_seq(html);
     }
     if (dx_is_open()) {
         dx_pending_show = 1;

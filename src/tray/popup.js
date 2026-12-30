@@ -16,6 +16,11 @@ export const parse_message = (text) => {
   const value = parse_json(String(text ?? ''))
   return value !== null && typeof value === 'object' && !Array.isArray(value) ? value : null
 }
+const DOCUMENT_SEQ = /window\.__dominux_seq=(\d+)/
+const document_seq_of = (document) => {
+  const match = DOCUMENT_SEQ.exec(String(document ?? ''))
+  return match === null ? null : Number(match[1])
+}
 const settle = async (thunk) => {
   const value = await Promise.resolve().then(thunk).catch(the_error)
   return value instanceof Error ? null : value
@@ -58,11 +63,12 @@ const shim_native = {
 export const create_popup = ({ native = shim_native, device = null, frames = null } = {}) => {
   const pipe = frames ?? create_frame_pipe({ native, shim_of, device })
   let current = null
-  let geometry_of = null
   let expected = null
   let committed = null
   let target = null
   let pending = null
+  let moving = false
+  let document_seq = null
   let unmatched = 0
   let opened_at = 0
   let open_seq = 0
@@ -100,19 +106,17 @@ export const create_popup = ({ native = shim_native, device = null, frames = nul
     pending = null
     return true
   }
-  const present_before = async (frame) => {
-    const first = await commit_pending()
-    if (!first) throw new Error('the popup geometry could not be committed')
-    if (typeof geometry_of === 'function') {
-      await Promise.resolve().then(() => geometry_of(frame)).catch(the_error)
-    }
-    const second = await commit_pending()
-    if (!second) throw new Error('the popup geometry could not be committed')
+  const present_before = async () => {
+    const committed = await commit_pending()
+    if (!committed) throw new Error('the popup geometry could not be committed')
     return null
   }
+  const frame_for_document = (message) =>
+    message.doc === undefined || document_seq === null || Number(message.doc) === document_seq
   // Only a frame at the size the host asked for may reach the screen; a frame
   // that never agrees is still shown after a few tries so a menu cannot fail to open.
   const present = async (message) => {
+    if (moving || !frame_for_document(message)) return null
     const mismatched = !settled(message)
     if (mismatched && (pending !== null || ++unmatched < UNMATCHED_LIMIT)) return null
     unmatched = 0
@@ -136,7 +140,9 @@ export const create_popup = ({ native = shim_native, device = null, frames = nul
         return closed
       },
       async update(document) {
-        return closed ? false : ok(await settle(() => native.update(document)))
+        if (closed) return false
+        document_seq = document_seq_of(document)
+        return ok(await settle(() => native.update(document)))
       },
       async move(box) {
         if (closed) return false
@@ -145,7 +151,9 @@ export const create_popup = ({ native = shim_native, device = null, frames = nul
         if (same_box(next, target) && pending !== null) return true
         target = next
         unmatched = 0
+        moving = true
         const moved = await native_move(next)
+        moving = false
         if (!moved) return false
         pending = same_box(next, committed) ? null : next
         return true
@@ -179,6 +187,8 @@ export const create_popup = ({ native = shim_native, device = null, frames = nul
           committed = null
           target = null
           pending = null
+          moving = false
+          document_seq = null
           unmatched = 0
         }
         const code = await settle(() => native.close())
@@ -205,6 +215,8 @@ export const create_popup = ({ native = shim_native, device = null, frames = nul
       committed = box
       target = box
       pending = null
+      moving = false
+      document_seq = document_seq_of(document)
       unmatched = 0
       opened_at = now()
       if (typeof native.frame === 'function') {
@@ -225,11 +237,5 @@ export const create_popup = ({ native = shim_native, device = null, frames = nul
     const code = await settle(() => native.prefetch(document, width, height))
     return code !== null && Number(code) >= 0
   }
-  return {
-    open,
-    prefetch,
-    set_geometry: (fn) => {
-      geometry_of = fn
-    },
-  }
+  return { open, prefetch }
 }

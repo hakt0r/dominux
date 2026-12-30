@@ -83,10 +83,6 @@ test('negative output origins clamp instead of forcing x to zero', async () => {
   await host.open('x', -1820, 12)
   assert.equal(open_box(popup).x, -1820 - 14)
   await host.open('x', -2000, 12)
-  const moved = popup.calls.filter(([name]) => name === 'move').pop()
-  assert.equal(moved, undefined, 'a resident update does not move until the frame is ready')
-  popup.inbox.push({ type: 'size', seq: host.seq, width: 320, height: 100 })
-  await host.poll()
   const box = popup.calls.filter(([name]) => name === 'move').pop()[1]
   assert.equal(box.x, -1920 + 4)
 })

@@ -179,10 +179,10 @@ test('reopening the same provider updates in place without a second window', asy
   const { native, host } = host_fixture()
   await host.open('net', 40, 24)
   await host.open('net', 60, 24)
-  assert.deepEqual(kinds(native).filter((kind) => kind !== 'prefetch'), ['open', 'update'])
-  // The window only changes shape once the new frame is presented: a move here
-  // would show the previous document stretched into the new geometry.
-  assert.equal(native.calls.some((call) => call[0] === 'move'), false)
+  assert.deepEqual(kinds(native).filter((kind) => kind !== 'prefetch'), ['open', 'move', 'update'])
+  // The target geometry precedes the document so the new layout renders at the
+  // size it will be presented at; the visible window commits with the frame.
+  assert.ok(kinds(native).indexOf('move') < kinds(native).indexOf('update'))
 })
 
 test('an action reaches the open provider and re-renders even when it returns false', async () => {

@@ -51,6 +51,21 @@ void dx_surface_clear(void)
     dx_surface = NULL;
     dx_surface_seq = 0;
     dx_present_invalidate();
+    dx_frame_clear();
+}
+
+void dx_frame_clear(void)
+{
+    pthread_mutex_lock(&dx_lock);
+    g_free(dx_frame_data);
+    dx_frame_data = NULL;
+    dx_frame_width = 0;
+    dx_frame_height = 0;
+    dx_frame_stride = 0;
+    dx_frame_top = 0;
+    dx_frame_seq = 0;
+    dx_frame_changed = 0;
+    pthread_mutex_unlock(&dx_lock);
 }
 
 void dx_surface_store(cairo_surface_t *surface, guint seq)
@@ -363,8 +378,10 @@ void dx_frame_announce(void)
     seq = dx_frame_seq;
     snprintf(
         text, sizeof(text),
-        "{\"type\":\"frame\",\"seq\":%u,\"window\":%lu,\"width\":%d,\"height\":%d,\"stride\":%d,\"depth\":%d,\"y\":%d}",
-        seq, (unsigned long)xid, dx_frame_width, dx_frame_height, dx_frame_stride, dx_argb ? 32 : 24, dx_frame_top);
+        "{\"type\":\"frame\",\"seq\":%u,\"doc\":%u,\"window\":%lu,\"width\":%d,"
+        "\"height\":%d,\"stride\":%d,\"depth\":%d,\"y\":%d}",
+        seq, dx_document_seq, (unsigned long)xid, dx_frame_width, dx_frame_height, dx_frame_stride, dx_argb ? 32 : 24,
+        dx_frame_top);
     pthread_mutex_unlock(&dx_lock);
     dx_push_message(text);
 }

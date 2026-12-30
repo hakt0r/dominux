@@ -29,6 +29,12 @@ export const pixel_of = (value) => {
   const [red, green, blue] = rgb(value)
   return ((red << 16) | (green << 8) | blue) >>> 0
 }
+export const visual_for_depth = (depths = [], depth = 32) => {
+  const entry = (Array.isArray(depths) ? depths : []).find((item) => item?.depth === depth)
+  const visuals = Array.isArray(entry?.visuals) ? entry.visuals : []
+  const chosen = visuals.find((visual) => visual.class === 4) ?? visuals[0]
+  return chosen === undefined ? 0 : Number(chosen.id) >>> 0
+}
 export const connect_surface = async (
   { socket, title = 'dominux bar', x = 0, y = null, width = 0, height = 24, position = 'top', background = '#12121d' },
 ) => {

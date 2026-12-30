@@ -1,4 +1,4 @@
-import { DEFAULT_THEME } from '../bar/theme.js'
+import { DEFAULT_THEME, rgb } from '../bar/theme.js'
 import { escape_html, FONT_STACK } from '../tray/kit.js'
 import {
   ARROW,
@@ -7,6 +7,7 @@ import {
   HINTS,
   KIND_LABELS,
   monogram,
+  PANEL_ALPHA,
   PLACEHOLDERS,
   ROLES,
   STAGES,
@@ -81,15 +82,23 @@ export const client_render = (view) => {
       active === null ? '' : `<span class="count">${esc(count_of(active, stage))}</span>`
     }</footer></div>`
 }
-const theme_vars = (theme) =>
-  Object.entries({ ...DEFAULT_THEME, ...theme }).map(([name, value]) => `--${name}:${String(value)};`).join('')
+const panel_alpha_of = (panel) => {
+  const [red, green, blue] = rgb(panel), alpha = (PANEL_ALPHA / 255).toFixed(2)
+  return `rgba(${red},${green},${blue},${alpha})`
+}
+const theme_vars = (theme) => {
+  const merged = { ...DEFAULT_THEME, ...theme }
+  return Object.entries({ ...merged, 'panel-alpha': panel_alpha_of(merged.panel) })
+    .map(([name, value]) => `--${name}:${String(value)};`)
+    .join('')
+}
 const STYLE = (theme) => `
 :root{${theme_vars(theme)}--font:${FONT_STACK}}
 *{box-sizing:border-box}
 html,body{margin:0;height:100%;overflow:hidden;background:transparent;color:var(--text);font-family:var(--font);font-size:14px;line-height:1.35;-webkit-font-smoothing:antialiased}
 ::selection{background:rgba(34,211,238,.28);color:var(--text)}
 #app{height:100%}
-.launcher{display:flex;flex-direction:column;height:100%;border:1px solid var(--border);border-radius:14px;background:linear-gradient(180deg,rgba(255,255,255,.045),rgba(255,255,255,0) 42%),var(--panel);box-shadow:0 24px 60px -18px rgba(0,0,0,.7),inset 0 1px 0 rgba(255,255,255,.05);overflow:hidden}
+.launcher{display:flex;flex-direction:column;height:100%;border:1px solid var(--border);border-radius:14px;background:linear-gradient(180deg,rgba(255,255,255,.045),rgba(255,255,255,0) 42%),var(--panel-alpha);box-shadow:0 24px 60px -18px rgba(0,0,0,.7),inset 0 1px 0 rgba(255,255,255,.05);overflow:hidden}
 header{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:12px 18px;border-bottom:1px solid var(--border);font-size:10.5px;letter-spacing:.12em;text-transform:uppercase;flex:none}
 header .title{display:flex;align-items:center;gap:8px;color:var(--accent);opacity:.95}
 header .title::before{content:"";width:3px;height:11px;border-radius:2px;background:var(--accent)}

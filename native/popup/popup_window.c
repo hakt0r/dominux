@@ -77,6 +77,7 @@ void dx_show_window(const struct dx_job *job)
     pthread_mutex_unlock(&dx_lock);
     if (dx_window == NULL && dx_build_window(job->width, job->height) < 0) return;
     fresh = !dx_document_is(job->html, job->width, job->height);
+    if (!fresh) dx_document_adopt_seq(job->html);
     /* A resident view settled at its reported size, which may differ from the
        model estimate; re-show it exactly as it was drawn. */
     if (!fresh && dx_window_width > 0 && dx_window_height > 0) {
@@ -238,18 +239,34 @@ void dx_apply_visible_geometry(int x, int y, int width, int height)
     dx_target_height = height;
 }
 
+static void dx_commit_hide(void)
+{
+    if (dx_focus_timer != 0) {
+        g_source_remove(dx_focus_timer);
+        dx_focus_timer = 0;
+    }
+    dx_closing = 1;
+    dx_presented = 0;
+    dx_ungrab_seat();
+    if (dx_window != NULL && gtk_widget_get_visible(dx_window)) gtk_widget_hide(dx_window);
+    dx_catcher_hide();
+    dx_closing = 0;
+}
+
 void dx_commit_geometry(void)
 {
     int x = dx_pending_x;
     int y = dx_pending_y;
     int width = dx_pending_width;
     int height = dx_pending_height;
+    int was_visible;
 
     if (dx_window == NULL || dx_surface == NULL || !dx_surface_fits_target(dx_surface)) return;
+    was_visible = dx_window_visible();
     dx_pending_geometry = 0;
+    if (was_visible) dx_commit_hide();
     dx_apply_visible_geometry(x, y, width, height);
     dx_shape_sync();
-    if (dx_window_visible()) dx_catcher_show();
     if (dx_trace())
         g_printerr("dxpopup: COMMIT %dx%d at %d,%d\n", width, height, x, y);
 }
@@ -266,7 +283,6 @@ static gboolean dx_reload_idle_cb(gpointer data)
 void dx_place_window(int x, int y, int width, int height)
 {
     int size_changed;
-    int same_window;
 
     if (width <= 0 || height <= 0) return;
     if (dx_pending_geometry && x == dx_pending_x && y == dx_pending_y && width == dx_pending_width &&
@@ -279,8 +295,13 @@ void dx_place_window(int x, int y, int width, int height)
         if (dx_trace()) g_printerr("dxpopup: MOVE %dx%d (unchanged)\n", width, height);
         return;
     }
+    if (x == dx_window_x && y == dx_window_y && width == dx_window_width && height == dx_window_height) {
+        dx_pending_geometry = 0;
+        dx_target_width = dx_window_width;
+        dx_target_height = dx_window_height;
+        return;
+    }
     size_changed = width != dx_target_width || height != dx_target_height;
-    same_window = width == dx_window_width && height == dx_window_height;
     dx_pending_geometry = 1;
     dx_pending_x = x;
     dx_pending_y = y;
@@ -296,8 +317,6 @@ void dx_place_window(int x, int y, int width, int height)
         dx_document_width = width;
         dx_document_height = height;
         dx_accept_seq = dx_snapshot_seq + 1;
-        if (x == dx_window_x && y == dx_window_y && width == dx_window_width && height == dx_window_height)
-            dx_pending_geometry = 0;
         /* An update queued straight after the move supersedes the old document;
            reloading it first would publish a frame of stale content. */
         dx_reload_pending = 1;
@@ -311,9 +330,7 @@ void dx_place_window(int x, int y, int width, int height)
                        dx_show_ready, dx_accept_seq);
         return;
     }
-    if (same_window) dx_commit_geometry();
-    else if (dx_trace())
-        g_printerr("dxpopup: MOVE pending %dx%d at %d,%d\n", width, height, x, y);
+    if (dx_trace()) g_printerr("dxpopup: MOVE pending %dx%d at %d,%d\n", width, height, x, y);
 }
 
 void dx_hide_window(void)

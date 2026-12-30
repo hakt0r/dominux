@@ -4,6 +4,7 @@ import {
   change_window_attributes,
   concat,
   configure_window,
+  create_colormap,
   create_window,
   CW_OVERRIDE_REDIRECT,
   EVENT_MASK,
@@ -16,13 +17,13 @@ import {
   ungrab_keyboard,
   unmap_window,
 } from 'rt:x11/wire.js'
-import { pixel_of } from '../bar/x11.js'
+import { pixel_of, visual_for_depth } from '../bar/x11.js'
 import { load_shim } from '../backend/shim.js'
 import { create_frames } from '../x11p/frames.js'
 import { hotkey_requests, is_toggle_key, ungrab_key } from './hotkey.js'
 import { create_key_translator } from './keymap.js'
 import { as_false, as_true, the_error } from '../async.js'
-const FIRST_KEYCODE = 8, KEYCODE_COUNT = 248, FALLBACK_BACKGROUND = '#08080f'
+const FIRST_KEYCODE = 8, KEYCODE_COUNT = 248, FALLBACK_BACKGROUND = '#08080f', ARGB_DEPTH = 32, COLORMAP_ID = 2
 export const open_surface = async (
   {
     socket,
@@ -39,13 +40,27 @@ export const open_surface = async (
   const library = shim ?? await load_shim(),
     connection = await connect_of({ socket, shim: library }),
     { screen } = connection
-  const window = connection.id_base | 1,
+  const window = connection.id_base | 1, colormap = connection.id_base | COLORMAP_ID,
     x = Math.max(0, Math.floor((screen.width - width) / 2)),
     y = Math.max(0, Math.floor((screen.height - height) / 3))
+  const visual = visual_for_depth(screen.depths, ARGB_DEPTH), argb = visual !== 0,
+    depth = argb ? ARGB_DEPTH : connection.depth
   const canvas = frames ?? create_frames({ connection_of: async () => connection })
   await connection.send(
     concat([
-      create_window({ window, parent: connection.root, x, y, width, height, background: pixel_of(background) }),
+      ...(argb ? [create_colormap({ colormap, window: connection.root, visual })] : []),
+      create_window({
+        window,
+        parent: connection.root,
+        x,
+        y,
+        width,
+        height,
+        background: argb ? 0 : pixel_of(background),
+        visual,
+        colormap: argb ? colormap : undefined,
+        depth,
+      }),
       change_window_attributes(window, CW_OVERRIDE_REDIRECT, [1]),
       select_input(window, EVENT_MASK.KEY_PRESS | EVENT_MASK.EXPOSURE),
       ...(visible ? [map_window(window), configure_window(window, { stack_mode: 0 })] : []),
@@ -99,7 +114,7 @@ export const open_surface = async (
   const present = async (frame, options = {}) => {
     const shown = await canvas.present({
       window,
-      depth: connection.depth,
+      depth,
       width,
       height,
       stride: width * 4,

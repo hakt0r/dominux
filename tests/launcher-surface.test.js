@@ -9,11 +9,11 @@ import { open_surface } from '../src/launcher/surface.js'
 const MAP_WINDOW = 8
 const PUT_IMAGE = 72
 
-const fake_connection = (order, sent) => ({
+const fake_connection = (order, sent, screen = { width: 1920, height: 1080 }) => ({
   root: 0x100,
   id_base: 0x200000,
   depth: 24,
-  screen: { width: 1920, height: 1080 },
+  screen,
   max_request: 65535,
   async send(packet) {
     order.push('x11')
@@ -109,6 +109,53 @@ test('closing closes the canvas before the X connection', async () => {
   order.length = 0
   await surface.close()
   assert.deepEqual(order, ['canvas-close', 'close'])
+})
+
+const ARGB_DEPTHS = [
+  { depth: 24, visuals: [{ id: 0x21, class: 4, bitsPerPixel: 32 }] },
+  { depth: 32, visuals: [{ id: 0x23, class: 4, bitsPerPixel: 32 }] },
+]
+
+const open_with_screen = async (depths, visible = false) => {
+  const order = [], sent = [], painted = []
+  const connection = fake_connection(order, sent, { width: 1920, height: 1080, depths })
+  const surface = await open_surface({
+    socket: ':1',
+    width: 760,
+    height: 400,
+    visible,
+    shim: {},
+    connect_of: async () => connection,
+    frames: fake_frames(order, painted),
+  })
+  return { surface, sent, painted, connection }
+}
+
+test('a depth-32 visual opens an ARGB window over a matching colormap and presents depth 32', async () => {
+  const { surface, sent, painted, connection } = await open_with_screen(ARGB_DEPTHS)
+  const packet = sent[0], view = new DataView(packet.buffer, packet.byteOffset, packet.byteLength)
+  assert.equal(packet[0], 78, 'CreateColormap comes first')
+  assert.equal(view.getUint32(4, true), connection.id_base | 2, 'colormap id')
+  assert.equal(view.getUint32(8, true), connection.root, 'colormap belongs to the root window')
+  assert.equal(view.getUint32(12, true), 0x23, 'colormap matches the depth-32 visual')
+  const created = 16
+  assert.equal(packet[created], 1, 'CreateWindow follows the colormap')
+  assert.equal(packet[created + 1], 32, 'the window depth is 32')
+  assert.equal(view.getUint32(created + 24, true), 0x23, 'the window visual is the depth-32 visual')
+  assert.equal(view.getUint32(created + 28, true) & 0x2000, 0x2000, 'CW.Colormap is set')
+  assert.equal(view.getUint32(created + 32, true), 0, 'the transparent background pixel is zero')
+  assert.equal(view.getUint32(created + 36, true), connection.id_base | 2, 'the window uses the ARGB colormap')
+  await surface.present(new Uint8Array(760 * 400 * 4))
+  assert.equal(painted[0].depth, 32, 'the presenter receives the depth-32 window depth')
+})
+
+test('without a depth-32 visual the launcher keeps the default depth and colormap', async () => {
+  const { surface, sent, painted } = await open_with_screen([ARGB_DEPTHS[0]])
+  assert.equal(sent[0][0], 1, 'no colormap is created')
+  assert.equal(sent[0][1], 24, 'CreateWindow keeps the default depth')
+  assert.equal(sent[0][24], 0, 'the visual stays zero (inherit from parent)')
+  await surface.present(new Uint8Array(760 * 400 * 4))
+  assert.equal(painted[0].depth, 24)
 })
 
 const mapping_reply = (rows) => {
