@@ -5,7 +5,7 @@ import { assert, test } from 'test:runner'
 import { install_check, is_dev_checkout } from '../tools/cli/doctor.js'
 
 await test('a dev checkout is a healthy install, not a missing manifest', async () => {
-  const share = '/home/user1/.local/share/dominux/dev'
+  const share = '/home/user/.local/share/dominux/dev'
   assert.equal(is_dev_checkout(share), true)
   const row = await install_check(share)
   assert.equal(row.name, 'install')

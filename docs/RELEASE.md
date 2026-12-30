@@ -90,26 +90,48 @@ The toolchain (`cargo`, `rustc`, `cc`, `ld`, `git`, `make`, `tar`, `gzip`,
 `strip`) is recorded in `audit.log`. The binary bytes are reproducible only for
 the same input tree, toolchain, libc and build path.
 
-## Publish to the homepage
+## Publish to the homepage and GitHub Pages mirror
 
 `scripts/deploy-site.sh` stages `site/dist/`, verifies the artifact against the
-staged manifest, mints a short-lived deploy token and pushes the site:
+staged manifest, mints a short-lived deploy token and pushes the canonical
+site, then stages and publishes the GitHub Pages mirror:
 
 ```sh
 sh scripts/deploy-site.sh --version 0.10.0
 # or: make site
 ```
 
-That runs, from the repo root:
+Set the canonical deploy node in the environment (or pass `--node`), then the
+canonical push runs:
 
 ```sh
-jsrex token mint node1 --preset deploy --ttl 3600
-jsrex deploy site/dist --host dominux.hktr.de --node node1 --entry index.js
+NODE=${DOMINUX_DEPLOY_NODE:?set DOMINUX_DEPLOY_NODE}
+jsrex token mint "$NODE" --preset deploy --ttl 3600
+jsrex deploy site/dist --host dominux.hktr.de --node "$NODE" --entry index.js
 ```
 
 It then checks `https://dominux.hktr.de/latest.json` and the artifact URL.
-`--dry-run` prints the push commands without deploying; `--no-deploy` stages
-and verifies only. `site/dist/` is generated and never committed.
+
+`scripts/site-mirror.sh` stages `site/dist-mirror/` from `site/dist/`: the
+canonical base is rewritten to `https://hakt0r.github.io/dominux` in
+`index.html`, `install.sh` and `latest.json` (so the mirror's installer and
+manifest never point at the canonical host), `.nojekyll` is added, and the tree
+is pushed with `--force` to the `github` remote's generated `gh-pages` branch
+from a temporary git repository. The working tree and `main` are not touched.
+The mirror includes the page, assets, `install.sh`, `latest.json`, `SHA256SUMS`
+and the release artifact under `releases/`; GitHub Pages allows 100 MB per
+file and the gzipped release is ~39 MB.
+
+After the push the script checks `https://hakt0r.github.io/dominux/latest.json`.
+If GitHub Pages is not enabled yet it warns and the canonical release still
+succeeds: enable it once under repository Settings → Pages → Deploy from a
+branch → `gh-pages` / `(root)` (or the Pages API with a token).
+
+`--dry-run` stages both trees and prints both push commands without deploying;
+`--no-deploy` stages and verifies both trees only; `--no-mirror` skips the
+GitHub Pages mirror. `DOMINUX_MIRROR_BASE` and `DOMINUX_MIRROR_REMOTE` (or
+`--mirror-base` / `--mirror-remote`) override the mirror base and remote.
+`site/dist/` and `site/dist-mirror/` are generated and never committed.
 
 ## Verify a published release
 

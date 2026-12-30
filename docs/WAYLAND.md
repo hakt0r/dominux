@@ -183,7 +183,7 @@ before the first page flip never sees the old `origin = 0` jump. The delivered
 `mono_us_of`, i.e. the same `CLOCK_MONOTONIC` domain as `wp_presentation`.
 
 Measured with `scripts/wlframe-client.c` (see `scripts/wlframe-test.sh`),
-2880×1800 @ 120 Hz on host1, one commit + one frame callback + one feedback per
+2880×1800 @ 120 Hz on the test rig, one commit + one frame callback + one feedback per
 refresh for 240 frames: callback rate 120.00 Hz, presented rate 120.00 Hz,
 `refresh_nsec = 8333333`, `clock_id = CLOCK_MONOTONIC (1)`, `flags = VSYNC (1)`,
 and the presented timestamp stays on the vblank grid within a few µs.
@@ -288,8 +288,8 @@ DISPLAY=:1 xterm
 WAYLAND_DISPLAY=dominux-1-wayland weston-simple-shm
 WAYLAND_DISPLAY=dominux-1-wayland foot
 
-# frame pacing against a real session on host1 (through the DRM lock helper)
-ssh user1@host1.local 'sh /home/user1/bin/hwrun.sh sh /tmp/wl-test.sh /home/user1/wl-dev 240'
+# frame pacing against a real session on the test rig (through the DRM lock helper)
+ssh dev@host.local 'sh /home/dev/bin/hwrun.sh sh /tmp/wl-test.sh /home/dev/wl-dev 240'
 ```
 
 The socket lives in `$XDG_RUNTIME_DIR/dominux-<display>-wayland` (stable across

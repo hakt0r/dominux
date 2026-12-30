@@ -35,7 +35,7 @@ const content = (overrides = {}) => ({
   mode: 'journal',
   elapsed: 37,
   uptime: 3 * 86400 + 4 * 3600 + 12 * 60,
-  host: 'host3',
+  host: 'rig',
   kernel: '6.12.9-dominux',
   message: null,
   masked: '',
@@ -178,7 +178,7 @@ await test('the masthead carries host, kernel, uptime, mode and state, right ali
   assert.equal(system.length, 5)
   assert.ok(system.every((run) => run.right === layout.panel.x + layout.panel.width))
   const text = system.map((run) => run.segments.map((segment) => segment.text).join(''))
-  assert.ok(text.some((row) => row.includes('host3')))
+  assert.ok(text.some((row) => row.includes('rig')))
   assert.ok(text.some((row) => row.includes('6.12.9-dominux')))
   assert.ok(text.some((row) => row.includes('3d 04:12')))
   assert.ok(text.some((row) => row.includes('1920×1080 @ 2x')))

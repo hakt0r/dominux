@@ -20,7 +20,7 @@ Layout selection precedence:
    `XKBOPTIONS`)
 5. `evdev` / `pc105` / `us` / empty variant and options
 
-Example for host2 (`/etc/default/keyboard` already has `de`/`deadacute`):
+Example for rig (`/etc/default/keyboard` already has `de`/`deadacute`):
 
 ```sh
 dominux --server -xkb-rules evdev -xkb-model pc105 -xkb-layout de -xkb-variant deadacute :1
@@ -51,12 +51,12 @@ Against a headless dominux for a quick host check:
 sh projects/dominux/scripts/xkbprobe.sh :55
 ```
 
-For host2 (stop greetd first, start the test server as root, then restore
+For rig (stop greetd first, start the test server as root, then restore
 greetd; never leave the test server running and use
 `pgrep -f "[d]ominux --server" | xargs -r kill -9`):
 
 ```sh
-ssh root@host2 'setsid /home/lea/.local/bin/dominux --server -noauth \
+ssh root@rig 'setsid /home/dev/.local/bin/dominux --server -noauth \
   -card /dev/dri/card1 -nosplash -xkb-layout de -xkb-variant deadacute :1 \
   >/tmp/dominux-xkb.log 2>&1 < /dev/null & sleep 1.5; chmod 666 /tmp/.X11-unix/X1'
 cc -O2 -o /tmp/xkbprobe projects/dominux/scripts/xkbprobe.c \

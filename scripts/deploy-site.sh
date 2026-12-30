@@ -10,8 +10,13 @@ VERSION=
 TARBALL=
 DEPLOY=1
 DRY_RUN=0
-NODE=node1
+MIRROR=1
+NODE=${DOMINUX_DEPLOY_NODE:-}
 HOST=dominux.hktr.de
+MIRROR_BASE=${DOMINUX_MIRROR_BASE:-https://hakt0r.github.io/dominux}
+MIRROR_REMOTE=${DOMINUX_MIRROR_REMOTE:-github}
+MIRROR_DIST=$SITE/dist-mirror
+MIRROR_SCRIPT=$ROOT/scripts/site-mirror.sh
 
 usage() {
   cat <<'EOF'
@@ -21,8 +26,11 @@ usage: deploy-site.sh [options]
   --tarball PATH   release artifact (default: dist/release/dominux-$VERSION-linux-$ARCH)
   --no-deploy      stage and verify only
   --dry-run        stage and verify, print the push commands, do not deploy
-  --node NAME      deploy node (default: node1)
+  --node NAME      deploy node (default: DOMINUX_DEPLOY_NODE)
   --host HOST      app host (default: dominux.hktr.de)
+  --no-mirror      skip the GitHub Pages gh-pages mirror
+  --mirror-base URL  public mirror base (default: https://hakt0r.github.io/dominux)
+  --mirror-remote NAME  git remote for gh-pages (default: github)
 EOF
 }
 
@@ -57,8 +65,11 @@ while [ "$#" -gt 0 ]; do
     --tarball) need_value "$@"; TARBALL=$2; shift 2 ;;
     --no-deploy) DEPLOY=0; shift ;;
     --dry-run) DRY_RUN=1; shift ;;
+    --no-mirror) MIRROR=0; shift ;;
     --node) need_value "$@"; NODE=$2; shift 2 ;;
     --host) need_value "$@"; HOST=$2; shift 2 ;;
+    --mirror-base) need_value "$@"; MIRROR_BASE=$2; shift 2 ;;
+    --mirror-remote) need_value "$@"; MIRROR_REMOTE=$2; shift 2 ;;
     -h|--help) usage; exit 0 ;;
     *) die "unknown argument: $1" ;;
   esac
@@ -164,6 +175,16 @@ MANIFEST_SHA=$(json_string sha256 "$DIST/latest.json")
 MANIFEST_VERSION=$(json_string version "$DIST/latest.json")
 [ "$MANIFEST_VERSION" = "$VERSION" ] || die "latest.json version does not match $VERSION"
 
+if [ "$MIRROR" -eq 1 ]; then
+  [ -f "$MIRROR_SCRIPT" ] || die "missing mirror script: $MIRROR_SCRIPT"
+  sh "$MIRROR_SCRIPT" stage \
+    --source "$DIST" \
+    --target "$MIRROR_DIST" \
+    --base "$MIRROR_BASE" \
+    --canonical "https://dominux.hktr.de" \
+    --canonical "https://$HOST"
+fi
+
 say ""
 say "  version  $VERSION"
 say "  artifact $TARBALL_NAME ($SIZE bytes)"
@@ -173,14 +194,21 @@ say "  commit   ${COMMIT:--}"
 say "  built    $BUILT_AT"
 say "  latest   $DIST/latest.json"
 say "  sums     $DIST/SHA256SUMS"
+if [ "$MIRROR" -eq 1 ]; then
+  say "  mirror   $MIRROR_DIST -> $MIRROR_REMOTE gh-pages"
+  say "  base     $MIRROR_BASE"
+fi
 say ""
 say "staging verified"
 
 if [ "$DRY_RUN" -eq 1 ]; then
   say ""
   say "dry run: not deploying"
-  say "  jsrex token mint $NODE --preset deploy --ttl 3600"
-  say "  jsrex deploy $DIST --host $HOST --node $NODE --entry index.js"
+  say "  jsrex token mint ${NODE:-<node>} --preset deploy --ttl 3600"
+  say "  jsrex deploy $DIST --host $HOST --node ${NODE:-<node>} --entry index.js"
+  if [ "$MIRROR" -eq 1 ]; then
+    say "  sh scripts/site-mirror.sh publish --target $MIRROR_DIST --remote $MIRROR_REMOTE --version $VERSION"
+  fi
   exit 0
 fi
 
@@ -189,8 +217,12 @@ if [ "$DEPLOY" -eq 0 ]; then
   exit 0
 fi
 
+[ -n "$NODE" ] || die "no deploy node; pass --node or set DOMINUX_DEPLOY_NODE"
 command -v jsrex >/dev/null 2>&1 || die "jsrex not found"
 command -v curl >/dev/null 2>&1 || die "missing dependency: curl"
+if [ "$MIRROR" -eq 1 ]; then
+  command -v git >/dev/null 2>&1 || die "missing dependency: git"
+fi
 
 say ""
 say "minting a deploy token for $NODE"
@@ -215,3 +247,26 @@ curl -fsSI "$URL" >/dev/null || die "tarball HEAD failed: $URL"
 
 say ""
 say "verified https://$HOST/latest.json and $URL"
+
+if [ "$MIRROR" -eq 1 ]; then
+  say ""
+  say "publishing mirror to $MIRROR_REMOTE gh-pages"
+  sh "$MIRROR_SCRIPT" publish \
+    --target "$MIRROR_DIST" \
+    --remote "$MIRROR_REMOTE" \
+    --version "$VERSION"
+  say ""
+  say "verifying $MIRROR_BASE/latest.json"
+  if curl -fsS --max-time 15 "$MIRROR_BASE/latest.json" -o "$work/mirror-latest.json" 2>/dev/null; then
+    MIRROR_SHA=$(json_string sha256 "$work/mirror-latest.json")
+    MIRROR_VERSION=$(json_string version "$work/mirror-latest.json")
+    if [ "$MIRROR_SHA" = "$SHA" ] && [ "$MIRROR_VERSION" = "$VERSION" ]; then
+      say "verified $MIRROR_BASE/latest.json"
+    else
+      say "warning: mirror latest.json is $MIRROR_VERSION/$MIRROR_SHA, expected $VERSION/$SHA"
+    fi
+  else
+    say "warning: $MIRROR_BASE/latest.json is not reachable yet"
+    say "enable GitHub Pages once: Settings -> Pages -> Deploy from a branch -> gh-pages / (root)"
+  fi
+fi

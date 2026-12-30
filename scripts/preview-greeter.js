@@ -9,7 +9,7 @@ import { create_greeter_painter } from '../src/greeter/paint.js'
 const ROOT = new URL('..', import.meta.url).pathname.replace(/\/$/, '')
 const DIST = `${ROOT}/dist`
 const FONT = new URL('../contrib/bundle/fonts/SauceCodeProNerdFontMono-Regular.ttf', import.meta.url).pathname
-const SAMPLE = Object.freeze({ name: 'anx', uid: 1000, gid: 1000, home: '/home/anx', shell: '/bin/bash' })
+const SAMPLE = Object.freeze({ name: 'user', uid: 1000, gid: 1000, home: '/home/user', shell: '/bin/bash' })
 
 const the_error = (error) => error
 const the_null = () => null

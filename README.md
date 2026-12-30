@@ -2,7 +2,7 @@
 
 [![License: MITNC-1.1](https://img.shields.io/badge/License-MITNC--1.1-red.svg)](https://github.com/the-shop/mitnc/blob/v1.1/LICENSE)
 
-This is not another display server for soydevs, corporate slaves, or people who think "Vulkan support" means linking nine libraries, keeping the software rasteriser warm and calling the whole pile "portable". [Homepage](https://dominux.hktr.de) — Beware: real HTML, no CDN!
+This is not another display server for soydevs, corporate slaves, or people who think "Vulkan support" means linking nine libraries, keeping the software rasteriser warm and calling the whole pile "portable". [Homepage](https://dominux.hktr.de) · [GitHub](https://github.com/hakt0r/dominux) — Beware: real HTML, no CDN!
 
 <img alt="tom the trollish gremlin" src="./site/assets/logo.svg" width="200" style="float: right" />
 
@@ -53,7 +53,7 @@ C'mon, if you read this far you know it's [malicious](https://en.wikipedia.org/w
 - Get (off every) [zig](https://ziglang.org/learn/getting-started/) — only if you build the kernel yourself. `jsrex` ships prebuilt.
 - Kernel with `DRM`, `evdev` and unix sockets. The smallest one that works is in `kernel/`.
 - `libdrm` and `libvulkan`, plus exactly one ICD. lavapipe counts.
-- `curl -fsSL https://dominux.hktr.de/install.sh | sh`
+- `curl -fsSL https://dominux.hktr.de/install.sh | sh` (GitHub Pages mirror: `https://hakt0r.github.io/dominux/install.sh`)
 - `dominux doctor` — if this says DRM, Vulkan, libraries, components and install integrity are green, you are done arguing.
 - `dominux session` — server + i3 + theme + launcher + terminal. Or `dominux dm enable --now` for tty1.
 
@@ -81,7 +81,7 @@ clients ── unix socket ──► x11 codec ──► server state ──► 
 
 ## Status
 
-The server is tested as a daily driver on real KMS hardware (host2: Arch/CachyOS,
+The server is tested as a daily driver on real KMS hardware (Arch/CachyOS,
 RTX 3060, HDMI-A-1) across video, gaming, browsing, vsync, fencing, artifacts,
 input and fd stability — see [`docs/DAILY-DRIVER.md`](./docs/DAILY-DRIVER.md)
 and [`docs/DAILY-RUN.md`](./docs/DAILY-RUN.md). The wire layer, resource model,
@@ -329,7 +329,7 @@ For serious contributors and implementers:
 - [BACKEND](docs/BACKEND.md) – the C ABI, struct offsets, ioctl numbers, Vulkan entry points
 - [XKB](docs/XKB.md) – keyboard layouts, dead keys and state
 - [DAILY-DRIVER](docs/DAILY-DRIVER.md) – the eight-scenario hardware harness
-- [DAILY-RUN](docs/DAILY-RUN.md) – host2 hardware evidence and known quirks
+- [DAILY-RUN](docs/DAILY-RUN.md) – hardware evidence and known quirks
 - [RELEASE](docs/RELEASE.md) – build, manifest and homepage publication
 - [NOISE](docs/NOISE.md) – making the server quiet by counting, not guessing
 

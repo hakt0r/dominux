@@ -3,7 +3,7 @@
 // usage: DISPLAY=:1 presentprobe [-n frames]
 //
 // Xlib opens the display and creates windows/pixmaps; Present and DRI3 requests
-// are written on the same socket because libXpresent is not installed on host1.
+// are written on the same socket because libXpresent is not installed on the test rig.
 // DRI3 pixmaps come from a gbm dma-buf so the direct-scanout path is exercised.
 
 #define _POSIX_C_SOURCE 200809L

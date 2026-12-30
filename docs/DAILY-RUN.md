@@ -1,4 +1,4 @@
-# Daily-driver hardware verification run — host2 (KMS, 2026-12-25)
+# Daily-driver hardware verification run — rig (KMS, 2026-12-25)
 
 This is the hardware evidence record for the 0.9.0 audit and Fix passes 1–4 (all
 included in the 0.10.0 release). Commands and numbers are kept verbatim so later
@@ -7,18 +7,18 @@ reproducible procedures. Later releases added simultaneous multi-head output
 (0.11.0) and reworked VT handback and scanout imports (0.11.2); see `RANDR.md`
 and `VT.md` for the current behaviour.
 
-Host: `host2` (CachyOS, kernel `7.3.9-1-cachyos-eac`, NVIDIA RTX 3060 open
+Host: `rig` (CachyOS, kernel `7.3.9-1-cachyos-eac`, NVIDIA RTX 3060 open
 kernel module `620.85.02`, `nvidia-drm`), card `/dev/dri/card1`, render node
 `/dev/dri/renderD128`, output `HDMI-A-1` 1920x1080@60 Hz.
 Build under test: installed dominux `0.9.0` (build id `30b36ac`), matching
 `~/bin/jsrex`, modules in `~/.local/share/dominux/versions/0.9.0/bin/modules`.
-All runs were as user `lea` against a root-owned dominux KMS server on `:1`
+All runs were as user `dev` against a root-owned dominux KMS server on `:1`
 (started by hand per task instructions; the harness's `sessionctl`/`run-daily`
 session boot was not used because the server was already running).
 
 ## Environment / server lifecycle
 
-Packages installed on host2 for the pass: `mpv` (`pacman -S --noconfirm mpv`,
+Packages installed on rig for the pass: `mpv` (`pacman -S --noconfirm mpv`,
 installed `mpv v0.42.0`). Already present and used: `ffmpeg n9.1`, `ffplay`,
 `glxgears`/`glxinfo` (`mesa-utils`), `vkcube`, `vainfo` (VA-API NVDEC driver
 `0.0.19-1.1`, H264/HEVC/VP9/AV1 VLD profiles), `firefox`, `chromium`,
@@ -37,15 +37,15 @@ Commands used to stop/start safely (stop and start were always separate SSH
 calls so `pgrep -f` cannot match the start command's own shell):
 
 ```sh
-ssh root@host2 'pgrep -f "[d]ominux --server" | xargs -r kill -9; sleep 0.5; rm -f /tmp/.X1-lock /tmp/.X11-unix/X1'
+ssh root@rig 'pgrep -f "[d]ominux --server" | xargs -r kill -9; sleep 0.5; rm -f /tmp/.X1-lock /tmp/.X11-unix/X1'
 
 # hardware-cursor server
-ssh root@host2 'setsid /home/lea/.local/bin/dominux --server -noauth -card /dev/dri/card1 \
+ssh root@rig 'setsid /home/dev/.local/bin/dominux --server -noauth -card /dev/dri/card1 \
   -nosplash -logverbose debug :1 >/tmp/dominux-test.log 2>&1 < /dev/null & sleep 1.5; \
   chmod 666 /tmp/.X11-unix/X1'
 
 # software-cursor server
-ssh root@host2 'setsid env DOMINUX_HW_CURSOR=0 /home/lea/.local/bin/dominux --server -noauth \
+ssh root@rig 'setsid env DOMINUX_HW_CURSOR=0 /home/dev/.local/bin/dominux --server -noauth \
   -card /dev/dri/card1 -nosplash -logverbose debug :1 >/tmp/dominux-test-swcursor.log 2>&1 \
   < /dev/null & sleep 1.5; chmod 666 /tmp/.X11-unix/X1'
 ```
@@ -78,13 +78,13 @@ Only `scripts/daily/*` were changed (no commits):
 | `scripts/daily/update-probe.c` | hide cursor via XFixes at start, show at end (dedicated raw connection) | in software-cursor session (`DOMINUX_HW_CURSOR=0`, which the runner uses for the artifacts test) the live cursor ink at screen centre was counted as 1 stale pixel and failed the fullscreen backdrop check |
 
 `build-probes.sh` built all 8 probes unchanged (`capture-probe (xshm)`,
-`direct-probe`, etc.). Probe binaries on host2:
+`direct-probe`, etc.). Probe binaries on rig:
 `~/dominux-src/scripts/daily/build/`.
 
 All scenario scripts were run directly against the running server, e.g.:
 
 ```sh
-ssh lea@host2 'env DOMINUX_DAILY_OUT=/tmp/dominux-daily-fencing \
+ssh dev@rig 'env DOMINUX_DAILY_OUT=/tmp/dominux-daily-fencing \
   sh ~/dominux-src/scripts/daily/test-fencing.sh --display :1 --mode kms \
   --log /tmp/dominux-test.log'
 ```
@@ -712,7 +712,7 @@ run).
 - KMS test server stopped; `/tmp/.X1-lock` and `/tmp/.X11-unix/X1` removed.
 - `systemctl start greetd` run at 16:17:31 UTC; `systemctl is-active greetd`
   returned `active`.
-- Evidence preserved on host2 under `/tmp/dominux-evidence/`:
+- Evidence preserved on rig under `/tmp/dominux-evidence/`:
   `server-hwcursor.log`, `server-swcursor.log`, `dmesg-errors.txt`,
   `vsync-cadence.log`, `vsync-direct.log`, `fencing-*.log`,
   `dominux-daily-*` per-scenario outputs, `mpv-vaapi.log`,
@@ -722,17 +722,17 @@ run).
 
 ---
 
-## Fix pass — 2026-12-25 (post-fix hardware re-validation on host2)
+## Fix pass — 2026-12-25 (post-fix hardware re-validation on rig)
 
 Same host/card/build id (`0.9.0`, jsrex build id `30b36ac`, installed under
 `~/.local/share/dominux/versions/0.9.0`, modules re-copied from
 `target/release/modules`). Server was started as
-`/home/lea/.local/bin/dominux --server -noauth -card /dev/dri/card1 -nosplash -logverbose debug -logfile /tmp/dominux-f6.log :1`
-with `chmod 666 /tmp/.X11-unix/X1`; clients ran as `lea`.
+`/home/dev/.local/bin/dominux --server -noauth -card /dev/dri/card1 -nosplash -logverbose debug -logfile /tmp/dominux-f6.log :1`
+with `chmod 666 /tmp/.X11-unix/X1`; clients ran as `dev`.
 
 ### 1. Present MSC and clock anchoring
 
-A raw DRM debug pass on host2 confirmed the flip event layout and the NVIDIA
+A raw DRM debug pass on rig confirmed the flip event layout and the NVIDIA
 quirk (type/len/user_data/tv_sec/tv_usec/sequence/crtc):
 
 ```
@@ -763,9 +763,9 @@ CADENCE divisor step_msc=2 ... ok steps=3 divisor=2
 
 The 135 ms periodic cost was `GETCONNECTOR` called **without** a modes buffer:
 a count-only call takes ~126 ms on `nvidia-drm`, while the same call with a
-modes/encoders buffer is 0.0 ms (`drmtime` on host2). `drm.js` now reads a
+modes/encoders buffer is 0.0 ms (`drmtime` on rig). `drm.js` now reads a
 connector with a generous buffer first and retries only when the driver reports
-more modes/encoders. A full `refresh_drm`-equivalent loop on host2 measured
+more modes/encoders. A full `refresh_drm`-equivalent loop on rig measured
 0.03 ms. On a 31 s idle run after startup: **0 `slow tick` records** (before:
 50 occurrences / ~5.17 s, `display.drain` 131–150 ms).
 
@@ -882,14 +882,14 @@ in `present.test.js`).
 ## Fix pass 2 — 2026-12-25 (XKB layouts, pointer crossings, XFixes/VidMode, fd fixes)
 
 Deploy (same build id `30b36ac`, `0.9.0`): copied
-`target/release/jsrex` to `/home/lea/bin/jsrex`, rsynced `projects/dominux/`
+`target/release/jsrex` to `/home/dev/bin/jsrex`, rsynced `projects/dominux/`
 (excluding `build dist kernel target .git native/*.o native/*.so*`), ran
-`make -C native libdominux.so && JSREX=/home/lea/bin/jsrex sh scripts/build-standalone.sh`,
+`make -C native libdominux.so && JSREX=/home/dev/bin/jsrex sh scripts/build-standalone.sh`,
 removed `~/.local/share/dominux/versions/0.9.0`, ran
 `./dist/standalone/bin/dominux install --yes --no-service`, then rsynced
 `target/release/modules/` into `versions/0.9.0/bin/modules/`. `dominux version`
 = `0.9.0`. `dominux doctor` reports the expected baseline failures: `dri-card`
-(`/dev/dri/card0` missing; host2 drives `card1`), `input-devices` (user not in
+(`/dev/dri/card0` missing; rig drives `card1`), `input-devices` (user not in
 `input` group / no seat ACL), `components` (wm/launcher/portal/wallpaper not
 installed), and `jsrex: engine error: Uncaught (in promise) dominux: exit 1`
 after doctor's exit status.
@@ -899,7 +899,7 @@ after doctor's exit status.
 Command:
 
 ```sh
-sh scripts/daily/run-daily.sh --remote lea@host2 --root-remote root@host2 \
+sh scripts/daily/run-daily.sh --remote dev@rig --root-remote root@rig \
   --mode kms --stop-greetd --card /dev/dri/card1 --render-node /dev/dri/renderD128 \
   --tests all
 ```
@@ -930,7 +930,7 @@ cold-start direct-scanout readback quirk noted in Fix pass 1, not a new failure.
 Server started without `-xkb-*` flags so it reads `/etc/default/keyboard`:
 
 ```sh
-setsid /home/lea/.local/bin/dominux --server -noauth -card /dev/dri/card1 \
+setsid /home/dev/.local/bin/dominux --server -noauth -card /dev/dri/card1 \
   -nosplash -logverbose debug -logfile /tmp/dominux-pass2.log :1 \
   >/tmp/dominux-pass2.out 2>&1 </dev/null &
 chmod 666 /tmp/.X11-unix/X1
@@ -961,7 +961,7 @@ chmod 666 /tmp/.X11-unix/X1
   + `vkcube --c 30`; `/proc/<pid>/fd` baseline `55` (fence 0, dmabuf 0) → final
   `55/0/0`, delta 0. Evidence `/tmp/fd-pass2/*`, `/tmp/input-pass2/*`.
 - Optional `xev`/real-evdev typing was not run (no readable `/dev/input/event*`
-  for `lea`); XTEST wheel scroll in browsing and XKB state/levels via
+  for `dev`); XTEST wheel scroll in browsing and XKB state/levels via
   libxkbcommon cover the synthetic paths.
 
 ### Live bugs found and fixed
@@ -1010,7 +1010,7 @@ files, 1683 tests, 0 failed**; `js/test/**/*.smoke.js` — **92 files, 774 tests
 - `vkmark` is not installed (`gaming` prints SKIP for it); Steam/game
   observation is skipped without `--game-cmd`.
 - `doctor` baseline failures as listed above; `input` evdev devices are not
-  readable by `lea` (needs `input` group or a seat session).
+  readable by `dev` (needs `input` group or a seat session).
 - Intermittent NVIDIA direct-scanout readback mismatch/pitch errors can still
   appear on a cold first direct-probe (one occurrence this pass, clean on
   re-run).
@@ -1019,7 +1019,7 @@ files, 1683 tests, 0 failed**; `js/test/**/*.smoke.js` — **92 files, 774 tests
 
 No `dominux --server` process left (`pgrep -af '[d]ominux --server'` empty),
 `/tmp/.X1-lock` and `/tmp/.X11-unix/X1` removed, `systemctl is-active greetd`
-= `active`. Evidence retained on host2: `/tmp/dominux-daily.igWDLf` (clean 8/8),
+= `active`. Evidence retained on rig: `/tmp/dominux-daily.igWDLf` (clean 8/8),
 `/tmp/dominux-daily.xK3C6p` (one-off artifacts failure),
 `/tmp/dominux-daily.BP4EEc` (artifacts re-run PASS), `/tmp/dominux-pass2.log`,
 `/tmp/dominux-fixed.log`, `/tmp/chr-fix.log`, `/tmp/dominux-close2.out`,
@@ -1030,9 +1030,9 @@ No `dominux --server` process left (`pgrep -af '[d]ominux --server'` empty),
 ## Fix pass 3 — 2026-12-25 (evdev hotplug / XI2 device model)
 
 Deploy (same `0.9.0`, jsrex build id `30b36ac`): copied
-`target/release/jsrex` to `/home/lea/bin/jsrex`, rsynced
+`target/release/jsrex` to `/home/dev/bin/jsrex`, rsynced
 `projects/dominux/` (excluding `build dist kernel target .git native/*.o
-native/*.so*`), ran `make -C native libdominux.so && JSREX=/home/lea/bin/jsrex sh
+native/*.so*`), ran `make -C native libdominux.so && JSREX=/home/dev/bin/jsrex sh
 scripts/build-standalone.sh`, removed `~/.local/share/dominux/versions/0.9.0`,
 ran `./dist/standalone/bin/dominux install --yes --no-service`, then rsynced
 `target/release/modules/` into `versions/0.9.0/bin/modules/`. `dominux version`
@@ -1059,7 +1059,7 @@ Changes under test since pass 2:
 Command:
 
 ```sh
-sh scripts/daily/run-daily.sh --remote lea@host2 --root-remote root@host2 \
+sh scripts/daily/run-daily.sh --remote dev@rig --root-remote root@rig \
   --mode kms --stop-greetd --card /dev/dri/card1 --render-node /dev/dri/renderD128 \
   --tests all
 ```
@@ -1083,18 +1083,18 @@ new evdev/XI2 pass), final `/tmp/dominux-daily.T8OyI4`; logs
 
 ### New-feature live validation (dedicated KMS session :1)
 
-Server (root, so it reads all `/dev/input/event*`; clients as `lea`; no `-xkb-*`
+Server (root, so it reads all `/dev/input/event*`; clients as `dev`; no `-xkb-*`
 flags, so `/etc/default/keyboard` gives `de`/`deadacute`):
 
 ```sh
-ssh root@host2 'systemctl stop greetd'
-ssh root@host2 'setsid /home/lea/.local/bin/dominux --server -noauth \
+ssh root@rig 'systemctl stop greetd'
+ssh root@rig 'setsid /home/dev/.local/bin/dominux --server -noauth \
   -card /dev/dri/card1 -nosplash -logverbose debug \
   -logfile /tmp/dominux-pass3-final.log :1 \
   >/tmp/dominux-pass3-final.out 2>&1 </dev/null & sleep 2; chmod 666 /tmp/.X11-unix/X1'
 ```
 
-`xinput` is not installed on host2; new probes
+`xinput` is not installed on rig; new probes
 `scripts/daily/xi2-probe.c` (libXi, device tree/classes/errors + XI2 event
 monitor) and `scripts/daily/uinput-probe.c` (virtual mouse/keyboard via
 `/dev/uinput`) are built by `build-probes.sh`. Evidence for the final build:
@@ -1108,12 +1108,12 @@ monitor) and `scripts/daily/uinput-probe.c` (virtual mouse/keyboard via
 | Scroll valuators (same uinput run) | **PASS** | XI2 `Motion` valuator 2 absolute accumulation `40 → 80 → 120` (axis 2 only in mask); at 120 legacy `ButtonPress/ButtonRelease 4` emitted; a legacy `REL_WHEEL 1` afterwards is ignored because the device advertises hi-res; horizontal `REL_HWHEEL_HI_RES 120` gives valuator 3:120 and legacy button 7 press/release. |
 | VT SIGRTMIN (`chvt 2` / `chvt 1`) | **PASS** | `tty1 → tty2 → tty1`; server stderr shows `dominux: VT released` then `dominux: VT acquired`; post-switch `cadence-probe --frames 30` mean 16353.8 µs, max 16684 µs, drops=0 late=0 PASS. |
 | Standalone `test-input.sh` | **PASS** | xkbprobe `de/deadacute`, enter-probe, XFixes 6.0, VidMode 2.2 (`1920x1080 clock=148500 htotal=2200 vtotal=1125 refresh=60.00`). |
-| Standalone `test-fd.sh` | **PASS** | As root for `/proc/<server-pid>/fd` access: baseline 78 (fence 0, dmabuf 0) → final 78/0/0, delta 0, 200 cycles + 2 direct + vkcube. Harness (server as lea) baseline 55 → 55 delta 0. |
+| Standalone `test-fd.sh` | **PASS** | As root for `/proc/<server-pid>/fd` access: baseline 78 (fence 0, dmabuf 0) → final 78/0/0, delta 0, 200 cycles + 2 direct + vkcube. Harness (server as dev) baseline 55 → 55 delta 0. |
 | Chromium hi-res scroll (`uinput-probe --detents 24`) | **PASS** | Long red/blue page reached blue (`matched=545621` pixels), screen changed, Chromium alive; final build has **0** `Gdk:` assertions (pre-fix build logged 4). |
 
 ### Live bug found and fixed this pass
 
-Keyboard HID interfaces on host2 advertise stray `REL=0x1040` bits
+Keyboard HID interfaces on rig advertise stray `REL=0x1040` bits
 (`REL_HWHEEL`/`REL_HWHEEL_HI_RES`, e.g. `INSTANT USB GAMING MOUSE Keyboard`
 and `TRUST … Consumer Control`), so `build_scrolls` gave those keyboard slaves a
 Scroll class even though they had no valuators. Chromium/GDK logged at startup:
@@ -1158,13 +1158,13 @@ Targeted `xinput-devices` / `evdev-hotplug` / `evdev-scroll`: 14/14.
 - **GetKbdByName gap**: unchanged — still a clean not-found reply; runtime layout
   changes use XKB `SetMap`/`SetCompatMap`/`SetControls` rather than
   `setxkbmap`.
-- No physical touchpad on host2: Scroll classes were validated live on the
+- No physical touchpad on rig: Scroll classes were validated live on the
   physical mouse and the virtual uinput mouse; Touch/Gesture classes and touchpad
   raw-unit increments remain covered by `xinput-devices.test.js` /
   `evdev-hotplug.test.js`.
 - `test-fd.sh` run standalone against a **root-owned** server must run as root
-  (`/proc/<pid>/fd` and `kill -0` fail as `lea`); the harness starts sessions as
-  `lea`, so its fd check works unprivileged. `xinput` CLI is absent; use
+  (`/proc/<pid>/fd` and `kill -0` fail as `dev`); the harness starts sessions as
+  `dev`, so its fd check works unprivileged. `xinput` CLI is absent; use
   `xi2-probe`.
 - New probes `scripts/daily/xi2-probe.c` and `scripts/daily/uinput-probe.c` are
   registered in `scripts/daily/build-probes.sh` (optional, skipped with a hint
@@ -1184,9 +1184,9 @@ No `dominux --server`, Chromium, HTTP server or `uinput-probe` processes left;
 ## Fix pass 4 — 2026-12-25 (SHAPE 1.1)
 
 Deploy (same `0.9.0`, jsrex build id `30b36ac`): copied
-`target/release/jsrex` to `/home/lea/bin/jsrex`, rsynced `projects/dominux/`
+`target/release/jsrex` to `/home/dev/bin/jsrex`, rsynced `projects/dominux/`
 (excluding `build dist kernel target .git native/*.o native/*.so*`), ran
-`make -C native libdominux.so && JSREX=/home/lea/bin/jsrex sh
+`make -C native libdominux.so && JSREX=/home/dev/bin/jsrex sh
 scripts/build-standalone.sh`, removed `~/.local/share/dominux/versions/0.9.0`,
 ran `./dist/standalone/bin/dominux install --yes --no-service`, then rsynced
 `target/release/modules/` into `versions/0.9.0/bin/modules/`. `dominux version`
@@ -1243,7 +1243,7 @@ Changes under test since pass 3:
 Command:
 
 ```sh
-sh scripts/daily/run-daily.sh --remote lea@host2 --root-remote root@host2 \
+sh scripts/daily/run-daily.sh --remote dev@rig --root-remote root@rig \
   --mode kms --stop-greetd --card /dev/dri/card1 --render-node /dev/dri/renderD128 \
   --tests all
 ```
@@ -1273,12 +1273,12 @@ Evidence: pre-fix `/tmp/dominux-daily.E2Z0g1`, browsing rerun
 
 ### Live SHAPE 1.1 validation (dedicated KMS session :1)
 
-Server (lea, no `-xkb-*`, so `/etc/default/keyboard` supplies `de`/`deadacute`;
-clients as `lea`):
+Server (dev, no `-xkb-*`, so `/etc/default/keyboard` supplies `de`/`deadacute`;
+clients as `dev`):
 
 ```sh
-ssh root@host2 'systemctl stop greetd'
-ssh lea@host2 'setsid /home/lea/.local/bin/dominux --server -noauth \
+ssh root@rig 'systemctl stop greetd'
+ssh dev@rig 'setsid /home/dev/.local/bin/dominux --server -noauth \
   -card /dev/dri/card1 -nosplash -logverbose debug \
   -logfile /tmp/dominux-pass4-shape.log :1 \
   >/tmp/dominux-pass4-shape.out 2>&1 </dev/null & sleep 2; chmod 666 /tmp/.X11-unix/X1'
@@ -1315,7 +1315,7 @@ input shape (`[0,0,40,40]`, `[120,80,40,40]`). Result on the final build:
 - Evidence: `/tmp/dominux-pass4-shape-evidence/shape-probe.log`,
   `/tmp/dominux-pass4-shape-evidence/server.log`; full server log
   `/tmp/dominux-pass4-shape.log` (appended; latest session starts 22:06:34Z).
-- i3 is not installed on host2, so the optional i3-like bordered-window sanity
+- i3 is not installed on rig, so the optional i3-like bordered-window sanity
   was skipped; border clipping is covered by `shape-compositor.test.js`
   (`a shaped window border is clipped by the shape`).
 

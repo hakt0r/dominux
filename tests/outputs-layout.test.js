@@ -56,7 +56,7 @@ const durandal_cards = () => [
 
 const by_name = (outputs, name) => outputs.find((output) => output.name === name)
 
-await test('host3-like three outputs lay out left to right with a 5520x1080 root', () => {
+await test('rig-like three outputs lay out left to right with a 5520x1080 root', () => {
   const cards = durandal_cards()
   const outputs = merge_outputs(cards)
   const primary = by_name(outputs, 'eDP-1')

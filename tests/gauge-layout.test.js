@@ -16,8 +16,8 @@ const source = () => ({
 })
 
 const sensors = {
-  user: 'user1',
-  host: 'host1',
+  user: 'user',
+  host: 'box',
   cpu: 0.3,
   memory: 0.4,
   net: 0.1,

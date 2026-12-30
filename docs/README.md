@@ -30,7 +30,7 @@ Reference pages and the hardware verification record.
 | File | What it answers |
 | --- | --- |
 | [`DAILY-DRIVER.md`](./DAILY-DRIVER.md) | The eight-scenario harness: video, gaming, browsing, vsync, fencing/updates, artifacts, input and fd stability. Build/deploy, KMS vs nested, procedures, failure signatures and the test → code-path map. |
-| [`DAILY-RUN.md`](./DAILY-RUN.md) | Hardware evidence on `host2` (RTX 3060, HDMI-A-1): the initial audit and Fix passes 1–4, with commands, numbers and evidence paths. |
+| [`DAILY-RUN.md`](./DAILY-RUN.md) | Hardware evidence on `rig` (RTX 3060, HDMI-A-1): the initial audit and Fix passes 1–4, with commands, numbers and evidence paths. |
 
 ## Related top-level pages
 

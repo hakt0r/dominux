@@ -1,9 +1,9 @@
 #!/bin/sh
 # desktop-ctl.sh — stop or restore the desktop display manager for KMS tests.
 #
-#   desktop-ctl.sh stop  [--user lea] [--card /dev/dri/card1] [--vt N] [--dry-run]
+#   desktop-ctl.sh stop  [--user NAME] [--card /dev/dri/card1] [--vt N] [--dry-run]
 #   desktop-ctl.sh start [--dry-run]
-#   desktop-ctl.sh status [--user lea] [--card /dev/dri/card1]
+#   desktop-ctl.sh status [--user NAME] [--card /dev/dri/card1]
 #
 # `stop` stops greetd and terminates the user's graphical (wayland/x11) logind
 # sessions, then waits until the DRM card has no holders. It never runs a broad
@@ -12,7 +12,7 @@
 set -eu
 
 TAG=desktop-ctl
-USER_NAME=${SUDO_USER:-lea}
+USER_NAME=${SUDO_USER:-$(id -un)}
 CARD=/dev/dri/card1
 VT=
 DRY_RUN=0

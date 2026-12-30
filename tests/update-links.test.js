@@ -94,9 +94,9 @@ await test('a failed bin link restores the previous current link', async () => {
 })
 
 await test('bin links belong only to user installs under HOME', async () => {
-  assert.equal(bin_link_applies('/opt/dominux', '/home/user1'), false)
+  assert.equal(bin_link_applies('/opt/dominux', '/home/user'), false)
   assert.equal(bin_link_applies('/opt/dominux', '/root'), false)
-  assert.equal(bin_link_applies('/home/user1/.local/share/dominux', '/home/user1'), true)
+  assert.equal(bin_link_applies('/home/user/.local/share/dominux', '/home/user'), true)
   assert.equal(bin_link_applies('/root/.local/share/dominux', '/root'), true)
   const dir = await temp_dir()
   const prefix = `${dir}/opt-dom`

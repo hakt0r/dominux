@@ -1,4 +1,4 @@
-export const BLU_SNAPSHOT = {
+export const PRO_AUDIO_SNAPSHOT = {
   sink: 'alsa_output.pci-0000_00_1f.3-platform-skl_hda_dsp_generic.pro-output-0',
   source: 'alsa_input.pci-0000_00_1f.3-platform-skl_hda_dsp_generic.pro-input-0',
   devices: [{
@@ -177,15 +177,15 @@ export const BLU_SNAPSHOT = {
   ],
 }
 
-export const BLU_SNAPSHOT_SHUFFLED = {
-  ...BLU_SNAPSHOT,
+export const PRO_AUDIO_SNAPSHOT_SHUFFLED = {
+  ...PRO_AUDIO_SNAPSHOT,
   devices: [{
-    ...BLU_SNAPSHOT.devices[0],
+    ...PRO_AUDIO_SNAPSHOT.devices[0],
     id: 77,
-    profiles: [...BLU_SNAPSHOT.devices[0].profiles].reverse(),
-    ports: [...BLU_SNAPSHOT.devices[0].ports].reverse(),
+    profiles: [...PRO_AUDIO_SNAPSHOT.devices[0].profiles].reverse(),
+    ports: [...PRO_AUDIO_SNAPSHOT.devices[0].ports].reverse(),
   }],
-  nodes: [...BLU_SNAPSHOT.nodes].reverse().map((node, index) => ({
+  nodes: [...PRO_AUDIO_SNAPSHOT.nodes].reverse().map((node, index) => ({
     ...node,
     id: 900 - index,
     device: 77,

@@ -4,11 +4,11 @@ import { assert, test } from 'test:runner'
 import { host_object, parse_ssh_config, scan_hosts, ssh_config_path } from '../src/launcher/catalogs/hosts.js'
 
 const CONFIG = `# my hosts
-Host host1
-    HostName host1.local
-    User anx
+Host box
+    HostName box.local
+    User dev
     Port 2222
-    IdentityFile ~/.ssh/id_blu
+    IdentityFile ~/.ssh/id_box
 
 Host work other
     user deploy
@@ -22,8 +22,8 @@ Host db
 
 test('aliases, directives and the skip rules are parsed', () => {
   const hosts = parse_ssh_config(CONFIG)
-  assert.deepEqual(hosts.map((host) => host.alias), ['host1', 'work', 'other', 'db'])
-  assert.deepEqual(hosts[0], { alias: 'host1', hostname: 'host1.local', user: 'anx', port: '2222' })
+  assert.deepEqual(hosts.map((host) => host.alias), ['box', 'work', 'other', 'db'])
+  assert.deepEqual(hosts[0], { alias: 'box', hostname: 'box.local', user: 'dev', port: '2222' })
   assert.deepEqual(hosts[1], { alias: 'work', hostname: '', user: 'deploy', port: '' })
   assert.deepEqual(hosts[3], { alias: 'db', hostname: 'db.example.com', user: '', port: '' })
 })
@@ -48,20 +48,20 @@ test('directives before any Host block are ignored', () => {
 
 test('the detail line reads user@host:port and falls back to the alias', () => {
   assert.equal(
-    host_object({ alias: 'host1', hostname: 'host1.local', user: 'anx', port: '2222' }).detail,
-    'anx@host1.local:2222',
+    host_object({ alias: 'box', hostname: 'box.local', user: 'dev', port: '2222' }).detail,
+    'dev@box.local:2222',
   )
-  assert.equal(host_object({ alias: 'host1', hostname: '', user: '', port: '' }).detail, 'host1')
+  assert.equal(host_object({ alias: 'box', hostname: '', user: '', port: '' }).detail, 'box')
   assert.equal(host_object({ alias: 'a', hostname: 'h', user: '', port: '22' }).detail, 'h:22')
 })
 
 test('host objects are typed, sourced and frozen', () => {
-  const object = host_object({ alias: 'host1', hostname: 'host1.local', user: 'anx', port: '' })
-  assert.equal(object.id, 'host:host1')
+  const object = host_object({ alias: 'box', hostname: 'box.local', user: 'dev', port: '' })
+  assert.equal(object.id, 'host:box')
   assert.equal(object.type, 'host')
-  assert.equal(object.label, 'host1')
+  assert.equal(object.label, 'box')
   assert.equal(object.source, 'ssh')
-  assert.deepEqual(object.payload, { alias: 'host1', hostname: 'host1.local', user: 'anx', port: '' })
+  assert.deepEqual(object.payload, { alias: 'box', hostname: 'box.local', user: 'dev', port: '' })
 })
 
 test('a missing or unreadable ssh config is an empty catalog', async () => {
@@ -77,7 +77,7 @@ test('a missing or unreadable ssh config is an empty catalog', async () => {
 })
 
 test('a scan reads the file and maps every host', async () => {
-  const objects = await scan_hosts({ path: '/cfg', read: async () => 'Host host1\n  User anx\n' })
-  assert.deepEqual(objects.map((object) => object.id), ['host:host1'])
+  const objects = await scan_hosts({ path: '/cfg', read: async () => 'Host box\n  User dev\n' })
+  assert.deepEqual(objects.map((object) => object.id), ['host:box'])
   assert.equal(ssh_config_path((key) => ({ HOME: '/home/u' })[key]), '/home/u/.ssh/config')
 })

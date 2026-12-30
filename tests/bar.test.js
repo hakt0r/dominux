@@ -62,7 +62,7 @@ await test('create_sensors turns two samples into usage and rates', async () => 
     '/proc/stat': 'cpu  100 0 100 800 0 0 0 0 0 0\ncpu0 50 0 50 400 0 0 0 0 0 0\n',
     '/proc/meminfo': 'MemTotal: 1000 kB\nMemAvailable: 250 kB\n',
     '/proc/net/dev': 'eth0: 1000 0 0 0 0 0 0 0 500 0 0 0 0 0 0 0\n',
-    '/proc/sys/kernel/hostname': 'host1\n',
+    '/proc/sys/kernel/hostname': 'box\n',
     '/sys/class/thermal/thermal_zone0/temp': '45000\n',
     '/sys/class/power_supply/BAT0/capacity': '80\n',
     '/sys/class/power_supply/BAT0/status': 'Discharging\n',
@@ -71,13 +71,13 @@ await test('create_sensors turns two samples into usage and rates', async () => 
   const sensors = create_sensors({
     read_file: (path) => table.read(path),
     read_dir: async () => [{ name: 'BAT0' }],
-    env_of: () => 'user1',
+    env_of: () => 'user',
     clock: () => at,
   })
 
   const first = await sensors.read()
-  assert.equal(first.user, 'user1')
-  assert.equal(first.host, 'host1')
+  assert.equal(first.user, 'user')
+  assert.equal(first.host, 'box')
   assert.equal(first.cpu, 0)
   assert.deepEqual(first.cores, [0])
   assert.equal(first.memory, 0.75)
@@ -99,7 +99,7 @@ await test('create_sensors caches identity, battery and thermal between 250 ms s
     '/proc/stat': 'cpu  100 0 100 800 0 0 0 0 0 0\n',
     '/proc/meminfo': 'MemTotal: 1000 kB\nMemAvailable: 250 kB\n',
     '/proc/net/dev': 'eth0: 1000 0 0 0 0 0 0 0 500 0 0 0 0 0 0 0\n',
-    '/proc/sys/kernel/hostname': 'host1\n',
+    '/proc/sys/kernel/hostname': 'box\n',
     '/sys/class/thermal/thermal_zone0/temp': '45000\n',
     '/sys/class/power_supply/BAT0/capacity': '80\n',
     '/sys/class/power_supply/BAT0/status': 'Discharging\n',
@@ -112,7 +112,7 @@ await test('create_sensors caches identity, battery and thermal between 250 ms s
       return table.read(path)
     },
     read_dir: async () => [{ name: 'BAT0' }],
-    env_of: () => 'user1',
+    env_of: () => 'user',
     clock: () => at,
   })
   const first = await sensors.read()
@@ -139,8 +139,8 @@ await test('the model carries identity, gauges, series and clock', () => {
     now,
     title: 'xterm',
     sensors: {
-      user: 'user1',
-      host: 'host1',
+      user: 'user',
+      host: 'box',
       cpu: 0.2,
       cores: [0.1, 0.3],
       memory: 0.7,
@@ -149,7 +149,7 @@ await test('the model carries identity, gauges, series and clock', () => {
       battery: { level: 0.5 },
     },
   })
-  assert.deepEqual(model.left.map((part) => part.text), ['user1', '@', 'host1'])
+  assert.deepEqual(model.left.map((part) => part.text), ['user', '@', 'box'])
   assert.equal(model.title, 'xterm')
   assert.equal(model.clock, '08:09:10')
   assert.equal(model.day, '2026/06/07')
@@ -237,7 +237,7 @@ await test('the draw list covers the left content and the gauge cells', () => {
   const palette = palette_of(DEFAULT_THEME)
   const model = bar_model({
     now: new Date(2026, 0, 2, 3, 4, 5),
-    sensors: { user: 'user1', host: 'host1', cpu: 0.3, memory: 0.4, net: 0.1, battery: { level: 0.5 }, temperature: 40 },
+    sensors: { user: 'user', host: 'box', cpu: 0.3, memory: 0.4, net: 0.1, battery: { level: 0.5 }, temperature: 40 },
   })
   const width = 480
   const height = 24
@@ -339,10 +339,10 @@ await test('the engine resolves its size and create_bar keeps the status', async
     height: 24,
     surface: test_surface(120, 24),
     clock: () => Date.UTC(2026, 0, 1),
-    sensors: { read: async () => ({ user: 'user1', host: 'host1', cpu: 0.3, memory: 0.4, net: 0.1 }) },
+    sensors: { read: async () => ({ user: 'user', host: 'box', cpu: 0.3, memory: 0.4, net: 0.1 }) },
   })
   const model = await bar.update()
-  assert.equal(model.left[0].text, 'user1')
+  assert.equal(model.left[0].text, 'user')
   assert.equal(bar.backend, 'test')
   bar.set_status({ title: 'xterm', workspaces: [{ label: '2', focused: true }] })
   const withStatus = await bar.update()

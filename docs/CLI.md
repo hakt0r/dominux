@@ -584,8 +584,9 @@ document, so the whole model can be inspected without a window. See
 - **`jsrex run` shows its own help for `dominux session -h`** — fixed: jsrex
   now hands everything after the entry to the script, so the CLI sees the
   flags.
-- **Push/deploy failures on hktr.de** — see `the deployment guide`: a stale
-  `/home/git/current` symlink and a wedged gateway look like auth failures.
+- **Release or site push failures** — check the deploy node and credentials
+  described in [`RELEASE.md`](./RELEASE.md); a wedged host or expired token
+  looks like an auth failure.
 
 ## Auditing
 

@@ -32,7 +32,7 @@ const FILE = object({ id: 'file:notes', type: 'file', label: 'notes.txt', payloa
 
 const COMMAND = object({ id: 'cmd:htop', type: 'command', label: 'htop', payload: { path: '/usr/bin/htop' } })
 
-const HOST = object({ id: 'host:host1', type: 'host', label: 'host1', payload: {} })
+const HOST = object({ id: 'host:box', type: 'host', label: 'box', payload: {} })
 
 const OPEN = action({ id: 'open', label: 'Open', types: ['application', 'file', 'folder'] })
 const OPEN_WITH = action({ id: 'open-with', label: 'Open With', types: ['file'], indirect: 'application' })
@@ -120,8 +120,8 @@ test('commands run directly or in a terminal', () => {
 })
 
 test('ssh takes the host label and an optional argument', () => {
-  assert.deepEqual(argv_for({ object: HOST, action: SSH, indirect: null }), ['ssh', 'host1'])
-  assert.deepEqual(argv_for({ object: HOST, action: SSH, indirect: COMMAND }), ['ssh', 'host1', 'htop'])
+  assert.deepEqual(argv_for({ object: HOST, action: SSH, indirect: null }), ['ssh', 'box'])
+  assert.deepEqual(argv_for({ object: HOST, action: SSH, indirect: COMMAND }), ['ssh', 'box', 'htop'])
 })
 
 test('an unknown verb or an argument that cannot fill has no argv', () => {

@@ -1,6 +1,7 @@
 dist/
 build/
 site/dist/
+site/dist-mirror/
 *.o
 *.so
 *.so.1

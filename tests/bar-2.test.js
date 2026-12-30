@@ -31,7 +31,7 @@ await test('the notification indicator sits at the far right, past every provide
   const palette = palette_of(DEFAULT_THEME)
   const model = bar_model({
     now: new Date(2026, 0, 2, 3, 4, 5),
-    sensors: { user: 'user1', host: 'host1', cpu: 0.3 },
+    sensors: { user: 'user', host: 'box', cpu: 0.3 },
     elements: [
       { id: 'audio', text: 'a', tone: 'text' },
       { id: 'bt', text: 'b', tone: 'violet' },
@@ -77,7 +77,7 @@ await test('the draw list puts the gauge glyph watermarks inside the gauge cells
   const palette = palette_of(DEFAULT_THEME)
   const model = bar_model({
     now: new Date(2026, 0, 2, 3, 4, 5),
-    sensors: { user: 'user1', host: 'host1', cpu: 0.3, memory: 0.4, net: 0.1, battery: { level: 0.5 }, temperature: 40 },
+    sensors: { user: 'user', host: 'box', cpu: 0.3, memory: 0.4, net: 0.1, battery: { level: 0.5 }, temperature: 40 },
   })
   const width = 480
   const height = 24
@@ -279,7 +279,7 @@ await test('the notification marquee scrolls right in neon and fades before the 
   const palette = palette_of(DEFAULT_THEME)
   const model = bar_model({
     now: new Date(2026, 0, 2, 3, 4, 5),
-    sensors: { user: 'user1', host: 'host1' },
+    sensors: { user: 'user', host: 'box' },
     title: 'xterm',
     elements: [{ id: 'notify', text: 'bell', tone: 'warn', badge: 1, pulse: true }],
     notify_summary: { count: 1, unread: 1, seq: 5, latest: { id: 1, app: 'mail', summary: 'hello' } },

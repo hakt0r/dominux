@@ -86,7 +86,7 @@ test('an incomplete verb moves to the argument pane instead of running', () => {
   assert.equal(indirect.pending, false)
   assert.equal(command.view().panes[1].chosen, 'Open With')
   assert.deepEqual(labels(indirect).sort(), ['Code', 'Files', 'Terminal'])
-  assert.ok(!labels(indirect).includes('host1'))
+  assert.ok(!labels(indirect).includes('box'))
   assert.ok(indirect.rows.every((row) => row.hint === 'application'))
 
   const result = command.key({ type: 'run' })
@@ -103,7 +103,7 @@ test('the argument pane takes every type an indirect declaration names', () => {
     { id: 'f1', type: 'file', label: 'a.txt' },
     { id: 'd1', type: 'folder', label: 'Docs' },
     { id: 'a1', type: 'application', label: 'Terminal' },
-    { id: 'h1', type: 'host', label: 'host1' },
+    { id: 'h1', type: 'host', label: 'box' },
   ])
   const command = create_command({ objects, actions })
   command.key({ type: 'query', text: 'a.txt' })
@@ -116,13 +116,13 @@ test('an any-typed indirect offers every object', () => {
   const actions = valid_actions([{ id: 'mix', label: 'Mix', types: ['file'], indirect: '*' }])
   const objects = valid_objects([
     { id: 'f1', type: 'file', label: 'a.txt' },
-    { id: 'h1', type: 'host', label: 'host1' },
+    { id: 'h1', type: 'host', label: 'box' },
   ])
   const command = create_command({ objects, actions })
   command.key({ type: 'query', text: 'a.txt' })
   command.key({ type: 'next' })
   command.key({ type: 'run' })
-  assert.deepEqual(labels(command.view().panes[2]).sort(), ['a.txt', 'host1'])
+  assert.deepEqual(labels(command.view().panes[2]).sort(), ['a.txt', 'box'])
 })
 test('a folder argument offers file-system folders, the recent one first', () => {
   const objects = valid_objects([
@@ -373,6 +373,6 @@ test('object rows carry the default action as their trailing hint', () => {
   const command = harness()
   command.key({ type: 'query', text: 'term' })
   assert.equal(command.view().panes[0].rows[0].hint, 'Open')
-  command.key({ type: 'query', text: 'host1' })
+  command.key({ type: 'query', text: 'box' })
   assert.equal(command.view().panes[0].rows[0].hint, 'SSH')
 })

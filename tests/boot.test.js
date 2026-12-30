@@ -135,7 +135,7 @@ await test('host, kernel and uptime are read at most once a second', async () =>
   let reads = 0
   const read = (path) => {
     reads += 1
-    if (path.endsWith('hostname')) return Promise.resolve('host3\n')
+    if (path.endsWith('hostname')) return Promise.resolve('rig\n')
     if (path.endsWith('osrelease')) return Promise.resolve('6.12.9-dominux\n')
     return Promise.resolve('1234.5 999.0\n')
   }
@@ -143,7 +143,7 @@ await test('host, kernel and uptime are read at most once a second', async () =>
   boot.update(0)
   await settle()
   const snapshot = boot.snapshot(0)
-  assert.equal(snapshot.host, 'host3')
+  assert.equal(snapshot.host, 'rig')
   assert.equal(snapshot.kernel, '6.12.9-dominux')
   assert.equal(snapshot.uptime, 1234.5)
   const first = reads

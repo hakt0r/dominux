@@ -1,5 +1,5 @@
 import { assert, test } from 'test:runner'
-import { BLU_SNAPSHOT, BLU_SNAPSHOT_SHUFFLED } from './fixtures/audio-host1-snapshot.js'
+import { PRO_AUDIO_SNAPSHOT, PRO_AUDIO_SNAPSHOT_SHUFFLED } from './fixtures/audio-pro-snapshot.js'
 import { audio_menu } from '../src/tray/audio/menu.js'
 import { default_sink, default_source, normalize_state } from '../src/tray/audio/state.js'
 
@@ -7,15 +7,15 @@ const rows = (model) => model.sections.flatMap((entry) => entry.items)
 const pro_rows = (state) => state.nodes.filter((node) => / Pro \d+$/.test(node.description))
 const selectable = (state) => state.nodes.filter((node) => node.kind === 'sink' || node.kind === 'source')
 
-test('the host1 pro-audio card collapses seven raw routes into one output and one input', () => {
-  assert.equal(BLU_SNAPSHOT.nodes.length, 7)
-  const raw_pro = BLU_SNAPSHOT.nodes.filter((node) => / Pro \d+$/.test(node.description))
+test('the test rig pro-audio card collapses seven raw routes into one output and one input', () => {
+  assert.equal(PRO_AUDIO_SNAPSHOT.nodes.length, 7)
+  const raw_pro = PRO_AUDIO_SNAPSHOT.nodes.filter((node) => / Pro \d+$/.test(node.description))
   assert.equal(raw_pro.length, 5)
-  const state = normalize_state(BLU_SNAPSHOT)
+  const state = normalize_state(PRO_AUDIO_SNAPSHOT)
   assert.equal(selectable(state).length, 2)
   assert.equal(pro_rows(state).length, 0)
-  assert.equal(default_sink(state).name, BLU_SNAPSHOT.sink)
-  assert.equal(default_source(state).name, BLU_SNAPSHOT.source)
+  assert.equal(default_sink(state).name, PRO_AUDIO_SNAPSHOT.sink)
+  assert.equal(default_source(state).name, PRO_AUDIO_SNAPSHOT.source)
   assert.equal(default_sink(state).description, 'Meteor Lake-P HD Audio Controller Pro')
   const menu = audio_menu(state, { expanded: 'devices' })
   const device_rows = rows(menu).map((row) => row.action)
@@ -23,8 +23,8 @@ test('the host1 pro-audio card collapses seven raw routes into one output and on
 })
 
 test('a shuffled snapshot with fresh object ids normalizes to the same order and labels', () => {
-  const first = normalize_state(BLU_SNAPSHOT)
-  const second = normalize_state(BLU_SNAPSHOT_SHUFFLED)
+  const first = normalize_state(PRO_AUDIO_SNAPSHOT)
+  const second = normalize_state(PRO_AUDIO_SNAPSHOT_SHUFFLED)
   const shape = (state) => state.nodes.map((node) => [node.kind, node.name, node.description])
   assert.deepEqual(shape(second), shape(first))
   const device_shape = (device) => [
@@ -36,7 +36,7 @@ test('a shuffled snapshot with fresh object ids normalizes to the same order and
 })
 
 test('the card profiles and ports stay in a stable order across boot permutations', () => {
-  const state = normalize_state(BLU_SNAPSHOT)
+  const state = normalize_state(PRO_AUDIO_SNAPSHOT)
   const device = state.devices[0]
   assert.deepEqual(device.profiles.map((entry) => entry.name), [
     'off',
@@ -67,9 +67,9 @@ test('the card profiles and ports stay in a stable order across boot permutation
 })
 
 test('duplicate devices, profiles and ports collapse by stable identity', () => {
-  const base = BLU_SNAPSHOT.devices[0]
+  const base = PRO_AUDIO_SNAPSHOT.devices[0]
   const duplicated = {
-    ...BLU_SNAPSHOT,
+    ...PRO_AUDIO_SNAPSHOT,
     devices: [{
       ...base,
       profiles: [...base.profiles, { ...base.profiles[3], index: 9 }],

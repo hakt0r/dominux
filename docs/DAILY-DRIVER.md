@@ -5,8 +5,8 @@ fd — driven by `projects/dominux/scripts/daily/`. Every test is non-interactiv
 starts its own isolated `dominux session` (no WM, no bar, no components), and
 stops it on exit.
 
-Target rig: `host2` (Arch/CachyOS, NVIDIA RTX 3060, `/dev/dri/card1` +
-`/dev/dri/renderD128`, greetd + Hyprland, user `lea`, root SSH available).
+Target rig: `rig` (Arch/CachyOS, NVIDIA RTX 3060, `/dev/dri/card1` +
+`/dev/dri/renderD128`, greetd + Hyprland, user `dev`, root SSH available).
 The harness itself is portable; pass the card/render node explicitly.
 
 ## Theoretical model (what the tests are actually measuring)
@@ -70,7 +70,7 @@ DRM/KMS atomic commit + PAGE_FLIP (real KMS)   |   host X window + XPutImage (ne
 
 ## Build and deploy on the test box
 
-Do **not** build on Debian and copy binaries across distros; build on `host2`.
+Do **not** build on Debian and copy binaries across distros; build on `rig`.
 The Rust `jsrex` runtime is needed only at build time (`jsrex compile`).
 On the test box you need: `gcc`, `pkgconf`, `libx11` headers, `libxext` headers
 (for `XShmGetImage`), optionally `mesa`/`gbm` headers (for `direct-probe`),
@@ -83,9 +83,9 @@ the test apps (`ffmpeg` with `ffplay`, `vainfo`, `glxinfo`, `glxgears`, `vkcube`
 # from the jsrex checkout, copy the project to the test box
 rsync -az --delete --exclude build --exclude dist --exclude target \
   --exclude 'native/*.o' --exclude 'native/*.so*' \
-  projects/dominux/ lea@host2:dominux-src/
+  projects/dominux/ dev@rig:dominux-src/
 
-# on host2, as lea (JSREX must be an Arch-built jsrex binary/PATH entry)
+# on rig, as dev (JSREX must be an Arch-built jsrex binary/PATH entry)
 cd ~/dominux-src
 make -C native
 JSREX=/path/to/jsrex sh scripts/build-standalone.sh
@@ -99,7 +99,7 @@ into the installed version after `install`:
 
 ```sh
 rsync -az target/release/modules/ \
-  lea@host2:.local/share/dominux/versions/<version>/bin/modules/
+  dev@rig:.local/share/dominux/versions/<version>/bin/modules/
 ```
 
 `dominux install` is version-keyed and refuses to overwrite a live version. To
@@ -121,19 +121,19 @@ sh scripts/check.sh                                               # Rust + synta
 ## Nested vs real KMS
 
 **Nested** (`--mode nested`) is `dominux session --nested` on the host X display
-(Hyprland's XWayland on `host2`). It uses the software compositor and presents into
+(Hyprland's XWayland on `rig`). It uses the software compositor and presents into
 a host X window. It is safe for protocol, pixel, capture, browse, video-normal and
 fencing tests. It cannot exercise DRM flips, direct scanout, hardware cursor, or
 Vulkan/dma-buf import (`nested` has no server Vulkan context); the scripts print
 `SKIP` for KMS-only checks instead of claiming a pass.
 
-Host display discovery, over SSH from `lea@host2`:
+Host display discovery, over SSH from `dev@rig`:
 
 ```sh
 # Inside a Hyprland terminal, note DISPLAY and XAUTHORITY (if set):
 env | grep -E '^(DISPLAY|XAUTHORITY)='
 # Then from your workstation, pass them explicitly:
-sh scripts/daily/run-daily.sh --remote lea@host2 --mode nested \
+sh scripts/daily/run-daily.sh --remote dev@rig --mode nested \
   `--host-display :0 --xauthority /run/user/1000/... --tests video,vsync,fencing,artifacts`
 
 `--tests` accepts `video,gaming,browsing,vsync,fencing,artifacts,input,fd`;
@@ -145,29 +145,29 @@ If `--host-display`/`--xauthority` are omitted, `sessionctl.sh` scans
 when XWayland requires a cookie.
 
 **Real KMS** (`--mode kms`) needs DRM master and the seat. Stop greetd and the
-user's graphical session first, run the tests as `lea` (not root), then restore
+user's graphical session first, run the tests as `dev` (not root), then restore
 greetd. `desktop-ctl.sh` does this safely:
 
 ```sh
-# what the runner does via root SSH (--root-remote root@host2) or sudo:
-sh scripts/daily/desktop-ctl.sh status --user lea --card /dev/dri/card1
-sudo sh scripts/daily/desktop-ctl.sh stop --user lea --card /dev/dri/card1 --vt 2
-# ... run tests as lea ...
+# what the runner does via root SSH (--root-remote root@rig) or sudo:
+sh scripts/daily/desktop-ctl.sh status --user dev --card /dev/dri/card1
+sudo sh scripts/daily/desktop-ctl.sh stop --user dev --card /dev/dri/card1 --vt 2
+# ... run tests as dev ...
 sudo sh scripts/daily/desktop-ctl.sh start      # restores greetd (back to login screen)
 ```
 
 Equivalent manual commands:
 
 ```sh
-ssh root@host2 'systemctl stop greetd.service'
-ssh root@host2 'loginctl list-sessions --no-legend'
-# For each lea wayland/x11 session (never your SSH session, Remote=yes):
-ssh root@host2 'loginctl show-session <id> -p Name -p Type -p Remote --value'
-ssh root@host2 'loginctl terminate-session <id>'
-ssh root@host2 'fuser -v /dev/dri/card1'        # must be empty before starting
+ssh root@rig 'systemctl stop greetd.service'
+ssh root@rig 'loginctl list-sessions --no-legend'
+# For each dev wayland/x11 session (never your SSH session, Remote=yes):
+ssh root@rig 'loginctl show-session <id> -p Name -p Type -p Remote --value'
+ssh root@rig 'loginctl terminate-session <id>'
+ssh root@rig 'fuser -v /dev/dri/card1'        # must be empty before starting
 ```
 
-`desktop-ctl.sh stop` filters on `Name=lea`, `Type=wayland|x11`, `Remote!=yes`, waits
+`desktop-ctl.sh stop` filters on `Name=dev`, `Type=wayland|x11`, `Remote!=yes`, waits
 for the card to have no holders, and fails with the holders listed if it cannot
 release it. It never uses a broad `pkill` and never kills `remote` sessions.
 Never put `dominux`/`domtrace` in a `pkill -f` pattern (it matches the SSH shell);
@@ -180,7 +180,7 @@ Synthetic XTEST input used by the harness does not need evdev. Check permissions
 
 ```sh
 ls -l /dev/dri/card1 /dev/dri/renderD128
-id -nG lea            # video/render for KMS; input for evdev
+id -nG dev            # video/render for KMS; input for evdev
 ```
 
 Always restore greetd when done. The runner's EXIT trap does this even on failure
@@ -198,14 +198,14 @@ sudo -v   # if sudo needs a timestamp for -n
 sh scripts/daily/run-daily.sh --local --mode kms --stop-greetd \
   --card /dev/dri/card1 --render-node /dev/dri/renderD128 --tests all
 
-# remote, nested, script copy only (dominux already installed on host2)
-sh scripts/daily/run-daily.sh --remote lea@host2 --mode nested \
+# remote, nested, script copy only (dominux already installed on rig)
+sh scripts/daily/run-daily.sh --remote dev@rig --mode nested \
   --host-display :0 --tests vsync,fencing,artifacts
 
 # remote, real KMS, full deploy + all tests (root SSH stops/restarts greetd)
-sh scripts/daily/run-daily.sh --remote lea@host2 --root-remote root@host2 \
+sh scripts/daily/run-daily.sh --remote dev@rig --root-remote root@rig \
   --mode kms --stop-greetd --card /dev/dri/card1 \
-  --render-node /dev/dri/renderD128 --deploy --jsrex /path/on/host2/jsrex \
+  --render-node /dev/dri/renderD128 --deploy --jsrex /path/on/rig/jsrex \
   --tests all
 ```
 
@@ -428,19 +428,19 @@ mode's note. Server log lines `present failed` fail the test; `slow tick` warns
 ### 9. Device model, hotplug, scroll valuators and VT handshake (pass 3)
 
 These checks need a root-owned dedicated KMS server so it can read all
-`/dev/input/event*` and `/dev/uinput`, while X clients run as `lea`. Stop greetd
+`/dev/input/event*` and `/dev/uinput`, while X clients run as `dev`. Stop greetd
 and start the server without `-xkb-*` flags so `/etc/default/keyboard` supplies
 the layout:
 
 ```sh
-ssh root@host2 'systemctl stop greetd'
-ssh root@host2 'setsid /home/lea/.local/bin/dominux --server -noauth \
+ssh root@rig 'systemctl stop greetd'
+ssh root@rig 'setsid /home/dev/.local/bin/dominux --server -noauth \
   -card /dev/dri/card1 -nosplash -logverbose debug \
   -logfile /tmp/dominux-pass3.log :1 \
   >/tmp/dominux-pass3.out 2>&1 </dev/null & sleep 2; chmod 666 /tmp/.X11-unix/X1'
 ```
 
-Build the probes (on host2, or let `run-daily` build them) and check the model:
+Build the probes (on rig, or let `run-daily` build them) and check the model:
 
 ```sh
 sh ~/dominux-src/scripts/daily/build-probes.sh --only xi2-probe --force
@@ -450,12 +450,12 @@ DISPLAY=:1 ~/dominux-src/scripts/daily/build/xi2-probe query 99   # expect BadDe
 ```
 
 - `xi2-probe devices` expects core masters 2/3, synthetic slaves 4/5 with **no**
-  Scroll class, and real slaves id >= 6 with their classes (host2's physical mouse
+  Scroll class, and real slaves id >= 6 with their classes (rig's physical mouse
   id 18 has valuators 0–3 and a vertical Scroll class increment 1/120; keyboard
   interfaces have no Scroll class). `xi2-probe query <id>` prints a concrete
   device; an unknown id 99 must report XInput `BadDevice` (first-error base + 0).
-- Hotplug: run `xi2-probe monitor --seconds 24` as `lea` in the background, then
-  from root `/home/lea/dominux-src/scripts/daily/build/uinput-probe --seconds 12
+- Hotplug: run `xi2-probe monitor --seconds 24` as `dev` in the background, then
+  from root `/home/dev/dominux-src/scripts/daily/build/uinput-probe --seconds 12
   --hold --scroll --name dominux-hotplug`. The monitor should show
   `HierarchyChanged` (flags `0x14` add / `0x28` remove), `DeviceChanged` (master 2
   / sourceid of the new slave), motion/key events, scroll valuator 2 accumulating
@@ -473,13 +473,13 @@ DISPLAY=:1 ~/dominux-src/scripts/daily/build/xi2-probe query 99   # expect BadDe
   `VT acquire: DRM master refused`). The `-logfile` sink does not receive these
   lines (`open_vt` logs them to stderr). Run a `cadence-probe --frames 30
   --refresh-hz 60.00` afterwards to prove presentation resumed.
-- `test-input.sh` runs standalone as `lea` against `:1` with `--log`; it covers
+- `test-input.sh` runs standalone as `dev` against `:1` with `--log`; it covers
   XKB `de/deadacute`, Enter/Leave, XFixes 6.0 and VidMode 2.2. `test-fd.sh`
   standalone must run as root when the server is root-owned (it reads
-  `/proc/<pid>/fd` and `kill -0`s the pid); the harness session is `lea`-owned
+  `/proc/<pid>/fd` and `kill -0`s the pid); the harness session is `dev`-owned
   and runs unprivileged.
 - Optional Chromium hi-res scroll check: serve a tall red/blue page, launch
-  Chromium as `lea` with `--app=...`, then run `uinput-probe --detents 24` as
+  Chromium as `dev` with `--app=...`, then run `uinput-probe --detents 24` as
   root; `capture-probe wait-color --color 0,0,255` must match and Chromium must
   stay alive. This also catches GDK XI2 class warnings (`Gdk:` lines in the
   Chromium log should be absent).
@@ -497,13 +497,13 @@ fbcon cannot reclaim the CRTC → `vt.stop()` must drop DRM master before
 
 ### 10. SHAPE 1.1: compositing, hit-testing and ShapeNotify (pass 4)
 
-`shape-probe` runs against a real KMS server. Stop greetd and start a `lea`-owned
+`shape-probe` runs against a real KMS server. Stop greetd and start a `dev`-owned
 server without `-xkb-*` flags (so `/etc/default/keyboard` supplies the layout);
-clients run as `lea`:
+clients run as `dev`:
 
 ```sh
-ssh root@host2 'systemctl stop greetd'
-ssh lea@host2 'setsid /home/lea/.local/bin/dominux --server -noauth \
+ssh root@rig 'systemctl stop greetd'
+ssh dev@rig 'setsid /home/dev/.local/bin/dominux --server -noauth \
   -card /dev/dri/card1 -nosplash -logverbose debug \
   -logfile /tmp/dominux-pass4-shape.log :1 \
   >/tmp/dominux-pass4-shape.out 2>&1 </dev/null & sleep 2; chmod 666 /tmp/.X11-unix/X1'

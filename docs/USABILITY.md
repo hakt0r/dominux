@@ -7,13 +7,13 @@ in `site/assets/features/` were captured.
 
 ## Rig
 
-- Host: `host3` — AMD Ryzen 9 9950X3D (32 threads), Linux 7.3.8, Debian
+- Host: `rig` — AMD Ryzen 9 9950X3D (32 threads), Linux 7.3.8, Debian
   siduction, 7.3.8-1-siduction-amd64.
 - Session: `dominus session --headless --display :21 --dbus=builtin --builtin
   --wayland` on a 1280x800 headless server, with i3, dominux bar, launcher
   daemon and the built-in session bus, audio and waylandX host.
 - Real host devices: 7 ALSA sinks / 9 sources / 9 cards and a live `hci0`
-  Bluetooth adapter (`host3`).
+  Bluetooth adapter (`rig`).
 - Artifacts: `site/assets/features/*.webp` + `manifest.json`; full-size masters
   in `projects/dominux/build/shots/final/` (local test output, not shipped).
 
@@ -24,7 +24,7 @@ in `site/assets/features/` were captured.
 | X11 desktop / i3 / bar | Good — bar redraws at frame rate; i3 and apps map in well under a second | Solid after fixes; no crash across repeated session restarts | Clean dark theme, crisp 10–11pt terminal, wallpaper wordmark centered; floating windows and bar title are coherent | **Ship** |
 | Builtin D-Bus | `busctl`, `gdbus`, `notify-send` reply in milliseconds | Found and fixed an AUTH handshake mismatch that broke libdbus apps; after fix notifications, gdbus and libdbus name lookup work | ServiceManager, notification toast and marquee are coherent; the bus still logs duplicate host service-file notices at info level | **Ship** |
 | Builtin sound server | Status, devices, volume and tray mixer react instantly; audio tick no longer busy-loops | Fixed audio worker yielding so the runtime watchdog no longer reports a stalled loop; no xruns during the session | Audio panel is one of the cleanest surfaces: input/output, device count, mute toggles, status footer | **Ship** |
-| Builtin Bluetooth | Panel opens instantly; adapter power and connected HID device render immediately | Host adapter enumerated `hci0`; panel showed on/discoverable and the connected `gear/lodeck0/202` keyboard at 100% | Terminal + panel pair is readable; pairing/audio device flows still need the hardware matrix on host2 | **Ship (UI), hardware matrix pending** |
+| Builtin Bluetooth | Panel opens instantly; adapter power and connected HID device render immediately | Host adapter enumerated `hci0`; panel showed on/discoverable and the connected `gear/lodeck0/202` keyboard at 100% | Terminal + panel pair is readable; pairing/audio device flows still need the hardware matrix on rig | **Ship (UI), hardware matrix pending** |
 | Tray (SNI + dbusmenu + XEmbed) | Icon appears promptly after registration; context menu opens in ~250 ms | Fixed three real defects: popup library symbol/load failures, bar defaulting to service mode with no workers, and SNI state only updating on sensor ticks | Menu matches the audio/Bluetooth panel style; title/tooltip and focus work | **Ship** |
 | waylandX | Wayland Thunar maps beside the X11 terminal without a restart | Real GTK3 Wayland client rendered and was managed by i3 in the same session; socket cleanly created and removed | Client-side decorations, window title and bar title behave like native X11 windows | **Ship** |
 | Multiseat / multicursor / multiuser | `seat list` / `seat plan` answer immediately | Plan resolves cards, VT mode, display and per-seat cookie paths; logind/KMS-lease acceptance still needs two-user hardware run | Output is legible; no GUI seat switcher exists yet (CLI + DM plan only) | **Ship (backend + CLI)** |
@@ -63,7 +63,7 @@ in `site/assets/features/` were captured.
 ## Honest rough edges not blocking ship
 
 - Headless sessions default to 1280x800; a real release shot should still be
-  taken on the host2 1920x1080 KMS display.
+  taken on the rig 1920x1080 KMS display.
 - Rofi launcher exposes the host application list; a dominux-only profile or
   curated default would read better to a new user.
 - Thunar's dark theme is driven by `GTK_THEME` in the session environment, not

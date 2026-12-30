@@ -108,13 +108,13 @@ interface, no bundled userspace VPN stack).
 
 ```sh
 # direct, with a cookie in ~/.Xauthority
-DISPLAY=host1.local:1 xdpyinfo
+DISPLAY=host.local:1 xdpyinfo
 
 # or let ssh carry the display and its cookie
-ssh -X user1@host1.local xterm
+ssh -X dev@host.local xterm
 
 # ssh-style simple forwarding for a non-loopback X listener
-ssh -L 6001:127.0.0.1:6001 host1.local
+ssh -L 6001:127.0.0.1:6001 host.local
 ```
 
 `ssh -X` and `ssh -L` work with a unix-only server too: sshd forwards the

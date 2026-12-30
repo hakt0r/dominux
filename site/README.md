@@ -1,9 +1,11 @@
 # dominux site
 
-The homepage at `https://dominux.hktr.de` plus the release installer. Plain
-HTML, hand-written CSS, one inline script and one small module for the live
-feature tour. No CDN, no webfonts, no framework, no telemetry, no third-party
-requests.
+The homepage at `https://dominux.hktr.de`, mirrored to GitHub Pages at
+`https://hakt0r.github.io/dominux/`, plus the release installer. Plain HTML,
+hand-written CSS, one inline script and one small module for the live feature
+tour. No CDN, no webfonts, no framework, no telemetry, no third-party requests.
+All page asset URLs are relative, so the same tree serves both the canonical
+root and the GitHub Pages subpath.
 
 ## Files
 
@@ -22,7 +24,8 @@ requests.
 | `assets/logo.png` | the doodled gremlin, 512×512, kept for the README |
 | `app/index.js` | the deployed jsrex entry; wraps `staticHandler` with security and cache headers |
 | `install.sh` | the auditable POSIX installer |
-| `dist/` | generated staging tree; never edit, never commit |
+| `dist/` | generated canonical staging tree; never edit, never commit |
+| `dist-mirror/` | generated GitHub Pages mirror tree; never edit, never commit |
 
 `app/index.js` is copied to `index.js` at the root of `dist/`, so
 `staticHandler` serves `index.html` for `/` and everything else from the same
@@ -49,10 +52,17 @@ directory.
 A release is a single gzipped executable; the installer decompresses and runs
 it. Legacy `.tar.gz` releases are still accepted by the installer.
 
+The canonical manifest points at `https://dominux.hktr.de`. The mirror staging
+step rewrites the manifest `url`, the page install snippet and the installer
+default base to the mirror base, so the GitHub Pages mirror never sends users
+to the canonical host.
+
 ## Install
 
 ```sh
 curl -fsSL https://dominux.hktr.de/install.sh | sh
+# or from the GitHub Pages mirror:
+curl -fsSL https://hakt0r.github.io/dominux/install.sh | sh
 ```
 
 The installer resolves `latest.json`, validates the fields, downloads the
@@ -74,18 +84,20 @@ the published `SHA256SUMS`.
 Build and stage the release first (`docs/RELEASE.md`), then:
 
 ```sh
-scripts/deploy-site.sh --version 0.12.8
+sh scripts/deploy-site.sh --version 0.12.8
 # or: make site
 ```
 
 The script stages `site/dist/` (page, styles, `assets/`, installer, `index.js`,
 the `.gz` artifact under `releases/`, `latest.json` and `SHA256SUMS`), verifies
 the staged artifact against the manifest, then mints a short-lived deploy token
-and pushes:
+and pushes to the canonical host. Set the deploy node in the environment (or
+pass `--node`):
 
 ```sh
-jsrex token mint node1 --preset deploy --ttl 3600
-jsrex deploy site/dist --host dominux.hktr.de --node node1 --entry index.js
+NODE=${DOMINUX_DEPLOY_NODE:?set DOMINUX_DEPLOY_NODE}
+jsrex token mint "$NODE" --preset deploy --ttl 3600
+jsrex deploy site/dist --host dominux.hktr.de --node "$NODE" --entry index.js
 ```
 
 Without `--tarball`, the script uses `dist/release/dominux-$VERSION-linux-x86_64.gz`
@@ -94,9 +106,25 @@ when it exists, otherwise the artifact named by `dist/release/latest.json`
 regenerated from the artifact, keeping `builtAt`, `commit` and `notes` from the
 build when present.
 
-After the push it checks `https://dominux.hktr.de/latest.json` and performs a
-`HEAD` on the artifact URL. `--no-deploy` stops after staging; `--dry-run`
-prints the two push commands without running them.
+The same run publishes the static mirror: `scripts/site-mirror.sh` stages
+`site/dist-mirror/` (a copy of `dist/` with the canonical base rewritten to
+`https://hakt0r.github.io/dominux` in `index.html`, `install.sh` and
+`latest.json`, plus `.nojekyll`), verifies the mirror, and force-pushes it as a
+generated orphan `gh-pages` branch to the `github` remote from a temporary git
+repository. The working tree and `main` are never touched. The mirror carries
+the page, assets, `install.sh`, `latest.json`, `SHA256SUMS` and the release
+artifact under `releases/`, so it is self-contained; GitHub Pages allows 100 MB
+per file and the gzipped release is ~39 MB.
+
+After the canonical push it checks `https://dominux.hktr.de/latest.json` and
+performs a `HEAD` on the artifact URL. It then pushes `gh-pages` and checks
+`https://hakt0r.github.io/dominux/latest.json`; if Pages is not enabled yet the
+release still succeeds and prints the one-time enable hint (repository
+Settings → Pages → Deploy from branch `gh-pages` / root, or the Pages API).
+`--no-mirror` skips the mirror, `--no-deploy` stages both trees without
+pushing, and `--dry-run` prints both push commands. Overrides:
+`DOMINUX_DEPLOY_NODE`, `DOMINUX_MIRROR_BASE`, `DOMINUX_MIRROR_REMOTE`,
+`DOMINUX_VERSION`, `--host`, `--mirror-base`, `--mirror-remote`.
 
 ## Headers
 

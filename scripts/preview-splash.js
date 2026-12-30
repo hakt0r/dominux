@@ -7,7 +7,7 @@ const ROOT = new URL('..', import.meta.url).pathname.replace(/\/$/, '')
 const DIST = `${ROOT}/dist`
 
 const LINES = [
-  '[    0.000000] Linux version 6.12.9-dominux (anx@host3) (gcc 14.4.0) #1 SMP PREEMPT',
+  '[    0.000000] Linux version 6.12.9-dominux (user@rig) (gcc 14.4.0) #1 SMP PREEMPT',
   '[    0.000000] Command line: BOOT_IMAGE=/vmlinuz root=PARTUUID=4f2a ro quiet',
   '[    0.104122] x86/fpu: Supporting XSAVE feature 0x001: x87 floating point registers',
   '[    0.318804] ACPI: Core revision 20240827',
@@ -50,7 +50,7 @@ const snapshot_of = ({ width, height, scale, lines, mode, state }) => ({
   progress: 0.68,
   elapsed: 42,
   uptime: 3 * 86400 + 4 * 3600 + 12 * 60,
-  host: 'host3',
+  host: 'rig',
   kernel: '6.12.9-dominux',
   lines,
   seq: lines.length,

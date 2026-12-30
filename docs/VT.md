@@ -310,7 +310,7 @@ Proven by `scripts/bootcheck.sh`: the real ioctl calls under
 process-wide handler, Ctrl+Alt+F1/F2 release and re-acquire with no relay, and
 the re-acquire modeset against the virtio driver.
 
-Proven live on host2 (RTX 3060, KMS, Fix pass 3, as a root-owned server):
+Proven live on rig (RTX 3060, KMS, Fix pass 3, as a root-owned server):
 `chvt` away and back logged `dominux: VT released` then `dominux: VT acquired`,
 and the post-switch cadence ran at 16353.8 µs mean with zero drops/late frames.
 

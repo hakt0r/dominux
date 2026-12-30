@@ -7,7 +7,7 @@ export const OBJECTS = valid_objects([
   { id: 'term', type: 'application', label: 'Terminal', keywords: ['shell'] },
   { id: 'files', type: 'application', label: 'Files' },
   { id: 'code', type: 'application', label: 'Code' },
-  { id: 'host1', type: 'host', label: 'host1' },
+  { id: 'box', type: 'host', label: 'box' },
   { id: 'ls', type: 'command', label: 'ls' },
   { id: 'notes', type: 'file', label: 'notes.txt', payload: { path: '/home/u/notes.txt' } },
 ])
