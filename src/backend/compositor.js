@@ -245,7 +245,7 @@ const trace_hash = async (backend, state, index) => {
   return null
 }
 export const compose_and_present = async (state, rects) => {
-  const backend = state.backend
+  const started = Date.now(), backend = state.backend
   if (backend?.multihead === true) return compose_and_present_heads(state, rects, compose_damage)
   const renderer = renderer_of(state), bounds = { x: 0, y: 0, width: state.screen.width, height: state.screen.height }
   const current = coalesce_rects(rects, bounds), index = free_export(backend)
@@ -264,5 +264,7 @@ export const compose_and_present = async (state, rects) => {
   if (flushed instanceof Error) return flushed
   if (index !== null) sources.apply()
   const present = state.backend.presentScanout
-  return typeof present === 'function' ? present(state, rects) : null
+  const result = typeof present === 'function' ? await present(state, rects) : null
+  state.metrics?.compose?.({ at: Date.now(), ms: Date.now() - started, rects: damage.length, heads: 1 })
+  return result
 }

@@ -10,6 +10,8 @@ dominux                  launcher TUI on a terminal, a summary otherwise
 dominux session          start the server, the WM, the components and the apps
 dominux bar              run the shader-style status bar as a dock window
 dominux display ...      show or set the live UI scale
+dominux inspect ...      live server/bar/tray metrics (--watch, --json)
+dominux overlay ...      toggle the on-screen FPS/performance HUD
 dominux launcher ...     search applications, $PATH commands and ssh hosts
 dominux dm ...           install/switch the systemd display manager
 dominux bundle ...       list/install the host packages for a profile
@@ -38,6 +40,7 @@ usage. Flags accept both `--flag value` and `--flag=value`.
 | `~/.local/bin/dominux` | symlink to `current/bin/dominux` |
 | `~/.config/dominux/session.json` | session configuration, including the remembered `dpi` |
 | `$XDG_RUNTIME_DIR/dominux/display.json` | live UI scale the server watches |
+| next to `display.json` (`inspect-*.json`) | live server, bar, tray and overlay snapshots for `inspect`/`overlay` |
 | `~/.config/dominux/sessions/<name>.json` | editable session profiles |
 | `~/.config/dominux/bar.json` | the status bar's height, position, fps, tray and theme |
 | `~/.config/dominux/theme/` | editable copies of the bundled theme assets |
@@ -168,6 +171,24 @@ Paranoid mode: set `DOMINUX_REQUIRE_SIGNATURE=1` and keep a minisign public key
 in `latest.json` (`minisign`/`sig`); the updater then fails closed if the
 signature cannot be verified. The build side signs with
 `scripts/build-release.sh --sign` and `DOMINUX_MINISIGN_KEY`.
+
+## Inspect and overlay
+
+`dominux inspect` reads the live `inspect-*.json` snapshots written next to the
+display file: server tick work and phase costs, composition time and damage
+rect count, scanout flip intervals, p95 and dropped frames per head, per-bar
+render/present cost and the last tray menu timing marks. `--watch` refreshes
+continuously (`--interval MS`), `--json` prints the raw summary, and `--dir`
+points at another runtime directory.
+
+`dominux overlay toggle` opens or closes the small click-through FPS/performance
+HUD (FPS, frame interval, dropped frames, compose/tick cost and a frame-time
+graph). It is a separate process and window; `on`, `off`, `toggle` and `status`
+are the verbs. The default i3 config binds `$mod+Shift+F12` to
+`dominux overlay toggle`. The snapshots are written once per second and the
+overlay redraws only when its values change, so the feed stays off the
+per-tick path; the server instruments phases and scanout flips with counters
+only.
 
 ## Session
 

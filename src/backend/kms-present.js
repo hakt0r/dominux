@@ -46,6 +46,14 @@ const first_frame = async (target) => {
   backend.modeSet = true
   backend.firstFrame = false
   backend.cursorAt = pointer_of(target)
+  const head = primary_head(backend)
+  target.metrics?.flip?.(head?.name ?? 'primary', {
+    at: Date.now(),
+    periodMs: frame_period(backend),
+    primary: head?.primary === true,
+    width: head?.width,
+    height: head?.height,
+  })
   return null
 }
 const flip_to = async (target, index) => {
@@ -83,6 +91,14 @@ const flip_to = async (target, index) => {
     backend.scanoutFb = front
     backend.firstFrame = false
     backend.flipFallbacks = (backend.flipFallbacks ?? 0) + 1
+    const head = primary_head(backend)
+    target.metrics?.flip?.(head?.name ?? 'primary', {
+      at: Date.now(),
+      periodMs: frame_period(backend),
+      primary: head?.primary === true,
+      width: head?.width,
+      height: head?.height,
+    })
     return null
   }
   return new Error(`dominux: PAGE_FLIP crtc=${kms.crtcId}: ${result.message}`)

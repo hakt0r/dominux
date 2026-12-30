@@ -133,8 +133,19 @@ export const serve = async (state, display, config) => {
       started = Date.now()
       await reap(state, shim, log)
       phase_ms[PHASE.reap] = Date.now() - started
-      const waited = phase_ms[PHASE.poll], ms = Date.now() - tickStart, work = ms - waited
-      if (work >= SLOW_TICK_MS || waited > timeout + SLOW_TICK_MS) {
+      const now_tick = Date.now(), waited = phase_ms[PHASE.poll], ms = now_tick - tickStart
+      const work = ms - waited, slow_tick = work >= SLOW_TICK_MS || waited > timeout + SLOW_TICK_MS
+      state.metrics?.tick?.({
+        at: now_tick,
+        work,
+        waited,
+        phases: phase_ms,
+        clients: state.clients.length,
+        presents: state.presents?.length ?? 0,
+        busy,
+        slow: slow_tick,
+      })
+      if (slow_tick) {
         log.warn('loop', 'slow tick', {
           ms,
           wait: waited,
@@ -169,6 +180,7 @@ export const serve = async (state, display, config) => {
     await display.close()
     state.splash?.dismiss?.('shutdown')
     state.bootfeed?.stop?.()
+    await state.metrics?.close?.().catch(noop)
     log.info('server', 'stopped')
   }
 }

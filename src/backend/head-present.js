@@ -91,7 +91,7 @@ const abort_targets = (state, targets, token, error) => {
   return error
 }
 export const compose_and_present_heads = async (state, rects, compose_damage) => {
-  const backend = state.backend
+  const started = Date.now(), backend = state.backend
   const renderer = renderer_of(state), virtual = backend.rootImage ?? null
   if (renderer === null || virtual === null) return new Error('dominux: composition is unavailable')
   const screen = { x: 0, y: 0, width: state.screen.width, height: state.screen.height }
@@ -136,6 +136,7 @@ export const compose_and_present_heads = async (state, rects, compose_damage) =>
     carry_damage(state, root_rects.length > 0 ? root_rects : [screen])
     return abort_targets(state, targets, token, flushed)
   }
+  state.metrics?.compose?.({ at: Date.now(), ms: Date.now() - started, rects: root_rects.length, heads: targets.length })
   backend.headRenderPending = queued > 0
   if (queued > 0) {
     backend.headRenderAt = startedAt

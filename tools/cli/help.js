@@ -146,6 +146,30 @@ flags:
   --config PATH    config file (default ~/.config/dominux/bar.json)
   --dump-config    print the default config and exit
   --probe          print whether navigator.gpu and a Vulkan adapter exist`,
+  inspect: `dominux inspect [flags]
+
+read the live server and bar metrics snapshots (tick work, compose time,
+scanout FPS and intervals, dropped frames, per-bar render/present cost and
+the last tray menu timings). --watch redraws continuously.
+
+flags:
+  --watch           keep updating
+  --interval MS     refresh interval for --watch (default 1000)
+  --json            machine-readable snapshot
+  --dir DIR         inspect snapshot directory
+  --all             accept stale snapshots`,
+  overlay: `dominux overlay [on|off|toggle|status] [flags]
+
+toggle the small always-on-top FPS/performance HUD (FPS, frame interval,
+dropped frames, compose/tick cost and a frame-time graph). The overlay is a
+separate click-through window; it reads the inspect snapshots.
+
+flags:
+  --display :N      X display (default $DISPLAY)
+  --json            machine-readable status
+  --dir DIR         inspect snapshot directory
+
+The session binds $mod+Shift+F12 to \`dominux overlay toggle\`.`,
   display: `dominux display [scale] [flags]
 
 show or set the live UI scale. scale accepts a factor (1.5), a percentage

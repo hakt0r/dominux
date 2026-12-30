@@ -18,6 +18,8 @@ import { create_theme_resolver } from '../icon/theme.js'
 import { resolve_roles } from './roles.js'
 import { backend_icons_of, create_backend_watcher, tray_mode_of } from './tray.js'
 import { create_presenter } from './present.js'
+import { create_bar_metrics } from '../inspect/bar-metrics.js'
+import { self_pid } from '../inspect/pid.js'
 import { create_tooltip_window } from './tooltip-window.js'
 import { create_hover_warm } from './hover.js'
 import { create_host } from '../tray/host.js'
@@ -57,6 +59,15 @@ export const create_panel = async (
     await surface.close()
     return 1
   }
+  const metrics = create_bar_metrics({
+    pid: await self_pid(),
+    output: output === null ? 'root' : output.name,
+    primary,
+    backend: renderer.backend,
+    width: surface.width,
+    height: surface.height,
+    configuredFps: config.fps,
+  })
   const popup = create_popup({ device: renderer.device })
   const presenter = await create_presenter({
     connection: surface.connection,
@@ -368,9 +379,14 @@ export const create_panel = async (
       }
     }
     const ready = frame_ms === 0 || last_present === 0 || now - last_present >= frame_ms, throttled = !ready
+    const frame_started = Date.now()
     const drew = throttled ? false : await bar.frame(now / 1000)
+    const render_ms = Date.now() - frame_started
+    let present_ms = 0
     if (drew) {
+      const present_started = Date.now()
       const shown = await presenter.present().catch(the_error)
+      present_ms = Date.now() - present_started
       if (shown instanceof Error) {
         console.error(`dominux bar: present failed: ${shown.message}`)
         failed = true
@@ -378,6 +394,7 @@ export const create_panel = async (
       }
       last_present = Date.now()
     }
+    metrics.frame({ at: Date.now(), drew, renderMs: render_ms, presentMs: present_ms })
     const wait = pacing_ms(throttled, frame_ms, Date.now() - last_present)
     if (wait > 0) await surface.wait(wait)
   }
@@ -389,6 +406,7 @@ export const create_panel = async (
   if (online) await bus.close().catch(the_error)
   if (dock !== null) await dock.release()
   if (tooltip !== null) await tooltip.close()
+  await metrics.close().catch(the_error)
   await presenter.close().catch(the_error)
   await surface.close()
   stop.dispose?.()

@@ -19,7 +19,11 @@ import { create_keyboard, install_keyboard, load_default_keyboard_file } from '.
 import { choose_display, report_displayfd } from './backend/displayfd.js'
 import { flush_readbacks } from './server/render_ops.js'
 import { serve } from './server/loop.js'
-import { presentation } from './version.js'
+import { PHASE_NAMES } from './server/loop/phases.js'
+import { create_server_metrics } from './inspect/server-metrics.js'
+import { inspect_base } from './inspect/paths.js'
+import { self_pid } from './inspect/pid.js'
+import { presentation, VERSION } from './version.js'
 import { the_null } from './async.js'
 const SERVER_FLAG = '--server'
 const XKB_ENV = [
@@ -165,6 +169,13 @@ export async function main(argv) {
   if (config.displayfd !== null) config.display = await choose_display(config.display)
   banner(log, config)
   const state = create_state({ width: config.width ?? 1920, height: config.height ?? 1080, config })
+  state.metrics = create_server_metrics({
+    base: inspect_base(env, config.displayFile ?? display_path()),
+    pid: await self_pid(),
+    display: config.display,
+    version: VERSION,
+    phaseNames: PHASE_NAMES,
+  })
   await install_xkb(state, config, log)
   state.xauthEntries = await load_auth(config, log)
   state.flushReadbacks = (target) => flush_readbacks(target)

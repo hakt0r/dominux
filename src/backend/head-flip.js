@@ -69,6 +69,13 @@ export const complete_head_flip = (state, head, flip) => {
   head.flipPending = false
   head.nextFrameAt = Date.now()
   head.flipCount = (head.flipCount ?? 0) + 1
+  state.metrics?.flip?.(head.name, {
+    at: Date.now(),
+    periodMs: frame_period_head(head),
+    primary: head.primary === true,
+    width: head.width,
+    height: head.height,
+  })
   head.firstFrame = false
   head.modeSet = true
   if (head === primary) {

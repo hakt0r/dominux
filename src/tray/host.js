@@ -265,8 +265,11 @@ export const create_host = (
       await close_now(begin())
       return null
     }
-    const token = state.generation
-    await registry.act(id, String(message.action), message.fields ?? null).catch(the_error)
+    const token = state.generation, action = String(message.action)
+    const started = Date.now()
+    mark('action', `${id} ${action}`)
+    await registry.act(id, action, message.fields ?? null).catch(the_error)
+    mark('action-done', `${id} ${action} ${Date.now() - started}ms`)
     if (stale(token) || state.id !== id) return null
     return rerender(id, token)
   }

@@ -41,6 +41,7 @@ const FIXED_BINDINGS = [
   'bindsym $mod+space focus mode_toggle',
   'bindsym $mod+a focus parent',
   'bindsym $mod+Shift+c reload',
+  'bindsym $mod+Shift+F12 exec dominux overlay toggle',
 ]
 const bundled = (launcher) => launcher.endsWith(' launcher')
 const hotkey_command = (launcher) => {

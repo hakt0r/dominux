@@ -13,6 +13,8 @@ export const COMMANDS = Object.freeze({
   audio: () => import('./audio.js'),
   bar: () => import('./bar.js'),
   display: () => import('./display.js'),
+  inspect: () => import('./inspect.js'),
+  overlay: () => import('./overlay.js'),
   launcher: () => import('./launcher.js'),
   dm: () => import('./dm.js'),
   greeter: () => import('./greeter.js'),
@@ -33,6 +35,8 @@ usage: dominux [command] [flags]
   audio          control the builtin audio server over its socket
   bar            run the shader-style status strip on the X display
   display        show or set the live UI scale
+  inspect        live server, bar and tray metrics (--watch, --json)
+  overlay        toggle the on-screen FPS/performance HUD
   launcher       search applications, commands, files and ssh hosts (--print QUERY, --reindex)
   dm             install or switch the systemd display manager
   greeter        run the graphical login screen (used by the display manager)
