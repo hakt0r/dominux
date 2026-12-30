@@ -10,7 +10,6 @@ import { element_of, ICON_GLYPH, menu_of } from './menu.js'
 const TITLE = 'Bluetooth'
 const INTERVAL = 1000
 const PUMP_MS = 250
-const PROMPT_WAIT_MS = 2000
 const RECONNECT_MS = 5000
 const DEVICE_ACTION = /^device:([0-9a-f:]{17}):(connect|disconnect|pair|trust|remove|rename)$/i
 const MORE_ACTION = /^bt:more:([0-9a-f:]{17})$/i
@@ -19,7 +18,6 @@ const named = (name, detail) => Object.assign(new Error(detail || name), { name 
 const address_of = (match) => match[1].toUpperCase()
 export const create_bt = (options = {}) => {
   const interval = options.interval ?? INTERVAL
-  const prompt_wait_ms = options.prompt_wait_ms ?? PROMPT_WAIT_MS
   const connect = options.connect ?? system_bus
   const clock = options.now ?? Date.now
   const owns_bus = options.bus === undefined || options.bus === null
@@ -49,7 +47,6 @@ export const create_bt = (options = {}) => {
     }
     dialog = { ...prompt, source: 'agent' }
     mark_dirty()
-    if (pairer !== null) pairer.prompted(prompt)
   }
   const pump_loop = () => {
     if (!owns_bus) return false
@@ -133,7 +130,8 @@ export const create_bt = (options = {}) => {
     if (pairer === null) return named('org.bluez.Error.DoesNotExist', 'no Bluetooth backend')
     const job = pairer.start(address)
     if (job instanceof Error) return job
-    await Promise.race([job.first.promise, sleep(prompt_wait_ms)])
+    mark_dirty()
+    await sleep(0)
     return undefined
   }
   const dismiss = async () => {

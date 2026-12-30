@@ -7,11 +7,6 @@ const TRANSIENT = Object.freeze([
   'org.bluez.Error.InProgress',
   'org.freedesktop.DBus.Error.NoReply',
 ])
-const deferred = () => {
-  const { promise, resolve } = Promise.withResolvers()
-  promise.catch(noop)
-  return { promise, resolve }
-}
 const upstream = (name, detail) => Object.assign(new Error(detail || name), { name })
 const timed_out = () => upstream('timeout', 'pairing timed out')
 const is_transient = (name) => TRANSIENT.includes(name)
@@ -24,7 +19,6 @@ export const create_pairer = ({ backend, now = Date.now, timeout = PAIR_TIMEOUT_
     job.state = state
     job.error = error
     job.finished_at = now()
-    job.first.resolve()
     on_change()
   }
   const fail = (job, error) => finish(job, 'failed', error?.name ?? 'org.bluez.Error.Failed')
@@ -91,7 +85,6 @@ export const create_pairer = ({ backend, now = Date.now, timeout = PAIR_TIMEOUT_
       pair_retried: false,
       retried: false,
       awaiting: false,
-      first: deferred(),
     }
     jobs.set(key, job)
     run(job).catch(the_error)
@@ -113,16 +106,9 @@ export const create_pairer = ({ backend, now = Date.now, timeout = PAIR_TIMEOUT_
       if (job.done && at - job.finished_at > JOB_TTL_MS) jobs.delete(key)
     }
   }
-  const prompted = (prompt) => {
-    if (prompt === null) return
-    const entry = backend.record(prompt.path)
-    const job = entry === null ? undefined : jobs.get(entry.address)
-    if (job !== undefined && job.done === false) job.first.resolve()
-  }
   return Object.freeze({
     start,
     tick,
-    prompted,
     status: (address) => jobs.get(upper(address)) ?? null,
     forget: (address) => jobs.delete(upper(address)),
   })
