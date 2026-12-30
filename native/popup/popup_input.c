@@ -331,7 +331,9 @@ void dx_hit(double x, double y, const char *kind)
 
     if (dx_view == NULL) return;
     script = g_strdup_printf("window.__dominux_hit(%d,%d,\"%s\")", (int)x, (int)y, kind);
-    webkit_web_view_evaluate_javascript(dx_view, script, -1, NULL, NULL, NULL, NULL, NULL);
+    /* A drag only changes the DOM; the snapshot on eval completion is what
+       turns that change into an announced frame the presenter can show. */
+    dx_eval(script);
     g_free(script);
 }
 

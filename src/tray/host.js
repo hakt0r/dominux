@@ -296,20 +296,21 @@ export const create_host = (
     }
   }
   const refresh_live = () => {
-    if (state.id === null || state.handle === null || state.refreshing || typeof registry.refresh_one !== 'function') {
-      return
-    }
-    if (typeof registry.needs_refresh === 'function') {
-      const needed = registry.needs_refresh(state.id)
-      if (needed === false || needed instanceof Error) return
-    }
+    if (state.id === null || state.handle === null || state.refreshing) return
     const id = state.id
     const token = state.generation
+    const can_refresh = typeof registry.refresh_one === 'function'
+    const needed = typeof registry.needs_refresh === 'function'
+      ? registry.needs_refresh(id)
+      : can_refresh
+    if (needed instanceof Error) return
     state.refreshing = true
-    Promise.resolve().then(() => registry.refresh_one(id)).catch(noop)
-      .then(() => serialize(() => refresh_changed(id, token))).catch(noop).then(() => {
-        state.refreshing = false
-      })
+    const refreshed = needed === true && can_refresh
+      ? Promise.resolve().then(() => registry.refresh_one(id)).catch(noop)
+      : Promise.resolve(false)
+    refreshed.then(() => serialize(() => refresh_changed(id, token))).catch(noop).then(() => {
+      state.refreshing = false
+    })
   }
   const poll = async () => {
     const handle = state.handle

@@ -1,4 +1,4 @@
-import { the_error } from '../../async.js'
+import { noop, the_error } from '../../async.js'
 import { sleep } from '../sleep.js'
 import { system_bus } from '../system-bus.js'
 import { create_agent } from './agent.js'
@@ -8,6 +8,7 @@ import { create_pairer } from './pairing.js'
 import { element_of, ICON_GLYPH, menu_of } from './menu.js'
 const TITLE = 'Bluetooth'
 const INTERVAL = 1000
+const PUMP_MS = 250
 const PROMPT_WAIT_MS = 2000
 const RECONNECT_MS = 5000
 const DEVICE_ACTION = /^device:([0-9a-f:]{17}):(connect|disconnect|pair|trust|remove|rename)$/i
@@ -20,6 +21,7 @@ export const create_bt = (options = {}) => {
   const prompt_wait_ms = options.prompt_wait_ms ?? PROMPT_WAIT_MS
   const connect = options.connect ?? system_bus
   const clock = options.now ?? Date.now
+  const owns_bus = options.bus === undefined || options.bus === null
   let bus = options.bus ?? null
   let backend = null
   let agent = null
@@ -32,13 +34,42 @@ export const create_bt = (options = {}) => {
   let reconnect_at = 0
   let context = ''
   let known_open = false
+  let dirty = false
+  let pumping = false
+  const mark_dirty = () => {
+    dirty = true
+  }
   const on_prompt = (prompt) => {
     if (prompt === null) {
-      if (dialog !== null && dialog.source === 'agent') dialog = null
+      if (dialog !== null && dialog.source === 'agent') {
+        dialog = null
+        mark_dirty()
+      }
       return
     }
     dialog = { ...prompt, source: 'agent' }
+    mark_dirty()
     if (pairer !== null) pairer.prompted(prompt)
+  }
+  const pump_loop = () => {
+    if (!owns_bus) return false
+    if (pumping) return true
+    if (bus === null || bus.connected === false) return false
+    pumping = true
+    const tick = async () => {
+      if (bus === null || bus.connected === false) {
+        pumping = false
+        return
+      }
+      await bus.pump({ timeout: PUMP_MS }).catch(noop)
+      if (pumping) Promise.resolve().then(tick).catch(noop)
+    }
+    Promise.resolve().then(tick).catch(noop)
+    return true
+  }
+  const pump_bus = async () => {
+    if (pump_loop()) return
+    if (bus !== null) await Promise.resolve().then(() => bus.pump()).catch(the_error)
   }
   const register_agent = async () => {
     if (agent !== null) return true
@@ -56,8 +87,8 @@ export const create_bt = (options = {}) => {
       bus = link
     }
     if (backend === null) {
-      backend = create_backend({ bus, now: clock })
-      pairer = create_pairer({ backend, now: clock })
+      backend = create_backend({ bus, now: clock, on_change: mark_dirty })
+      pairer = create_pairer({ backend, now: clock, on_change: mark_dirty })
     }
     const ready = await backend.start()
     if (ready instanceof Error) {
@@ -69,6 +100,7 @@ export const create_bt = (options = {}) => {
     last_error = ''
     const registered = await register_agent()
     if (registered instanceof Error) last_error = `pairing: ${error_text(registered)}`
+    pump_loop()
     return true
   }
   const ensure = async (now) => {
@@ -216,11 +248,12 @@ export const create_bt = (options = {}) => {
     title: TITLE,
     icon: ICON_GLYPH,
     interval,
-    async refresh(now = Date.now()) {
-      if (now - last_refresh < interval) return
+    async refresh(now = Date.now(), force = false) {
+      if (!force && !dirty && now - last_refresh < interval) return
+      dirty = false
       last_refresh = now
       await ensure(now)
-      if (bus !== null) await Promise.resolve().then(() => bus.pump()).catch(the_error)
+      await pump_bus()
       if (backend !== null) {
         backend.tick(now)
         pairer.tick(now)

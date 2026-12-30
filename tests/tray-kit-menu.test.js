@@ -194,6 +194,12 @@ test('a slider row renders a focusable track and a separate mute icon button', (
   assert.ok(!body.includes('<div class="row kind-slider tone-text" role="button"'))
 })
 
+test('the icon button inherits the menu font so private-use glyphs resolve', () => {
+  const rule = /\.ico-btn\{([^}]*)\}/.exec(menu_document(slider_model()))
+  assert.ok(rule !== null)
+  assert.ok(rule[1].split(';').includes('font:inherit'))
+})
+
 test('clicking a slider track sends its action with the pointer percentage', () => {
   const slider = slider_element()
   const view = page()

@@ -190,7 +190,7 @@ const setup = async (options = {}) => {
   const provider = create_bt({
     bus: options.bus === null ? null : bus,
     connect: options.connect,
-    interval: 1,
+    interval: options.interval ?? 1,
     prompt_wait_ms: options.prompt_wait_ms ?? 0,
     now: () => clock,
   })

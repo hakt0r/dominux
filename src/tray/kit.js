@@ -235,7 +235,7 @@ button.row{appearance:none}
 .row.is-off{opacity:.42}
 .ico{flex:none;width:18px;height:18px;display:inline-flex;align-items:center;justify-content:center;text-align:center;color:var(--dim);font-size:14px;line-height:1;border-radius:5px}
 .ico.img{display:block;width:18px;height:18px;object-fit:contain;border-radius:4px}
-.ico-btn{flex:none;width:26px;height:26px;display:inline-flex;align-items:center;justify-content:center;padding:0;border:0;border-radius:7px;background:transparent;color:inherit;cursor:pointer;transition:background 90ms ease,box-shadow 90ms ease}
+.ico-btn{flex:none;width:26px;height:26px;display:inline-flex;align-items:center;justify-content:center;padding:0;border:0;border-radius:7px;background:transparent;color:inherit;font:inherit;cursor:pointer;transition:background 90ms ease,box-shadow 90ms ease}
 .ico-btn:hover{background:rgba(255,255,255,.08)}
 .ico-btn:focus-visible{outline:none;box-shadow:inset 0 0 0 1px var(--accent)}
 .ico-btn:disabled{opacity:.42;cursor:default}

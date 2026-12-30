@@ -21,33 +21,45 @@ const missing_adapter = () => named('org.bluez.Error.DoesNotExist', 'no Bluetoot
 const missing_device = (address) => named('org.bluez.Error.DoesNotExist', `unknown device ${address}`)
 const battery_of = (props) =>
   Number.isInteger(props?.Percentage) && props.Percentage >= 0 && props.Percentage <= 100 ? props.Percentage : null
-export const create_backend = ({ bus, now = Date.now, discovery_ms = DISCOVERY_MS } = {}) => {
+const same_value = (left, right) =>
+  left === right ||
+  (Array.isArray(left) && Array.isArray(right) && left.length === right.length &&
+    left.every((value, index) => value === right[index]))
+const same_record = (left, right) =>
+  left === right ||
+  (left != null && right != null && Object.keys(left).length === Object.keys(right).length &&
+    Object.keys(left).every((key) => same_value(left[key], right[key])))
+const set_record = (map, path, next) => {
+  if (next === null) return map.delete(path)
+  if (same_record(map.get(path), next)) return false
+  map.set(path, next)
+  return true
+}
+const adapter_record = (path, interfaces) => {
+  const props = interfaces.get(ADAPTER_IFACE)
+  return props === undefined ? null : adapter_from(path, props)
+}
+const device_record = (path, interfaces) => {
+  const props = interfaces.get(DEVICE_IFACE)
+  if (props === undefined) return null
+  return device_from(path, props, battery_of(interfaces.get(BATTERY_IFACE)), interfaces.has(MEDIA_CONTROL_IFACE))
+}
+export const create_backend = (
+  { bus, now = Date.now, discovery_ms = DISCOVERY_MS, on_change = noop } = {},
+) => {
   const raw = new Map()
   const adapters = new Map()
   const devices = new Map()
   const queues = new Map()
   let listening = false
+  let loading = false
   let loaded = false
   let discovery_deadline = 0
   const materialize = (path) => {
-    const interfaces = raw.get(path)
-    if (interfaces === undefined) {
-      adapters.delete(path)
-      devices.delete(path)
-      return
-    }
-    const adapter_props = interfaces.get(ADAPTER_IFACE)
-    if (adapter_props === undefined) adapters.delete(path)
-    else adapters.set(path, adapter_from(path, adapter_props))
-    const device_props = interfaces.get(DEVICE_IFACE)
-    if (device_props === undefined) {
-      devices.delete(path)
-      return
-    }
-    devices.set(
-      path,
-      device_from(path, device_props, battery_of(interfaces.get(BATTERY_IFACE)), interfaces.has(MEDIA_CONTROL_IFACE)),
-    )
+    const interfaces = raw.get(path) ?? null
+    const adapter_changed = set_record(adapters, path, interfaces === null ? null : adapter_record(path, interfaces))
+    const device_changed = set_record(devices, path, interfaces === null ? null : device_record(path, interfaces))
+    if (loading === false && (adapter_changed || device_changed)) on_change()
   }
   const apply_added = (path, interfaces) => {
     const merged = raw.get(path) ?? new Map()
@@ -81,8 +93,10 @@ export const create_backend = ({ bus, now = Date.now, discovery_ms = DISCOVERY_M
     if (reply instanceof Error) return reply
     const objects = reply[0]
     if (!(objects instanceof Map)) return new Error('Bluetooth service returned no object map')
+    loading = true
     raw.clear()
     for (const [path, interfaces] of objects) apply_added(path, interfaces)
+    loading = false
     return true
   }
   const listen = () => {

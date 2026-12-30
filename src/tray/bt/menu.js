@@ -235,8 +235,8 @@ const sections_of = (state) => {
   return [
     adapter_section(state),
     ...(state.error === '' ? [] : [section('', [error_row(state.error)])]),
-    ...(state.adapter.powered ? device_sections(state) : [off_section()]),
     ...(context === null ? [] : [context]),
+    ...(state.adapter.powered ? device_sections(state) : [off_section()]),
   ]
 }
 export const menu_of = (state) => {

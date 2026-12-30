@@ -195,3 +195,13 @@ test('the native popup drives press, drag and release from its input connection'
   const focus = await source_of('../native/popup/popup_focus.c')
   assert.ok(!focus.includes('"click"'))
 })
+
+test('a pointer hit snapshots its DOM change so drag paint presents live', async () => {
+  const input = await source_of('../native/popup/popup_input.c')
+  const hit = /void dx_hit\([^}]*\}/.exec(input)?.[0] ?? ''
+  const evaluate = /void dx_eval\([^}]*\}/.exec(input)?.[0] ?? ''
+  assert.ok(hit.includes('dx_eval(script)'), 'a hit evaluates through the snapshotting path')
+  assert.ok(!hit.includes('webkit_web_view_evaluate_javascript'), 'a hit cannot drop the snapshot callback')
+  assert.ok(evaluate.includes('dx_on_eval_done'), 'eval completion requests a snapshot')
+  assert.ok(input.includes('dx_request_snapshot()'), 'the completion path announces a fresh frame')
+})
