@@ -18,7 +18,7 @@ COL='                                         '
 
 version_file=/usr/lib/dominux/src/version.js
 version=$(sed -n "s/^export const VERSION = '\([^']*\)'.*/\1/p" "$version_file" 2>/dev/null | sed -n '1p')
-[ -n "$version" ] || version=0.12.8
+[ -n "$version" ] || version=0.12.9
 os="dominux $version x86_64"
 host="QEMU Virtual Machine (KVM)"
 kernel=$(uname -r 2>/dev/null || echo unknown)

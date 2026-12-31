@@ -62,7 +62,7 @@ await test('session templates use %i for instance names, session id and runtime'
 })
 
 await test('user and system snapshots match the canonical systemd copies', async () => {
-  for (const name of ['dbus', 'audio', 'bluetooth', 'dbus-system']) {
+  for (const name of ['dbus', 'audio', 'bluetooth', 'dbus-system', 'portal']) {
     const result = rendered(name)
     for (const [filename, text] of Object.entries(result.files)) {
       assert.equal(text, await read_unit(filename), `${filename} drifted from the renderer`)

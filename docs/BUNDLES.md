@@ -9,7 +9,7 @@ time; nothing is downloaded and nothing is vendored unless a drop-in is present.
 | Mode | Meaning |
 | --- | --- |
 | `inherit` | Nested session: use the host's `DBUS_SESSION_BUS_ADDRESS`, `PIPEWIRE_REMOTE`, `PULSE_SERVER` or runtime socket. No daemon is spawned. |
-| `builtin` | A catalog built-in worker (`dbus`, `audio`, `bluetooth`, `sni`, `notify`, `mesh` as `dominux service exec <name>`), managed by the session supervisor. |
+| `builtin` | A catalog built-in worker (`dbus`, `audio`, `bluetooth`, `sni`, `notify`, `portal`, `mesh` as `dominux service exec <name>`), managed by the session supervisor. |
 | `system` | A binary on `PATH`. The session uses the host package. |
 | `bundle` | A drop-in at `share/dominux/contrib/bundle/<component>/<binary>`. |
 | `disabled` | The profile or `services.json` disabled the service; dependents degrade. |
@@ -26,8 +26,14 @@ selects it explicitly; `--dbus=external` skips it and resolves
 same choice with `"services": {"dbus": "external"}` or `"off"`. `dbus-system` is
 opt-in and never replaces a live host `/run/dbus/system_bus_socket`.
 
-The `sni` and `notify` catalog workers are also built in (session scope), with
-`$XDG_RUNTIME_DIR/dominux/{sni,notify}/control` sockets. The built-in sound
+The `sni`, `notify` and `portal` catalog workers are also built in (session
+scope), with `$XDG_RUNTIME_DIR/dominux/{sni,notify}/control` sockets where they
+serve the bar. The built-in `portal` worker owns
+`org.freedesktop.portal.Desktop` and implements Settings, NetworkMonitor,
+Inhibit, PowerProfileMonitor, host Registry and Secret; Secret is delegated to
+the session secret service so existing keyrings continue to work. Nested
+sessions inherit the host portal, and `--system` or
+`"services": {"portal": "system"}` uses an installed `xdg-desktop-portal`. The built-in sound
 server (`audio` worker) exists and is selected with
 `"services": {"audio": "builtin"}` or `--builtin` plus that service choice;
 while `SYSTEM_UNTIL_BUILTIN_LANDS` is in `tools/session/services.js`, the
@@ -71,7 +77,7 @@ yours to edit:
 | `terminal` | `st`, `alacritty`, `kitty`, `foot`, `wezterm`, then `xterm`/`urxvt` | “lightweight” differs per user; the theme follows the binary |
 | `dbus` | built-in `dbus` worker, else `dbus-daemon` | the default session uses the MIT built-in broker; `--dbus=external` uses the host `dbus-daemon` |
 | `sound` | `pipewire` (+ `wireplumber`, `pipewire-pulse`), else `pulseaudio`; built-in `audio` worker opt-in | the ABI is the session bus; the built-in worker is `libdominux-audio.so.1` with host ALSA via `dlopen` |
-| `portal` | `xdg-desktop-portal` | activated on the session bus; needs a backend package |
+| `portal` | built-in `portal` worker, else `xdg-desktop-portal` | dominux serves the desktop portal itself; a host `xdg-desktop-portal` is only used when explicitly inherited or selected with `--system` |
 | `secrets` | `gnome-keyring-daemon`, `kwalletd5/6` | a secret service is a PAM and bus integration |
 | `wallpaper` | `feh`, `xwallpaper`, `hsetroot`, `nitrogen`, `display`, `xsetroot` | the file is generated; only the setter is needed |
 
@@ -88,7 +94,7 @@ The equivalent manual command is, for example:
 
 ```sh
 sudo apt install i3-wm rofi st dbus-daemon pipewire wireplumber \
-  xdg-desktop-portal xdg-desktop-portal-gtk gnome-keyring feh
+  gnome-keyring feh
 ```
 
 ## Choosing a session

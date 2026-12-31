@@ -39,7 +39,7 @@
       <p class="kicker">x11 / drm / vulkan</p>
       <h1 class="wordmark"><span>DOMINUX</span></h1>
       <p class="pitch">a Vulkan-only X11 server. DRM/KMS. No Xorg. No compositor in the middle.</p>
-      <p class="sub">The X11 wire protocol, a DRM master and a Vulkan renderer — plus the rest of the desktop in the same binary: D-Bus, PulseAudio and PipeWire, Bluetooth, tray, notifications and mesh. Wayland clients are welcome too: they get a compatibility host, not a coup.</p>
+      <p class="sub">The X11 wire protocol, a DRM master and a Vulkan renderer — plus the rest of the desktop in the same binary: D-Bus, PulseAudio and PipeWire, Bluetooth, tray, notifications, desktop portal and mesh. Wayland clients are welcome too: they get a compatibility host, not a coup.</p>
 
       <div class="cta">
         <a class="button primary" href="#install">install</a>
@@ -208,8 +208,8 @@
               <path d="M3 7.5A2.5 2.5 0 0 1 5.5 5h3.9l2 2.2h7.1A2.5 2.5 0 0 1 21 9.7v7.8a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5z"/>
             </svg>
           </span>
-          <p class="emblem-value">File Picker</p>
-          <p class="emblem-label">our portal, our rules</p>
+          <p class="emblem-value">Portal</p>
+          <p class="emblem-label">not xdg's problem</p>
         </li>
         <li class="emblem">
           <span class="emblem-chip">
@@ -351,7 +351,7 @@ file dominux
           <div class="tour-frame">
             <div class="tour-chrome" aria-hidden="true">
               <span class="dot"></span><span class="dot"></span><span class="dot"></span>
-              <span class="tour-caption">live demo · dominux 0.12.8</span>
+              <span class="tour-caption">live demo · dominux 0.12.9</span>
               <span class="tour-counter" data-tour-counter>01 / 10</span>
             </div>
             <div class="tour-viewport">
@@ -505,7 +505,11 @@ file dominux
         </article>
         <article class="card">
           <h3>D-Bus, included</h3>
-          <p>A session bus that starts with the server. No dbus-daemon, no dbus-broker, no socket-activation archaeology: names, matches, fd passing, monitoring, activation and policy, plus workers you can run with <code>dominux service exec</code>.</p>
+          <p>A session bus that starts with the server. No dbus-daemon, no dbus-broker, no socket-activation archaeology: names, matches, fd passing, monitoring, activation and policy, plus workers you can run with <code>dominux service exec</code>. The desktop portal rides on top as another worker.</p>
+        </article>
+        <article class="card">
+          <h3>the portal is ours, not xdg's</h3>
+          <p><code>org.freedesktop.portal.Desktop</code> is implemented in the same executable: appearance settings, network status, inhibit, power profile, the host registry and <code>Secret</code> backed by your keyring. No <code>xdg-desktop-portal-gtk</code>, no vendor backend having an identity crisis over your own cookies, no mysterious ten-second silence before the first tab loads.</p>
         </article>
         <article class="card">
           <h3>sound, included</h3>
@@ -549,7 +553,7 @@ file dominux
         <li><strong>manifest.</strong> <code>/latest.json</code> names the version, URL, size, commit and digest.</li>
         <li><strong>SHA-256.</strong> The installer refuses any artifact whose digest does not match.</li>
         <li><strong>minisign, optional.</strong> Detached signatures ship beside the tarball when available.</li>
-        <li><strong>own services.</strong> Bus, sound and Bluetooth ship inside the session; a desktop comes up without installing, enabling or trusting a third-party daemon zoo.</li>
+        <li><strong>own services.</strong> Bus, sound, Bluetooth and the desktop portal ship inside the session; a desktop comes up without installing, enabling or trusting a third-party daemon zoo.</li>
         <li><strong>no compositor in the trust chain.</strong> Clients talk to the server; the server talks to the kernel. Fewer moving parts, fewer middle managers.</li>
         <li><strong>no telemetry.</strong> No analytics, no fonts, no CDN, no third-party requests.</li>
         <li><strong>source.</strong> Everything is at <a href="https://github.com/hakt0r/dominux">github.com/hakt0r/dominux</a>.</li>

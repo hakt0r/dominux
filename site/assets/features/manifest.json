@@ -22,10 +22,10 @@
       "icon": "dbus",
       "title": "The session bus is a worker",
       "kicker": "builtin d-bus",
-      "copy": "dominux serves the session bus itself: names, matches, activation, fd passing, monitoring and a ServiceManager. libnotify, gdbus, busctl and dbus-send connect to it unchanged \u2014 the notification on the right arrived through it.",
+      "copy": "dominux serves the session bus itself: names, matches, activation, fd passing, monitoring, a ServiceManager and the desktop portal on top. libnotify, gdbus, busctl and dbus-send connect to it unchanged \u2014 the notification on the right arrived through it.",
       "proof": [
         "no dbus-daemon or dbus-broker",
-        "org.freedesktop.Notifications + SNI watcher owned",
+        "built-in portal + org.freedesktop.Notifications + SNI",
         "ServiceManager ListUnits over the bus"
       ],
       "alt": "dominux desktop with a terminal listing the built-in bus names and a desktop notification served by the bar.",

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Rebuild the dominux 0.12.8 demo VM from current code and record
+# Rebuild the dominux 0.12.9 demo VM from current code and record
 # site/assets/features/demo.{webm,mp4} + demo-poster.webp (800x600, silent).
 #
 #   sh scripts/record-demo.sh [--skip-build]

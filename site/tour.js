@@ -20,8 +20,8 @@ const FEATURES = [
     id: 'dbus',
     kicker: 'builtin d-bus',
     title: 'The session bus is a worker',
-    copy: 'dominux serves the session bus itself: names, matches, activation, fd passing, monitoring and a ServiceManager. libnotify, gdbus, busctl and dbus-send connect to it unchanged — the notification on the right arrived through it.',
-    proof: ['no dbus-daemon or dbus-broker', 'org.freedesktop.Notifications + SNI watcher owned', 'ServiceManager ListUnits over the bus'],
+    copy: 'dominux serves the session bus itself: names, matches, activation, fd passing, monitoring, a ServiceManager and the desktop portal on top. libnotify, gdbus, busctl and dbus-send connect to it unchanged — the notification on the right arrived through it.',
+    proof: ['no dbus-daemon or dbus-broker', 'built-in portal + org.freedesktop.Notifications + SNI', 'ServiceManager ListUnits over the bus'],
   },
   {
     id: 'audio',

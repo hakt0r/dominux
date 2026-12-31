@@ -20,7 +20,6 @@ const COMPONENT_SERVICES = Object.freeze({
   sni: 'sni',
 })
 const PROFILE_DRIVEN = new Set(['wm', 'launcher', 'bar', 'server'])
-const SKIP_BY_DEFAULT = new Set(['portal'])
 const SYSTEM_UNTIL_BUILTIN_LANDS = new Set(['audio'])
 const mapped_services = (value) => {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return {}
@@ -65,9 +64,6 @@ const apply_choice_rules = (names, choices) => {
   for (const [name, choice] of Object.entries(choices)) {
     if (choice === 'off' || choice === false) names.delete(name)
     else if (BY_NAME[name]?.scope === 'session') names.add(name)
-  }
-  for (const name of SKIP_BY_DEFAULT) {
-    if (choices[name] === undefined) names.delete(name)
   }
   return names
 }

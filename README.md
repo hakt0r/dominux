@@ -26,6 +26,7 @@ Something for real Unix gigachads who still believe:
 - JavaScript is fine when JavaScript is not the hot path
 - one executable with a SHA-256 beats 400 transitive dependencies and a lockfile
 - evdev is input, not a daemon with a D-Bus interface
+- the desktop portal is a worker in the same binary, not a vendor backend doing a 25-second séance while Chromium tries to remember its own cookies
 
 dominux is the final middle finger to:
 - Wayland cultists circlejerking about "simplicity" while rewriting the same buggy compositor 47 times and still not having network transparency
@@ -33,6 +34,7 @@ dominux is the final middle finger to:
 - GLX, EGL and GBM — three layers of indirection wrapped around the same ioctl
 - every "portable desktop stack" that ships a software rasteriser and calls it a feature
 - Red Hat and every other distro that decided "users don't need features, they need sandboxed footguns"
+- `xdg-desktop-portal-gtk`, its vendor backend zoo and the ten-second silence before your browser is allowed to find its own keyring
 
 We are bringing back the real Unix experience [Richard Stallman](https://www.youtube.com/watch?v=9sJUDx7iEJw) jerked off to in 1987, but on Vulkan, on KMS, and without apology.
 
@@ -45,6 +47,8 @@ If you are offended by any of this, good. Close the tab. Go back to your flatpak
 ```
 :(){ :|:& };:
 ```
+
+> **Disclaimer:** that is a real [fork bomb](https://en.wikipedia.org/wiki/Fork_bomb), and this paragraph exists because macOS and Windows users need it. Do not run it. Your operating system already hides the filesystem behind a pretty icon, hides the shell behind `Terminal.app`, and hides the fact that you bought a locked-down appliance — the last thing you need is to paste process-spawning rage bait into a machine that thinks `/dev/dri` is a smoothie flavour. Not running it is free; understanding why it is funny is optional. Linux users can move on, they already read the command and knew.
 
 C'mon, if you read this far you know it's [malicious](https://en.wikipedia.org/wiki/Fork_bomb). Don't be an Elon.
 
@@ -119,6 +123,7 @@ backends stay separated so either can be replaced without touching the protocol.
 | Compositor | walks the window tree, clips to parent and shape regions, draws borders and the cursor into the scanout image |
 | evdev input | hotplug rescan, hi-res/fractional scroll, touchpad gestures, XI2 slave devices and hierarchy events |
 | Software fallback | none: the CPU path only copies the Vulkan result to a dumb framebuffer when dmabuf export is unavailable |
+| Desktop portal | built-in worker: Settings, NetworkMonitor, Inhibit, PowerProfileMonitor, Secret via the keyring and host Registry; vendor `xdg-desktop-portal` not required |
 
 The backend `open_display` path wires DRM/KMS, Vulkan and evdev. The renderer
 lives in `src/backend/vk/`; `src/backend/compositor.js` stacks window images and
@@ -249,6 +254,17 @@ dominux bar --dump-config    # the default ~/.config/dominux/bar.json
 See [`docs/BAR.md`](./docs/BAR.md) for the shader/overlay/transport split and
 [`docs/TRAY.md`](./docs/TRAY.md) for providers, menus and docking.
 
+## The portal
+
+`org.freedesktop.portal.Desktop` is another worker in the same binary
+(`dominux service exec portal`). It answers Settings, NetworkMonitor, Inhibit,
+PowerProfileMonitor, the host Registry and Secret; Secret is handed to the
+session keyring so your browser's own cookies stay decryptable. No
+`xdg-desktop-portal`, no `xdg-desktop-portal-gtk`, no vendor backend explaining
+why it needs a committee to hand back your own keyring secret. Nested sessions
+inherit the host portal; `--system` still selects `xdg-desktop-portal` if you
+really want the vendor tour.
+
 ## Run the smoke
 
 Headless, no DRM device:
@@ -279,11 +295,12 @@ src/backend/    native adapters (native.js, shim.js, wlhost.js, audio.js, bt.js,
 src/audio/      built-in sound server (Pulse/PipeWire codec, engine, control)
 src/bt/         kernel-API Bluetooth stack and BlueZ-compatible D-Bus
 src/dbus/       D-Bus client; src/dbusd/ is the built-in broker
+src/subsystems/portal/  desktop portal worker: Settings, Secret, Inhibit, Registry
 src/icon/       PNG/XPM/native decoders, XDG theme resolver, cache/compose
 src/mesh/       direct-TCP window proxy agent
 src/seat/       seat config/plan/state, udev/sysfs/netlink discovery, leases, logind
 src/service/    catalog, resolver, supervisor, sockets, systemd units, health
-src/subsystems/ worker entries: dbus, audio, bluetooth, notify, sni, mesh
+src/subsystems/ worker entries: dbus, audio, bluetooth, notify, portal, sni, mesh
 src/tray/       providers, menus, popup host, SNI watcher, XEmbed dock
 src/notify/     notification model, icons, toasts/centre
 src/wayland/    waylandX JS host (surfaces, seat, data/dnd, capture, layer)

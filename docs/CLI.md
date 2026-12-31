@@ -235,8 +235,9 @@ under `~/.config/dominux/sessions/`:
 Components (`wm`, `launcher`, `terminal`, `dbus`, `sound`, `portal`, `secrets`,
 `wallpaper`) are resolved as **inherit → builtin → system → bundle → missing**;
 a disabled component is reported as `disabled`. The default full session uses
-the built-in `dbus` worker on `<runtime>/bus`; nested sessions inherit the host
-bus and sound server. `--inherit` forces inheritance, `--builtin` prefers a
+the built-in `dbus` worker on `<runtime>/bus` and the built-in `portal` worker
+for `org.freedesktop.portal.Desktop`; nested sessions inherit the host bus,
+portal and sound server. `--inherit` forces inheritance, `--builtin` prefers a
 built-in worker, `--system` skips built-in workers, and `--bundle` prefers
 `share/dominux/contrib/bundle/<id>/`. `--dbus=builtin` selects the built-in
 session bus explicitly and `--dbus=external` skips it in favour of a host

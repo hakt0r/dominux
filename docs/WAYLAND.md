@@ -271,10 +271,12 @@ the surface's input/focus contract.
 - Foreign-toplevel listing (`ext-foreign-toplevel-list-v1`) is **not exported**
   as a public global; capture's foreign-toplevel source resolves only surfaces
   already known to the server. There is no Wayland↔X embedding (no XWayland).
-- Portal ownership stays with the external `xdg-desktop-portal` session
-  component (`portal` catalog service). Dominux provides capture protocols and
-  readback only; it does not embed a portal backend or PipeWire in this
-  feature. Keep the hybrid-session caveat in mind when both
+- The session owns `org.freedesktop.portal.Desktop` through the built-in
+  `portal` worker (Settings, NetworkMonitor, Inhibit, PowerProfileMonitor,
+  Secret and host Registry). Secret delegates to the session secret service;
+  capture and screencast portals are not provided here. Nested sessions inherit
+  the host portal and `--system` selects an installed `xdg-desktop-portal`.
+  Keep the hybrid-session caveat in mind when both
   `XDG_SESSION_TYPE=wayland` and an X11 WM are active, and gate capture/portal
   paths explicitly.
 

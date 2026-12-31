@@ -36,7 +36,7 @@ await test('every builtin exec key exists in the static WORKERS map', () => {
     assert.ok(Object.hasOwn(WORKERS, raw.exec.builtin), `${raw.name} worker ${raw.exec.builtin}`)
     assert.equal(typeof WORKERS[raw.exec.builtin], 'function')
   }
-  assert.deepEqual(WORKER_NAMES, ['dbus', 'audio', 'bluetooth', 'notify', 'sni', 'mesh'])
+  assert.deepEqual(WORKER_NAMES, ['dbus', 'audio', 'bluetooth', 'notify', 'portal', 'sni', 'mesh'])
 })
 
 await test('the CLI loader table keeps the worker and subsystem CLI reachable', async () => {
@@ -54,6 +54,9 @@ await test('catalog records carry the specified control sockets, capabilities an
   assert.equal(BY_NAME['dbus-system'].ready, 'notify')
   assert.equal(BY_NAME.wayland.kind, 'inproc')
   assert.equal(BY_NAME.wayland.exec, null)
+  assert.equal(BY_NAME.portal.exec.builtin, 'portal')
+  assert.equal(BY_NAME.portal.prefer, 'builtin')
+  assert.equal(BY_NAME.portal.readyName, 'org.freedesktop.portal.Desktop')
 })
 
 await test('legacy component ids map to catalog definitions and packages stay intact', () => {
@@ -69,6 +72,9 @@ await test('legacy component ids map to catalog definitions and packages stay in
   for (const [component, service] of Object.entries(expected)) {
     assert.ok(COMPONENTS[component] !== undefined, `${component} component exists`)
     assert.equal(BY_NAME[service].component, component)
+  }
+  assert.deepEqual(packages_for('portal', 'debian'), [])
+  for (const component of ['wm', 'launcher', 'dbus', 'sound', 'secrets', 'wallpaper']) {
     assert.ok(packages_for(component, 'debian').length > 0, `${component} packages`)
   }
 })

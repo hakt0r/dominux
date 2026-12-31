@@ -40,14 +40,16 @@ await test('a missing component is reported, not guessed', () => {
   assert.deepEqual(resolved.map((entry) => entry.mode), [MODES.MISSING, MODES.MISSING])
 })
 
-await test('an installed libexec binary resolves to its absolute path', () => {
-  const entry = resolve(COMPONENTS.portal, context({ paths: new Set(['/usr/libexec/xdg-desktop-portal']) }))
+await test('the portal resolves builtin unless a system binary is requested', () => {
+  const paid = context({ paths: new Set(['/usr/libexec/xdg-desktop-portal']) })
+  assert.equal(resolve(COMPONENTS.portal, paid).mode, MODES.BUILTIN)
+  const entry = resolve(COMPONENTS.portal, { ...paid, prefer: 'system' })
   assert.equal(entry.mode, MODES.SYSTEM)
   assert.equal(entry.binary, '/usr/libexec/xdg-desktop-portal')
 })
 
-await test('a portal absent from PATH and libexec stays missing', () => {
-  const entry = resolve(COMPONENTS.portal, context({ paths: new Set() }))
+await test('a system portal absent from PATH and libexec stays missing', () => {
+  const entry = resolve(COMPONENTS.portal, context({ paths: new Set(), prefer: 'system' }))
   assert.equal(entry.mode, MODES.MISSING)
   assert.equal(entry.binary, null)
 })

@@ -9,6 +9,7 @@ units with the real install prefix and writes them under
 | `dominux.service` | user | runs `dominux session --service`; restarts on failure |
 | `dominux-session.target` | user | wants the session subsystem sockets (`dominus-dbus.socket`, `dominux-audio.socket`, …) |
 | `dominux-dbus.service` + `.socket` | user | built-in session bus (`dominux service exec dbus`), `Type=notify`, fd-activated |
+| `dominux-portal.service` | user | built-in desktop portal (`dominux service exec portal`), owns `org.freedesktop.portal.Desktop` |
 | `dominux-audio.service` + `.socket` | user | built-in sound server (`dominux service exec audio`), `Type=notify` |
 | `dominux-dbus-system.service` + `.socket` | system (opt-in) | built-in system bus at `/run/dbus/system_bus_socket`, root-only, `Type=notify` |
 | `dominux-bluetooth.service` | system (opt-in) | built-in Bluetooth stack (`dominux service exec bluetooth`), requires `dbus-system` |

@@ -144,8 +144,8 @@ The catalog-derived user units are `systemd/dominux-dbus.service` and
 `systemd/dominux-dbus.socket`; the opt-in system units are
 `dominux-dbus-system.service` and `dominux-dbus-system.socket`. `dominux service
 install` and `dominux subsystem install` render all catalog units (dbus, audio,
-notify, sni, bluetooth, mesh, session services) with the real install prefix
-and scope. The supervisor keeps the listener across worker restarts, so clients
+notify, portal, sni, bluetooth, mesh, session services) with the real install
+prefix and scope. The supervisor keeps the listener across worker restarts, so clients
 reconnect and re-register names/matches instead of restarting the session.
 
 ## Notification service (`src/notify`)
@@ -168,6 +168,25 @@ worker owns the bus name, the stack, the toast/centre and the
 Toasts/centre render in the popup host (`libdominux-popup.so.1` via
 `src/tray/popup.js`); with no popup library the service still owns the name,
 keeps the queue and serves the centre state over the control socket.
+
+## Desktop portal (`src/subsystems/portal`)
+
+The built-in `portal` worker owns `org.freedesktop.portal.Desktop` on
+`/org/freedesktop/portal/desktop` and is selected by default in the full
+session. It implements `org.freedesktop.portal.Settings` (v2: `Read`, `ReadOne`,
+`ReadAll` for `org.freedesktop.appearance`), `NetworkMonitor` (v3),
+`Inhibit` (v3: `Inhibit`, `CreateMonitor`, `QueryEndResponse`),
+`PowerProfileMonitor` (v1), `org.freedesktop.host.portal.Registry` (v1) and
+`org.freedesktop.portal.Secret` (v1).
+
+Request handles follow the portal path contract
+`/org/freedesktop/portal/desktop/request/<sender>/<token>` and sessions use
+`/org/freedesktop/portal/desktop/session/<sender>/<token>`; `handle_token` and
+`session_handle_token` options are honoured. `Secret.RetrieveSecret` forwards
+the client fd to `org.freedesktop.impl.portal.Secret.RetrieveSecret` on
+`org.freedesktop.secrets`, keeping the existing gnome-keyring secret so
+encrypted browser profiles stay readable. The worker connects with `UNIX_FD`
+passing enabled and closes the duplicated request fd after the backend reply.
 
 ## Tray items (`src/tray/sni`)
 

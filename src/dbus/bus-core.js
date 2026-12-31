@@ -346,6 +346,11 @@ export const create_bus = (initial_link, default_timeout, fds_enabled = false, s
       : override
     return attempt_reconnect(given ?? null)
   }
+  const close_fd = async (fd) => {
+    const target = link ?? initial_link
+    if (target === null || target === undefined || typeof target.close_fd !== 'function') return
+    await attempt(() => target.close_fd(fd))
+  }
   const close = async () => {
     if (closed) return
     const target = link
@@ -389,6 +394,7 @@ export const create_bus = (initial_link, default_timeout, fds_enabled = false, s
     get_property: (options) => get_property(call, options),
     set_property: (options) => set_property(call, options),
     get_all_properties: (options) => get_all_properties(call, options),
+    close_fd,
     reconnect,
     close,
   }

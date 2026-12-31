@@ -91,6 +91,23 @@ await test('builtin dbus stays in the private session runtime while host dbus is
   assert.equal(session_env(nested.rows, runtime, BUILTIN.dominux).DBUS_SESSION_BUS_ADDRESS, undefined)
 })
 
+await test('the default full session selects the builtin portal and nested sessions inherit', async () => {
+  const res = await build_session_services(prepared_of())
+  assert.equal(res.ok, true, JSON.stringify(res.errors))
+  const portal = res.rows.find((row) => row.name === 'portal')
+  assert.equal(portal.mode, 'builtin')
+  assert.equal(portal.definition.exec.builtin, 'portal')
+  const off_profile = normalize_profile({ ...BUILTIN.dominux, services: { portal: 'off' } }, 'dominux')
+  const overrides = await load_session_overrides('/tmp/dominus-no-config', off_profile)
+  const off = await build_session_services({ ...prepared_of(overrides), profile: off_profile })
+  assert.equal(off.ok, true, JSON.stringify(off.errors))
+  assert.equal(off.rows.find((row) => row.name === 'portal'), undefined)
+  const nested_context = { ...CONTEXT, nested: true, env: { DBUS_SESSION_BUS_ADDRESS: 'unix:path=/host/bus' } }
+  const nested = await build_session_services(prepared_of({}, { context: nested_context }))
+  assert.equal(nested.ok, true, JSON.stringify(nested.errors))
+  assert.equal(nested.rows.find((row) => row.name === 'portal').mode, 'inherit')
+})
+
 await test('--dbus=builtin selects builtin and --dbus=external resolves system then bundle', async () => {
   assert.deepEqual(flag_service_choices({ dbus: 'builtin' }), { dbus: 'builtin' })
   assert.deepEqual(flag_service_choices({ dbus: 'external' }), { dbus: 'system' })

@@ -1,0 +1,27 @@
+[Unit]
+Description=dominux desktop portal
+After=dominux-dbus.service
+Wants=dominux-dbus.service
+PartOf=dominux.service
+StartLimitIntervalSec=10s
+StartLimitBurst=5
+
+[Service]
+Type=simple
+ExecStart=%h/.local/share/dominux/current/bin/dominux service exec portal
+Restart=on-failure
+RestartSec=1s
+TimeoutStopSec=5s
+KillSignal=SIGTERM
+Environment="DOMINUX_SERVICE=portal"
+Environment="DOMINUX_SCOPE=session"
+Environment="DOMINUX_RUNTIME_DIR=%t/dominux"
+Environment="DOMINUX_SERVICE_STATE_DIR=%S/dominux/portal"
+Environment="DOMINUX_MANAGED_BY=systemd"
+Slice=dominux.slice
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=dominux-portal
+
+[Install]
+WantedBy=dominux-session.target
