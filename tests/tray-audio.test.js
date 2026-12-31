@@ -268,6 +268,39 @@ test('Devices expands to every sink and source radio plus Back', () => {
   assert.equal(row_of(model, 'audio:collapse').label, 'Back')
 })
 
+test('a device with the off profile stays reachable and can activate a profile', () => {
+  const raw = {
+    ...SNAPSHOT,
+    sink: '',
+    source: '',
+    nodes: [],
+    devices: [{
+      id: 20,
+      name: 'bluez_card.C8_7B',
+      description: 'Bose QC45',
+      class: 'Audio/Device',
+      profile: 0,
+      profiles: PROFILES,
+      ports: PORTS,
+    }],
+  }
+  const state = state_of(raw)
+  const base = audio_menu(state)
+  assert.deepEqual(base.sections.map((entry) => entry.title), ['Output', 'Input', 'Applications', 'Devices'])
+  assert.equal(row_of(base, 'audio:devices').label, 'Devices (1)')
+  const list = expanded(state, 'devices')
+  assert.equal(row_of(list, 'audio:device-profiles:20').label, 'Bose QC45')
+  assert.equal(row_of(list, 'audio:device-profiles:20').detail, 'Off')
+  const profiles = expanded(state, 'device:20:profiles')
+  assert.equal(row_of(profiles, 'audio:profile:20:0').checked, true)
+  assert.equal(row_of(profiles, 'audio:profile:20:2').disabled, false)
+  assert.equal(row_of(profiles, 'audio:profile:20:3').disabled, true)
+  const context = expanded(state, 'device:20')
+  assert.equal(row_of(context, 'audio:device-profiles:20').label, 'Profiles…')
+  assert.equal(row_of(context, 'audio:device-ports:20').label, 'Ports…')
+  assert.equal(row_of(context, 'audio:back').label, 'Back')
+})
+
 test('a device radio opens Profiles, Ports and Back without the body', () => {
   const model = expanded(state_of(), 'device:63')
   const flat = rows(model)

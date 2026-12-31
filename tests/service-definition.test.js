@@ -213,3 +213,29 @@ await test('settings resolve scope roots and expand service environment', () => 
   assert.equal(service_state_dir(audio, session), '/state/service/dominux-1/audio')
   assert.equal(service_log_file(audio, session), '/state/logs/dominux-1/audio.log')
 })
+
+await test('external audio helpers isolate their session runtime and state paths', () => {
+  const session = scope_roots({
+    scope: 'session',
+    session_id: 'dominux-1',
+    state: '/state',
+    xdg_runtime_dir: '/run/user/1000',
+  })
+  const wireplumber = ok({
+    name: 'audio-session',
+    scope: 'session',
+    exec: { binary: 'wireplumber' },
+    env: { XDG_STATE_HOME: '{state}' },
+  })
+  const wireplumber_env = service_environment(wireplumber, session, { session_id: 'dominux-1' })
+  assert.equal(wireplumber_env.XDG_STATE_HOME, '/state/service/dominux-1/audio-session')
+  const pulse = ok({
+    name: 'audio-pulse',
+    scope: 'session',
+    exec: { binary: 'pipewire-pulse' },
+    env: { XDG_RUNTIME_DIR: '{runtime}', XDG_STATE_HOME: '{state}' },
+  })
+  const pulse_env = service_environment(pulse, session, { session_id: 'dominux-1' })
+  assert.equal(pulse_env.XDG_RUNTIME_DIR, '/run/user/1000/dominux/sessions/dominux-1')
+  assert.equal(pulse_env.XDG_STATE_HOME, '/state/service/dominux-1/audio-pulse')
+})

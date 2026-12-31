@@ -247,7 +247,7 @@ export const resolve_service = (raw, context = {}) => {
   const selected = inherit_attempt(definition, context, choice) ?? preferred(definition, context, choice)
   return selected_result(definition, selected, context)
 }
-const helper_definition = (name, description, binary) => ({
+const helper_definition = (name, description, binary, env = {}) => ({
   name,
   description,
   scope: 'session',
@@ -259,15 +259,26 @@ const helper_definition = (name, description, binary) => ({
   ready: 'immediate',
   restart: 'on-failure',
   enabledBy: [],
+  env,
 })
 const HELPERS = [
-  { name: 'audio-session', description: 'PipeWire session manager', binary: 'wireplumber' },
-  { name: 'audio-pulse', description: 'PipeWire PulseAudio bridge', binary: 'pipewire-pulse' },
+  {
+    name: 'audio-session',
+    description: 'PipeWire session manager',
+    binary: 'wireplumber',
+    env: { XDG_STATE_HOME: '{state}' },
+  },
+  {
+    name: 'audio-pulse',
+    description: 'PipeWire PulseAudio bridge',
+    binary: 'pipewire-pulse',
+    env: { XDG_RUNTIME_DIR: '{runtime}', XDG_STATE_HOME: '{state}' },
+  },
 ]
 export const helper_definitions = (definition, resolution, context) => {
   if (definition.name !== 'audio' || !system_or_bundle(resolution.mode)) return []
   if (basename(resolution.binary) !== 'pipewire') return []
   return HELPERS
     .filter((helper) => has(context.binaries, helper.binary))
-    .map((helper) => helper_definition(helper.name, helper.description, helper.binary))
+    .map((helper) => helper_definition(helper.name, helper.description, helper.binary, helper.env))
 }

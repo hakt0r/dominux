@@ -89,6 +89,8 @@ await test('external audio selects pipewire or pulseaudio args and expands helpe
   const context = base_context({ binaries: new Set(['pipewire', 'wireplumber', 'pipewire-pulse']) })
   const helpers = helper_definitions(pipewire.definition, pipewire, context)
   assert.deepEqual(helpers.map((helper) => helper.name), ['audio-session', 'audio-pulse'])
+  assert.deepEqual(helpers[0].env, { XDG_STATE_HOME: '{state}' })
+  assert.deepEqual(helpers[1].env, { XDG_RUNTIME_DIR: '{runtime}', XDG_STATE_HOME: '{state}' })
   const pulse = resolve('audio', { services: { audio: 'system' }, binaries: new Set(['pulseaudio']) })
   assert.equal(pulse.binary, 'pulseaudio')
   assert.equal(pulse.definition.ready, 'path:pulse/native')

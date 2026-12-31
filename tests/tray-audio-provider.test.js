@@ -276,6 +276,20 @@ test('profile and port actions target the device', async () => {
   assert.equal(row_of(provider.menu(), 'audio:port:10:0'), null)
 })
 
+test('an off-profile device can be activated from the menu', async () => {
+  const device = { ...SNAPSHOT.devices[0], id: 20, description: 'Bose QC45', profile: 0 }
+  const snapshot = { ...SNAPSHOT, sink: '', source: '', nodes: [], devices: [device] }
+  const { provider, calls } = await provider_of({ snapshot })
+  calls.length = 0
+  assert.equal(row_of(provider.menu(), 'audio:devices').label, 'Devices (1)')
+  await provider.act('audio:devices')
+  assert.equal(row_of(provider.menu(), 'audio:device-profiles:20').label, 'Bose QC45')
+  await provider.act('audio:device-profiles:20')
+  assert.equal(row_of(provider.menu(), 'audio:profile:20:2').checked, false)
+  await provider.act('audio:profile:20:2')
+  assert.deepEqual(called(calls, 'profile'), [['profile', 20, 2]])
+})
+
 test('expansion actions move the menu without touching the backend', async () => {
   const { provider, calls } = await provider_of()
   calls.length = 0
