@@ -106,10 +106,9 @@ await test('the CPU path composes into the scanout image', async () => {
   assert.deepEqual(exports.length, 3)
 })
 
-// A present is completed so early in the frame that a vsync-paced client can
-// still render and present again for the next vblank; completing on the target
-// vblank halves the achievable rate on a 120 Hz panel.
-await test('a present runs half a frame before its target vblank', async () => {
-  assert.equal(present_lead(8333), 4166)
-  assert.equal(present_lead(16666), 8333)
+// A present starts one full period before its target vblank: the flip is
+// submitted in the interval leading up to the target and cannot land early.
+await test('a present runs one period before its target vblank', async () => {
+  assert.equal(present_lead(8333), 8333)
+  assert.equal(present_lead(16666), 16666)
 })

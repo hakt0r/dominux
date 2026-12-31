@@ -41,9 +41,11 @@ const defer_type = (response) => {
 const decorate = (response, pathname) => {
   for (const [name, value] of Object.entries(SECURITY)) response.headers.set(name, value)
   response.headers.set('cache-control', cache_for(pathname))
-  if (TEXT.has(pathname)) response.headers.set('content-type', 'text/plain; charset=utf-8')
-  const type = media_type(pathname)
-  if (type !== null) response.headers.set('content-type', type)
+  if (response.ok) {
+    if (TEXT.has(pathname)) response.headers.set('content-type', 'text/plain; charset=utf-8')
+    const type = media_type(pathname)
+    if (type !== null) response.headers.set('content-type', type)
+  }
   return defer_type(response)
 }
 

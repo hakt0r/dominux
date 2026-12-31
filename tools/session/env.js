@@ -28,13 +28,21 @@ export const wayland_display = (display) => `dominux-${display}-wayland`
 const wayland_on = (wayland) => wayland !== false && wayland !== null && wayland !== undefined
 const unset_for = (wayland) =>
   UNSET_ENV.map(({ key }) => key).filter((key) => !(wayland_on(wayland) && key === 'WAYLAND_DISPLAY'))
-const base_env = (display, runtime, socket, session, nested, keepRuntime) => {
+const USER_RUNTIME = /^\/run\/user\/(\d+)(?:\/|$)/
+const user_runtime_of = (runtime) => {
+  const match = USER_RUNTIME.exec(String(runtime ?? ''))
+  return match === null ? null : `/run/user/${match[1]}`
+}
+const base_env = (display, runtime, socket, session, nested, keepRuntime, runtime_dir) => {
   const set = Object.fromEntries([...SESSION_ENV, ...THEME_ENV].map(({ key, value }) => [key, value]))
   set.DISPLAY = `:${display}`
   set.I3SOCK = socket
   if (session !== undefined) set.DOMINUX_SESSION = String(session)
   if (nested === true) set.DOMINUX_NESTED = '1'
-  if (nested !== true && keepRuntime !== true) set.XDG_RUNTIME_DIR = runtime
+  const host_runtime = runtime_dir || user_runtime_of(runtime)
+  if (nested !== true && keepRuntime !== true && host_runtime !== null && host_runtime !== '') {
+    set.XDG_RUNTIME_DIR = host_runtime
+  }
   return set
 }
 const apply_wayland = (set, display, wayland) => {
@@ -42,11 +50,21 @@ const apply_wayland = (set, display, wayland) => {
   set.XDG_SESSION_TYPE = 'wayland'
   set.WAYLAND_DISPLAY = typeof wayland === 'string' ? wayland : wayland_display(display)
 }
-export const build_env = (
-  { display, runtime, socket, session, extra, nested = false, keepRuntime = false, wayland = false },
-) => {
-  const set = base_env(display, runtime, socket, session, nested, keepRuntime)
+export const build_env = ({
+  display,
+  runtime,
+  socket,
+  session,
+  extra,
+  nested = false,
+  keepRuntime = false,
+  wayland = false,
+  runtime_dir = null,
+  extra_unset = [],
+}) => {
+  const set = base_env(display, runtime, socket, session, nested, keepRuntime, runtime_dir)
   apply_wayland(set, display, wayland)
-  return { set: { ...set, ...(extra ?? {}) }, unset: unset_for(wayland) }
+  const unset = [...new Set([...unset_for(wayland), ...extra_unset])]
+  return { set: { ...set, ...(extra ?? {}) }, unset }
 }
 export const env_prefix = (unset) => unset.length === 0 ? '' : `env ${unset.map((key) => `-u ${key}`).join(' ')} `

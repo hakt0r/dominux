@@ -36,7 +36,13 @@ export const create_bus = (initial_link, default_timeout, fds_enabled = false, s
   let reconnect_timer = null
   let reconnect_promise = null
   let last_reconnect_error = null
+  let read_chain = Promise.resolve()
   const pending = new Map()
+  const serialize_read = (task) => {
+    const run = read_chain.then(task, task)
+    read_chain = run.then(noop, noop)
+    return run
+  }
   const rules = []
   const names = new Map()
   const alive = () => !closed && link !== null && link.closed !== true
@@ -228,40 +234,43 @@ export const create_bus = (initial_link, default_timeout, fds_enabled = false, s
     }
     return count
   }
+  const pump_step = async (until) => {
+    if (closed) return { stop: true, count: 0 }
+    if (until !== null && until()) return { stop: true, count: 0 }
+    if (!alive()) {
+      if (link !== null && link.closed === true) drop_link()
+      if (policy === null || open_factory === null) return { stop: true, count: 0 }
+      if (reconnect_promise === null && (reconnect_at === null || time.now() >= reconnect_at)) {
+        await attempt_reconnect().catch(the_error)
+        if (alive()) return { more: true, count: 0 }
+      }
+      return { idle: true, count: 0 }
+    }
+    const current = link
+    await attempt(() => current.pump_readable())
+    if (link !== current) return { more: true, count: 0 }
+    if (current.closed === true) {
+      drop_link()
+      return { more: true, count: 0 }
+    }
+    const fresh = current.take()
+    const received = typeof current.take_fds === 'function' ? current.take_fds() : []
+    if (Array.isArray(received) && received.length > 0) fd_pool.push(...received)
+    if (fresh === undefined || fresh === null || fresh.length === 0) return { idle: true, count: 0 }
+    buffer = concat_bytes([buffer, fresh])
+    return { more: true, count: drain() }
+  }
   const pump = async (options = {}) => {
     const timeout = options.timeout ?? 0
     const until = options.until ?? null
     const deadline = Date.now() + Math.max(0, timeout)
     let count = 0
     for (;;) {
-      if (closed) return count
+      const step = await serialize_read(() => pump_step(until))
+      count += step.count
+      if (step.stop || closed) return count
+      if (step.more) continue
       if (until !== null && until()) return count
-      if (!alive()) {
-        if (link !== null && link.closed === true) drop_link()
-        if (policy === null || open_factory === null) return count
-        if (reconnect_promise === null && (reconnect_at === null || time.now() >= reconnect_at)) {
-          await attempt_reconnect().catch(the_error)
-          if (alive()) continue
-        }
-        if (Date.now() >= deadline) return count
-        await time.sleep(Math.max(1, next_wait(deadline)))
-        continue
-      }
-      const current = link
-      await attempt(() => current.pump_readable())
-      if (link !== current) continue
-      if (current.closed === true) {
-        drop_link()
-        continue
-      }
-      const fresh = current.take()
-      const received = typeof current.take_fds === 'function' ? current.take_fds() : []
-      if (Array.isArray(received) && received.length > 0) fd_pool.push(...received)
-      if (fresh !== undefined && fresh !== null && fresh.length > 0) {
-        buffer = concat_bytes([buffer, fresh])
-        count += drain()
-        continue
-      }
       if (Date.now() >= deadline) return count
       await time.sleep(1)
     }

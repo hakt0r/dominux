@@ -1,30 +1,19 @@
-import { env } from 'rt:io'
 import { noop, the_error } from '../../async.js'
-import { connect } from '../../dbus/bus.js'
+import { open_system_bus } from '../../net/system-bus.js'
 import { create_provider } from '../provider.js'
 import { dispatch } from './actions.js'
-import { deactivate_connection } from './backend.js'
+import { deactivate_connection, NM } from './backend.js'
 import { build_menu } from './menu.js'
 import { read_snapshot } from './read.js'
 import { apply_access_point, apply_active, apply_device, apply_manager, subscribe } from './signals.js'
-import { element_of, profile_by_uuid, unavailable } from './status.js'
+import { element_of, error_text, profile_by_uuid, unavailable } from './status.js'
 import { ACTIVATING } from './types.js'
 const INTERVAL = 30_000
 const DEBOUNCE_MS = 150
 const ACTIVATION_TIMEOUT_MS = 30_000
 const PUMP_MS = 250
-const system_addresses = () =>
-  [env('DBUS_SYSTEM_BUS_ADDRESS'), 'unix:path=/run/dbus/system_bus_socket', 'unix:path=/var/run/dbus/system_bus_socket']
-    .filter((address) => typeof address === 'string' && address !== '')
-const open_system_bus = async () => {
-  let failure = new Error('no system bus address')
-  for (const address of system_addresses()) {
-    const bus = await connect({ address }).catch(the_error)
-    if (!(bus instanceof Error)) return bus
-    failure = bus
-  }
-  return failure
-}
+const RETRY_MS = 2000
+
 export const create_net = ({
   bus = null,
   connect_bus = open_system_bus,
@@ -48,9 +37,27 @@ export const create_net = ({
   let offs = []
   let started = false
   let timer = null
+  let dirty = false
+  let needs_load = true
+  let revision = 0
+  let retry_at = 0
   const seen = new Map()
+  const mark_dirty = () => {
+    revision += 1
+    dirty = true
+  }
+  const drop_link = () => {
+    const old = link
+    for (const off of offs) off()
+    offs = []
+    started = false
+    link = null
+    if (old !== null && typeof old.close === 'function') Promise.resolve().then(() => old.close()).catch(noop)
+  }
   const failed = (error) => {
-    state = unavailable(String(error?.message ?? error))
+    state = unavailable(error_text(error))
+    retry_at = now() + RETRY_MS
+    dirty = true
   }
   const start = () => {
     if (started || link === null) return
@@ -60,7 +67,8 @@ export const create_net = ({
       device: on_device,
       access_point: on_access_point,
       active: on_active,
-      reconcile: schedule,
+      name_owner: on_name_owner,
+      reconcile: request_reconcile,
     })
     if (pump) pump_loop()
   }
@@ -69,13 +77,10 @@ export const create_net = ({
       start()
       return link
     }
-    for (const off of offs) off()
-    link = null
-    started = false
-    offs = []
+    if (link !== null) drop_link()
     const opened = await connect_bus().catch(the_error)
     if (opened instanceof Error) {
-      state = unavailable(opened.message)
+      failed(opened)
       return null
     }
     link = opened
@@ -84,28 +89,39 @@ export const create_net = ({
   }
   const pump_loop = () => {
     const tick = async () => {
-      if (link === null || link.connected === false) {
-        started = false
-        link = null
+      if (link === null) return
+      await link.pump({ timeout: PUMP_MS }).catch(noop)
+      if (link === null) return
+      if (link.connected === false && link.reconnecting !== true) {
+        drop_link()
         return
       }
-      await link.pump({ timeout: PUMP_MS }).catch(noop)
-      if (link !== null) Promise.resolve().then(tick).catch(noop)
+      Promise.resolve().then(tick).catch(noop)
     }
     Promise.resolve().then(tick).catch(noop)
+  }
+  const request_reconcile = () => {
+    needs_load = true
+    mark_dirty()
+    schedule()
   }
   const schedule = () => {
     if (timer === null) timer = setTimeout(fire, debounce_ms)
   }
   const fire = () => {
     timer = null
-    refresh_status().catch(noop)
+    if (needs_load) refresh_status().catch(noop)
   }
   const load = async () => {
+    const seen_revision = revision
     const live = await ensure()
     if (live === null) return
-    state = await read_snapshot(live)
+    const snapshot = await read_snapshot(live)
+    state = snapshot
+    if (!snapshot.available) retry_at = now() + RETRY_MS
     reconcile_activation()
+    needs_load = revision !== seen_revision
+    if (needs_load) schedule()
   }
   const refresh_status = () => {
     if (in_flight !== null) return in_flight
@@ -114,17 +130,34 @@ export const create_net = ({
     })
     return in_flight
   }
-  const on_manager = (info) => {
-    if (apply_manager(state, info)) schedule()
+  const update = async () => {
+    if (dirty && !needs_load) {
+      dirty = false
+      return
+    }
+    const seen_revision = revision
+    await refresh_status()
+    if (revision === seen_revision) dirty = false
   }
-  const on_device = (info) => {
-    if (apply_device(state, info)) schedule()
+  const signal_update = (applied) => {
+    if (applied) request_reconcile()
+    else mark_dirty()
   }
-  const on_access_point = (info) => {
-    if (apply_access_point(state, info)) schedule()
-  }
-  const on_active = (info) => {
-    if (apply_active(state, info)) schedule()
+  const on_manager = (info) => signal_update(apply_manager(state, info))
+  const on_device = (info) => signal_update(apply_device(state, info))
+  const on_access_point = (info) => signal_update(apply_access_point(state, info))
+  const on_active = (info) => signal_update(apply_active(state, info))
+  const on_name_owner = (info) => {
+    const parts = Array.isArray(info?.body) ? info.body : []
+    if (parts[0] !== NM) return
+    if (parts[2] === '' || parts[2] === null || parts[2] === undefined) {
+      state = unavailable('Network service is not running')
+      needs_load = false
+      retry_at = now() + RETRY_MS
+      mark_dirty()
+      return
+    }
+    request_reconcile()
   }
   const expired = (path, since, ssid) => {
     if (now() - since < activation_timeout) return false
@@ -212,14 +245,19 @@ export const create_net = ({
       context = null
       details = null
     }
-    if (outcome.refresh === true) await refresh_status()
+    if (outcome.refresh === true) {
+      const seen_revision = revision
+      await refresh_status()
+      if (revision === seen_revision) dirty = false
+    }
   }
   const provider = create_provider({
     id: 'net',
     title: 'Network',
     icon: '󰖩',
     interval: Math.max(INTERVAL, Number(interval) || INTERVAL),
-    update: refresh_status,
+    update,
+    due: (at) => dirty || (!state.available && at >= retry_at),
     element: () => element_of(state),
     menu: () =>
       build_menu({

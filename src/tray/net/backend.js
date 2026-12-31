@@ -10,9 +10,11 @@ export const SETTINGS_CONN_IFACE = `${NM}.Settings.Connection`
 export const IP4_IFACE = `${NM}.IP4Config`
 export const IP6_IFACE = `${NM}.IP6Config`
 export const PROPERTIES = 'org.freedesktop.DBus.Properties'
+export const BUS_NAME = 'org.freedesktop.DBus'
+export const BUS_PATH = '/org/freedesktop/DBus'
 export const SETTINGS_PATH = `${NM_PATH}/Settings`
 export const DEVICES_PREFIX = `${NM_PATH}/Devices`
-export const APS_PREFIX = `${NM_PATH}/AccessPoints`
+export const APS_PREFIX = `${NM_PATH}/AccessPoint`
 export const ACTIVE_PREFIX = `${NM_PATH}/ActiveConnection`
 import { the_error } from '../../async.js'
 import { first_of as first, variant } from '../value.js'

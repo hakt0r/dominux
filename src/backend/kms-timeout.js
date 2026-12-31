@@ -1,5 +1,4 @@
 import { present_lead, present_wakeup } from '../server/present.js'
-import { trace } from '../server/trace.js'
 import { active_heads } from './head-model.js'
 import { rescan_wait } from './hotplug.js'
 import { period_of } from './vblank.js'
@@ -75,19 +74,5 @@ export const kms_timeout = (target, now) => {
   else if (backend.modeSet !== true) value = cap(drawable_damage(target) ? 0 : NO_DEADLINE)
   else if (!drawable_damage(target) && !cursor_damaged(target)) value = cap(NO_DEADLINE)
   else value = cap(remaining(backend.nextFrameAt, now))
-  trace('kms/timeout', () => ({
-    presents,
-    sync,
-    wake,
-    rescan,
-    queue: target.presents?.length ?? 0,
-    prime: backend.primeAwait != null,
-    direct: backend.directPending === true,
-    flip: backend.flipPending === true,
-    dirty: backend.sceneDirty === true,
-    modeSet: backend.modeSet === true,
-    damage: drawable_damage(target),
-    value,
-  }))
   return value
 }

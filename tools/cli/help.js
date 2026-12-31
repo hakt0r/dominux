@@ -149,15 +149,20 @@ flags:
   inspect: `dominux inspect [flags]
 
 read the live server and bar metrics snapshots (tick work, compose time,
-scanout FPS and intervals, dropped frames, per-bar render/present cost and
-the last tray menu timings). --watch redraws continuously.
+scanout FPS and intervals, dropped frames, present latency per client, the
+last frame trace events, per-bar render/present cost and the last tray menu
+timings). --watch redraws continuously.
 
 flags:
   --watch           keep updating
   --interval MS     refresh interval for --watch (default 1000)
   --json            machine-readable snapshot
   --dir DIR         inspect snapshot directory
-  --all             accept stale snapshots`,
+  --all             accept stale snapshots
+  --trace [N]       include recent server trace events (default 40)
+  --category NAME   filter trace events by category
+  --profile [MS]    CPU-profile the live server over its V8 inspector (default 3000)
+  --port HOST:PORT  inspector endpoint for --profile (default 127.0.0.1:9229)`,
   overlay: `dominux overlay [on|off|toggle|status] [flags]
 
 toggle the small always-on-top FPS/performance HUD (FPS, frame interval,

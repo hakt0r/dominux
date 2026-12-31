@@ -15,6 +15,8 @@ const listed_registry = (menu_of = (id) => (id === 'bt' ? bt_model() : net_model
 const prewarmed = async (options = {}) => {
   const popup = fake_popup()
   const host = create_host({ registry: listed_registry(), popup, ...options })
+  await host.warm('net')
+  await host.warm('bt')
   await flush()
   return { popup, host }
 }
@@ -25,8 +27,14 @@ const prefetched_titles = (popup) =>
     return match === null ? '' : match[1]
   })
 
-test('every provider menu is prewarmed when the host is created', async () => {
-  const { popup } = await prewarmed()
+test('menus stay cold until hovered or warmed', async () => {
+  const popup = fake_popup()
+  const host = create_host({ registry: listed_registry(), popup })
+  await flush()
+  assert.equal(kind_calls(popup, 'prefetch').length, 0)
+  assert.equal(await host.warm('net'), true)
+  assert.deepEqual(prefetched_titles(popup), ['Network'])
+  await host.warm('bt')
   assert.deepEqual(prefetched_titles(popup).sort(), ['Bluetooth', 'Network'])
   const net = kind_calls(popup, 'prefetch').find((call) => call[1].includes('<title>Network</title>'))
   assert.ok(net[2] > 0 && net[3] > 0)
@@ -57,6 +65,7 @@ test('a provider state change refreshes its warmed document in the background', 
   }
   const popup = fake_popup()
   const host = create_host({ registry, popup, now: () => clock })
+  await host.warm('net')
   await flush()
   version = 2
   clock += 2000
@@ -79,12 +88,14 @@ test('warming a changed menu refreshes it and an unchanged warm is a no-op', asy
   }
   const host = create_host({ registry, popup })
   await flush()
-  const first = kind_calls(popup, 'prefetch').length
+  assert.equal(kind_calls(popup, 'prefetch').length, 0)
   assert.equal(await host.warm('net'), true)
-  assert.equal(kind_calls(popup, 'prefetch').length, first)
+  assert.equal(kind_calls(popup, 'prefetch').length, 1)
+  assert.equal(await host.warm('net'), true)
+  assert.equal(kind_calls(popup, 'prefetch').length, 1)
   version = 2
   assert.equal(await host.warm('net'), true)
-  assert.equal(kind_calls(popup, 'prefetch').length, first + 1)
+  assert.equal(kind_calls(popup, 'prefetch').length, 2)
   assert.ok(kind_calls(popup, 'prefetch').at(-1)[1].includes('Network 2'))
 })
 
@@ -101,7 +112,8 @@ test('a provider change listener refreshes warmed menus immediately', async () =
     },
   }
   const popup = fake_popup()
-  create_host({ registry, popup })
+  const host = create_host({ registry, popup })
+  await host.warm('net')
   await flush()
   title = 'Network 2'
   listener()

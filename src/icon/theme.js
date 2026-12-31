@@ -1,5 +1,5 @@
 import { the_error, the_null } from '../async.js'
-import { bytes_or_null, valid_rgba_icon } from './bytes.js'
+import { bytes_or_null, release_bytes, valid_rgba_icon } from './bytes.js'
 import { create_lru } from './cache.js'
 import { create_decoder } from './decode.js'
 import { sniff } from './format.js'
@@ -95,6 +95,7 @@ export const create_theme_resolver = (options = {}) => {
     const bytes = await read_bytes(read, path)
     if (bytes === null) return null
     const parsed = parse_index_theme(decoder.decode(bytes))
+    release_bytes(bytes)
     index_cache.set(key, parsed)
     return parsed
   }
@@ -154,6 +155,7 @@ export const create_theme_resolver = (options = {}) => {
       const bytes = await read_bytes(read, path)
       if (bytes === null) return null
       const icon = await decode_bytes(bytes, meta)
+      release_bytes(bytes)
       if (icon === null) return null
       const base = { ...icon, path, format: icon.format ?? null }
       cache.set(key, base)

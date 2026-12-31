@@ -207,7 +207,9 @@ const source_boxes = (state, backend, index) => {
     tables[index] = { image, seen: new Map(), shade: new Map() }
   }
   const table = tables[index], boxes = [], updates = []
+  const alive = new Set()
   for (const window of scene_windows(state)) {
+    alive.add(window.id)
     const token = source_token(window)
     if (token === null) {
       if (!table.seen.has(window.id)) continue
@@ -230,6 +232,8 @@ const source_boxes = (state, backend, index) => {
       table.seen.set(id, token)
       table.shade.set(id, shade)
     }
+    for (const id of table.seen.keys()) if (!alive.has(id)) table.seen.delete(id)
+    for (const id of table.shade.keys()) if (!alive.has(id)) table.shade.delete(id)
   }
   return { boxes, apply }
 }
@@ -259,8 +263,10 @@ export const compose_and_present = async (state, rects) => {
   if (!compose_damage(state, damage, target)) return new Error('dominux: composition is unavailable')
   if (index !== null) record_missed(backend, index, current)
   state.frameComposed?.(state, index)
-  trace('compose', { index, rects: damage.length })
+  const queued = Array.isArray(renderer.ops) ? renderer.ops.length : 0
+  trace('compose', { index, rects: damage.length, ops: queued })
   const flushed = await Promise.resolve(renderer.flush({ wait: false })).catch(the_error)
+  trace('composed', { ms: Date.now() - started, ops: queued, heads: 1 })
   if (flushed instanceof Error) return flushed
   if (index !== null) sources.apply()
   const present = state.backend.presentScanout

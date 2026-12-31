@@ -15,6 +15,7 @@ import { probe_context } from '../../session/probe.js'
 import {
   session_label,
   session_runtime,
+  session_runtime_root,
   session_seat,
   session_seat_env,
   session_socket,
@@ -26,7 +27,6 @@ import { park_policy } from '../../session/parking.js'
 import { display_path_in } from '../../../src/display.js'
 import { rotate_log } from '../../session/report.js'
 import { the_error, the_null } from '../../../src/async.js'
-const RUNTIME_ROOT = `${STATE_DIR}/runtime`
 const DEFAULT_DPI = 96
 const DPI_RESOURCES = `${STATE_DIR}/Xft.dpi`
 const DPI_THEME = { id: 'dpi', argv: ['xrdb', '-merge', DPI_RESOURCES] }
@@ -84,10 +84,11 @@ const prepare_inputs = async (config, flags, display, attached) => {
   const environment = seat_env_values(), hook = seat_hook(flags, environment)
   const seat = session_seat(flags, environment.DOMINUX_SEAT ?? environment.XDG_SEAT)
   const vt = session_vt(flags, environment.XDG_VTNR ?? environment.DOMINUX_VT)
-  const runtime = session_runtime(RUNTIME_ROOT, profile.name, display, seat)
+  const runtime_dir = RUNTIME_DIR
+  const runtime = session_runtime(session_runtime_root(runtime_dir), profile.name, display, seat)
   const display_file = attached && env('DOMINUX_DISPLAY') !== null ? env('DOMINUX_DISPLAY') : display_path_in(runtime)
   const libraries = await lib_dir()
-  return { profile, environment, hook, seat, vt, runtime, display_file, libraries }
+  return { profile, environment, hook, seat, vt, runtime_dir, runtime, display_file, libraries }
 }
 const resolve_session = async (config, flags, display, attached, input) => {
   const { profile, hook, runtime } = input
@@ -148,11 +149,15 @@ const plan_session = async (config, flags, display, attached, input, resolved) =
     services,
   }
 }
+const bus_inherited = (rows) => rows.some((row) => row?.name === 'dbus' && row.mode === 'inherit')
+const bus_unset = (rows, env) =>
+  'DBUS_SESSION_BUS_ADDRESS' in env || bus_inherited(rows) ? [] : ['DBUS_SESSION_BUS_ADDRESS']
 const session_environment = (options) => {
   const { input, plan, config, display, flags, wayland } = options
-  const { profile, runtime, display_file, seat, vt, hook } = input
+  const { profile, runtime, runtime_dir, display_file, seat, vt, hook } = input
+  const bus_env = session_env(plan.services.rows, runtime, profile)
   const extra = {
-    ...session_env(plan.services.rows, runtime, profile),
+    ...bus_env,
     ...seat_server_env(hook),
     ...session_seat_env(profile.name, display, seat, vt),
     DOMINUX_DISPLAY: display_file,
@@ -163,8 +168,10 @@ const session_environment = (options) => {
     socket: session_socket(runtime),
     session: profile.name,
     extra,
+    extra_unset: bus_unset(plan.services.rows, bus_env),
     nested: config.nested === true,
     keepRuntime: flag_set(flags, 'inherit'),
+    runtime_dir,
   }
   const base_child_env = build_env({ ...env_options, wayland: wayland.active ? wayland.name : false })
   const base_wm_env = wayland.active ? build_env({ ...env_options, wayland: false }) : base_child_env
@@ -178,7 +185,7 @@ const prepare = async (config, flags, display, attached = false) => {
   const plan = await plan_session(config, flags, display, attached, input, resolved)
   if (plan instanceof Error) return plan
   const envs = session_environment({ input, plan, config, display, flags, wayland: resolved.wayland })
-  const { profile, runtime, display_file, seat, vt, libraries, hook } = input
+  const { profile, runtime, runtime_dir, display_file, seat, vt, libraries, hook } = input
   const { wayland, overrides, context } = resolved
   const theme = theme_commands(
     plan.resolved_components,
@@ -202,6 +209,8 @@ const prepare = async (config, flags, display, attached = false) => {
     session_id: session_label(profile.name, display, seat),
     profile,
     runtime,
+    runtime_dir,
+    uid: context.uid,
     libraries,
     wayland,
     resolved: plan.resolved_components,

@@ -1,5 +1,6 @@
 export const session_label = (session, display, seat = null) =>
   seat === null || seat === undefined || seat === '' ? `${session}-${display}` : `${session}-${seat}-${display}`
+export const session_runtime_root = (user_runtime) => `${user_runtime}/dominux/sessions`
 export const session_runtime = (root, session, display, seat = null) =>
   `${root}/${session_label(session, display, seat)}`
 export const session_socket = (runtime) => `${runtime}/i3/ipc-socket`

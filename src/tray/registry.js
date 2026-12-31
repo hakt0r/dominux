@@ -1,25 +1,29 @@
 import { noop, the_error } from '../async.js'
+import { mark } from './timing.js'
 const element_of = (provider) => Object.freeze({ id: provider.id, title: provider.title, ...provider.element() })
-const key_of = (element) => JSON.stringify(element)
+const key_of = (provider) => JSON.stringify([element_of(provider), provider.menu()])
 export const create_registry = (providers = []) => {
   const list = Object.freeze([...providers])
   const by_id = new Map(list.map((provider) => [provider.id, provider]))
   const listeners = new Set()
-  const known = new Map(list.map((provider) => [provider.id, key_of(element_of(provider))]))
+  const known = new Map(list.map((provider) => [provider.id, key_of(provider)]))
   const announce = (provider) => {
-    const key = key_of(element_of(provider))
+    const key = key_of(provider)
     if (known.get(provider.id) === key) return
     known.set(provider.id, key)
     for (const listener of [...listeners]) Promise.resolve().then(() => listener(provider.id)).catch(noop)
   }
-  const refresh_of = (provider, now, force) =>
-    Promise.resolve()
+  const refresh_of = (provider, now, force) => {
+    const started = Date.now()
+    return Promise.resolve()
       .then(() => provider.refresh(now, force))
       .catch(the_error)
       .then((result) => {
+        mark('refresh', `${provider.id} ${Date.now() - started}ms`)
         if (result !== false) announce(provider)
         return result
       })
+  }
   const poll = (now = Date.now()) => Promise.all(list.map((provider) => refresh_of(provider, now, false)))
   const refresh = async (now = Date.now()) => {
     const results = await poll(now)

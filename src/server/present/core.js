@@ -9,6 +9,13 @@ import { fence_done, fence_trigger, pixmap_ready, wait_dmabuf_read } from '../pr
 import { cached_image, copy_pixmap, presented_image, released, report } from './copy.js'
 import { notify_idle, notify_pixmap } from './events.js'
 import {
+  composed as composed_at,
+  painted as painted_at,
+  ready as ready_at,
+  report_present,
+  started as started_at,
+} from './latency.js'
+import {
   awaiting,
   composed,
   COMPOSED_EXPIRY_MS,
@@ -40,6 +47,7 @@ const bind_frame = (state, index) => {
   if (entries.length === 0) return null
   state.presentAwaiting = []
   const table = composed(state)
+  for (const entry of entries) composed_at(entry.record)
   table.set(index, [...(table.get(index) ?? []), ...entries])
   return null
 }
@@ -95,7 +103,7 @@ const expire_awaiting = (state) => {
   const now = Date.now(), keep = []
   for (const entry of awaiting(state)) {
     if (now - entry.since < EXPIRY_MS) keep.push(entry)
-    else complete_present(state, entry.record, entry.mode, null).catch(report)
+    else complete_present(state, entry.record, entry.mode, null, 'expired').catch(report)
   }
   state.presentAwaiting = keep
   return null
@@ -110,7 +118,7 @@ const expire_composed = (state) => {
     const keep = entries.filter((entry) => now - entry.since < COMPOSED_EXPIRY_MS)
     if (keep.length === 0) table.delete(index)
     else table.set(index, keep)
-    for (const entry of gone) complete_present(state, entry.record, entry.mode, null).catch(report)
+    for (const entry of gone) complete_present(state, entry.record, entry.mode, null, 'expired').catch(report)
   }
   return null
 }
@@ -199,8 +207,15 @@ const drain_idles = async (state) => {
   state.presentIdles = remaining
   return null
 }
-const complete_present = async (state, record, mode, target) => {
+const complete_present = async (state, record, mode, target, outcome = '') => {
   const msc = target === null ? current_msc(state, now_us()) : target.msc, ust = target === null ? now_us() : target.ust
+  report_present(state, record, {
+    mode: mode === PRESENT_COMPLETE_MODE.Flip ? 'flip' : 'copy',
+    outcome: outcome === '' ? (target === null ? 'immediate' : 'frame') : outcome,
+    target,
+    msc,
+    ust,
+  })
   notify_pixmap(state, record, ust, msc, mode)
   await drain_idles(state)
   if (record.sampled === true) return null
@@ -238,6 +253,7 @@ const direct_waiting = (state, record) => {
 }
 const deliver = async (state, record, ready, target) => {
   const painted = await ready
+  painted_at(record)
   if (painted === MISSING) return settle_missing(state, record)
   const mode = painted === PRESENT_COMPLETE_MODE.Flip ? PRESENT_COMPLETE_MODE.Flip : PRESENT_COMPLETE_MODE.Copy
   if (record.direct === true && mode === PRESENT_COMPLETE_MODE.Flip) {
@@ -264,7 +280,13 @@ const present_ready = async (state, record) => {
   return pixmap_ready(state, state.resources.get(record.pixmap))
 }
 const deliver_when_ready = async (state, record, target) => {
+  if (target !== null) {
+    record.scheduledMsc = target.msc
+    record.scheduledUst = target.ust
+  }
+  started_at(record, target === null ? null : (target.ust - now_us()) / 1000)
   if (await present_ready(state, record)) {
+    ready_at(record)
     return deliver(state, record, paint_present(state, record).catch(report), target)
   }
   fence_waits(state).push({ record, target, until: Date.now() + FENCE_WAIT_MS })
@@ -282,6 +304,7 @@ const drain_fences = async (state) => {
       continue
     }
     if (!ready) await wait_dmabuf_read(state, state.resources.get(entry.record.pixmap), 1000)
+    ready_at(entry.record)
     await deliver(state, entry.record, paint_present(state, entry.record).catch(report), entry.target)
   }
   state.presentFences = waiting
@@ -290,6 +313,7 @@ const drain_fences = async (state) => {
 const settle_missing = async (state, record) => {
   if (window_alive(state, record.window)) {
     const ust = now_us(), msc = current_msc(state, ust)
+    report_present(state, record, { mode: 'copy', outcome: 'missing', target: null, msc, ust })
     notify_pixmap(state, record, ust, msc, PRESENT_COMPLETE_MODE.Copy)
   }
   await trigger_fence(state, record.idleFence)

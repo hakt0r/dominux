@@ -327,10 +327,21 @@ const apply = (op) => {
   }
   if (op.kind === 'image' || op.kind === 'copy') apply_image(op)
 }
+const references = (op, image) => op.image === image || op.mask === image || op.source === image || op.target === image
+const drain_frees = (renderer) => {
+  if (renderer.pendingFrees.size === 0) return
+  for (const image of [...renderer.pendingFrees]) {
+    if (renderer.ops.some((op) => references(op, image))) continue
+    renderer.pendingFrees.delete(image)
+    renderer.images.delete(image)
+    image.pixels = null
+  }
+}
 const flush = async (renderer) => {
   const ops = renderer.ops
   renderer.ops = []
   for (const op of ops) apply(op)
+  drain_frees(renderer)
 }
 const readback = async (renderer, image, area) => {
   await flush(renderer)
@@ -365,7 +376,15 @@ const scanout_of = (state, renderer) => {
 export const install_software = (state) => {
   const backend = state.backend
   if (backend == null) return null
-  const renderer = { software: true, ctx: null, ops: [], images: new Set(), serial: Promise.resolve(), pending: false }
+  const renderer = {
+    software: true,
+    ctx: null,
+    ops: [],
+    images: new Set(),
+    pendingFrees: new Set(),
+    serial: Promise.resolve(),
+    pending: false,
+  }
   renderer.image = (width, height, format) => create_image(renderer, width, height, format)
   renderer.view = () => null
   renderer.framebuffer = () => null
@@ -386,8 +405,17 @@ export const install_software = (state) => {
   }
   renderer.flush = (options) => flush(renderer)
   renderer.readback = (image, area) => readback(renderer, image, area)
-  renderer.free_image = async () => {}
-  renderer.destroy = async () => {}
+  renderer.free_image = async (image) => {
+    if (image != null) renderer.pendingFrees.add(image)
+    return null
+  }
+  renderer.destroy = async () => {
+    renderer.ops = []
+    renderer.pendingFrees.clear()
+    for (const image of renderer.images) image.pixels = null
+    renderer.images.clear()
+    return null
+  }
   const scanout = scanout_of(state, renderer)
   if (scanout === null) return null
   backend.renderer = renderer

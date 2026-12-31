@@ -14,8 +14,8 @@ import {
 } from './setup.js'
 import { shell_join } from '../../session/plan.js'
 import { kill_quietly, pump } from '../../session/children.js'
-import { close_session, merge_pam_env, open_session, pam_env } from '../../session/pam.js'
-import { child_requested, keep_session } from '../../session/keeper.js'
+import { close_session, merge_pam_env, pam_env } from '../../session/pam.js'
+import { child_requested, keep_session, session_pam } from '../../session/keeper.js'
 import { attach_display, attach_plan, missing_socket, socket_of } from '../../session/attach.js'
 import { exists, find_display, release_display, stop_session } from '../../session/display-lock.js'
 import {
@@ -29,9 +29,18 @@ import { LOG, print_plan, start_theme, tail } from '../../session/report.js'
 import { finish_supervisor, supervise_session, supervisor_for, supervisor_pids } from '../../session/supervisor.js'
 import { build_parked, create_park_registry } from '../../session/parking.js'
 import { wait_for } from '../../session/wait.js'
+import { keyring_stdin_requested, read_stdin_secret, unlock_session_keyring } from '../../session/keyring.js'
 import { milli_from_dpi, scale_of, write_display } from '../../../src/display.js'
+import { ensure_network } from '../../../src/net/ensure.js'
 import { the_error, the_null } from '../../../src/async.js'
 const PARK_RUN_DIR = '/run/dominux'
+const report_network = (result) => {
+  if (result.status === 'failed' && result.errors.length > 0) {
+    console.warn(`dominux: network bring-up failed: ${result.errors.map((entry) => entry.message).join('; ')}`)
+  }
+  return result
+}
+const warm_network = () => ensure_network().then(report_network).catch(the_error)
 const lock_busy = async (display) => {
   const path = session_lock_path(STATE_DIR, display), result = await read_session_lock(path)
   if (!result.ok) return false
@@ -114,11 +123,30 @@ const write_display_settings = async (config, display, prepared, theme) => {
   await write_dpi_resources(dpi)
   theme.push(DPI_THEME)
 }
-const supervise_launch = async (prepared, child_env, wm_env, bar_env, child, display, theme, flags) => {
+const has_secrets = (prepared) => (prepared.services?.rows ?? []).some((row) =>
+  row?.name === 'secrets' && row.manager === 'session' && row.mode !== 'inherit'
+)
+const session_keyring = (prepared, password) => has_secrets(prepared) ? password : null
+const unlock_keyring = (password, child_env, started = null) => {
+  if (password === null || (started?.failed ?? []).includes('secrets')) return Promise.resolve(null)
+  return unlock_session_keyring(password, child_env.set)
+}
+const supervise_launch = async (
+  prepared,
+  child_env,
+  wm_env,
+  bar_env,
+  child,
+  display,
+  theme,
+  flags,
+  password = null,
+) => {
   const supervisor = supervisor_for({ prepared, child_env, wm_env, bar_env, server_child: child, sweep: true })
-  const on_started = async () => {
+  const on_started = async ({ started }) => {
     await start_theme(theme, child_env)
     await note_lock(child, display, prepared, supervisor_pids(supervisor))
+    await unlock_keyring(password, child_env, started)
   }
   const result = await supervise_session(supervisor, on_started)
   const code = await finish_supervisor(supervisor, result, flags)
@@ -149,6 +177,7 @@ const launch = async (config, flags) => {
   if (flags.refresh !== undefined) config.refresh = Number(flags.refresh)
   if (flags.dryRun || flag_set(flags, 'plan')) return await plan_launch(config, flags, display)
   const is_child = child_requested(flags)
+  const stdin_password = keyring_stdin_requested(flags) ? await read_stdin_secret() : null
   const kept = await keep_session(display, { user: flags.user, child: is_child })
   if (kept !== null) return kept
   const prepared = await prepare(config, flags, display)
@@ -156,8 +185,10 @@ const launch = async (config, flags) => {
     console.error(`dominux: ${prepared.message}`)
     return 1
   }
+  warm_network()
   const argv = prepared.argv
-  const pam = await open_session(display, { child: is_child })
+  const keyring_password = session_keyring(prepared, stdin_password)
+  const pam = await session_pam(display, { child: is_child })
   const child_env = merge_pam_env(prepared.base_child_env, pam.env)
   const wm_env = prepared.wayland.active ? merge_pam_env(prepared.base_wm_env, pam.env) : child_env
   const bar_env = shimmed(child_env, prepared.shim_path)
@@ -190,6 +221,7 @@ const launch = async (config, flags) => {
       display,
       prepared.theme,
       flags,
+      keyring_password,
     )
   } finally {
     await close_session(pam)
@@ -206,6 +238,7 @@ const attach = async (config, flags) => {
     return 1
   }
   const is_child = child_requested(flags)
+  const stdin_password = keyring_stdin_requested(flags) ? await read_stdin_secret() : null
   if (!(flags.dryRun || flag_set(flags, 'plan'))) {
     const kept = await keep_session(display, { user: flags.user, child: is_child })
     if (kept !== null) return kept
@@ -219,7 +252,9 @@ const attach = async (config, flags) => {
     print_plan(attach_plan({ ...prepared, session: prepared.profile.name, argv: null, log: LOG }))
     return 0
   }
-  const pam = await open_session(display, { user: flags.user, child: is_child })
+  warm_network()
+  const keyring_password = session_keyring(prepared, stdin_password)
+  const pam = await session_pam(display, { user: flags.user, child: is_child })
   const child_env = merge_pam_env(prepared.base_child_env, pam.env)
   const wm_env = prepared.wayland.active ? merge_pam_env(prepared.base_wm_env, pam.env) : child_env
   const bar_env = shimmed(child_env, prepared.shim_path)
@@ -229,7 +264,11 @@ const attach = async (config, flags) => {
     await write_display_settings(config, display, prepared, theme)
     console.log(`dominux: attached ${prepared.profile.name} to :${display} (${LOG})`)
     const supervisor = supervisor_for({ prepared, child_env, wm_env, bar_env, server_child: null, sweep: false })
-    const result = await supervise_session(supervisor, () => start_theme(theme, child_env))
+    const on_started = async ({ started }) => {
+      await start_theme(theme, child_env)
+      await unlock_keyring(keyring_password, child_env, started)
+    }
+    const result = await supervise_session(supervisor, on_started)
     return await finish_supervisor(supervisor, result, flags)
   } finally {
     await close_session(pam)

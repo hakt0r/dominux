@@ -2,9 +2,13 @@
 
 Dominux resolves the session bus from the service catalog. The default full
 session runs the built-in `dbus` worker (`dominux service exec dbus`) on a
-supervisor-owned socket at `<runtime>/bus` and exports
+supervisor-owned socket at `<runtime>/bus` (with the private session runtime at
+`$XDG_RUNTIME_DIR/dominux/sessions/<session-id>`) and exports
 `DBUS_SESSION_BUS_ADDRESS=unix:path=<runtime>/bus`; every dominux child inherits
-it. Nested sessions with a live host address or socket inherit the host bus.
+it. The session keeps `XDG_RUNTIME_DIR=/run/user/<uid>`, so the host systemd
+user manager remains reachable through `systemctl --user` even while the
+built-in bus isolates session clients. Nested sessions with a live host address
+or socket inherit the host bus.
 `--dbus=external` (or profile `"services": {"dbus": "external"}`) skips the
 built-in worker and resolves `system` then `bundle` (`dbus-daemon`). A profile
 choice `"off"` (or `services.json`) disables the bus; dependents degrade instead

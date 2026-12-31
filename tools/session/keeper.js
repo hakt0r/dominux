@@ -4,7 +4,8 @@ import { onSignal, SIG } from 'rt:os'
 import { effect } from 'rt:signals'
 import { attempt, the_error, the_null } from '../../src/async.js'
 import { find_user } from '../dm/users.js'
-import { close_session, open_session, pam_env } from './pam.js'
+import { close_session, empty_session, open_session, pam_env } from './pam.js'
+import { KEYRING_SECRET_ENV, KEYRING_STDIN_ARG, read_secret } from './keyring.js'
 export const CHILD_FLAG = 'session-child'
 const CHILD_NAME = CHILD_FLAG.replace(/-([a-z])/g, (_, letter) => letter.toUpperCase())
 const FAILED = 1
@@ -36,21 +37,35 @@ const keeper_plan = async (options) => {
   if (!valid_account(account)) return new Error(`dominux: unknown account ${name}`)
   return account.uid === 0 ? null : account
 }
-const spawn_child = async (account, environment, options) => {
+const feed_secret = async (child, secret) => {
+  if (typeof child?.stdin?.end !== 'function') {
+    return new Error('dominux: session child has no stdin for the keyring secret')
+  }
+  return child.stdin.end(`${secret}\n`).then(() => null, the_error)
+}
+const spawn_child = async (account, environment, options, secret = null) => {
   const argv = await (options.argv ?? own_argv)()
   if (argv.length === 0) return new Error('dominux: cannot read the session command line')
   const spawn = options.spawn ?? ((program, spec) => new Command(program, spec).spawn())
-  return attempt(() =>
+  const with_secret = typeof secret === 'string' && secret !== ''
+  const child = await attempt(() =>
     spawn(argv[0], {
-      args: [...argv.slice(1), `--${CHILD_FLAG}`],
+      args: [...argv.slice(1), `--${CHILD_FLAG}`, ...(with_secret ? [KEYRING_STDIN_ARG] : [])],
       uid: account.uid,
       gid: account.gid,
       env: environment,
-      stdin: 'inherit',
+      stdin: with_secret ? 'piped' : 'inherit',
       stdout: 'inherit',
       stderr: 'inherit',
     })
   )
+  if (child instanceof Error || !with_secret) return child
+  const fed = await feed_secret(child, secret)
+  if (fed instanceof Error) {
+    child.kill?.('SIGTERM')
+    return fed
+  }
+  return child
 }
 const forward = (child) => {
   const interrupt = onSignal(SIG.SIGINT)
@@ -70,7 +85,8 @@ const run_keeper = async (display, account, options) => {
   const open = options.open ?? open_session
   const close = options.close ?? close_session
   const opened = await open(display, { user: account.name })
-  const child = await spawn_child(account, pam_env(opened.env), options)
+  const secret = await read_secret(options.secret ?? env(KEYRING_SECRET_ENV) ?? '')
+  const child = await spawn_child(account, pam_env(opened.env), options, secret)
   if (child instanceof Error) {
     console.error(child.message)
     await close(opened)
@@ -81,6 +97,11 @@ const run_keeper = async (display, account, options) => {
   stop()
   await close(opened)
   return status_code(status)
+}
+export const session_pam = async (display, overrides, options = {}) => {
+  const uid = await (options.current_uid ?? current_uid)()
+  if (uid !== 0) return (options.empty ?? empty_session)()
+  return (options.open ?? open_session)(display, overrides)
 }
 export const keep_session = async (display, options = {}) => {
   if (options.child === true) return null

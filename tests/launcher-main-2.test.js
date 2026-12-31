@@ -162,7 +162,7 @@ test('--reindex asks a live resident launcher and scans nothing', async () => {
   const sent = []
   let scans = 0
   const outcome = await request_reindex({
-    flags: {},
+    flags: { display: ':0' },
     config: {},
     send: async (path, verb) => {
       sent.push([path, verb])

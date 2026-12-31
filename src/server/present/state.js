@@ -3,7 +3,7 @@ export const EXPIRY_MS = 250
 export const COMPOSED_EXPIRY_MS = 1000, FENCE_WAIT_MS = 250
 const MARK_EXPIRY_MS = 5000, SWEEP_MS = 1000, FENCE_POLL_MS = 4
 export const MISSING = Symbol('missing-present')
-export const present_lead = (period) => period >> 1
+export const present_lead = (period) => period
 export const awaiting = (state) => state.presentAwaiting ?? (state.presentAwaiting = [])
 export const composed = (state) => state.presentComposed ?? (state.presentComposed = new Map())
 export const retired = (state) => state.presentRetired ?? (state.presentRetired = [])

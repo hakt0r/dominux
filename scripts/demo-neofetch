@@ -16,7 +16,10 @@ L4='#   # #   # #   #   #   #  ## #   #  # # '
 L5='####   ###  #   # ##### #   # ##### #   #'
 COL='                                         '
 
-os="dominux 0.12.1 x86_64"
+version_file=/usr/lib/dominux/src/version.js
+version=$(sed -n "s/^export const VERSION = '\([^']*\)'.*/\1/p" "$version_file" 2>/dev/null | sed -n '1p')
+[ -n "$version" ] || version=0.12.8
+os="dominux $version x86_64"
 host="QEMU Virtual Machine (KVM)"
 kernel=$(uname -r 2>/dev/null || echo unknown)
 up=$(cut -d. -f1 /proc/uptime 2>/dev/null || echo 0)

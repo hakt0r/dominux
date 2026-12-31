@@ -7,6 +7,7 @@ import { i3_argv, i3_config, i3_config_dir, i3_config_path, wm_basename } from '
 import { BUILTIN, normalize_profile, profile_names } from '../tools/session/profile.js'
 import { COMPONENTS, MODES, resolve } from '../tools/session/components.js'
 import { bar_argv } from '../tools/session/plan.js'
+import { session_runtime, session_runtime_root, session_socket } from '../tools/session/runtime.js'
 import { shell_command } from '../tools/session/children.js'
 import { context, keys } from './session-helpers.js'
 
@@ -36,13 +37,27 @@ await test('the unset table drops the host Wayland and startup tokens', () => {
   for (const row of UNSET_ENV) assert.ok(row.why.length > 0, `${row.key} documents why it is removed`)
 })
 
-await test('build_env overlays the dynamic display, runtime and socket', () => {
-  const env = build_env({ display: 7, runtime: '/run/x', socket: '/run/x/i3/ipc-socket' })
+await test('build_env overlays the dynamic display and socket and keeps the user runtime dir', () => {
+  const runtime = session_runtime(session_runtime_root('/run/user/1000'), 'dominux', 7, 'seat0')
+  const env = build_env({ display: 7, runtime, socket: session_socket(runtime), runtime_dir: '/run/user/1000' })
   assert.equal(env.set.DISPLAY, ':7')
-  assert.equal(env.set.XDG_RUNTIME_DIR, '/run/x')
-  assert.equal(env.set.I3SOCK, '/run/x/i3/ipc-socket')
+  assert.equal(env.set.XDG_RUNTIME_DIR, '/run/user/1000')
+  assert.notEqual(env.set.XDG_RUNTIME_DIR, runtime, 'the private runtime is not XDG_RUNTIME_DIR')
+  assert.equal(env.set.I3SOCK, '/run/user/1000/dominux/sessions/dominux-seat0-7/i3/ipc-socket')
   assert.equal(env.set.XDG_SESSION_TYPE, 'x11')
   assert.deepEqual(env.unset, keys(UNSET_ENV))
+})
+
+await test('build_env derives the user runtime dir from a /run/user/<uid> private runtime', () => {
+  const runtime = session_runtime(session_runtime_root('/run/user/1000'), 'dominux', 7)
+  const env = build_env({ display: 7, runtime, socket: session_socket(runtime) })
+  assert.equal(env.set.XDG_RUNTIME_DIR, '/run/user/1000')
+})
+
+await test('a full session puts its private runtime under the user runtime dir', () => {
+  assert.equal(session_runtime_root('/run/user/1000'), '/run/user/1000/dominux/sessions')
+  const runtime = session_runtime(session_runtime_root('/run/user/1000'), 'dominux', 1, 'seat0')
+  assert.equal(runtime, '/run/user/1000/dominux/sessions/dominux-seat0-1')
 })
 
 await test('a nested session keeps the host runtime and only redirects I3SOCK', () => {

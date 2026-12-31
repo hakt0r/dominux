@@ -14,9 +14,15 @@ const SERVER_FLAG = '--server'
 
 const named = (argv0, name) => String(argv0 ?? '').split('/').pop() === name
 
+const INSPECT_FLAG = /^--inspect(?:-brk)?(?:=|$)/
+const without_inspect = (argv) => {
+  let index = 1
+  while (index < argv.length && INSPECT_FLAG.test(String(argv[index]))) index += 1
+  return [argv[0], ...argv.slice(index)]
+}
 const server_mode = (argv) => named(argv[0], SERVER_BINARY) || argv[1] === SERVER_FLAG
 
-const [argv0, ...rest] = args()
+const [argv0, ...rest] = without_inspect(args())
 
 if (server_mode([argv0, ...rest])) await (await import('../src/main.js')).boot(rest)
 else await import('../tools/dominux.js')

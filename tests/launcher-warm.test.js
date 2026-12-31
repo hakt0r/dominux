@@ -467,6 +467,31 @@ test('Super+d closes a visible launcher without quitting the daemon', async () =
   assert.equal(session.fake.calls.closed, 1)
 })
 
+test('a one-shot toggle launcher exits once hidden instead of staying resident', async () => {
+  const command = create_command({ objects: app, actions: verbs })
+  const fake = fake_surface()
+  const control = fake_control()
+  let wakes = 0
+  control.verbs.push('hide')
+  await run_warm({
+    command,
+    surface: fake.surface,
+    painter: { paint: (view) => view },
+    control,
+    perform: async () => true,
+    save: async () => true,
+    visible: true,
+    one_shot: true,
+    sleep: async () => {
+      wakes += 1
+    },
+    should_stop: () => wakes > 20,
+    now: () => 0,
+  })
+  assert.ok(wakes <= 1, 'the hidden one-shot launcher does not keep looping')
+  assert.equal(fake.calls.closed, 1)
+})
+
 test('a hidden hotkey daemon blocks on the X descriptor with the short control interval', async () => {
   const command = create_command({ objects: app, actions: verbs })
   const fake = fake_surface()

@@ -69,7 +69,7 @@ export const create_bar_metrics = (
         loopMs: round(loop.avg),
         skipped,
       },
-      tray: { marks: recent_marks(12) },
+      tray: { marks: recent_marks(24) },
     }
   }
 

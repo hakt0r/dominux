@@ -46,7 +46,7 @@ export const default_scanout_ops = {
   disable_crtc,
   create_scanout_targets: (fd, vulkan, width, height, count) =>
     create_scanout_targets({ fd }, vulkan, width, height, count),
-  dispose_scanout_targets: (fd, images, fbs, renderer) => dispose_scanout_targets(fd, images, fbs, renderer),
+  dispose_scanout_targets: (fd, images, fbs, options) => dispose_scanout_targets(fd, images, fbs, options),
   create_scanout_image,
   prime_fd_to_handle,
   add_fb2,
@@ -95,7 +95,7 @@ export const release_scanout = async (backend, head, ops = default_scanout_ops) 
   const dispose = ops.dispose_scanout_targets ?? default_scanout_ops.dispose_scanout_targets
   if (head.cpuScanout === true && Array.isArray(head.buffers)) await release(fd, head.buffers).catch(the_error)
   else if (Array.isArray(head.exportImages) && head.exportImages.length > 0) {
-    await dispose(fd, head.exportImages, head.exportFbs, backend?.renderer ?? null).catch(the_error)
+    await dispose(fd, head.exportImages, head.exportFbs).catch(the_error)
   }
   if (head.cpuImage != null) {
     if (head.cpuImage !== head.scanoutImage || head.ownsScanoutImage === true) {

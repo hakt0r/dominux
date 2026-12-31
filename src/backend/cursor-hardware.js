@@ -183,8 +183,8 @@ export const sync_cursor = async (state, master = null) => {
   const loaded = await load_image(state, cursor, chosen).catch(the_error)
   if (loaded instanceof Error) return cursor_failed(state, loaded)
   const position = cursor_position(state, chosen), reload = cursor.reload === true || cursor.enabled !== true
-  trace('cursor/sync', () => ({ reload, enabled: cursor.enabled, x: position.x, y: position.y }))
   if (reload === false && cursor.x === position.x && cursor.y === position.y) return
+  trace('cursor/sync', () => ({ reload, enabled: cursor.enabled, x: position.x, y: position.y }))
   const applied = await send_cursor(state, cursor, reload, position, chosen)
   if (applied instanceof Error) cursor_failed(state, applied)
 }

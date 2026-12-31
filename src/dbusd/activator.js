@@ -15,8 +15,19 @@ const catalog_unit_for = (name, scope) => {
 }
 const nonempty = (value) => (typeof value === 'string' && value !== '' ? value : null)
 const unit_of = (entry, scope) =>
-  nonempty(entry.dominuxService) ?? catalog_unit_for(entry.name, scope) ?? nonempty(entry.systemdService)
+  nonempty(entry.dominuxService) ?? catalog_unit_for(entry.name, scope)
 const no_child_status = () => ({ code: null, signal: null, success: false })
+const drain_stream = (stream) => {
+  if (stream === null || stream === undefined || typeof stream.lines !== 'function') return
+  const loop = async () => {
+    for await (const line of stream.lines()) void line
+  }
+  loop().catch(noop)
+}
+const drain_child = (child) => {
+  drain_stream(child?.stdout)
+  drain_stream(child?.stderr)
+}
 const child_status_of = (child) => {
   if (child === null || child === undefined) return new Promise(() => {})
   return Promise.resolve(child.status).catch(no_child_status)
@@ -122,6 +133,7 @@ export const create_activator = (options = {}) => {
     if (child instanceof Error || child === null || child === undefined) {
       return exec_error(child instanceof Error ? child : new Error('spawn returned no child'))
     }
+    drain_child(child)
     const owned = attempt(() => wait_for_name(entry.name, timeout_ms))
       .then((value) => ({ kind: value === true ? 'owned' : 'timeout' }))
     const exited = child_status_of(child).then((status) => ({ kind: 'exited', status }))

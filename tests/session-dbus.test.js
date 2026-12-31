@@ -8,6 +8,7 @@ import { component_env, COMPONENTS, MODES, resolve } from '../tools/session/comp
 import { build_session_services, load_session_overrides } from '../tools/session/services.js'
 import { flag_service_choices, preference } from '../tools/session/config.js'
 import { session_env } from '../tools/session/plan.js'
+import { session_runtime, session_runtime_root } from '../tools/session/runtime.js'
 import { fake_child, flush_microtasks } from './fixtures/service/helpers.js'
 
 const ROOTS = Object.freeze({
@@ -74,6 +75,20 @@ await test('the default full session selects builtin dbus and exports its addres
   assert.deepEqual(dbus.definition.sockets.map((socket) => socket.name), ['bus'])
   const env = session_env(res.rows, ROOTS.runtime, BUILTIN.dominux)
   assert.equal(env.DBUS_SESSION_BUS_ADDRESS, `unix:path=${ROOTS.runtime}/bus`)
+})
+
+await test('builtin dbus stays in the private session runtime while host dbus is untouched', async () => {
+  const runtime = session_runtime(session_runtime_root('/run/user/1000'), 'dominux', 1, 'seat0')
+  const res = await build_session_services(prepared_of({}, { runtime }))
+  assert.equal(res.ok, true, JSON.stringify(res.errors))
+  const env = session_env(res.rows, runtime, BUILTIN.dominux)
+  assert.equal(env.DBUS_SESSION_BUS_ADDRESS, `unix:path=${runtime}/bus`)
+  assert.equal(runtime, '/run/user/1000/dominux/sessions/dominux-seat0-1')
+  const nested_context = { ...CONTEXT, nested: true, env: { DBUS_SESSION_BUS_ADDRESS: 'unix:path=/run/user/1000/bus' } }
+  const nested = await build_session_services(prepared_of({}, { runtime, context: nested_context }))
+  assert.equal(nested.ok, true, JSON.stringify(nested.errors))
+  assert.equal(dbus_row(nested.rows).mode, 'inherit')
+  assert.equal(session_env(nested.rows, runtime, BUILTIN.dominux).DBUS_SESSION_BUS_ADDRESS, undefined)
 })
 
 await test('--dbus=builtin selects builtin and --dbus=external resolves system then bundle', async () => {

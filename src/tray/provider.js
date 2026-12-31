@@ -158,11 +158,13 @@ export const create_provider = (spec = {}) => {
   const menu_of = require_function('menu', spec.menu)
   const element_of = require_function('element', spec.element)
   const act = spec.act === undefined ? null : require_function('act', spec.act)
+  const due = spec.due === undefined ? null : require_function('due', spec.due)
   const interval = Math.max(MIN_INTERVAL, Number(spec.interval) || DEFAULT_INTERVAL)
   const refresher = update === null
     ? () => Promise.resolve(false)
     : create_refresher({
       interval,
+      due,
       run: async (now) => {
         await update({ now })
         return true

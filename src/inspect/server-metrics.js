@@ -1,9 +1,10 @@
 import { create_series } from './series.js'
+import { create_present_metrics } from './present-metrics.js'
 import { create_writer, remove_snapshot, write_snapshot } from './snapshot.js'
 import { inspect_base, inspect_name } from './paths.js'
+import { recent_traces } from '../server/trace.js'
 
 const DEFAULT_INTERVAL_MS = 1000
-const DROP_RATIO = 1.5
 const round = (value, digits = 2) => {
   if (!Number.isFinite(value)) return 0
   const scale = 10 ** digits
@@ -17,6 +18,8 @@ const head_of = (name) => ({
   windowFlips: 0,
   dropped: 0,
   windowDropped: 0,
+  idle: 0,
+  windowIdle: 0,
   lastAt: 0,
   width: 0,
   height: 0,
@@ -33,6 +36,7 @@ export const create_server_metrics = (
     intervalMs = DEFAULT_INTERVAL_MS,
     now = Date.now,
     write = write_snapshot,
+    traces = recent_traces,
   } = {},
 ) => {
   const name = inspect_name('server')
@@ -46,6 +50,7 @@ export const create_server_metrics = (
   const workSeries = create_series(240)
   const pollSeries = create_series(240)
   const composeSeries = create_series(120)
+  const present = create_present_metrics({ size: 240, now })
   const heads = new Map()
   let windowStart = startedAt
   let lastTickAt = 0
@@ -63,6 +68,7 @@ export const create_server_metrics = (
   let lastCompose = { ms: 0, rects: 0, heads: 0, at: 0 }
   let windowFlips = 0
   let windowDropped = 0
+  let windowIdle = 0
 
   const reset_window = () => {
     phaseSum.fill(0)
@@ -73,10 +79,13 @@ export const create_server_metrics = (
     damageWindow = 0
     windowFlips = 0
     windowDropped = 0
+    windowIdle = 0
     for (const head of heads.values()) {
       head.windowFlips = 0
       head.windowDropped = 0
+      head.windowIdle = 0
     }
+    present.reset()
   }
 
   const build = (at = now()) => {
@@ -107,6 +116,8 @@ export const create_server_metrics = (
         maxMs: round(intervals.max),
         dropped: head.dropped,
         windowDropped: head.windowDropped,
+        idle: head.idle,
+        windowIdle: head.windowIdle,
         flips: head.flips,
         windowFlips: head.windowFlips,
         lastFlipAt: head.lastAt,
@@ -149,7 +160,10 @@ export const create_server_metrics = (
         lastAt: lastCompose.at,
       },
       heads: head_list,
+      present: present.build(at),
+      trace: traces(120),
       dropped: windowDropped,
+      idle: windowIdle,
       totalFlips: [...heads.values()].reduce((sum, head) => sum + head.flips, 0),
       windowFlips,
     }
@@ -216,6 +230,11 @@ export const create_server_metrics = (
       lastCompose = { ms, rects, heads: Math.max(0, Math.trunc(Number(sample.heads) || 0)), at }
       flush_maybe(at)
     },
+    present(sample = {}) {
+      present.push(sample)
+      flush_maybe(now())
+      return null
+    },
     flip(name, sample = {}) {
       const at = Number.isFinite(sample.at) ? sample.at : now()
       const key = String(name ?? 'primary')
@@ -228,18 +247,25 @@ export const create_server_metrics = (
       if (Number.isFinite(sample.width) && sample.width > 0) head.width = Math.trunc(sample.width)
       if (Number.isFinite(sample.height) && sample.height > 0) head.height = Math.trunc(sample.height)
       if (typeof sample.primary === 'boolean') head.primary = sample.primary
+      const waitMs = Number(sample.waitMs)
+      const missed = Number.isFinite(waitMs) && waitMs > 0 && head.periodMs > 0
+        ? Math.max(0, Math.round(waitMs / head.periodMs) - 1)
+        : 0
+      let extra = 0
       if (head.lastAt > 0) {
         const delta = at - head.lastAt
         if (delta >= 0) {
           head.intervals.push(delta)
-          if (head.periodMs > 0 && delta > head.periodMs * DROP_RATIO) {
-            const missed = Math.max(1, Math.round(delta / head.periodMs) - 1)
-            head.dropped += missed
-            head.windowDropped += missed
-            windowDropped += missed
-          }
+          if (head.periodMs > 0) extra = Math.max(0, Math.round(delta / head.periodMs) - 1)
         }
       }
+      const idle = Math.max(0, extra - missed)
+      head.idle += idle
+      head.windowIdle += idle
+      windowIdle += idle
+      head.dropped += missed
+      head.windowDropped += missed
+      windowDropped += missed
       head.lastAt = at
       head.flips += 1
       head.windowFlips += 1

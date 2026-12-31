@@ -15,6 +15,7 @@ export const run_warm = async (options = {}) => {
     rebuild = null,
     visible = false,
     prewarm = false,
+    one_shot = false,
     refresh_now = false,
     now = Date.now,
     sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
@@ -82,6 +83,7 @@ export const run_warm = async (options = {}) => {
     shown = false
     await surface.ungrab()
     await surface.unmap()
+    if (one_shot) open = false
   }
   const browse_effect = async (effect) => {
     if (browse === null) return false
@@ -165,7 +167,7 @@ export const run_warm = async (options = {}) => {
   }
   if (prewarm && !visible) await prepaint()
   if (refresh_now) refresh_in_background()
-  if (visible) await show()
+  if (visible && (await show()) !== true && one_shot) open = false
   while (open && !should_stop()) {
     if (!(await request()) || !surface.alive()) break
     if (shown && dirty) {

@@ -34,3 +34,6 @@ export const valid_rgba_icon = (icon) =>
   icon !== null && icon !== undefined && typeof icon === 'object' &&
   Number.isInteger(icon.width) && Number.isInteger(icon.height) && icon.width > 0 && icon.height > 0 &&
   icon.rgba instanceof Uint8Array && icon.rgba.length >= icon.width * icon.height * 4
+export const release_bytes = (bytes) => {
+  if (typeof bytes?.release === 'function') bytes.release()
+}

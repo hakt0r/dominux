@@ -6,6 +6,7 @@ import { current_identity } from '../../../src/service/privileges.js'
 import { probe_context } from '../../session/probe.js'
 import { flag_service_choices } from '../../session/config.js'
 import { DEFAULT_SESSION, read_profile } from '../../session/profile.js'
+import { session_runtime, session_runtime_root } from '../../session/runtime.js'
 import { CONFIG_DIR, RUNTIME_DIR, STATE_DIR } from '../paths.js'
 import { read_lock, SOURCE_SHARE } from '../layout.js'
 import { read_services } from '../../../src/service/state.js'
@@ -24,7 +25,7 @@ const real_runtime = async () => {
   if (env('DOMINUX_RUNTIME_DIR')) return env('DOMINUX_RUNTIME_DIR')
   const lock = await attempt_null(() => read_lock(STATE_DIR))
   return lock !== null && typeof lock.session === 'string' && lock.display !== undefined
-    ? `${STATE_DIR}/runtime/${lock.session}-${lock.display}`
+    ? session_runtime(session_runtime_root(RUNTIME_DIR), lock.session, lock.display, lock.seat)
     : null
 }
 export const config_path_of = (deps) => deps.config_path ?? services_config_path(deps.config_dir ?? CONFIG_DIR)

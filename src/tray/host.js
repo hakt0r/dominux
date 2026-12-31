@@ -7,7 +7,7 @@ import { mark } from './timing.js'
 const DISMISS = '__dismiss'
 const MAX_HEIGHT_FRACTION = 0.75
 const DEFAULT_WIDTH = 340
-const WARM_REFRESH_MS = 1000
+const WARM_REFRESH_MS = 1000, WARMED_LIMIT = 16
 const tracing = env('DOMINUX_BAR_TRACE') === '1'
 const trace = (...args) => {
   if (tracing) console.error('dominux host:', ...args)
@@ -88,6 +88,12 @@ export const create_host = (
   }
   let chain = Promise.resolve()
   const warmed = new Map()
+  const keep_warmed = (id, record) => {
+    warmed.delete(id)
+    warmed.set(id, record)
+    while (warmed.size > WARMED_LIMIT) warmed.delete(warmed.keys().next().value)
+    return record
+  }
   let warming = null
   let last_warm_check = now()
   const metrics = menu_metrics(milli)
@@ -192,17 +198,18 @@ export const create_host = (
     return handle
   }
   const rerender = async (id, token) => {
-    const model = registry.menu(id)
+    const built = Date.now(), model = registry.menu(id)
     if (model === null || state.handle === null) {
       await close_now(begin())
       return null
     }
+    mark('model', `${id} ${Date.now() - built}ms`)
     const width = logical_width_of(model)
     const document = document_of(model, width)
     const written = await state.handle.update(document).catch(as_false)
     if (stale(token) || !written) return null
     state.key = menu_key(model)
-    warmed.set(id, { id, key: state.key, document, width: state.width, height: state.height })
+    keep_warmed(id, { id, key: state.key, document, width: state.width, height: state.height })
     return id
   }
   const refresh_of = (id) =>
@@ -217,11 +224,12 @@ export const create_host = (
     return rerender(id, token)
   }
   const place = async (id, x, y, token) => {
-    const model = registry.menu(id)
+    const built = Date.now(), model = registry.menu(id)
     if (model === null) {
       await close_now(begin())
       return null
     }
+    mark('model', `${id} ${Date.now() - built}ms`)
     const refresh = refresh_of(id)
     const { logical_width, width, height } = box_for(model)
     const document = document_of(model, logical_width)
@@ -239,7 +247,7 @@ export const create_host = (
     state.width = width
     state.height = height
     state.key = key
-    warmed.set(id, { id, key, document, width, height })
+    keep_warmed(id, { id, key, document, width, height })
     if (refresh !== null) refresh.then(() => serialize(() => refresh_changed(id, token))).catch(noop)
     return state.id
   }
@@ -328,7 +336,7 @@ export const create_host = (
   const poll = async () => {
     const handle = state.handle
     if (handle === null) {
-      if (state.opening === null && now() - last_warm_check >= WARM_REFRESH_MS) schedule_warm()
+      if (state.opening === null && warmed.size > 0 && now() - last_warm_check >= WARM_REFRESH_MS) refresh_warmed()
       return null
     }
     const message = await handle.poll().catch(the_error)
@@ -346,21 +354,17 @@ export const create_host = (
     const held = warmed.get(id)
     if (held !== undefined && held.key === key && held.width === width && held.height === height) return as_true()
     const document = menu_document(model, theme, 0, logical_width, { bottom: position === 'bottom' })
-    const record = { id, key, document, width, height }
-    warmed.set(id, record)
+    const record = keep_warmed(id, { id, key, document, width, height })
     const done = await prefetch(document, width, height)
     if (!done && warmed.get(id) === record) warmed.delete(id)
     return done
   }
-  const list_ids = () => {
-    const list = Array.isArray(registry.list) ? registry.list : []
-    const ids = list.map((entry) => (entry !== null && typeof entry === 'object' ? entry.id : entry))
-    return [...new Set(ids.filter((id) => id !== null && id !== undefined && String(id) !== '').map(String))]
-  }
-  const warm_all = () => {
+  const refresh_warmed = () => {
     if (warming !== null) return warming
+    const ids = [...warmed.keys()]
+    if (ids.length === 0) return Promise.resolve(true)
     const run = (async () => {
-      for (const id of list_ids()) {
+      for (const id of ids) {
         if (state.handle !== null || state.opening !== null) {
           last_warm_check = Number.NEGATIVE_INFINITY
           return true
@@ -372,21 +376,21 @@ export const create_host = (
     })()
     warming = run
     run.then(() => { if (warming === run) warming = null }, noop)
-  }
-  const schedule_warm = () => {
-    last_warm_check = now()
-    Promise.resolve().then(warm_all).catch(noop)
+    return run
   }
   const registry_changed = () => {
-    if (state.handle === null && state.opening === null) return schedule_warm()
+    if (state.handle === null && state.opening === null) {
+      if (warmed.size > 0) refresh_warmed()
+      return null
+    }
     last_warm_check = Number.NEGATIVE_INFINITY
-    if (state.handle === null || state.id === null) return
+    if (state.handle === null || state.id === null) return null
     const id = state.id
     const token = state.generation
     serialize(() => refresh_changed(id, token)).catch(noop)
+    return null
   }
   if (typeof registry.on_change === 'function') registry.on_change(registry_changed)
-  Promise.resolve().then(warm_all).catch(noop)
   return {
     get open_id() {
       return state.id

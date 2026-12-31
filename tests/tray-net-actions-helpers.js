@@ -10,7 +10,7 @@ const SETTINGS_CONN = `${NM}.Settings.Connection`
 
 const nm = NM_PATH
 const device = (n) => `${NM_PATH}/Devices/${n}`
-const ap = (n) => `${NM_PATH}/AccessPoints/${n}`
+const ap = (n) => `${NM_PATH}/AccessPoint/${n}`
 const active = (n) => `${NM_PATH}/ActiveConnection/${n}`
 const profile = (n) => `${NM_PATH}/Settings/${n}`
 const ip4 = (n) => `${NM_PATH}/IP4Config/${n}`
@@ -99,10 +99,11 @@ const dbus_error = (name, message = 'failed') => {
   return error
 }
 
-const fake_bus = ({ properties, settings = new Map(), responses = {}, calls = [] }) => {
+const fake_bus = ({ properties, settings = new Map(), responses = {}, calls = [], handlers = [] }) => {
   const queues = new Map(Object.entries(responses))
   const bus = {
     calls,
+    handlers,
     sets: [],
     connected: true,
     async get_all_properties(options) {
@@ -121,7 +122,8 @@ const fake_bus = ({ properties, settings = new Map(), responses = {}, calls = []
       if (queue instanceof Error) return queue
       return default_reply(request, settings)
     },
-    on(rule) {
+    on(rule, handler) {
+      handlers.push({ rule, handler })
       calls.push({ kind: 'on', rule })
       return () => {}
     },
@@ -139,9 +141,11 @@ const default_reply = (request, settings) => {
 
 const wifi_fixture = (overrides = {}) => {
   const points = [ap(1), ap(2), ap(3)]
+  const devices = overrides.modem ? [device(1), device(2)] : [device(1)]
+  const modem = overrides.modem ? [[device(2), modem_device()]] : []
   return fake_bus({
     properties: new Map([
-      [nm, manager(overrides.manager)],
+      [nm, manager({ Devices: devices, ...overrides.manager })],
       [device(1), wifi_device(overrides.device)],
       [`${device(1)}|${WIRELESS}`, wireless(points)],
       [ip4(1), address()],
@@ -149,12 +153,35 @@ const wifi_fixture = (overrides = {}) => {
       [ap(2), access_point('Cafe', { Flags: 0, RsnFlags: 0, WpaFlags: 0, Strength: 30, Frequency: 2412 })],
       [ap(3), access_point('Secure', { Strength: 55, Frequency: 2412 })],
       [active(1), active_connection()],
+      ...modem,
     ]),
     settings: new Map([[profile(1), home_profile()]]),
     responses: overrides.responses,
     calls: overrides.calls,
   })
 }
+
+const wired_device = (overrides = {}) =>
+  new Map([
+    ['Interface', 'eth0'],
+    ['DeviceType', 1],
+    ['State', 100],
+    ['ActiveConnection', active(1)],
+    ['Ip4Config', ip4(1)],
+    ['InterfaceFlags', 0x10000],
+    ...Object.entries(overrides),
+  ])
+
+const modem_device = (overrides = {}) =>
+  new Map([
+    ['Interface', 'wwan0'],
+    ['DeviceType', 8],
+    ['State', 30],
+    ['ActiveConnection', '/'],
+    ['Ip4Config', '/'],
+    ['InterfaceFlags', 0],
+    ...Object.entries(overrides),
+  ])
 
 const wired_fixture = ({ active_connection_path = '/' } = {}) =>
   fake_bus({
@@ -170,14 +197,11 @@ const wired_fixture = ({ active_connection_path = '/' } = {}) =>
       ],
       [
         device(1),
-        new Map([
-          ['Interface', 'eth0'],
-          ['DeviceType', 1],
-          ['State', active_connection_path === '/' ? 30 : 100],
-          ['ActiveConnection', active_connection_path],
-          ['Ip4Config', active_connection_path === '/' ? '/' : ip4(1)],
-          ['InterfaceFlags', 0x10000],
-        ]),
+        wired_device({
+          State: active_connection_path === '/' ? 30 : 100,
+          ActiveConnection: active_connection_path,
+          Ip4Config: active_connection_path === '/' ? '/' : ip4(1),
+        }),
       ],
       [ip4(1), address()],
       [active(1), active_connection({ Type: '802-3-ethernet', Id: 'Wired', Uuid: 'uuid-wired', Devices: [device(1)] })],
@@ -212,6 +236,7 @@ export {
   home_profile,
   ip4,
   manager,
+  modem_device,
   NM,
   nm,
   NM_PATH,
@@ -223,6 +248,7 @@ export {
   variant,
   wifi_device,
   wifi_fixture,
+  wired_device,
   wired_fixture,
   WIRELESS,
   wireless,

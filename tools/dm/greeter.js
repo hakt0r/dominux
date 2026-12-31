@@ -2,7 +2,9 @@ import { chmod, env, mkdir, readFile, stat } from 'rt:io'
 import { createScreen, fit, padRight, paint, panel, truncate } from '../tui/ansi.js'
 import { glyphs, palette, wordmark } from '../tui/theme.js'
 import * as keys from '../tui/keys.js'
-import { BUILTIN, profile_names } from '../session/profile.js'
+import { BUILTIN, DEFAULT_SESSION, profile_names } from '../session/profile.js'
+import { session_runtime, session_runtime_root } from '../session/runtime.js'
+import { KEYRING_SECRET_ENV, secret_path, write_secret } from '../session/keyring.js'
 import { as_false, as_true, attempt, the_error, the_null } from '../../src/async.js'
 import { find_user, human_users } from './users.js'
 import { authority_entry, authority_path, dedicated_path, hex, hostname, new_cookie, write_authority } from './xauth.js'
@@ -63,14 +65,22 @@ const identity_env = (user) => ({
   PATH: DEFAULT_PATH,
 })
 const runtime_env = (user) => (Number.isInteger(user.uid) ? { XDG_RUNTIME_DIR: `/run/user/${user.uid}` } : {})
-export const session_environment = (user, display, authority, seat = null) => {
+const profile_has_bus = (profile) => (BUILTIN[profile] ?? BUILTIN[DEFAULT_SESSION]).components.includes('dbus')
+const bus_env = (user, display, seat, profile) => {
+  if (!Number.isInteger(user.uid) || !profile_has_bus(profile)) return {}
+  const runtime = session_runtime(session_runtime_root(`/run/user/${user.uid}`), profile, display, seat.id)
+  return { DBUS_SESSION_BUS_ADDRESS: `unix:path=${runtime}/bus` }
+}
+export const session_environment = (user, display, authority, seat = null, profile = null) => {
   const descriptor = seat ?? default_seat(display)
+  const chosen = profile ?? descriptor.profile ?? DEFAULT_SESSION
   return {
     DISPLAY: `:${display}`,
     ...pam_env_for(user, display, descriptor),
     ...identity_env(user),
     ...seat_environment(descriptor),
     ...runtime_env(user),
+    ...bus_env(user, display, descriptor, chosen),
     ...(authority === null ? {} : { XAUTHORITY: authority }),
   }
 }
@@ -191,7 +201,7 @@ const authenticate = async (state, render, auth) => {
     if (password === null) return { id: 'cancelled' }
     const result = await verify_password(auth, state, password)
     if (result instanceof Error) return { id: 'error', error: result }
-    if (result.ok === true) return { id: 'ok' }
+    if (result.ok === true) return { id: 'ok', password }
     state.status = failure_status(result)
     await render()
   }
@@ -209,7 +219,17 @@ const run_session = async (screen, state, profile, { as_root, current }) => {
 const run_as_user = async (screen, state, profile, as_root, user) => {
   const authority = await prepare_authority(user, state.display, as_root, state.seat).catch(the_error)
   if (authority instanceof Error) console.error(`dominux: Xauthority: ${authority.message}`)
-  const child_env = session_environment(user, state.display, authority instanceof Error ? null : authority, state.seat)
+  const secret = secret_path(state.seat?.seatDir)
+  const child_env = {
+    ...session_environment(
+      user,
+      state.display,
+      authority instanceof Error ? null : authority,
+      state.seat,
+      profile?.name,
+    ),
+    ...(secret === '' ? {} : { [KEYRING_SECRET_ENV]: secret }),
+  }
   const shell_argv = session_tail(state.prefix, profile, state.seat)
   state.status = status_of(await handoff(screen, () => run_as(shell_argv, { env: child_env })))
   return false
@@ -238,6 +258,9 @@ const authenticate_or_fallback = async (screen, state, profile, render, context)
     await keys.next()
     return run_session(screen, state, profile, context)
   }
+  const saved = await write_secret(secret_path(state.seat?.seatDir), checked.password)
+  if (saved instanceof Error) console.error(`dominux: keyring secret: ${saved.message}`)
+  checked.password = ''
   return finish_start(screen, state, profile, context)
 }
 const start = async (screen, state, profile, render) => {

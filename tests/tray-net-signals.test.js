@@ -13,7 +13,7 @@ const PROPS = 'org.freedesktop.DBus.Properties'
 const nm = NM_PATH
 const settings = `${NM_PATH}/Settings`
 const device = (n) => `${NM_PATH}/Devices/${n}`
-const ap = (n) => `${NM_PATH}/AccessPoints/${n}`
+const ap = (n) => `${NM_PATH}/AccessPoint/${n}`
 const active = (n) => `${NM_PATH}/ActiveConnection/${n}`
 const profile = (n) => `${NM_PATH}/Settings/${n}`
 const ip4 = (n) => `${NM_PATH}/IP4Config/${n}`
@@ -143,10 +143,18 @@ await test('the provider subscribes to the manager, device, AP, active and setti
       { path: nm, interface: NM, member: 'DeviceAdded' },
       { path: nm, interface: NM, member: 'DeviceRemoved' },
       { path_namespace: `${NM_PATH}/Devices`, interface: PROPS, member: 'PropertiesChanged' },
-      { path_namespace: `${NM_PATH}/AccessPoints`, interface: PROPS, member: 'PropertiesChanged' },
+      { path_namespace: `${NM_PATH}/Devices`, interface: WIRELESS, member: 'AccessPointAdded' },
+      { path_namespace: `${NM_PATH}/Devices`, interface: WIRELESS, member: 'AccessPointRemoved' },
+      { path_namespace: `${NM_PATH}/AccessPoint`, interface: PROPS, member: 'PropertiesChanged' },
       { path_namespace: `${NM_PATH}/ActiveConnection`, interface: PROPS, member: 'PropertiesChanged' },
       { path: settings, interface: SETTINGS, member: 'NewConnection' },
       { path: settings, interface: SETTINGS, member: 'ConnectionRemoved' },
+      {
+        path_namespace: settings,
+        interface: `${NM}.Settings.Connection`,
+        member: 'Updated',
+      },
+      { path: '/org/freedesktop/DBus', interface: 'org.freedesktop.DBus', member: 'NameOwnerChanged' },
     ],
   )
 })
@@ -167,7 +175,7 @@ await test('an AP strength change updates the row and the element in place', asy
   const provider = await provider_of(bus)
   assert.equal(provider.element().text, '󰤢')
 
-  const rule = bus.handlers.find((entry) => entry.rule.path_namespace === `${NM_PATH}/AccessPoints`)
+  const rule = bus.handlers.find((entry) => entry.rule.path_namespace === `${NM_PATH}/AccessPoint`)
   rule.handler({ path: ap(1), body: [PROPS, new Map([['Strength', variant('y', 40)]]), []] })
   assert.equal(provider.element().text, '󰤟')
   await provider.act('net:expand:networks')
@@ -178,7 +186,7 @@ await test('an AP strength change updates the row and the element in place', asy
 await test('bursty unknown AP paths coalesce into one debounced reconciliation', async () => {
   const bus = fake_bus()
   await provider_of(bus)
-  const rule = bus.handlers.find((entry) => entry.rule.path_namespace === `${NM_PATH}/AccessPoints`)
+  const rule = bus.handlers.find((entry) => entry.rule.path_namespace === `${NM_PATH}/AccessPoint`)
   rule.handler({ path: ap(8), body: [PROPS, new Map([['Strength', variant('y', 10)]]), []] })
   rule.handler({ path: ap(9), body: [PROPS, new Map([['Strength', variant('y', 20)]]), []] })
   await sleep(25)

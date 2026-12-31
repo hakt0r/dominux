@@ -287,16 +287,6 @@ export const present_kms = async (target) => {
   backend.sceneDirty = false
   const first = backend.modeSet !== true || backend.firstFrame === true
   const stale = backend.direct !== null && direct_still_valid(target, backend.direct) !== true
-  trace(
-    'kms/damage',
-    () => ({
-      count: damage.length,
-      first,
-      stale,
-      flipPending: backend.flipPending,
-      directPending: backend.directPending,
-    }),
-  )
   if (!first && !stale && damage.length === 0) return null
   const leaving = backend.direct !== null && (stale || damage.length > 0)
   const rects = first || leaving ? [{ x: 0, y: 0, width: target.screen.width, height: target.screen.height }] : damage

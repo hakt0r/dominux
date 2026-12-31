@@ -13,7 +13,7 @@ import { load_shim } from '../src/backend/shim.js'
 
 const the_error = (error) => error
 const missing_env = (key) => (key === 'DOMINUX_POPUP' ? '/nonexistent/libdominux-popup.so.1' : null)
-const missing_options = { env: 'DOMINUX_POPUP', dirs: [], get_env: missing_env }
+const missing_options = { env: 'DOMINUX_POPUP', dirs: [], get_env: missing_env, system_fallback: false }
 
 await test('the popup symbol table keeps the native popup ABI names', () => {
   assert.equal(POPUP_LIBRARY, 'libdominux-popup.so.1')

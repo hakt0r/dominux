@@ -173,20 +173,26 @@ const record_frame = async (renderer, ops, cleanup) => {
     for (const buffer of cleanup.splice(0)) await free_buffer(renderer, buffer)
   }
 }
+const drain_pending_frees = async (renderer) => {
+  if (renderer.pendingFrees.size === 0) return
+  const frees = [...renderer.pendingFrees]
+  renderer.pendingFrees.clear()
+  await drain_frees(renderer, frees)
+}
+
 export const flush_renderer = async (renderer, { wait = true } = {}) => {
   await settle(renderer)
   await settle_images(renderer)
+  await drain_pending_frees(renderer)
   const ops = renderer.ops
   renderer.ops = []
   if (ops.length === 0) return
-  const frees = wait ? [...renderer.pendingFrees] : []
-  if (wait) renderer.pendingFrees.clear()
   const cleanup = []
   await record_frame(renderer, ops, cleanup)
   await submit(renderer, wait)
   if (wait) {
     for (const buffer of cleanup) await free_buffer(renderer, buffer)
-    await drain_frees(renderer, frees)
+    await drain_pending_frees(renderer)
     return
   }
   renderer.pending = true

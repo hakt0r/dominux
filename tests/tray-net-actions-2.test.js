@@ -48,7 +48,7 @@ await test('unknown actions become a bad label and reach no method', async () =>
 })
 
 await test('airplane mode disables Wi-Fi and WWAN together', async () => {
-  const bus = wifi_fixture({ manager: { WwanEnabled: true } })
+  const bus = wifi_fixture({ modem: true, manager: { WwanEnabled: true } })
   const provider = await provider_of(bus)
 
   assert.equal(by_action(provider.menu(), 'net:airplane:on').checked, false)

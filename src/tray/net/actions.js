@@ -21,8 +21,10 @@ import {
 } from './settings.js'
 import {
   active_connection,
+  active_vpn_connections,
   best_access_point,
   error_text,
+  is_vpn_connection,
   profile_for,
   wifi_devices,
   wired_devices,
@@ -49,6 +51,9 @@ export const dispatch = async (context) => {
   if (action === 'wifi:disconnect') return disconnect(context, WIFI)
   if (action === 'wired:disconnect') return disconnect(context, ETHERNET)
   if (action === 'wired:connect') return wired_connect(context)
+  if (action === 'vpn:disconnect') return vpn_disconnect(context, null)
+  if (action.startsWith('vpn:disconnect:')) return vpn_disconnect(context, action.slice('vpn:disconnect:'.length))
+  if (action.startsWith('vpn:connect:')) return vpn_connect(context, action.slice('vpn:connect:'.length))
   if (action.startsWith('net:airplane:')) return airplane(context, action.slice('net:airplane:'.length) === 'on')
   if (action.startsWith('wifi:forget:')) return forget(context, action.slice('wifi:forget:'.length))
   if (action.startsWith('wifi:autoconnect:')) return autoconnect(context, action.slice('wifi:autoconnect:'.length))
@@ -92,6 +97,25 @@ const wired_connect = async (context) => {
   const profile = context.state.profiles.find((entry) => entry.is_wired)
   if (profile !== undefined) return activate(context, profile, device, null)
   return add(context, build_wired_settings({ id: device.interface || 'Wired', uuid: new_uuid() }), device, null, false)
+}
+const find_vpn = (state, key) =>
+  active_vpn_connections(state).find((entry) => entry.uuid === key || entry.path === key) ??
+    active_vpn_connections(state)[0] ?? null
+const vpn_disconnect = async ({ bus, state }, key) => {
+  const connection = find_vpn(state, key)
+  return connection === null ? failure('no active VPN') : settled(await deactivate_connection(bus, connection.path))
+}
+const vpn_device = (state) => {
+  const connection = active_connection(state)
+  if (connection === null || is_vpn_connection(connection)) return EMPTY
+  return connection.devices[0] ?? EMPTY
+}
+const vpn_connect = async (context, uuid) => {
+  const profile = context.state.profiles.find((entry) => entry.is_vpn && entry.uuid === uuid)
+  if (profile === undefined) return failure(`unknown VPN: ${uuid}`)
+  const result = await activate_connection(context.bus, profile.path, vpn_device(context.state), EMPTY)
+  if (result instanceof Error) return failure(result.message)
+  return { refresh: true, activation: { path: result, since: context.now, ssid: profile.name || profile.uuid } }
 }
 const airplane = async ({ bus, state }, engaged) => {
   const results = await Promise.all([

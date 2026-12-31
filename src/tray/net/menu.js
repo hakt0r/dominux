@@ -6,16 +6,20 @@ import {
   access_point_of_active,
   active_connection,
   active_connection_for_device,
+  active_vpn_connections,
   device_of_active,
+  display_connection,
+  has_wifi,
+  is_vpn_connection,
   is_wifi,
   profile_detail,
   signal_glyph,
   signal_tone,
+  vpn_profiles,
   visible_access_points,
-  wifi_devices,
   wired_devices,
 } from './status.js'
-import { ACTIVATED } from './types.js'
+import { ACTIVATED, ACTIVATING } from './types.js'
 export const build_menu = (
   {
     state,
@@ -29,7 +33,7 @@ export const build_menu = (
   },
 ) => {
   const failure = error_section(action_error)
-  if (pending !== null) return connect_menu(state, pending, failure, state.available ? null : offline_section())
+  if (pending !== null) return connect_menu(state, pending, failure, state.available ? null : offline_section(state))
   if (edit !== null) return edit_menu(state, edit, failure)
   if (details !== null) return details_menu(state, details, failure)
   const sections = [
@@ -50,15 +54,16 @@ export const build_menu = (
 const subtitle_of = (state) => {
   if (!state.available) return 'service unavailable'
   if (active_connection(state) !== null) return 'connected'
+  if (!has_wifi(state)) return 'not connected'
   return state.wireless_enabled ? 'not connected' : 'Wi-Fi off'
 }
 const error_section = (error) =>
   error === null || error === '' ? null : section('', [item({ kind: 'label', label: error, icon: '󰅙', tone: 'bad' })])
-const offline_section = () =>
+const offline_section = (state) =>
   section('', [item({
     kind: 'label',
     label: 'Network service is not running',
-    detail: 'no connection service on the system bus',
+    detail: state.error || 'no connection service on the system bus',
     icon: '󰅙',
     tone: 'bad',
   })])
@@ -78,15 +83,23 @@ const airplane_row = (engaged) =>
     kind: 'toggle',
     action: engaged ? 'net:airplane:off' : 'net:airplane:on',
     label: 'Airplane mode',
-    detail: engaged ? 'all radios off' : 'disable wireless radios',
+    detail: engaged ? 'all radios off' : 'mobile radio only',
     icon: '󰀝',
     checked: engaged,
     tone: engaged ? 'accent' : 'dim',
   })
+const radios_off = (state) => {
+  const wifi_off = !has_wifi(state) || !state.wireless_enabled || state.wireless_hardware_enabled === false
+  const wwan_off = !state.wwan_supported || !state.wwan_enabled || state.wwan_hardware_enabled === false
+  return wifi_off && wwan_off
+}
 const controls_section = (state) => {
   if (!state.available) return null
-  const engaged = !state.wireless_enabled && (!state.wwan_supported || !state.wwan_enabled)
-  return section('', [wifi_row(state), airplane_row(engaged)])
+  const rows = [
+    ...(has_wifi(state) ? [wifi_row(state)] : []),
+    ...(state.wwan_supported ? [airplane_row(radios_off(state))] : []),
+  ]
+  return rows.length === 0 ? null : section('', rows)
 }
 const target_is_active = (state, context) => {
   const active = active_connection(state)
@@ -96,17 +109,23 @@ const target_is_active = (state, context) => {
   return ap?.ssid === context || (profile !== null && active.uuid === profile.uuid)
 }
 const sections_of = (state, expanded, context) => {
-  if (!state.available) return [offline_section()]
+  if (!state.available) return [offline_section(state)]
   if (context !== null) {
     return [target_is_active(state, context) ? null : connected_section(state), context_section(state, context)]
       .filter((entry) => entry !== null)
   }
-  return [connected_section(state), wifi_section(state, expanded), saved_section(state, expanded), wired_section(state)]
-    .filter((entry) => entry !== null)
+  return [
+    connected_section(state),
+    wifi_section(state, expanded),
+    saved_section(state, expanded),
+    wired_section(state),
+    vpn_section(state),
+  ].filter((entry) => entry !== null)
 }
+const connected_icon = (device) => is_wifi(device) ? '󰖩' : '󰈀'
 const connected_section = (state) => {
-  const connection = active_connection(state)
-  if (connection === null) return null
+  const connection = display_connection(state)
+  if (connection === null || is_vpn_connection(connection)) return null
   const device = device_of_active(state, connection)
   const ap = access_point_of_active(state, device)
   const wifi = is_wifi(device)
@@ -116,7 +135,7 @@ const connected_section = (state) => {
     more: wifi && ap !== null ? `net:context:${ap.ssid}` : '',
     label,
     detail: connection.ip || device?.ip || '',
-    icon: wifi ? '󰖩' : '󰈀',
+    icon: connected_icon(device),
     trailing: wifi && ap !== null ? `${ap.strength}%` : '',
     tone: 'good',
     accessible: `Connected to ${label}`,
@@ -193,17 +212,8 @@ const access_point_rows = (state) => {
     )
 }
 const wifi_section = (state, expanded) => {
-  const profiles = state.profiles.filter((profile) => profile.is_wifi)
-  if (wifi_devices(state).length === 0 && profiles.length === 0) return null
-  if (!state.wireless_enabled) {
-    return section('', [item({
-      kind: 'label',
-      label: 'Wi-Fi is off',
-      detail: 'turn on Wi-Fi to scan for networks',
-      icon: '󰖪',
-      tone: 'dim',
-    })])
-  }
+  if (!has_wifi(state)) return null
+  if (!state.wireless_enabled) return null
   if (expanded !== 'networks') return section('', [summary_row(state)])
   const device = device_of_active(state, active_connection(state))
   const ap = access_point_of_active(state, device)
@@ -230,6 +240,7 @@ const saved_row = (state, profile) => {
   })
 }
 const saved_section = (state, expanded) => {
+  if (!has_wifi(state)) return null
   const profiles = state.profiles.filter((profile) => profile.is_wifi)
   if (profiles.length === 0) return null
   if (expanded !== 'saved') {
@@ -297,6 +308,38 @@ const wired_section = (state) => {
   const devices = wired_devices(state)
   if (devices.length === 0) return null
   return section('Wired', devices.map((device) => wired_row(state, device)))
+}
+const vpn_label = (state, connection) => {
+  const profile = state.profiles.find((entry) => entry.uuid === connection.uuid || entry.path === connection.connection)
+  return profile?.name || connection.id || 'VPN'
+}
+const active_vpn_row = (state, connection) =>
+  item({
+    kind: 'toggle',
+    action: `vpn:disconnect:${connection.uuid || connection.path}`,
+    label: vpn_label(state, connection),
+    detail: connection.state === ACTIVATING ? 'connecting' : connection.ip || 'connected',
+    icon: '󰦝',
+    checked: true,
+    tone: connection.state === ACTIVATING ? 'accent' : 'good',
+    accessible: `Disconnect ${vpn_label(state, connection)}`,
+  })
+const saved_vpn_row = (profile) =>
+  item({
+    action: `vpn:connect:${profile.uuid}`,
+    label: profile.name || profile.uuid,
+    detail: 'not connected',
+    icon: '󰦝',
+    tone: 'text',
+    accessible: `Connect ${profile.name || profile.uuid}`,
+  })
+const vpn_section = (state) => {
+  const profiles = vpn_profiles(state)
+  const active = active_vpn_connections(state)
+  if (profiles.length === 0 && active.length === 0) return null
+  const active_ids = new Set(active.map((connection) => connection.uuid))
+  const inactive = profiles.filter((profile) => !active_ids.has(profile.uuid))
+  return section('VPN', [...active.map((entry) => active_vpn_row(state, entry)), ...inactive.map(saved_vpn_row)])
 }
 const context_section = (state, context) => {
   if (context === null) return null

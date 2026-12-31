@@ -55,7 +55,8 @@ export const candidate_paths = async (name, options = {}) => {
   const overrides = env_names(options.env).map((key) => read_env(get_env, key)).filter(Boolean)
   const lib_dir = read_env(get_env, LIB_DIR_ENV)
   const adjacent = [lib_dir, ...dirs].filter(Boolean).flatMap((dir) => names.map((entry) => `${dir}/${entry}`))
-  return unique([...overrides, ...adjacent, name])
+  const bare = options.system_fallback === false ? [] : [name]
+  return unique([...overrides, ...adjacent, ...bare])
 }
 export const resolve_path = async (name, options = {}) => {
   const check = options.exists ?? exists

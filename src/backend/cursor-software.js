@@ -7,6 +7,7 @@ import { the_error } from '../async.js'
 import { trace } from '../server/trace.js'
 import { cursor_bytes, ink_rows, premultiplied_pixels } from './cursor-pixels.js'
 export const CURSOR_WIDTH = 24, CURSOR_HEIGHT = 24
+const CURSOR_CACHE_LIMIT = 128
 const CORE_FIELDS = {
   image: 'cursor',
   pixels: 'cursorPixels',
@@ -41,23 +42,64 @@ const field_view = (target, fields, core) =>
       }]),
     ),
   )
+const VIEWS = new WeakMap()
+const cached_view = (target, fields, core) => {
+  let view = VIEWS.get(target)
+  if (view === undefined) {
+    view = field_view(target, fields, core)
+    VIEWS.set(target, view)
+  }
+  return view
+}
 export const cursor_view = (state, master = null) => {
   bind_state_aliases(state)
   const resolved = resolve_master(state, master)
   const pair = resolved !== null && state.input?.masters instanceof Map ? resolved : null
-  if (pair === null || is_core_master(state, pair)) return field_view(state, CORE_FIELDS, true)
-  return field_view(pair.cursor, PAIR_FIELDS, false)
+  if (pair === null || is_core_master(state, pair)) return cached_view(state, CORE_FIELDS, true)
+  return cached_view(pair.cursor, PAIR_FIELDS, false)
 }
 const cache_map = (state) => {
   if (!(state.input?.cursorImages instanceof Map)) state.input = { ...(state.input ?? {}), cursorImages: new Map() }
   return state.input.cursorImages
 }
-const cached_cursor = (state, key) => key == null ? null : cache_map(state).get(key) ?? null
+const entry_in_use = (state, entry) => {
+  if (entry.image == null) return false
+  if (state.cursorImage === entry.image || state.cursorMask === entry.image) return true
+  const masters = state.input?.masters
+  if (!(masters instanceof Map)) return false
+  for (const pair of masters.values()) {
+    if (pair?.cursor?.imageHandle === entry.image || pair?.cursor?.mask === entry.image) return true
+  }
+  return false
+}
+const evict_cursors = (state) => {
+  const entries = cache_map(state)
+  if (entries.size <= CURSOR_CACHE_LIMIT) return null
+  const renderer = renderer_of(state)
+  for (const [key, entry] of entries) {
+    if (entries.size <= CURSOR_CACHE_LIMIT) break
+    if (entry_in_use(state, entry)) continue
+    entries.delete(key)
+    if (renderer !== null && entry.image != null) renderer.free_image(entry.image)
+  }
+  return null
+}
+const cached_cursor = (state, key) => {
+  if (key == null) return null
+  const entries = cache_map(state), entry = entries.get(key)
+  if (entry === undefined) return null
+  entries.delete(key)
+  entries.set(key, entry)
+  return entry
+}
 const remember_cursor = (state, key, fields, image) => {
   if (key == null) return
   const entry = { ...fields }
   Object.defineProperty(entry, 'image', { value: image, enumerable: false, configurable: true, writable: true })
-  cache_map(state).set(key, entry)
+  const entries = cache_map(state)
+  entries.delete(key)
+  entries.set(key, entry)
+  evict_cursors(state)
 }
 const bump_serial = (state, view) => {
   const next = (view.serial ?? 0) + 1

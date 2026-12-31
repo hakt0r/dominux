@@ -1,4 +1,4 @@
-// pam_systemd's copies would replace the session's private runtime and display.
+// pam_systemd's copies would replace the session's runtime directory and display.
 import { env } from 'rt:io'
 import { as_false, attempt, the_null } from '../../src/async.js'
 const DEFAULT_SERVICE = 'dominux'

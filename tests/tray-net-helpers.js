@@ -4,7 +4,7 @@
 const NM = '/org/freedesktop/NetworkManager'
 const SETTINGS = `${NM}/Settings`
 const device = (n) => `${NM}/Devices/${n}`
-const ap = (n) => `${NM}/AccessPoints/${n}`
+const ap = (n) => `${NM}/AccessPoint/${n}`
 const active = (n) => `${NM}/ActiveConnection/${n}`
 const profile = (n) => `${NM}/Settings/${n}`
 const ip4 = (n) => `${NM}/IP4Config/${n}`
@@ -101,8 +101,9 @@ const raw_profile = (name, ssid, key_mgmt = 'wpa-psk', autoconnect = true) =>
     ['802-11-wireless-security', section_of([['key-mgmt', key_mgmt]])],
   ])
 
-const fake_bus = ({ properties, settings = new Map(), calls = [] }) => ({
+const fake_bus = ({ properties, settings = new Map(), calls = [], handlers = [] }) => ({
   calls,
+  handlers,
   connected: true,
   async get_all_properties(options) {
     calls.push({ kind: 'get_all', ...options })
@@ -116,6 +117,7 @@ const fake_bus = ({ properties, settings = new Map(), calls = [] }) => ({
     return new Error(`unexpected ${request.member}`)
   },
   on(rule, handler) {
+    handlers.push({ rule, handler })
     calls.push({ kind: 'on', rule })
     return () => {}
   },

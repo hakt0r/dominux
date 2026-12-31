@@ -1,5 +1,5 @@
 import { the_null } from '../async.js'
-import { bytes_or_null, decode_text } from '../icon/bytes.js'
+import { bytes_or_null, decode_text, release_bytes } from '../icon/bytes.js'
 import { create_decoder } from '../icon/decode.js'
 import { sniff } from '../icon/format.js'
 import { MAX_PIXELS, MAX_SOURCE_SIDE } from '../icon/scale.js'
@@ -176,6 +176,7 @@ export const create_notification_icons = ({
     const bytes = bytes_or_null(raw)
     if (bytes === null) return null
     const icon = await decode_bytes_icon(bytes)
+    release_bytes(bytes)
     return icon === null ? null : Object.freeze({ ...icon, source, path })
   }
   const load_name = async (name, source) => {

@@ -181,8 +181,13 @@ await test('unknown fields warn but do not fail', () => {
 })
 
 await test('settings resolve scope roots and expand service environment', () => {
-  const session = scope_roots({ scope: 'session', session_id: 'dominux-1', state: '/state' })
-  assert.equal(session.runtime, '/state/runtime/dominux-1')
+  const session = scope_roots({
+    scope: 'session',
+    session_id: 'dominux-1',
+    state: '/state',
+    xdg_runtime_dir: '/run/user/1000',
+  })
+  assert.equal(session.runtime, '/run/user/1000/dominux/sessions/dominux-1')
   assert.equal(session.state, '/state/service/dominux-1')
   assert.equal(session.log, '/state/logs/dominux-1')
   const user = scope_roots({ scope: 'user', state: '/state', xdg_runtime_dir: '/run/user/1000' })
@@ -198,13 +203,13 @@ await test('settings resolve scope roots and expand service environment', () => 
     env: { PULSE_RUNTIME_PATH: '{runtime}/pulse', PULSE_STATE: '{state}' },
   })
   const env = service_environment(audio, session, { session_id: 'dominux-1' })
-  assert.equal(env.PULSE_RUNTIME_PATH, '/state/runtime/dominux-1/pulse')
+  assert.equal(env.PULSE_RUNTIME_PATH, '/run/user/1000/dominux/sessions/dominux-1/pulse')
   assert.equal(env.PULSE_STATE, '/state/service/dominux-1/audio')
-  assert.equal(env.DOMINUX_RUNTIME_DIR, '/state/runtime/dominux-1')
+  assert.equal(env.DOMINUX_RUNTIME_DIR, '/run/user/1000/dominux/sessions/dominux-1')
   assert.equal(env.DOMINUX_SERVICE_STATE_DIR, '/state/service/dominux-1/audio')
   assert.equal(env.DOMINUX_SESSION_ID, 'dominux-1')
-  assert.equal(env.NOTIFY_SOCKET, '/state/runtime/dominux-1/notify/audio.sock')
-  assert.equal(service_runtime_dir(audio, session), '/state/runtime/dominux-1/services/audio')
+  assert.equal(env.NOTIFY_SOCKET, '/run/user/1000/dominux/sessions/dominux-1/notify/audio.sock')
+  assert.equal(service_runtime_dir(audio, session), '/run/user/1000/dominux/sessions/dominux-1/services/audio')
   assert.equal(service_state_dir(audio, session), '/state/service/dominux-1/audio')
   assert.equal(service_log_file(audio, session), '/state/logs/dominux-1/audio.log')
 })

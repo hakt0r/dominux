@@ -121,7 +121,10 @@ await test('run_dbus validates scope, runtime and numeric limits', async () => {
   )
   assert.ok(bad_scope instanceof Error)
   assert.equal(bad_scope.exitCode, 2)
-  const no_runtime = await run_dbus({ ...base, env: { DOMINUX_SCOPE: 'session' } }).then(() => null, (error) => error)
+  const no_runtime = await run_dbus({ ...base, env: { DOMINUX_SCOPE: 'session', DOMINUX_RUNTIME_DIR: '' } }).then(
+    () => null,
+    (error) => error,
+  )
   assert.ok(no_runtime instanceof Error)
   assert.equal(no_runtime.exitCode, 2)
   const bad_limit = await run_dbus({

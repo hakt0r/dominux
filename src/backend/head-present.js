@@ -128,9 +128,10 @@ export const compose_and_present_heads = async (state, rects, compose_damage) =>
     if (head.cpuScanout !== true) record_missed(head, index, target.local)
   }
   state.frameComposed?.(state, token)
-  trace('compose', () => ({ heads: targets.map((target) => target.head.name), rects: root_rects.length }))
   const queued = Array.isArray(renderer.ops) ? renderer.ops.length : 0
+  trace('compose', () => ({ heads: targets.map((target) => target.head.name), rects: root_rects.length, ops: queued }))
   const flushed = await Promise.resolve(renderer.flush({ wait: false })).catch(the_error)
+  trace('composed', () => ({ ms: Date.now() - started, ops: queued, heads: targets.length }))
   if (flushed instanceof Error) {
     if (full) backend.needFullCompose = true
     carry_damage(state, root_rects.length > 0 ? root_rects : [screen])

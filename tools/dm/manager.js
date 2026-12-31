@@ -164,7 +164,7 @@ const execute_plan = async (flags, plan, detachWhenNeeded = false) => {
     for (const argv of plan) console.log(`would: ${argv.join(' ')}`)
     return true
   }
-  if (detachWhenNeeded && env('INVOCATION_ID') !== null) return detach(flags, plan)
+  if (detachWhenNeeded && is_system_root(flags) && env('INVOCATION_ID') !== null) return detach(flags, plan)
   return run_plan(flags, plan)
 }
 const write_unit = (flags) =>

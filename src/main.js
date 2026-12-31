@@ -137,8 +137,10 @@ const load_auth = async (config, log) => {
     return null
   }
   // readFile returns an arena-backed view; parse_xauth keeps subarrays, so copy
-  // before the view is collected and its arena slot is released.
-  return parse_xauth(Uint8Array.from(bytes))
+  // before releasing the view's arena slot.
+  const entries = parse_xauth(Uint8Array.from(bytes))
+  if (typeof bytes.release === 'function') bytes.release()
+  return entries
 }
 const banner = (log, config) =>
   log.info('dominux', presentation(), {

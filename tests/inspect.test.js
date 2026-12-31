@@ -91,9 +91,9 @@ await test('server metrics track tick phases, compose cost and scanout intervals
   })
   metrics.tick({ at: 1000, work: 2, waited: 14, phases: [14, 1], clients: 3, slow: false })
   metrics.compose({ at: 1010, ms: 1.5, rects: 2, heads: 3 })
-  metrics.flip('DP-2', { at: 1000, periodMs: 16.667, primary: true, width: 1920, height: 1080 })
-  metrics.flip('DP-2', { at: 1016.667, periodMs: 16.667, primary: true, width: 1920, height: 1080 })
-  metrics.flip('DP-2', { at: 1050, periodMs: 16.667, primary: true, width: 1920, height: 1080 })
+  metrics.flip('DP-2', { at: 1000, periodMs: 16.667, primary: true, width: 1920, height: 1080, waitMs: 8 })
+  metrics.flip('DP-2', { at: 1016.667, periodMs: 16.667, primary: true, width: 1920, height: 1080, waitMs: 8 })
+  metrics.flip('DP-2', { at: 1050, periodMs: 16.667, primary: true, width: 1920, height: 1080, waitMs: 30 })
   at = 2000
   await metrics.flush(at)
   assert.equal(written.length, 1)
@@ -108,7 +108,33 @@ await test('server metrics track tick phases, compose cost and scanout intervals
   assert.equal(head.primary, true)
   assert.equal(head.width, 1920)
   assert.equal(head.dropped, 1)
+  assert.equal(head.idle, 0)
+  assert.equal(snapshot.idle, 0)
   assert.ok(head.fps > 0)
+})
+
+await test('head dropped counts missed flips and keeps idle vblanks separate', () => {
+  const metrics = create_server_metrics({
+    base: '/tmp/unused',
+    pid: 2,
+    display: 1,
+    intervalMs: 1000,
+    now: () => 1300,
+    write: async () => true,
+  })
+  const flip = (time, waitMs) =>
+    metrics.flip('DP-2', { at: time, periodMs: 16.667, primary: true, width: 1920, height: 1080, waitMs })
+  flip(1000, 8)
+  flip(1016.667, 8)
+  flip(1100, 8)
+  flip(1150, 32)
+  flip(1200, undefined)
+  const snapshot = metrics.snapshot(1300)
+  const head = snapshot.heads.find((entry) => entry.name === 'DP-2')
+  assert.equal(head.dropped, 1, 'only the in-flight flip that missed a vblank counts')
+  assert.equal(head.idle, 7, 'idle gaps are not dropped frames')
+  assert.equal(snapshot.dropped, 1)
+  assert.equal(snapshot.idle, 7)
 })
 
 await test('bar metrics count frames, render and present time and keep tray marks', async () => {

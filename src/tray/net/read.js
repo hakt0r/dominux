@@ -15,8 +15,17 @@ import {
   WIRELESS_IFACE,
 } from './backend.js'
 import { decode_ssid, security_of } from './security.js'
-import { active_state_name, band_of, CARRIER_FLAG, device_state_name, type_name, WIFI } from './types.js'
-import { unavailable } from './status.js'
+import { error_text, unavailable } from './status.js'
+import {
+  active_state_name,
+  band_of,
+  CARRIER_FLAG,
+  device_state_name,
+  MODEM,
+  type_name,
+  UNAVAILABLE,
+  WIFI,
+} from './types.js'
 const text = (value) => String(value ?? '')
 const number = (value) => (Number.isFinite(Number(value)) ? Number(value) : 0)
 const optional_number = (value) => (Number.isFinite(Number(value)) ? Number(value) : null)
@@ -26,7 +35,7 @@ const prop = (properties, name) => (properties instanceof Map ? properties.get(n
 const clamp_signal = (value) => Math.max(0, Math.min(100, number(value)))
 export const read_snapshot = async (bus) => {
   const manager = await read_properties(bus, NM_PATH, NM_IFACE)
-  if (manager instanceof Error) return unavailable(manager.message)
+  if (manager instanceof Error) return unavailable(error_text(manager))
   const devices = await read_devices(bus, list(prop(manager, 'Devices')))
   const active = await read_active_connections(bus, list(prop(manager, 'ActiveConnections')))
   const addresses = await read_addresses(bus, devices, active)
@@ -34,12 +43,17 @@ export const read_snapshot = async (bus) => {
   const access_points = await read_access_points(bus, devices)
   return assemble({ manager, devices, active, addresses, profiles, access_points })
 }
+const enabled_property = (manager, name) => prop(manager, name) !== false
+const has_wwan_modem = (devices) => devices.some((device) => device.type === MODEM && device.state !== UNAVAILABLE)
 const assemble = ({ manager, devices, active, addresses, profiles, access_points }) => ({
   available: true,
   error: null,
   wireless_enabled: prop(manager, 'WirelessEnabled') === true,
+  wireless_hardware_enabled: enabled_property(manager, 'WirelessHardwareEnabled'),
   wwan_enabled: prop(manager, 'WwanEnabled') === true,
-  wwan_supported: prop(manager, 'WwanEnabled') !== undefined,
+  wwan_hardware_enabled: enabled_property(manager, 'WwanHardwareEnabled'),
+  wwan_supported: has_wwan_modem(devices),
+  networking_enabled: enabled_property(manager, 'NetworkingEnabled'),
   connectivity: number(prop(manager, 'Connectivity')),
   state: number(prop(manager, 'State')),
   primary_connection: valid_path(prop(manager, 'PrimaryConnection')),
@@ -140,6 +154,7 @@ export const active_connection_of = (path, properties) => {
     state,
     state_name: active_state_name(state),
     default: prop(properties, 'Default') === true,
+    vpn: prop(properties, 'Vpn') === true,
     ip4_config: valid_path(prop(properties, 'Ip4Config')),
     ip6_config: valid_path(prop(properties, 'Ip6Config')),
   }
@@ -197,5 +212,6 @@ export const parse_profile = (path, raw) => {
     ipv6: family_of(settings.get('ipv6') ?? new Map(), 'ipv6'),
     is_wifi: type === '802-11-wireless',
     is_wired: type === '802-3-ethernet' || type === 'ethernet',
+    is_vpn: type === 'vpn' || type === 'wireguard',
   }
 }

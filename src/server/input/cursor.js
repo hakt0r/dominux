@@ -20,9 +20,9 @@ export const sync_pointer_cursor = (state, window, master = null) => {
   if (pair === null) return
   const target = window == null ? pointer_window(state, pair) : window
   const id = grab_cursor(state, pair) || owned_cursor(state, target), record = pair.cursor
-  trace('cursor/sync', () => ({ id, previous: record?.resourceId, window: target?.id ?? 0 }))
   const previous = record?.resourceId ?? 0
   if (previous === id) return
+  trace('cursor/sync', () => ({ id, previous, window: target?.id ?? 0 }))
   if (record != null) record.resourceId = id
   if (id === 0) set_cursor(state, 'default', pair)
   else apply_cursor(state, state.resources.get(id) ?? null, false, pair)

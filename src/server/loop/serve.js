@@ -6,7 +6,7 @@ import { load_shim } from '../../backend/shim.js'
 import { open_wayland } from '../../wayland/index.js'
 import { close_client } from '../connection.js'
 import { seat_discovery_wait, start_seat_discovery, stop_seat_discovery } from '../discovery.js'
-import { trace_refresh } from '../trace.js'
+import { trace, trace_refresh } from '../trace.js'
 import { tick_error_reporter } from './errors.js'
 import { accept_all, flush_client, maybe_read } from './io.js'
 import { prepare_listeners } from './listeners.js'
@@ -146,6 +146,7 @@ export const serve = async (state, display, config) => {
         slow: slow_tick,
       })
       if (slow_tick) {
+        trace('slow-tick', { ms, wait: waited, work, timeout, clients: state.clients.length, presents: state.presents?.length ?? 0 })
         log.warn('loop', 'slow tick', {
           ms,
           wait: waited,

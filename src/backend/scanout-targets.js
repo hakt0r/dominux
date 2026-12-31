@@ -8,7 +8,13 @@ import {
   prime_handle_to_fd,
   rm_fb,
 } from './drm.js'
-import { create_scanout_image, IMAGE_TILING_DRM_MODIFIER, import_dmabuf, SCANOUT_USAGE } from './vkimage.js'
+import {
+  create_scanout_image,
+  destroy_image_record,
+  IMAGE_TILING_DRM_MODIFIER,
+  import_dmabuf,
+  SCANOUT_USAGE,
+} from './vkimage.js'
 import { load_shim } from './shim.js'
 import { attempt, the_error } from '../async.js'
 const DEFAULT_OPS = Object.freeze({
@@ -38,12 +44,12 @@ const dispose_one = async (shim, fd, image, fbId, ops) => {
   if (fbId > 0) await attempt(() => ops.rm_fb(fd, fbId))
   return null
 }
-export const dispose_scanout_targets = async (fd, images, fbs, renderer = null, options = {}) => {
+export const dispose_scanout_targets = async (fd, images, fbs, options = {}) => {
   if (!Array.isArray(images) || images.length === 0) return null
   const ops = ops_of(options), shim = await ops.load_shim()
   for (let index = 0; index < images.length; index++) {
     const image = images[index]
-    if (renderer !== null && typeof renderer.free_image === 'function') renderer.free_image(image)
+    await destroy_image_record(image)
     await dispose_one(shim, fd, image, fbs?.[index] ?? 0, ops)
   }
   return null
@@ -109,7 +115,7 @@ export const create_scanout_targets = async (drm, vulkan, width, height, count, 
   for (let index = 0; index < count; index++) {
     const allocated = await allocate_one(shim, drm, vulkan, width, height, ops)
     if (allocated instanceof Error) {
-      await dispose_scanout_targets(drm.fd, images, fbs, null, options)
+      await dispose_scanout_targets(drm.fd, images, fbs, options)
       return allocated
     }
     images.push(allocated.image)

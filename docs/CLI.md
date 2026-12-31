@@ -52,7 +52,7 @@ usage. Flags accept both `--flag value` and `--flag=value`.
 | `~/.config/dominux/env` | optional systemd environment file |
 | `~/.local/state/dominux/dominux.log` | server/session log |
 | `~/.local/state/dominux/session.lock` | running session record |
-| `~/.local/state/dominux/runtime` | private `XDG_RUNTIME_DIR` for the WM/apps |
+| `$XDG_RUNTIME_DIR/dominux/sessions/<session-id>` | private per-session runtime for the WM/apps/services |
 | `~/.cache/dominux` | downloaded tarballs and staging |
 
 `DOMINUX_ROOT` points at a prefix; a compiled binary discovers the prefix from
@@ -176,10 +176,21 @@ signature cannot be verified. The build side signs with
 
 `dominux inspect` reads the live `inspect-*.json` snapshots written next to the
 tmpfs directory `/dev/shm/dominux-inspect-<N>`: server tick work and phase costs, composition time and damage
-rect count, scanout flip intervals, p95 and dropped frames per head, per-bar
-render/present cost and the last tray menu timing marks. `--watch` refreshes
-continuously (`--interval MS`), `--json` prints the raw summary, and `--dir`
-points at another runtime directory.
+rect count, scanout flip intervals, p95 and dropped frames per head, XPresent
+pipeline latency per client (receive to completion, fence wait, paint, frame
+queue and completion lag), the last 120 server trace events (compose, flip,
+flip done, present), per-bar render/present cost and the last tray menu timing
+marks. `--watch` refreshes continuously (`--interval MS`), `--trace [N]` prints
+recent trace events (`--category NAME` filters), `--json` prints the raw
+summary, and `--dir` points at another runtime directory.
+
+`dominux inspect --profile [MS]` attaches to the live server's V8 inspector,
+samples the CPU for `MS` milliseconds and prints the hottest functions with
+self time and source location (`--json` prints the rows, `--port HOST:PORT`
+picks another endpoint). The server only accepts the inspector when it was
+started with `--inspect=HOST:PORT`, which the session server takes from
+`DOMINUX_SERVER_INSPECT` (for example in `~/.config/dominux/env`) or from
+`inspect` in the session config.
 
 `dominux overlay toggle` opens or closes the small click-through FPS/performance
 HUD (FPS, frame interval, dropped frames, compose/tick cost and a frame-time
@@ -269,10 +280,12 @@ children it started, opens the PAM session in the session process (so
 `XDG_SESSION_ID` reaches the children) and closes it on exit. `--user NAME`
 names the PAM user, which the DM passes for the login it just authenticated.
 
-The session gives the WM and apps a private `XDG_RUNTIME_DIR`
-(`~/.local/state/dominux/runtime`) in a full session, so a second i3 on a fresh
-display cannot collide with an IPC socket from another session. In nested mode
-the host runtime directory is kept and only `I3SOCK` is redirected.
+The session keeps the user's `XDG_RUNTIME_DIR` (`/run/user/<uid>`) so
+`systemctl --user` and other systemd user tools reach the user manager, and
+puts its own private runtime under `$XDG_RUNTIME_DIR/dominux/sessions/<id>`
+(`I3SOCK`, the built-in bus, sound and control sockets), so a second i3 on a
+fresh display cannot collide with an IPC socket from another session. In nested
+mode the host runtime directory is kept and only `I3SOCK` is redirected.
 
 To stop a session, exit the WM or send it `SIGTERM`; its children are
 terminated with it.
@@ -594,8 +607,9 @@ document, so the whole model can be inspected without a window. See
 ## Troubleshooting
 
 - **`i3: Could not create the IPC socket`** — another i3 already owns that
-  runtime path. The session isolates `XDG_RUNTIME_DIR` for its children; if you
-  run i3 yourself, start it with its own `XDG_RUNTIME_DIR` or remove a stale
+  runtime path. The session puts its IPC socket under
+  `$XDG_RUNTIME_DIR/dominux/sessions/<id>/i3/ipc-socket`; if you run i3
+  yourself, start it with its own `I3SOCK` or remove a stale
   `$XDG_RUNTIME_DIR/i3/ipc-socket.<pid>` whose PID is gone.
 - **`the server did not open /tmp/.X11-unix/X<N>`** — the session prints the
   server log tail. Check `doctor` first (DRM permissions, Vulkan ICD). With no

@@ -147,11 +147,19 @@ export const create_splash = ({ state = {}, assets = {} } = {}) => {
   const on_tick = assets.on_tick ?? null, on_dismiss = assets.on_dismiss ?? null
   let dismissed = false, reason = null, version = 'initial', model = content_of(boot, askpass, width, height, scale)
   let cached = null, background = null
+  const release = () => {
+    cached = null
+    background = null
+    faces.display = null
+    faces.body = null
+    faces.log = null
+  }
   const dismiss = (why = 'dismissed') => {
     if (dismissed === true) return true
     dismissed = true
     reason = why
     version = 'dismissed'
+    release()
     askpass?.dismiss?.()
     boot?.dismiss?.(why)
     on_dismiss?.(why)

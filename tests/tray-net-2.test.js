@@ -170,7 +170,7 @@ await test('the context menu owns per-network actions and adds at most five rows
   const provider = create_net({ bus: wifi_fixture() })
   await provider.refresh(0)
   const collapsed = rows(provider.menu())
-  assert.equal(collapsed.length, 5)
+  assert.equal(collapsed.length, 4)
   assert.equal(collapsed.some((entry) => entry.action.startsWith('wifi:connect:')), false)
 
   await provider.act('net:context:Home')

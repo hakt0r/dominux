@@ -280,6 +280,7 @@ export const run_resident = async (
     rebuild,
     visible: flags.daemon !== true,
     prewarm: flags.daemon === true,
+    one_shot: flags.daemon !== true,
     hotkey,
     perform: (effect) => perform_effect(effect, config),
     save,

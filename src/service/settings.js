@@ -10,8 +10,13 @@ const state_base = (
 ) => (options.state !== undefined && options.state !== null
   ? options.state
   : `${xdg_of(options, 'xdg_state_home', `${home_of(options)}/.local/state`)}/dominux`)
-const user_runtime = (options) =>
-  `${xdg_of(options, 'xdg_runtime_dir', `/run/user/${options.uid ?? env('UID') ?? '0'}`)}/dominux`
+const runtime_home = (options) => {
+  if (typeof options.xdg_runtime_dir === 'string' && options.xdg_runtime_dir !== '') return options.xdg_runtime_dir
+  const from_env = env('XDG_RUNTIME_DIR')
+  if (typeof from_env === 'string' && from_env !== '') return from_env
+  return `/run/user/${options.uid ?? env('UID') ?? '0'}`
+}
+const user_runtime = (options) => `${runtime_home(options)}/dominux`
 export const scope_roots = (options = {}) => {
   const scope = options.scope ?? 'session', base = state_base(options)
   if (scope === 'system') return { scope, runtime: '/run/dominux', state: '/var/lib/dominux', log: '/var/log/dominux' }
@@ -23,7 +28,7 @@ export const scope_roots = (options = {}) => {
   return {
     scope: 'session',
     session_id,
-    runtime: `${base}/runtime/${session_id}`,
+    runtime: `${user_runtime(options)}/sessions/${session_id}`,
     state: `${base}/service/${session_id}`,
     log: `${base}/logs/${session_id}`,
   }

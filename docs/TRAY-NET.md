@@ -38,11 +38,18 @@ a fake bus.
   and falls back to `AddAndActivateConnection` on older NetworkManager.
   Activation is tracked and times out after 30 s, deactivating the stuck
   connection.
-- Airplane mode is inferred from Wi-Fi off plus WWAN unsupported/off; toggling
-  it updates `WirelessEnabled`/`WwanEnabled`.
+- Airplane mode is offered only when a usable WWAN modem exists, and only
+  reports engaged when every present radio is off; toggling it updates
+  `WirelessEnabled`/`WwanEnabled`. Wi-Fi controls and network lists appear only
+  when a Wi-Fi device exists, so wired-only desktops stay clean.
 - Wi-Fi, Wi-Fi profiles, wired connections and VPNs appear in separate
-  sections; each network has a context menu (connect/disconnect/forget,
-  autoconnect, edit, details).
+  sections; VPN profiles connect and disconnect through NetworkManager. Each
+  network has a context menu (connect/disconnect/forget, autoconnect, edit,
+  details).
+- Signals update the element/menu live (including `NameOwnerChanged` for a
+  NetworkManager restart) without waiting for the 30 s reconciliation timer;
+  the bus client serializes concurrent reads so desktop-sized device/profile
+  bursts cannot wedge replies.
 
 ## Bar element
 
@@ -56,7 +63,8 @@ strength), wired (`󰈀`), VPN (`󰦝`), no uplink (`󰖪`, warn), NetworkManage
 `wifi:connect:<ssid>`, `wifi:activate:<uuid>`, `wifi:disconnect`,
 `wifi:profile:<uuid>`, `wifi:forget:<uuid>`,
 `wifi:autoconnect:<uuid>:on|off`, `wifi:edit:<uuid>`,
-`wifi:save:<uuid>`/`:new` with dialog fields, `net:expand:networks|saved`,
+`wifi:save:<uuid>`/`:new` with dialog fields, `vpn:connect:<uuid>`,
+`vpn:disconnect:<uuid>`, `net:expand:networks|saved`,
 `net:context:<ssid>`, `nav:back`. Failures render a bad label row; unknown ids
 are ignored.
 

@@ -63,6 +63,17 @@ const destroy_image = async (ctx, image) => {
   await Promise.resolve().then(() => image.destroy(ctx.device, image.handle, NULL)).catch(the_error)
   return null
 }
+export const destroy_image_record = async (image) => {
+  if (image == null || image.destroyed === true) return null
+  image.destroyed = true
+  const ctx = image.context ?? null
+  if (ctx == null) return null
+  await destroy_image(ctx, image)
+  if (image.memory != null) await free_memory(ctx, image.memory)
+  image.handle = null
+  image.memory = null
+  return null
+}
 const free_memory = async (ctx, memory) => {
   const free = await Promise.resolve()
     .then(() => ctx.loader.resolve(ctx.instance, 'vkFreeMemory', 'void(i64, i64, ptr)')).catch(the_null)

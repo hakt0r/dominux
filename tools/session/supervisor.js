@@ -84,10 +84,21 @@ const manager_for = (address) => (typeof address === 'string' && address !== '' 
 const prestarted_for = (
   server_child,
 ) => (server_child === null || server_child === undefined ? {} : { server: server_child })
+const supervisor_roots = (prepared, session_id, options) => {
+  const roots = scope_roots({
+    scope: 'session',
+    session_id,
+    state: options.state_dir ?? STATE_DIR,
+    xdg_runtime_dir: options.runtime_dir ?? prepared.runtime_dir,
+    uid: options.uid ?? prepared.uid,
+  })
+  if (typeof prepared.runtime !== 'string' || prepared.runtime === '') return roots
+  return { ...roots, runtime: prepared.runtime }
+}
 export const supervisor_for = ({ prepared, child_env, wm_env, bar_env, server_child, sweep, ...options }) => {
   const session_id = prepared.session_id ??
     session_label(prepared.profile.name, prepared.display, prepared.seat ?? null)
-  const roots = options.roots ?? scope_roots({ scope: 'session', session_id, state: options.state_dir ?? STATE_DIR })
+  const roots = options.roots ?? supervisor_roots(prepared, session_id, options)
   const shim = shim_for(prepared, child_env)
   const base_for = base_env_for(child_env, wm_env, bar_env)
   const resolve_env = (unit) => unit_env(unit, { session_id, roots, base_for, shim })

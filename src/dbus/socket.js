@@ -101,7 +101,8 @@ const create_socket = (shim, fd, pointers, options = {}) => {
   let ended = false
   let disposed = false
   let send_chain = Promise.resolve()
-  const poll = async (events) => {
+  let poll_chain = Promise.resolve()
+  const poll_once = async (events) => {
     const bytes = new Uint8Array(POLL_EVENTS)
     const view = new DataView(bytes.buffer)
     view.setInt32(0, fd, true)
@@ -111,6 +112,11 @@ const create_socket = (shim, fd, pointers, options = {}) => {
     const out = await readMemory(poll_ptr, POLL_EVENTS)
     const revents = new DataView(out.buffer, out.byteOffset, POLL_EVENTS).getInt16(6, true)
     return { ready: (revents & events) !== 0, closed: (revents & POLL_CLOSED) !== 0 }
+  }
+  const poll = (events) => {
+    const task = poll_chain.then(() => poll_once(events))
+    poll_chain = task.then(noop, noop)
+    return task
   }
   const wait_writable = async (deadline) => {
     while (Date.now() < deadline) {

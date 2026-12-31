@@ -13,6 +13,7 @@ import { as_empty_array, as_true, attempt, the_error, the_null } from '../../src
 import { display_of, login_account, login_profile, parse_action, select_mode } from './actions.js'
 import { cookie_path, create_cookie, create_login_cookies, give_cookie, remove_login_cookies } from './cookie.js'
 import { command_prefix, run as tui_greeter, session_environment } from './greeter.js'
+import { KEYRING_SECRET_ENV, secret_path } from '../session/keyring.js'
 import { read_state } from './manager.js'
 import { clear_display_file, prepare_seat_dir, seat_descriptor } from './seat.js'
 import { find_user } from './users.js'
@@ -132,6 +133,19 @@ const stop_server = async ({ server, live = null }) => {
   const grace = live?.stopped === true ? STOP_SETTLE_MS : SETTLE_MS
   if (!await within(server.status.then(as_true, as_true), grace, false)) kill_quietly(server, 'SIGKILL')
 }
+const keyring_env = (seat) => {
+  const path = secret_path(seat?.seatDir)
+  return path === '' ? {} : { [KEYRING_SECRET_ENV]: path }
+}
+const clear_secret = (seat) => {
+  const path = secret_path(seat?.seatDir)
+  return path === '' ? Promise.resolve(null) : remove(path).catch(the_error)
+}
+const session_child_env = (user, display, cookie, seat, profile) => ({
+  ...session_environment(user, display, cookie, seat, profile),
+  DOMINUX_DISPLAY: seat.displayFile,
+  ...keyring_env(seat),
+})
 const greeter_env = (display, cookie, seat) => ({
   DISPLAY: `:${display}`,
   XAUTHORITY: cookie,
@@ -140,6 +154,7 @@ const greeter_env = (display, cookie, seat) => ({
   DOMINUX_DISPLAY: seat.displayFile,
   ...(seat.vt === null ? {} : { XDG_VTNR: String(seat.vt) }),
   DOMINUX_PAM_SERVICE: PAM_SERVICE,
+  ...keyring_env(seat),
 })
 const spawn_ask = (argv, child_env) =>
   attempt(() =>
@@ -166,6 +181,7 @@ const ask = async ({ prefix, display, cookie, live, seat, profile = null }) => {
     cookie,
     ...(profile === null ? [] : ['--session', profile]),
   ]
+  await clear_secret(seat)
   const child = await spawn_ask(argv, greeter_env(display, cookie, seat))
   if (child instanceof Error) return null
   track(live, child)
@@ -216,11 +232,15 @@ const exit_status = async (child) => {
 const run_session = async ({ prefix, display, cookie, profile, user, live, seat }) => {
   await clear_display_file(seat)
   const argv = session_argv(prefix, display, profile, user.name, seat)
-  const child_env = { ...session_environment(user, display, cookie, seat), DOMINUX_DISPLAY: seat.displayFile }
-  const child = await spawn_session(argv, child_env)
-  if (child instanceof Error) return child
+  const child = await spawn_session(argv, session_child_env(user, display, cookie, seat, profile))
+  if (child instanceof Error) {
+    await clear_secret(seat)
+    return child
+  }
   track(live, child)
-  return exit_status(child)
+  const status = await exit_status(child)
+  await clear_secret(seat)
+  return status
 }
 const prepare_login = async (io, { cookie, seat, action }) => {
   const user = await io.account(action)
@@ -282,7 +302,7 @@ const DEFAULTS = Object.freeze({
 })
 export const session_launch = ({ prefix, seat, profile, user, cookie }) => ({
   argv: session_argv(prefix, seat.display, profile, user.name, seat),
-  env: { ...session_environment(user, seat.display, cookie, seat), DOMINUX_DISPLAY: seat.displayFile },
+  env: session_child_env(user, seat.display, cookie, seat, profile),
 })
 const login_server = async (io, { seat, state, live, cookies }) =>
   io.start_server({ display: seat.display, cookie: cookies.root, state, live, seat })

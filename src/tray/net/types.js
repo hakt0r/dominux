@@ -1,5 +1,7 @@
 export const ETHERNET = 1
 export const WIFI = 2
+export const MODEM = 8
+export const UNAVAILABLE = 20
 // NM_DEVICE_INTERFACE_FLAG_CARRIER: modern NM has no separate Carrier property.
 export const CARRIER_FLAG = 0x10000
 export const ACTIVATING = 1

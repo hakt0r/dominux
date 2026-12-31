@@ -69,12 +69,15 @@ export const complete_head_flip = (state, head, flip) => {
   head.flipPending = false
   head.nextFrameAt = Date.now()
   head.flipCount = (head.flipCount ?? 0) + 1
+  const at = Date.now(), issuedAt = head.flipIssuedAt > 0 ? head.flipIssuedAt : backend.flipIssuedAt ?? 0
+  head.flipIssuedAt = 0
   state.metrics?.flip?.(head.name, {
-    at: Date.now(),
+    at,
     periodMs: frame_period_head(head),
     primary: head.primary === true,
     width: head.width,
     height: head.height,
+    waitMs: issuedAt > 0 ? at - issuedAt : undefined,
   })
   head.firstFrame = false
   head.modeSet = true
@@ -82,7 +85,12 @@ export const complete_head_flip = (state, head, flip) => {
     backend.directPending = false
     reap_pixmap_fbs(backend)
   }
-  trace('flipdone', () => ({ head: head.name, index, msc }))
+  trace('flipdone', () => ({
+    head: head.name,
+    index,
+    msc,
+    latencyMs: issuedAt > 0 ? at - issuedAt : 0,
+  }))
   if (backend.multihead === true) { if (head.frameKey != null) finish_token(state, head, msc, ust) }
   else state.flipDone?.(state, index, msc, ust)
   if (direct_record != null) state.directFlipDone?.(state, direct_record, msc, ust)
@@ -98,6 +106,7 @@ export const clear_stale_head = (state, head, now) => {
     head.flipIndex = null
   } else if (head.exportImages != null) settle_prime_flip_head(head)
   head.flipPending = false
+  head.flipIssuedAt = 0
   head.nextFrameAt = now
   if (head.frameKey != null) {
     const ust = now * 1000

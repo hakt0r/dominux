@@ -2,7 +2,7 @@
 // user session below it; the DM must not drop uid before PAM is opened.
 
 import { assert, test } from 'test:runner'
-import { CHILD_FLAG, child_requested, keep_session } from '../tools/session/keeper.js'
+import { CHILD_FLAG, child_requested, keep_session, session_pam } from '../tools/session/keeper.js'
 import { session_spawn_options } from '../tools/dm/graphical.js'
 import { empty_session, open_session } from '../tools/session/pam.js'
 
@@ -139,4 +139,36 @@ await test('the display manager starts the session as root so it can open PAM', 
 await test('a keeper child skips PAM and starts with an empty session', async () => {
   assert.deepEqual(await open_session(3, { child: true }), empty_session())
   assert.deepEqual(empty_session(), { auth: null, id: null, env: [] })
+})
+
+await test('a non-root session skips PAM instead of asking pam_systemd for a session', async () => {
+  const opened = []
+  const empty = { auth: null, id: null, env: [] }
+  const result = await session_pam(3, { user: 'alice' }, {
+    current_uid: async () => 1000,
+    open: async (display, spec) => {
+      opened.push([display, spec])
+      return { auth: {}, id: 1, env: [] }
+    },
+    empty: () => empty,
+  })
+  assert.equal(result, empty)
+  assert.deepEqual(opened, [])
+})
+
+await test('a root session opens PAM once with the requested overrides', async () => {
+  const opened = []
+  const session = { auth: {}, id: 9, env: [['XDG_SESSION_ID', '5']] }
+  const result = await session_pam(3, { user: 'alice', child: false }, {
+    current_uid: async () => 0,
+    open: async (display, spec) => {
+      opened.push([display, spec])
+      return session
+    },
+    empty: () => {
+      throw new Error('root must not use the empty session')
+    },
+  })
+  assert.equal(result, session)
+  assert.deepEqual(opened, [[3, { user: 'alice', child: false }]])
 })

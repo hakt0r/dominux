@@ -122,7 +122,13 @@ await test('wayland disabled means no library is opened', async () => {
 
 await test('a wayland session points clients at the server socket', () => {
   assert.equal(wayland_display(3), wayland_socket_name(3))
-  const env = build_env({ display: 3, runtime: '/run/x', socket: '/run/x/i3/ipc-socket', wayland: 'dominux-3-wayland' })
+  const env = build_env({
+    display: 3,
+    runtime: '/run/x',
+    socket: '/run/x/i3/ipc-socket',
+    runtime_dir: '/run/x',
+    wayland: 'dominux-3-wayland',
+  })
   assert.equal(env.set.WAYLAND_DISPLAY, 'dominux-3-wayland')
   assert.equal(env.set.XDG_SESSION_TYPE, 'wayland')
   assert.equal(env.set.XDG_RUNTIME_DIR, '/run/x')

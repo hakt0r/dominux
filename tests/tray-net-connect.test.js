@@ -10,7 +10,7 @@ const WIRELESS = `${NM}.Device.Wireless`
 
 const nm = NM_PATH
 const device = (n) => `${NM_PATH}/Devices/${n}`
-const ap = (n) => `${NM_PATH}/AccessPoints/${n}`
+const ap = (n) => `${NM_PATH}/AccessPoint/${n}`
 const active = (n) => `${NM_PATH}/ActiveConnection/${n}`
 const profile = (n) => `${NM_PATH}/Settings/${n}`
 const ip4 = (n) => `${NM_PATH}/IP4Config/${n}`

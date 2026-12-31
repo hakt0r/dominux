@@ -1,4 +1,4 @@
-import { stat } from 'rt:io'
+import { env, stat } from 'rt:io'
 import { display_path, read_display } from '../display.js'
 import { load_greeter_assets } from './assets.js'
 import { key_event } from './keys.js'
@@ -10,6 +10,7 @@ import { load_sessions } from './sessions.js'
 import { default_sleep, exists, open_surface, socket_of_display, wait_for_socket } from './surface.js'
 import { load_users } from './users.js'
 import { as_false, the_error, the_null } from '../async.js'
+import { KEYRING_SECRET_ENV, write_secret } from '../../tools/session/keyring.js'
 const POLL_MS = 1
 const load_auth = () => import('rt:auth').catch(the_null)
 const available_of = (auth) => Promise.resolve().then(() => auth?.available?.()).catch(as_false)
@@ -21,14 +22,23 @@ const scale_of = async (value) => {
   const { milli } = await read_display(display_path())
   return Math.max(0.5, Math.round(milli) / 1000)
 }
+const save_keyring_secret = async (password) => {
+  const path = env(KEYRING_SECRET_ENV) ?? ''
+  if (path === '' || typeof password !== 'string' || password === '') return null
+  const saved = await write_secret(path, password)
+  if (saved instanceof Error) console.error(`dominux greeter: keyring secret: ${saved.message}`)
+  return saved
+}
 const verify_password = async ({ model, auth, draw }) => {
   const payload = begin_submit(model)
   if (payload === null) return null
   await draw()
+  const password = payload.password
   const reply = await Promise.resolve().then(() =>
-    auth.verify({ user: payload.user.name, password: payload.password, service: SERVICE })
+    auth.verify({ user: payload.user.name, password, service: SERVICE })
   ).catch(the_error)
   payload.password = ''
+  if (reply?.ok === true) await save_keyring_secret(password)
   const outcome = finish_submit(model, reply)
   if (outcome.result !== null) return outcome.result
   await draw()
