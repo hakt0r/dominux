@@ -37,6 +37,7 @@ export const create_menu_proxy = ({ registry, sni_menus, watcher_of }) => {
     on_change: (listener) => (typeof registry.on_change === 'function' ? registry.on_change(listener) : noop),
     refresh_one,
     needs_refresh,
+    notify: (id, options) => (typeof registry.notify === 'function' ? registry.notify(id, options) : false),
     async act(id, action, fields = null) {
       if (registry.has(id)) return registry.act(id, action, fields)
       const key = String(id)
@@ -46,6 +47,34 @@ export const create_menu_proxy = ({ registry, sni_menus, watcher_of }) => {
       if (selected instanceof Error || selected === false) return selected
       if (typeof watcher.menu_for === 'function') await refresh(key, watcher)
       return selected
+    },
+    act_tracked(id, action, fields = null) {
+      if (registry.has(id)) {
+        if (typeof registry.act_tracked === 'function') return registry.act_tracked(id, action, fields)
+        try {
+          const outcome = registry.act(id, action, fields)
+          if (outcome !== null && typeof outcome === 'object' && typeof outcome.then === 'function') {
+            return {
+              accepted: true,
+              done: Promise.resolve(outcome).then((result) => result !== false, () => false),
+            }
+          }
+          return { accepted: outcome !== false, done: Promise.resolve(outcome !== false) }
+        } catch (error) {
+          return { accepted: false, done: Promise.resolve(false) }
+        }
+      }
+      const watcher = watcher_of()
+      if (watcher === null) return { accepted: false, done: Promise.resolve(false) }
+      const done = Promise.resolve()
+        .then(() => watcher.select(String(id), action))
+        .then(async (selected) => {
+          if (selected instanceof Error || selected === false) return false
+          if (typeof watcher.menu_for === 'function') await refresh(String(id), watcher)
+          return true
+        })
+        .catch(() => false)
+      return { accepted: true, done }
     },
   })
 }

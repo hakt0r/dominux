@@ -1,9 +1,10 @@
 import { noop, the_error } from '../../async.js'
-import { create_refresher } from '../provider.js'
+import { create_change_signal, create_refresher } from '../provider.js'
 import { sleep } from '../sleep.js'
 import { system_bus } from '../system-bus.js'
 import { create_agent } from './agent.js'
 import { create_backend } from './backend.js'
+import { compare_devices } from './device.js'
 import { error_text } from './error.js'
 import { create_pairer } from './pairing.js'
 import { element_of, ICON_GLYPH, menu_of } from './menu.js'
@@ -16,6 +17,7 @@ const MORE_ACTION = /^bt:more:([0-9a-f:]{17})$/i
 const PAIR_INTENT = /^device:pair:([0-9a-f:]{17})$/i
 const named = (name, detail) => Object.assign(new Error(detail || name), { name })
 const address_of = (match) => match[1].toUpperCase()
+const same_desired = (left, right) => JSON.stringify(left) === JSON.stringify(right)
 export const create_bt = (options = {}) => {
   const interval = options.interval ?? INTERVAL
   const connect = options.connect ?? system_bus
@@ -34,8 +36,19 @@ export const create_bt = (options = {}) => {
   let known_open = false
   let dirty = false
   let pumping = false
+  const pending = new Map()
+  const signal = create_change_signal()
+  const notify = () => {
+    signal.notify()
+  }
   const mark_dirty = () => {
     dirty = true
+    signal.notify()
+  }
+  const finish_error = (error) => {
+    last_error = error_text(error)
+    mark_dirty()
+    return false
   }
   const on_prompt = (prompt) => {
     if (prompt === null) {
@@ -85,7 +98,7 @@ export const create_bt = (options = {}) => {
     }
     if (backend === null) {
       backend = create_backend({ bus, now: clock, on_change: mark_dirty })
-      pairer = create_pairer({ backend, now: clock, on_change: mark_dirty })
+      pairer = create_pairer({ backend, now: clock, on_change: on_pairer_change })
     }
     const ready = await backend.start()
     if (ready instanceof Error) {
@@ -109,6 +122,75 @@ export const create_bt = (options = {}) => {
     starting = null
     return result
   }
+  const link_target = (address) => `device:${String(address ?? '').toUpperCase()}:connect`
+  const pending_lookup = (kind, address = null) => {
+    if (address === null || address === undefined) return pending.get(kind) ?? null
+    const key = String(address).toUpperCase()
+    for (const entry of pending.values()) {
+      if (entry.address !== key) continue
+      if (kind === null || entry.kind === kind) return entry
+    }
+    return null
+  }
+  const clear_pending = (target) => {
+    if (!pending.delete(target)) return false
+    mark_dirty()
+    return true
+  }
+  const clear_link_pending = (address) => clear_pending(link_target(address))
+  const adapter_view = () => {
+    const base = backend === null ? null : backend.adapter()
+    if (base === null) return null
+    const power = pending.get('power') ?? null
+    const discoverable = pending.get('discoverable') ?? null
+    const scan = pending.get('scan') ?? null
+    const powered = power === null ? base.powered : power.desired.powered
+    const discovering = powered === false
+      ? false
+      : scan === null
+      ? base.discovering
+      : scan.desired.discovering
+    const visible = discoverable === null ? base.discoverable : discoverable.desired.discoverable
+    if (
+      powered === base.powered && discovering === base.discovering && visible === base.discoverable
+    ) return base
+    return { ...base, powered, discovering, discoverable: visible }
+  }
+  const device_view = (device) => {
+    let next = device
+    for (const entry of pending.values()) {
+      if (entry.address !== device.address) continue
+      if (entry.kind === 'trust') next = { ...next, trusted: entry.desired.trusted }
+      else if (entry.kind === 'rename') next = { ...next, name: entry.desired.alias, alias: entry.desired.alias }
+    }
+    return next
+  }
+  const devices_view = () => {
+    if (backend === null) return []
+    return backend.devices().map(device_view).sort(compare_devices)
+  }
+  const on_pairer_change = () => {
+    if (pairer !== null) {
+      for (const [target, entry] of [...pending]) {
+        if (entry.kind !== 'connect') continue
+        const job = pairer.status(entry.address)
+        if (job === null) {
+          pending.delete(target)
+          continue
+        }
+        if (job.done === true) {
+          pending.delete(target)
+          if (job.state === 'failed') last_error = error_text(job.error)
+          else if (job.state === 'connected') last_error = ''
+          continue
+        }
+        const detail = job.state === 'connecting' ? 'connecting' : job.state === 'pairing' ? 'pairing' : entry.detail
+        if (entry.detail !== detail) entry.detail = detail
+      }
+    }
+    dirty = true
+    notify()
+  }
   const progress_of = (address) => {
     const job = pairer === null ? null : pairer.status(address)
     if (job === null) return ''
@@ -116,47 +198,114 @@ export const create_bt = (options = {}) => {
   }
   const state = () => ({
     available: started,
-    adapter: backend === null ? null : backend.adapter(),
-    devices: backend === null ? [] : backend.devices(),
+    adapter: adapter_view(),
+    devices: devices_view(),
     dialog,
     error: last_error,
     best: backend === null ? null : backend.best_known(),
     context,
     known_open,
     progress: progress_of,
+    pending_entry: pending_lookup,
   })
-  const pair_intent = async (address) => {
-    context = ''
-    if (pairer === null) return named('org.bluez.Error.DoesNotExist', 'no Bluetooth backend')
-    const job = pairer.start(address)
-    if (job instanceof Error) return job
+  const run_operation = (options) => {
+    const { target, kind, address = null, desired = {}, detail = '', task } = options
+    const existing = pending.get(target)
+    if (existing !== undefined && same_desired(existing.desired, desired)) return Promise.resolve(true)
+    const entry = { target, kind, address, desired, detail }
+    pending.set(target, entry)
     mark_dirty()
-    await sleep(0)
-    return undefined
+    const finish = (result) => {
+      const latest = pending.get(target) === entry
+      if (latest) pending.delete(target)
+      if (latest) last_error = result instanceof Error ? error_text(result) : ''
+      mark_dirty()
+      return !(result instanceof Error)
+    }
+    const execution = () => {
+      if (backend !== null && started === true) return Promise.resolve().then(() => task(backend))
+      return Promise.resolve(ensure(clock())).then((ready) => {
+        if (backend === null) {
+          return ready instanceof Error ? ready : new Error('Bluetooth service unavailable')
+        }
+        return task(backend)
+      })
+    }
+    return Promise.resolve().then(execution).then(
+      (result) => finish(result instanceof Error ? result : null),
+      (reason) => finish(reason instanceof Error ? reason : new Error(String(reason))),
+    )
   }
-  const dismiss = async () => {
+  const pair_intent = (address) => {
+    const had_context = context !== ''
+    context = ''
+    if (pairer === null) {
+      return Promise.resolve(finish_error(named('org.bluez.Error.DoesNotExist', 'no Bluetooth backend')))
+    }
+    const key = String(address ?? '').toUpperCase()
+    const target = link_target(key)
+    if (pending.has(target)) {
+      if (had_context) mark_dirty()
+      return Promise.resolve(true)
+    }
+    const device = backend === null ? null : backend.device(key)
+    if (device === null) {
+      return Promise.resolve(finish_error(named('org.bluez.Error.DoesNotExist', `unknown device ${key}`)))
+    }
+    const detail = device.paired === true ? 'connecting' : 'pairing'
+    const entry = { target, kind: 'connect', address: key, desired: { paired: true }, detail }
+    pending.set(target, entry)
+    mark_dirty()
+    const job = pairer.start(key)
+    if (job instanceof Error) {
+      if (pending.get(target) === entry) pending.delete(target)
+      return Promise.resolve(finish_error(job))
+    }
+    last_error = ''
+    mark_dirty()
+    return sleep(0).then(() => true)
+  }
+  const dismiss = () => {
     context = ''
     const rejected = agent !== null && agent.reject('Cancelled')
     if (!rejected) dialog = null
-    if (backend !== null && backend.adapter()?.discovering === true) return backend.stop_discovery()
+    if (backend !== null && backend.adapter()?.discovering === true) {
+      try {
+        const stopping = backend.stop_discovery()
+        if (stopping !== null && stopping !== undefined && typeof stopping.catch === 'function') {
+          stopping.catch(noop)
+        }
+      } catch {
+        // Discovery stop runs in the background; dismissing must not wait for it.
+      }
+    }
+    mark_dirty()
     return undefined
   }
-  const submit_pair = async (fields) => {
+  const submit_pair = (fields) => {
     if (agent === null) return named('org.bluez.Error.Failed', 'no pairing agent')
     const name = dialog === null ? 'pin' : dialog.name
     const value = fields[name] ?? Object.values(fields)[0] ?? ''
     return agent.answer(value) ? undefined : named('org.bluez.Error.Rejected', 'invalid response')
   }
-  const submit_rename = async (fields) => {
+  const submit_rename = (fields) => {
     if (dialog === null || dialog.source !== 'ui') return undefined
     const alias = String(fields.alias ?? '').trim()
     if (alias === '') return undefined
-    const address = dialog.address
+    const address = String(dialog.address ?? '').toUpperCase()
     dialog = null
-    return backend.set_alias(address, alias)
+    mark_dirty()
+    return run_operation({
+      target: `device:${address}:rename`,
+      kind: 'rename',
+      address,
+      desired: { alias },
+      detail: 'renaming…',
+      task: (live) => live.set_alias(address, alias),
+    })
   }
   const open_rename = (address) => {
-    const device = backend.device(address)
+    const device = backend === null ? null : backend.device(address)
     if (device === null) return named('org.bluez.Error.DoesNotExist', `unknown device ${address}`)
     dialog = {
       kind: 'input',
@@ -170,76 +319,194 @@ export const create_bt = (options = {}) => {
       address: device.address,
       source: 'ui',
     }
+    mark_dirty()
     return undefined
   }
   const connect_best = () => {
-    const best = backend.best_known()
+    const best = backend === null ? null : backend.best_known()
     return best === null ? named('org.bluez.Error.DoesNotExist', 'no known device') : pair_intent(best.address)
   }
-  const device_action = async (verb, address) => {
+  const trust_action = (address) => {
+    const key = String(address).toUpperCase()
+    const device = backend === null ? null : backend.device(key)
+    if (device === null) return named('org.bluez.Error.DoesNotExist', `unknown device ${key}`)
+    const desired = { trusted: !device.trusted }
+    return run_operation({
+      target: `device:${key}:trust`,
+      kind: 'trust',
+      address: key,
+      desired,
+      detail: 'updating…',
+      task: (live) => live.set_trusted(key, desired.trusted),
+    })
+  }
+  const remove_action = (address) => {
+    const key = String(address).toUpperCase()
+    const device = backend === null ? null : backend.device(key)
+    if (device === null) return named('org.bluez.Error.DoesNotExist', `unknown device ${key}`)
+    pairer?.forget(key)
+    clear_link_pending(key)
+    return run_operation({
+      target: `device:${key}:remove`,
+      kind: 'remove',
+      address: key,
+      desired: { remove: true },
+      detail: 'removing…',
+      task: (live) => live.remove_device(key),
+    })
+  }
+  const disconnect_action = (address) => {
+    const key = String(address).toUpperCase()
+    const device = backend === null ? null : backend.device(key)
+    if (device === null) return named('org.bluez.Error.DoesNotExist', `unknown device ${key}`)
+    pairer?.forget(key)
+    clear_link_pending(key)
+    return run_operation({
+      target: `device:${key}:disconnect`,
+      kind: 'disconnect',
+      address: key,
+      desired: { connected: false },
+      detail: 'disconnecting…',
+      task: (live) => live.disconnect(key),
+    })
+  }
+  const device_action = (verb, address) => {
     if (verb === 'connect' || verb === 'pair') return pair_intent(address)
     if (verb === 'rename') return open_rename(address)
-    if (verb === 'trust') {
-      const device = backend.device(address)
-      if (device === null) return named('org.bluez.Error.DoesNotExist', `unknown device ${address}`)
-      return backend.set_trusted(address, !device.trusted)
-    }
-    if (verb === 'remove') {
-      pairer.forget(address)
-      return backend.remove_device(address)
-    }
-    pairer.forget(address)
-    return backend.disconnect(address)
+    if (verb === 'trust') return trust_action(address)
+    if (verb === 'remove') return remove_action(address)
+    return disconnect_action(address)
   }
-  const apply = async (text, fields) => {
+  const apply = (text, fields) => {
     if (text === 'nav:back') return dismiss()
     if (text === 'bt:pair-submit') return submit_pair(fields)
     if (text === 'bt:rename-submit') return submit_rename(fields)
     if (text === 'bt:dialog-close') {
       dialog = null
+      mark_dirty()
       return undefined
     }
     if (text === 'bt:back') {
       context = ''
+      mark_dirty()
       return undefined
     }
     if (text === 'bt:known') {
       known_open = !known_open
+      mark_dirty()
       return undefined
     }
     const more = text.match(MORE_ACTION)
     if (more !== null) {
       const address = address_of(more)
       context = context === address ? '' : address
+      mark_dirty()
       return undefined
     }
-    if (text === 'power:on') return backend.power(true, { pairable: true })
-    if (text === 'power:off') return backend.power(false)
-    if (text === 'discoverable:on') return backend.set_discoverable(true)
-    if (text === 'discoverable:off') return backend.set_discoverable(false)
-    if (text === 'scan:start') return backend.start_discovery()
-    if (text === 'scan:stop') return backend.stop_discovery()
+    if (text === 'power:on') {
+      return run_operation({
+        target: 'power',
+        kind: 'power',
+        desired: { powered: true },
+        detail: 'starting…',
+        task: (live) => live.power(true, { pairable: true }),
+      })
+    }
+    if (text === 'power:off') {
+      return run_operation({
+        target: 'power',
+        kind: 'power',
+        desired: { powered: false },
+        detail: 'stopping…',
+        task: (live) => live.power(false),
+      })
+    }
+    if (text === 'discoverable:on') {
+      return run_operation({
+        target: 'discoverable',
+        kind: 'discoverable',
+        desired: { discoverable: true },
+        detail: 'updating…',
+        task: (live) => live.set_discoverable(true),
+      })
+    }
+    if (text === 'discoverable:off') {
+      return run_operation({
+        target: 'discoverable',
+        kind: 'discoverable',
+        desired: { discoverable: false },
+        detail: 'updating…',
+        task: (live) => live.set_discoverable(false),
+      })
+    }
+    if (text === 'scan:start') {
+      return run_operation({
+        target: 'scan',
+        kind: 'scan',
+        desired: { discovering: true },
+        detail: 'starting…',
+        task: (live) => live.start_discovery(),
+      })
+    }
+    if (text === 'scan:stop') {
+      return run_operation({
+        target: 'scan',
+        kind: 'scan',
+        desired: { discovering: false },
+        detail: 'stopping…',
+        task: (live) => live.stop_discovery(),
+      })
+    }
     if (text === 'connect:best') return connect_best()
     if (text === 'connect:all') {
       return Promise.all(
-        backend.devices().filter((device) => device.paired && !device.connected).map((device) =>
+        devices_view().filter((device) => device.paired && !device.connected).map((device) =>
           pair_intent(device.address)
         ),
-      )
+      ).then((results) => results.every((result) => result !== false))
     }
     const intent = text.match(PAIR_INTENT)
     if (intent !== null) return pair_intent(address_of(intent))
     const match = text.match(DEVICE_ACTION)
     return match === null ? null : device_action(match[2], address_of(match))
   }
-  const act = async (action, fields = {}) => {
-    await ensure(clock())
-    if (backend === null) return false
-    const result = await apply(String(action ?? ''), fields ?? {})
-    if (result !== null && result !== undefined) {
-      last_error = result instanceof Error ? error_text(result) : ''
+  const to_bool = (result) => {
+    if (result instanceof Error) return Promise.resolve(finish_error(result))
+    if (result !== null && typeof result === 'object' && typeof result.then === 'function') {
+      return Promise.resolve(result).then(
+        (value) => {
+          if (value instanceof Error) return finish_error(value)
+          return value !== false
+        },
+        (reason) => finish_error(reason instanceof Error ? reason : new Error(String(reason))),
+      )
     }
-    return result !== null
+    if (result === null) return Promise.resolve(false)
+    if (last_error !== '') {
+      last_error = ''
+      mark_dirty()
+    }
+    return Promise.resolve(true)
+  }
+  const act = (action, fields = {}) => {
+    const text = String(action ?? '')
+    const safe = fields ?? {}
+    if (backend === null || started === false) {
+      return Promise.resolve()
+        .then(() => ensure(clock()))
+        .then((ready) => {
+          if (backend === null || started === false) {
+            return ready instanceof Error ? finish_error(ready) : false
+          }
+          return to_bool(apply(text, safe))
+        })
+        .catch((error) => finish_error(error instanceof Error ? error : new Error(String(error))))
+    }
+    try {
+      return to_bool(apply(text, safe))
+    } catch (error) {
+      return Promise.resolve(finish_error(error instanceof Error ? error : new Error(String(error))))
+    }
   }
   const load = async (now) => {
     await ensure(now)
@@ -268,5 +535,6 @@ export const create_bt = (options = {}) => {
     element: () => element_of(state()),
     menu: () => menu_of(state()),
     act,
+    on_change: signal.on_change,
   })
 }

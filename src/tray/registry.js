@@ -29,6 +29,44 @@ export const create_registry = (providers = []) => {
     const results = await poll(now)
     return results.filter((result) => result instanceof Error).length
   }
+  for (const provider of list) {
+    if (typeof provider.on_change !== 'function') continue
+    try {
+      provider.on_change(() => announce(provider))
+    } catch (error) {
+      console.error('dominux tray: provider change subscription failed', error?.message ?? error)
+    }
+  }
+  const start_act = (id, action, fields) => {
+    const provider = by_id.get(String(id))
+    if (provider === undefined) return { accepted: false, done: Promise.resolve(false) }
+    let outcome
+    try {
+      outcome = provider.act(action, fields)
+    } catch (error) {
+      announce(provider)
+      return { accepted: false, done: Promise.resolve(false) }
+    }
+    if (outcome !== null && typeof outcome === 'object' && typeof outcome.then === 'function') {
+      // State mutated before the first await is visible immediately; announce again
+      // when the provider settles so completion clears optimistic state.
+      announce(provider)
+      const done = Promise.resolve(outcome).then(
+        (result) => {
+          announce(provider)
+          return result !== false && !(result instanceof Error)
+        },
+        () => {
+          announce(provider)
+          return false
+        },
+      )
+      return { accepted: true, done }
+    }
+    announce(provider)
+    const ok = outcome !== false && !(outcome instanceof Error)
+    return { accepted: ok, done: Promise.resolve(ok) }
+  }
   return Object.freeze({
     list,
     get size() {
@@ -49,12 +87,20 @@ export const create_registry = (providers = []) => {
       await refresh_of(provider, now, true)
       return true
     },
-    async act(id, action, fields = null) {
+    act(id, action, fields = null) {
+      return start_act(id, action, fields).accepted
+    },
+    act_tracked(id, action, fields = null) {
+      return start_act(id, action, fields)
+    },
+    notify(id, options = {}) {
       const provider = by_id.get(String(id))
       if (provider === undefined) return false
-      const result = await provider.act(action, fields)
       announce(provider)
-      return result
+      if (options.refresh === true) {
+        Promise.resolve().then(() => refresh_of(provider, Date.now(), true)).catch(noop)
+      }
+      return true
     },
     on_change(listener) {
       listeners.add(listener)

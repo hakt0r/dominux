@@ -58,6 +58,12 @@ const page = ({ ratio = 1, hit = null } = {}) => {
   return { sent, window, document }
 }
 
+const without_id = (message) => {
+  const copy = { ...message }
+  delete copy.action_id
+  return copy
+}
+
 test('pressing a row emits its action and physical coordinates are scaled', () => {
   const seen = []
   const { sent, window } = page({
@@ -69,7 +75,8 @@ test('pressing a row emits its action and physical coordinates are scaled', () =
   })
   window.__dominux_hit(240, 160, 'press')
   assert.deepEqual(seen, [[120, 80]])
-  assert.deepEqual(sent, [{ type: 'action', action: 'toggle', fields: {} }])
+  assert.deepEqual(sent.map(without_id), [{ type: 'action', action: 'toggle', fields: {} }])
+  assert.equal(typeof sent[0].action_id, 'string')
 })
 
 test('a press that misses every action sends nothing and never dismisses', () => {
@@ -100,7 +107,7 @@ test('a click on a slider sets the pointer value once on release', () => {
   assert.equal(fill.style.width, '75%')
   assert.deepEqual(sent, [])
   window.__dominux_hit(150, 20, 'release')
-  assert.deepEqual(sent, [{ type: 'action', action: 'audio:volume-set:75', fields: {} }])
+  assert.deepEqual(sent.map(without_id), [{ type: 'action', action: 'audio:volume-set:75', fields: {} }])
 })
 
 test('dragging a slider paints live and sends the released value once', () => {
@@ -113,7 +120,7 @@ test('dragging a slider paints live and sends the released value once', () => {
   assert.deepEqual(sent, [])
   window.__dominux_hit(180, 20, 'release')
   assert.equal(fill.style.width, '90%')
-  assert.deepEqual(sent, [{ type: 'action', action: 'audio:volume-set:90', fields: {} }])
+  assert.deepEqual(sent.map(without_id), [{ type: 'action', action: 'audio:volume-set:90', fields: {} }])
 })
 
 test('drags outside a held press do not move a slider or send', () => {

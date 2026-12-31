@@ -52,6 +52,15 @@ await test('nested inherit requires an alive host contract', () => {
   const by_socket = resolve('audio', { nested: true, sockets: new Set(['pipewire-0']) })
   assert.equal(by_socket.mode, MODES.INHERIT)
   assert.equal(by_socket.host, 'socket')
+  const host_stack = resolve('audio', { nested: false, sockets: new Set(['pipewire-0']) })
+  assert.equal(host_stack.mode, MODES.INHERIT)
+  assert.equal(host_stack.host, 'socket')
+  const forced_system = resolve('audio', {
+    sockets: new Set(['pipewire-0']),
+    services: { audio: 'system' },
+    binaries: new Set(['pipewire']),
+  })
+  assert.equal(forced_system.mode, MODES.SYSTEM)
   const not_nested = resolve('dbus', { nested: false, env: { DBUS_SESSION_BUS_ADDRESS: 'unix:path=/host/bus' } })
   assert.notEqual(not_nested.mode, MODES.INHERIT)
   assert.equal(not_nested.mode, MODES.BUILTIN)

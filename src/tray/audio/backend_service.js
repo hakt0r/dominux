@@ -4,6 +4,8 @@ import { service_socket_path } from './service_env.js'
 import { node_target, port_direction, snapshot_of_response } from './service_snapshot.js'
 import { normalize_levels } from './state.js'
 export { service_socket_path } from './service_env.js'
+// Every control request (snapshot, action or levels) uses the same 2 s reply
+// timeout; actions are prioritised ahead of queued periodic snapshots.
 const DEFAULT_TIMEOUT_MS = 2000
 const DEFAULT_RETRY_MS = 250
 const MAX_RETRY_MS = 30_000
@@ -19,6 +21,19 @@ export const create_service_backend = (options = {}) => {
   let failures = 0
   let next_attempt = 0
   let last_error = null
+  let pending_actions = 0
+  let polling = null
+  const change_listeners = new Set()
+  if (typeof options.on_change === 'function') change_listeners.add(options.on_change)
+  const emit_change = (snapshot) => {
+    for (const listener of [...change_listeners]) {
+      try {
+        listener(snapshot)
+      } catch (error) {
+        console.error('dominux audio: change listener failed', error?.message ?? error)
+      }
+    }
+  }
   const adopt = (snapshot) => {
     if (snapshot === null) return
     latest = snapshot
@@ -28,7 +43,12 @@ export const create_service_backend = (options = {}) => {
     path,
     connect: options.connect,
     timeout_ms,
-    on_push: (message) => adopt(snapshot_of_response(message)),
+    on_push: (message) => {
+      const snapshot = snapshot_of_response(message)
+      if (snapshot === null) return
+      adopt(snapshot)
+      emit_change(snapshot)
+    },
   })
   const delay_of = () => Math.min(max_retry_ms, retry_ms * 2 ** failures)
   const fail_connect = (error) => {
@@ -60,21 +80,32 @@ export const create_service_backend = (options = {}) => {
     last_error = null
     return null
   }
-  const request = async (op, params) => {
+  const request = async (op, params, request_options = {}) => {
     const failure = await open()
     if (failure instanceof Error) return failure
-    const response = await client.request(op, params).catch(the_error)
+    const response = await client.request(op, params, request_options).catch(the_error)
     if (response instanceof Error) return response.transport === true ? drop(response) : response
     adopt(snapshot_of_response(response))
     return response
   }
   const poll = async () => {
-    const response = await request('snapshot')
-    if (response instanceof Error) return response
-    const snapshot = snapshot_of_response(response)
-    if (snapshot === null) return new Error('audio: invalid snapshot response')
-    adopt(snapshot)
-    return snapshot
+    if (polling !== null) return polling
+    // A periodic snapshot must not starve or queue behind a user action; skip it
+    // while an action is in flight and rely on the next tick / push update.
+    if (pending_actions > 0) return latest
+    const task = (async () => {
+      const response = await request('snapshot', undefined, { priority: 'normal', coalesce: true })
+      if (response instanceof Error) return response
+      const snapshot = snapshot_of_response(response)
+      if (snapshot === null) return new Error('audio: invalid snapshot response')
+      adopt(snapshot)
+      return snapshot
+    })()
+    const wrapped = task.finally(() => {
+      if (polling === wrapped) polling = null
+    })
+    polling = wrapped
+    return wrapped
   }
   const reconcile = async () => client.connected() === true ? null : open()
   const readLevels = async () => {
@@ -94,8 +125,13 @@ export const create_service_backend = (options = {}) => {
     return target === null ? new Error(`audio: unsupported node: ${id}`) : target
   }
   const action = async (op, params) => {
-    const response = await request(op, params)
-    return response instanceof Error ? response : null
+    pending_actions += 1
+    try {
+      const response = await request(op, params, { priority: 'high' })
+      return response instanceof Error ? response : null
+    } finally {
+      pending_actions -= 1
+    }
   }
   const with_target = async (id, op, fields) => {
     const target = target_of(id)
@@ -127,6 +163,11 @@ export const create_service_backend = (options = {}) => {
     poll,
     reconcile,
     close,
+    on_change(listener) {
+      if (typeof listener !== 'function') return noop
+      change_listeners.add(listener)
+      return () => change_listeners.delete(listener)
+    },
     readLevels,
     set_default,
     set_volume,

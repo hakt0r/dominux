@@ -1,93 +1,129 @@
 import { clamp_percent, volume_of } from './scale.js'
-import { default_sink, default_source } from './state.js'
-const failed = (state, message) => ({ state, error: new Error(message) })
-const with_node = (state, id, patch) => ({
-  ...state,
-  nodes: state.nodes.map((node) => (node.id === id ? { ...node, ...patch } : node)),
-})
-const with_volume = (state, id, percent) => {
-  const next = clamp_percent(percent)
-  return with_node(state, id, { volume: volume_of(next), percent: next })
-}
-const with_profile = (state, id, profile) => ({
-  ...state,
-  devices: state.devices.map((device) => (device.id === id ? { ...device, profile } : device)),
-})
-const with_port = (state, id, port) => ({
-  ...state,
-  devices: state.devices.map((device) => {
-    if (device.id !== id) return device
-    const ports = device.ports.map((entry) => ({
-      ...entry,
-      active: entry.direction === port.direction ? entry.index === port.index : entry.active,
-    }))
-    return { ...device, ports }
-  }),
-})
+import { default_sink, default_source, patch_state } from './state.js'
+const fail = (message) => new Error(message)
 const node_by_id = (state, id) => state.nodes.find((node) => node.id === id) ?? null
 const device_by_id = (state, id) => state.devices.find((device) => device.id === id) ?? null
-const select_default = async (state, client, id, source) => {
-  const kind = source ? 'source' : 'sink'
-  const node = node_by_id(state, id)
-  if (node === null || node.kind !== kind) return failed(state, `no such ${kind}: ${id}`)
-  const error = await client.set_default(node.name, source)
-  return error === null ? { state: { ...state, [kind]: node.name }, error } : { state, error }
-}
-const toggle_mute = async (state, client, target) => {
-  const node = target === 'source' ? default_source(state) : default_sink(state)
-  if (node === null) return failed(state, `no default ${target}`)
-  const mute = !node.mute
-  const error = await client.set_mute(node.id, mute)
-  return error === null ? { state: with_node(state, node.id, { mute }), error } : { state, error }
-}
-const set_volume = async (state, client, node, percent) => {
-  const next = clamp_percent(percent)
-  const error = await client.set_volume(node.id, volume_of(next))
-  return error === null ? { state: with_volume(state, node.id, next), error } : { state, error }
-}
-const device_volume = async (state, client, parsed) => {
-  const node = parsed.target === 'source' ? default_source(state) : default_sink(state)
-  if (node === null) return failed(state, `no default ${parsed.target}`)
-  return set_volume(state, client, node, parsed.percent)
-}
-const stream_action = async (state, client, parsed) => {
+const default_node = (state, target) => (target === 'source' ? default_source(state) : default_sink(state))
+const stream_action = (state, parsed) => {
   const node = node_by_id(state, parsed.id)
-  if (node === null || node.stream !== true) return failed(state, `no such stream: ${parsed.id}`)
+  if (node === null || node.stream !== true) return fail(`no such stream: ${parsed.id}`)
   if (parsed.kind === 'stream-mute') {
     const mute = !node.mute
-    const error = await client.set_mute(node.id, mute)
-    return error === null ? { state: with_node(state, node.id, { mute }), error } : { state, error }
+    return {
+      type: 'mute',
+      target: `mute:${node.id}`,
+      node: node.id,
+      desired: { mute },
+      patch: { type: 'mute', id: node.id, mute },
+      call: (client) => client.set_mute(node.id, mute),
+    }
   }
-  return set_volume(state, client, node, parsed.percent)
+  const percent = clamp_percent(parsed.percent)
+  return {
+    type: 'volume',
+    target: `volume:${node.id}`,
+    node: node.id,
+    coalesce: `volume:${node.id}`,
+    desired: { percent },
+    patch: { type: 'volume', id: node.id, volume: volume_of(percent), percent },
+    call: (client) => client.set_volume(node.id, volume_of(percent)),
+  }
 }
-const profile_action = async (state, client, parsed) => {
+const device_volume = (state, parsed) => {
+  const node = default_node(state, parsed.target)
+  if (node === null) return fail(`no default ${parsed.target}`)
+  const percent = clamp_percent(parsed.percent)
+  return {
+    type: 'volume',
+    target: `volume:${node.id}`,
+    node: node.id,
+    coalesce: `volume:${node.id}`,
+    desired: { percent },
+    patch: { type: 'volume', id: node.id, volume: volume_of(percent), percent },
+    call: (client) => client.set_volume(node.id, volume_of(percent)),
+  }
+}
+const toggle_mute = (state, parsed) => {
+  const node = default_node(state, parsed.target)
+  if (node === null) return fail(`no default ${parsed.target}`)
+  const mute = !node.mute
+  return {
+    type: 'mute',
+    target: `mute:${node.id}`,
+    node: node.id,
+    desired: { mute },
+    patch: { type: 'mute', id: node.id, mute },
+    call: (client) => client.set_mute(node.id, mute),
+  }
+}
+const select_default = (state, parsed) => {
+  const source = parsed.kind === 'source'
+  const kind = source ? 'source' : 'sink'
+  const node = node_by_id(state, parsed.id)
+  if (node === null || node.kind !== kind) return fail(`no such ${kind}: ${parsed.id}`)
+  return {
+    type: 'default',
+    target: `default:${kind}`,
+    default_kind: kind,
+    node: node.id,
+    desired: { name: node.name },
+    patch: { type: 'default', target: kind, name: node.name },
+    call: (client) => client.set_default(node.name, source),
+  }
+}
+const profile_action = (state, parsed) => {
   const device = device_by_id(state, parsed.device)
-  if (device === null) return failed(state, `no such device: ${parsed.device}`)
+  if (device === null) return fail(`no such device: ${parsed.device}`)
   if (!device.profiles.some((entry) => entry.index === parsed.profile)) {
-    return failed(state, `no such profile: ${parsed.profile}`)
+    return fail(`no such profile: ${parsed.profile}`)
   }
-  const error = await client.set_profile(device.id, parsed.profile)
-  return error === null ? { state: with_profile(state, device.id, parsed.profile), error } : { state, error }
+  return {
+    type: 'profile',
+    target: `profile:${device.id}`,
+    device: device.id,
+    desired: { profile: parsed.profile },
+    patch: { type: 'profile', device: device.id, profile: parsed.profile },
+    call: (client) => client.set_profile(device.id, parsed.profile),
+  }
 }
-const port_action = async (state, client, parsed) => {
+const port_action = (state, parsed) => {
   const device = device_by_id(state, parsed.device)
-  if (device === null) return failed(state, `no such device: ${parsed.device}`)
+  if (device === null) return fail(`no such device: ${parsed.device}`)
   const port = device.ports.find((entry) => entry.index === parsed.index) ?? null
-  if (port === null) return failed(state, `no such port: ${parsed.index}`)
-  const error = await client.set_port(device.id, port.index)
-  return error === null ? { state: with_port(state, device.id, port), error } : { state, error }
+  if (port === null) return fail(`no such port: ${parsed.index}`)
+  return {
+    type: 'port',
+    target: `port:${device.id}`,
+    device: device.id,
+    desired: { index: port.index },
+    patch: { type: 'port', device: device.id, direction: port.direction, index: port.index },
+    call: (client) => client.set_port(device.id, port.index),
+  }
 }
-const HANDLERS = {
-  sink: (state, client, parsed) => select_default(state, client, parsed.id, false),
-  source: (state, client, parsed) => select_default(state, client, parsed.id, true),
-  mute: (state, client, parsed) => toggle_mute(state, client, parsed.target),
+const PLANNERS = {
+  sink: select_default,
+  source: select_default,
+  mute: toggle_mute,
   'volume-set': device_volume,
   'stream-mute': stream_action,
   'stream-volume-set': stream_action,
   profile: profile_action,
   port: port_action,
 }
+// Plan a parsed action against the current view state. Returns either an Error
+// with the user-facing message or a descriptor whose optimistic patch can be
+// applied synchronously before the backend call starts.
+export const plan_action = (parsed, state) => {
+  const planner = PLANNERS[parsed.kind]
+  return planner === undefined ? fail(`unknown action: ${parsed.kind}`) : planner(state, parsed)
+}
+// Compatibility helper for callers that still want a one-shot perform.
 export const perform = async (parsed, state, client) => {
-  const handler = HANDLERS[parsed.kind]
-  return handler === undefined ? failed(state, `unknown action: ${parsed.kind}`) : handler(state, client, parsed)
+  const plan = plan_action(parsed, state)
+  if (plan instanceof Error) return { state, error: plan }
+  const error = await Promise.resolve().then(() => plan.call(client)).catch((reason) =>
+    reason instanceof Error ? reason : new Error(String(reason))
+  )
+  if (error instanceof Error) return { state, error }
+  return { state: patch_state(state, plan.patch), error: null }
 }

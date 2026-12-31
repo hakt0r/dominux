@@ -3,6 +3,7 @@
 
 import { assert, test } from 'test:runner'
 import { create_service_backend } from '../src/tray/audio/backend_service.js'
+import { create_control_client } from '../src/tray/audio/service_socket.js'
 import { create_audio } from '../src/tray/audio/index.js'
 import { normalize_state } from '../src/tray/audio/state.js'
 
@@ -383,4 +384,75 @@ test('unknown actions return false and a sunk service degrades the provider with
   now = 100
   await provider.refresh(3000)
   assert.equal(provider.element().text, '󰕾')
+})
+
+test('snapshot pushes notify change listeners so providers can force a refresh', async () => {
+  const pushed = { ...BUILTIN_SNAPSHOT, levels: { sink: [0.8, 0.7], source: [0.2, 0.3] } }
+  const events = []
+  const { backend, state } = backend_of((request) => {
+    if (request.op === 'set_mute') {
+      state.push({ type: 'snapshot', state: pushed })
+      return { ok: true }
+    }
+    return { ok: true, state: BUILTIN_SNAPSHOT }
+  })
+  const seen = []
+  const off = backend.on_change((snapshot) => seen.push(snapshot))
+  await backend.poll()
+  assert.equal(await backend.set_mute(0, true), null)
+  assert.equal(seen.length, 1)
+  assert.deepEqual(seen[0].levels, { sink: [0.8, 0.7], source: [0.2, 0.3] })
+  assert.deepEqual(await backend.readLevels(), { sink: [0.8, 0.7], source: [0.2, 0.3] })
+  off()
+  state.push({ type: 'snapshot', state: pushed })
+  await Promise.resolve()
+  assert.equal(seen.length, 1, 'unsubscribed listeners are not called')
+})
+
+test('the backend skips a periodic snapshot while an action is in flight', async () => {
+  let now = 0
+  const fixture = make_connection(() => ({ ok: true, state: BUILTIN_SNAPSHOT }))
+  const backend = create_service_backend({
+    socket: '/tmp/audio.sock',
+    connect: async () => fixture.connection,
+    now: () => now,
+  })
+  await backend.poll()
+  const before = fixture.requests.length
+  let release = null
+  const original_send = fixture.connection.send
+  fixture.connection.send = async (bytes) => {
+    const request = JSON.parse(decoder.decode(bytes).replace(/\n$/, ''))
+    if (request.op === 'set_mute') {
+      fixture.requests.push(request)
+      await new Promise((resolve) => {
+        release = resolve
+      })
+      fixture.state.push({ ok: true })
+      return bytes.length
+    }
+    return original_send(bytes)
+  }
+  const acting = backend.set_mute(0, true)
+  for (let step = 0; step < 12; step += 1) await Promise.resolve()
+  assert.equal(typeof release, 'function', 'the action reached the socket')
+  const snapshot = await backend.poll()
+  assert.equal(fixture.requests.length, before + 1, 'no periodic snapshot was queued behind the action')
+  assert.equal(snapshot.sink, 'alsa_output.dummy.analog-stereo')
+  release()
+  assert.equal(await acting, null)
+})
+
+test('high-priority action requests are sent ahead of queued snapshots', async () => {
+  const fixture = make_connection(() => ({ ok: true }))
+  const client = create_control_client({
+    path: '/tmp/audio.sock',
+    connect: async () => fixture.connection,
+  })
+  assert.equal(await client.open(), null)
+  const snapshot = client.request('snapshot')
+  const action = client.request('set_mute', { mute: true }, { priority: 'high' })
+  await Promise.all([snapshot, action])
+  assert.deepEqual(fixture.requests.map((request) => request.op), ['set_mute', 'snapshot'])
+  await client.close()
 })

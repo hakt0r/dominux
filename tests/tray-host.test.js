@@ -169,6 +169,7 @@ test('an action re-render updates in place without prefetching again', async () 
   const before = kind_calls(popup, 'prefetch').length
   popup.inbox.push({ type: 'action', action: 'toggle' })
   await host.poll()
+  for (let step = 0; step < 24; step += 1) await Promise.resolve()
   assert.ok(kind_calls(popup, 'update').length >= 1)
   assert.equal(kind_calls(popup, 'prefetch').length, before)
 })

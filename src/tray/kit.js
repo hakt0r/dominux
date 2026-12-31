@@ -131,6 +131,7 @@ const row_html = (entry) => {
   const classes = ['row', `kind-${entry.kind}`, `tone-${entry.tone}`]
   if (entry.checked === true) classes.push('is-on')
   if (entry.disabled) classes.push('is-off')
+  if (entry.pending === true) classes.push('is-pending')
   const has_submenu = Array.isArray(entry.submenu) && entry.submenu.length > 0
   if (has_submenu) classes.push('has-submenu')
   const action = has_submenu && String(entry.action ?? '').startsWith('menu:')
@@ -153,6 +154,8 @@ const row_html = (entry) => {
     'aria-checked': entry.kind === 'slider' ? undefined : entry.checked,
     'aria-label': entry.accessible,
     'data-disabled': entry.disabled === true ? 'true' : undefined,
+    'data-pending': entry.pending === true ? 'true' : undefined,
+    'aria-busy': entry.pending === true ? 'true' : undefined,
     'data-submenu': has_submenu ? 'true' : undefined,
   }
   if (entry.kind === 'slider') return `<div class="${classes.join(' ')}"${attributes(common)}>${inner}</div>`
@@ -189,7 +192,7 @@ const header_html = (model) =>
     text_html(model.title, model.subtitle)
   }<button type="button" class="close" data-action="__dismiss" aria-label="Close">✕</button></header>`
 export const render_menu = (model) =>
-  `<div class="menu" role="menu">${header_html(model)}<main>${model.sections.map(section_html).join('')}</main></div>`
+  `<div class="menu" role="menu">${header_html(model)}<main>${model.sections.map(section_html).join('')}</main><div class="status" role="status" aria-live="polite" aria-atomic="true" data-status></div></div>`
 export const theme_vars = (theme) =>
   Object.entries({ ...DEFAULT_THEME, ...theme })
     .map(([name, value]) => `--${name}:${escape_html(value)};`).join('')
@@ -299,22 +302,48 @@ section[data-fields]{gap:10px;padding:8px}
 .field input:focus,.field select:focus{border-color:var(--accent);outline:none;box-shadow:0 0 0 2px color-mix(in srgb,var(--accent) 22%,transparent)}
 .field input::placeholder{color:var(--dim)}
 .fd{color:var(--dim);font-size:10.5px;line-height:1.3}
-@media (prefers-reduced-motion:reduce){.row,.mk.switch,.mk.switch i,.close,.more,.ico-btn{transition:none}}
+.row[data-pending="true"],.row.is-pending{position:relative;background:color-mix(in srgb,var(--accent) 7%,transparent);animation:dominus-pulse 1.1s ease-in-out infinite}
+.row[data-pending="true"]::after,.row.is-pending::after{content:"";flex:none;width:12px;height:12px;border-radius:50%;border:2px solid color-mix(in srgb,var(--accent) 35%,transparent);border-top-color:var(--accent);animation:dominus-spin .75s linear infinite}
+.row[data-pending="true"] .txt,.row.is-pending .txt{opacity:.72}
+.track.slider[data-pending="true"] i{opacity:.72}
+.status{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
+@keyframes dominus-spin{to{transform:rotate(360deg)}}
+@keyframes dominus-pulse{50%{background:color-mix(in srgb,var(--accent) 12%,transparent)}}
+@media (prefers-reduced-motion:reduce){.row,.mk.switch,.mk.switch i,.close,.more,.ico-btn,.track.slider i{transition:none}.row[data-pending="true"],.row.is-pending,.row[data-pending="true"]::after,.row.is-pending::after{animation:none}.row[data-pending="true"],.row.is-pending{background:color-mix(in srgb,var(--accent) 9%,transparent)}.row[data-pending="true"]::after,.row.is-pending::after{border-color:var(--accent);opacity:.85}}
 `
 const CLIENT = `
-const send = (message) => { const bridge = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.dominux; const seq = window.__dominux_seq; const body = JSON.stringify(seq === undefined ? message : { ...message, seq }); if (bridge) bridge.postMessage(body); else if (window.dominux_send) window.dominux_send(body) }
+let action_counter = 0
+const next_action_id = () => { action_counter += 1; const menu = window.__dominux_menu === undefined ? '' : String(window.__dominux_menu); const seq = window.__dominux_seq === undefined ? 0 : window.__dominux_seq; return (menu === '' ? 'a' : menu) + ':' + seq + ':' + action_counter }
+const send = (message) => { const bridge = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.dominux; const envelope = {}; if (window.__dominux_seq !== undefined) envelope.seq = window.__dominux_seq; if (window.__dominux_menu !== undefined) envelope.menu = window.__dominux_menu; if (message.type === 'action' && message.action_id === undefined) envelope.action_id = next_action_id(); const body = JSON.stringify({ ...message, ...envelope }); if (bridge) bridge.postMessage(body); else if (window.dominux_send) window.dominux_send(body) }
 const fields_of = (row) => { const scope = typeof row.closest === 'function' ? row.closest('section[data-fields]') : null; const fields = {}; if (scope === null) return fields; for (const field of scope.querySelectorAll('[data-field]')) fields[field.dataset.field] = field.value; return fields }
 const disabled = (node) => node !== null && node.dataset !== undefined && node.dataset.disabled === 'true'
-const activate = (row) => { if (disabled(row)) return; send({ type: 'action', action: row.dataset.action, fields: fields_of(row) }) }
-const target_of = (event) => event.target === null || event.target === undefined ? null : event.target.closest('[data-action]')
 const closest_of = (node, selector) => node !== null && node !== undefined && typeof node.closest === 'function' ? node.closest(selector) : null
+const status_node = () => typeof document.querySelector === 'function' ? (document.querySelector('[data-status]') || document.querySelector('.status')) : null
+const set_status = (text) => { const node = status_node(); if (node === null || node === undefined) return; if ('textContent' in node) node.textContent = text; else node.innerText = text }
+const storage = () => { try { return window.sessionStorage || window.localStorage || null } catch (error) { return null } }
+const storage_get = (key) => { try { const store = storage(); return store !== null && typeof store.getItem === 'function' ? store.getItem(key) : null } catch (error) { return null } }
+const storage_set = (key, value) => { try { const store = storage(); if (store !== null && typeof store.setItem === 'function') store.setItem(key, value) } catch (error) {} }
+const menu_key_of = () => String(window.__dominux_menu === undefined ? '' : window.__dominux_menu)
+const focus_key = () => 'dominux:tray:focus:' + menu_key_of()
+const scroll_key = () => 'dominux:tray:scroll:' + menu_key_of()
+const pending_rows = new Map()
+const pending_keys = new Set()
+const row_key = (row) => row !== null && row !== undefined && row.dataset !== undefined ? String(row.dataset.action || '') : ''
+const row_pending = (row) => row !== null && row !== undefined && ((row.dataset !== undefined && row.dataset.pending === 'true') || (row.classList !== undefined && typeof row.classList.contains === 'function' && row.classList.contains('is-pending')) || pending_keys.has(row_key(row)))
+const remember_focus = (element) => { const node = element === undefined ? document.activeElement : element; if (node === null || node === undefined) return; const row = closest_of(node, '[data-action]'); const action = row !== null && row.dataset !== undefined ? String(row.dataset.action || '') : node.dataset !== undefined ? String(node.dataset.action || '') : ''; if (action === '') return; storage_set(focus_key(), action) }
+const clear_pending = (action_id, ok) => { const entry = pending_rows.get(action_id); if (entry === undefined) { if (ok === false) set_status('Action failed'); return false } pending_rows.delete(action_id); if (entry.key !== '') pending_keys.delete(entry.key); if (entry.timer !== undefined && typeof clearTimeout === 'function') clearTimeout(entry.timer); const row = entry.row; if (row.dataset !== undefined) { if (entry.previous === undefined) delete row.dataset.pending; else row.dataset.pending = entry.previous } if (typeof row.removeAttribute === 'function') { row.removeAttribute('data-pending'); row.removeAttribute('aria-busy') } else if (typeof row.setAttribute === 'function' && entry.previous === undefined) { row.setAttribute('aria-busy', 'false') } if (row.classList !== undefined && typeof row.classList.remove === 'function') row.classList.remove('is-pending'); set_status(ok === false ? 'Action failed' : ''); return true }
+const mark_pending = (row, action_id) => { if (row === null || row === undefined) return; const key = row_key(row); if (key !== '') pending_keys.add(key); const previous = row.dataset === undefined ? undefined : row.dataset.pending; if (row.dataset !== undefined) row.dataset.pending = 'true'; if (typeof row.setAttribute === 'function') { row.setAttribute('data-pending', 'true'); row.setAttribute('aria-busy', 'true') } if (row.classList !== undefined && typeof row.classList.add === 'function') row.classList.add('is-pending'); const timer = typeof setTimeout === 'function' ? setTimeout(() => { clear_pending(action_id, true) }, 15000) : undefined; pending_rows.set(action_id, { row, key, previous, timer }); set_status('Working…') }
+window.__dominux_action_done = (action_id, ok) => clear_pending(String(action_id === undefined || action_id === null ? '' : action_id), ok !== false)
+window.__dominux_clear_pending = () => { for (const id of [...pending_rows.keys()]) clear_pending(id, true) }
+const activate = (row) => { if (row === null || row === undefined || disabled(row)) return false; if (row_pending(row)) return false; remember_focus(row); const action_id = next_action_id(); mark_pending(row, action_id); send({ type: 'action', action: row.dataset.action, fields: fields_of(row), action_id }); return true }
+const target_of = (event) => event.target === null || event.target === undefined ? null : event.target.closest('[data-action]')
 const slider_of = (node) => closest_of(node, '[data-slider]')
 const clamp_percent = (value) => { const parsed = Number(value); return Number.isFinite(parsed) ? Math.max(0, Math.min(100, Math.round(parsed))) : 0 }
 const slider_max = (slider) => { const max = Number(slider.dataset.max); return Number.isFinite(max) && max > 0 ? max : 1 }
 const slider_ratio = (slider) => { const value = Number(slider.dataset.value) || 0; return Math.max(0, Math.min(1, value / slider_max(slider))) }
 const slider_percent = (slider) => clamp_percent(slider_ratio(slider) * 100)
 const paint_slider = (slider, percent) => { const next = clamp_percent(percent); slider.dataset.percent = String(next); slider.dataset.value = String(next / 100); if (typeof slider.setAttribute === 'function') { slider.setAttribute('aria-valuenow', String(next)); slider.setAttribute('aria-valuetext', next + '%') } const fill = typeof slider.querySelector === 'function' ? slider.querySelector('i') : null; if (fill !== null && fill.style !== undefined) fill.style.width = next + '%' }
-const send_slider = (slider, percent) => { const action = String(slider.dataset.action || ''); if (action === '') return; send({ type: 'action', action: action + ':' + clamp_percent(percent), fields: fields_of(slider) }) }
+const send_slider = (slider, percent) => { const action = String(slider.dataset.action || ''); if (action === '') return; const action_id = next_action_id(); if (slider.dataset !== undefined) slider.dataset.pending = 'true'; if (typeof slider.setAttribute === 'function') { slider.setAttribute('data-pending', 'true'); slider.setAttribute('aria-busy', 'true') } pending_rows.set(action_id, { row: slider, key: '', previous: undefined, timer: undefined }); send({ type: 'action', action: action + ':' + clamp_percent(percent), fields: fields_of(slider), action_id }) }
 const commit_slider = (slider, percent) => { paint_slider(slider, percent); send_slider(slider, percent) }
 const slider_at = (slider, client_x) => { const rect = typeof slider.getBoundingClientRect === 'function' ? slider.getBoundingClientRect() : null; if (rect === null || rect.width <= 0 || !Number.isFinite(Number(client_x))) return null; return clamp_percent(((Number(client_x) - rect.left) / rect.width) * 100) }
 const adjust_slider = (slider, delta) => { if (slider === null || disabled(slider)) return false; commit_slider(slider, slider_percent(slider) + delta); return true }
@@ -338,9 +367,14 @@ const ratio = () => window.devicePixelRatio || 1
 const hover_at = (element) => { const row = closest_of(element, '[data-action]'); hover(row === null ? null : row_of(row)) }
 const press_at = (element, client_x) => { const slider = slider_of(element); if (slider !== null) { begin_drag(slider, client_x); return } const row = closest_of(element, '[data-action]'); if (row !== null) activate(row) }
 window.__dominux_hit = (x, y, kind) => { const scale = ratio(); const client_x = x / scale; const element = document.elementFromPoint(client_x, y / scale); if (kind === 'move') { hover_at(element); return } if (kind === 'drag') { drag_to(client_x); return } if (kind === 'release') { finish_drag(client_x); return } if (kind === 'press') press_at(element, client_x) }
-window.__dominux_scroll = (delta) => { const main = document.querySelector('main'); if (main !== null) main.scrollTop += delta / ratio(); send({ type: 'scroll', top: main === null ? -1 : Math.round(main.scrollTop), max: main === null ? -1 : Math.round(main.scrollHeight - main.clientHeight) }) }
+const main_node = () => typeof document.querySelector === 'function' ? document.querySelector('main') : null
+const scroll_state = () => { const main = main_node(); if (main === null || main === undefined) return null; return { top: Math.round(Number(main.scrollTop) || 0), max: Math.round((Number(main.scrollHeight) || 0) - (Number(main.clientHeight) || 0)) } }
+const report_scroll = () => { const state = scroll_state(); if (state === null) return; storage_set(scroll_key(), String(state.top)); send({ type: 'scroll', top: state.top, max: state.max }) }
+window.__dominux_scroll = (delta) => { const main = main_node(); if (main !== null && main !== undefined) main.scrollTop += delta / ratio(); const state = scroll_state(); send({ type: 'scroll', top: state === null ? -1 : state.top, max: state === null ? -1 : state.max }) }
+const restore_scroll = () => { const main = main_node(); if (main === null || main === undefined) return; let top = Number(window.__dominux_scroll_top); if (!Number.isFinite(top) || top < 0) top = Number(storage_get(scroll_key())); if (Number.isFinite(top) && top > 0) main.scrollTop = top }
+const restore_focus = () => { const action = storage_get(focus_key()); if (action === null || action === '') return; const nodes = typeof document.querySelectorAll === 'function' ? document.querySelectorAll('[data-action]') : []; for (const node of nodes || []) { if (node.dataset !== undefined && String(node.dataset.action || '') === action) { if (typeof node.focus === 'function') node.focus({ preventScroll: true }); return } } }
 const rows = () => [...document.querySelectorAll('[data-row]')].filter((row) => !disabled(row))
-const move_hover = (step) => { const list = rows(); if (list.length === 0) return; const current = document.querySelector('.row.hover'); const at = list.indexOf(current); const next = at < 0 ? (step > 0 ? 0 : list.length - 1) : (at + step + list.length) % list.length; hover(list[next]); if (typeof list[next].focus === 'function') list[next].focus({ preventScroll: true }); if (typeof list[next].scrollIntoView === 'function') list[next].scrollIntoView({ block: 'nearest' }) }
+const move_hover = (step) => { const list = rows(); if (list.length === 0) return; const current = document.querySelector('.row.hover'); const at = list.indexOf(current); const next = at < 0 ? (step > 0 ? 0 : list.length - 1) : (at + step + list.length) % list.length; hover(list[next]); if (typeof list[next].focus === 'function') list[next].focus({ preventScroll: true }); if (typeof list[next].scrollIntoView === 'function') list[next].scrollIntoView({ block: 'nearest' }); remember_focus(list[next]) }
 const hovered_slider = () => { const row = document.querySelector('.row.hover') || document.activeElement; if (row === null || row === undefined) return null; const direct = slider_of(row); if (direct !== null) return direct; return typeof row.querySelector === 'function' ? row.querySelector('[data-slider]') : null }
 const hovered_action = () => { const row = document.querySelector('.row.hover') || document.activeElement; if (row === null || typeof row.closest !== 'function') return null; if (slider_of(row) !== null) return null; if (typeof row.querySelector === 'function' && row.querySelector('[data-slider]') !== null) return null; return row.closest('[data-action]') }
 window.__dominux_key = (message) => {
@@ -369,11 +403,15 @@ const report = () => {
   const height = main === null ? document.body.scrollHeight : (header === null ? 0 : header.offsetHeight) + main.scrollHeight + border + padding
   send({ type: 'size', seq: window.__dominux_seq || 0, width: Math.ceil(document.body.scrollWidth * scale), height: Math.ceil(height * scale) })
 }
+const init_main = main_node()
+if (init_main !== null && init_main !== undefined && typeof init_main.addEventListener === 'function') { init_main.addEventListener('scroll', report_scroll) }
+if (typeof document.addEventListener === 'function') { document.addEventListener('focusin', (event) => { remember_focus(event && event.target) }) }
 const noop = () => {}
-requestAnimationFrame(() => requestAnimationFrame(report))
+restore_scroll(); restore_focus()
+requestAnimationFrame(() => { restore_scroll(); restore_focus(); requestAnimationFrame(report) })
 if (document.fonts !== undefined) document.fonts.ready.then(report).catch(noop)
 // A resident view can measure before the last row has been laid out.
-setTimeout(report, 60); setTimeout(report, 220)
+setTimeout(() => { restore_scroll(); report() }, 60); setTimeout(report, 220)
 if (typeof ResizeObserver !== 'undefined') { new ResizeObserver(report).observe(document.body) }
 `
 export const menu_document = (model, theme = {}, seq = 0, width = model.width, options = {}) =>
@@ -383,4 +421,8 @@ export const menu_document = (model, theme = {}, seq = 0, width = model.width, o
     render_menu(model)
   }</div><script>window.__dominux_seq=${
     Number(seq) || 0
+  };window.__dominux_menu=${
+    JSON.stringify(String(options?.id ?? options?.menu_id ?? options?.menu ?? model.id ?? ''))
+  }${
+    options?.scroll_top === undefined ? '' : `;window.__dominux_scroll_top=${Math.max(0, Math.round(Number(options.scroll_top) || 0))}`
   }</script><script>${CLIENT}</script></body></html>`

@@ -6,7 +6,7 @@ export const audio = Object.freeze({
   provides: ['pulse', 'pipewire'],
   component: 'sound',
   exec: { builtin: 'audio' },
-  inherit: 'nested',
+  inherit: 'host',
   prefer: 'builtin',
   wants: ['dbus'],
   after: ['dbus'],

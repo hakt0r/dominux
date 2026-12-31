@@ -2,6 +2,7 @@ import { noop, the_error } from '../../async.js'
 const PAIR_TIMEOUT_MS = 25000
 const JOB_TTL_MS = 8000
 const ALREADY_EXISTS = 'org.bluez.Error.AlreadyExists'
+const IN_PROGRESS = 'org.bluez.Error.InProgress'
 const TRANSIENT = Object.freeze([
   'org.bluez.Error.Failed',
   'org.bluez.Error.InProgress',
@@ -45,6 +46,9 @@ export const create_pairer = ({ backend, now = Date.now, timeout = PAIR_TIMEOUT_
     const result = await backend.connect(job.address)
     if (job.done) return undefined
     if (!(result instanceof Error)) return finish(job, 'connected')
+    if (result.name === ALREADY_EXISTS || (result.name === IN_PROGRESS && backend.device(job.address)?.connected === true)) {
+      return finish(job, 'connected')
+    }
     if (is_transient(result.name) === false || job.retried) return fail(job, result)
     if (backend.device(job.address)?.services_resolved === true) {
       job.retried = true
@@ -54,10 +58,12 @@ export const create_pairer = ({ backend, now = Date.now, timeout = PAIR_TIMEOUT_
     on_change()
   }
   const run = async (job) => {
+    if (backend.device(job.address)?.connected === true) return finish(job, 'connected')
     const powered = await backend.ensure_powered()
     if (powered instanceof Error) return fail(job, powered)
     if (job.done) return undefined
     if (expired(job)) return fail(job, timed_out())
+    if (backend.device(job.address)?.connected === true) return finish(job, 'connected')
     if (backend.device(job.address)?.paired === true) return connect_phase(job)
     if (backend.adapter()?.pairable === false) {
       const pairable = await backend.set_pairable(true)
@@ -73,11 +79,12 @@ export const create_pairer = ({ backend, now = Date.now, timeout = PAIR_TIMEOUT_
     const key = upper(address)
     const running = jobs.get(key)
     if (running !== undefined && running.done === false) return running
-    if (backend.device(key) === null) return upstream('org.bluez.Error.DoesNotExist', `unknown device ${key}`)
+    const device = backend.device(key)
+    if (device === null) return upstream('org.bluez.Error.DoesNotExist', `unknown device ${key}`)
     const at = now()
     const job = {
       address: key,
-      state: 'pairing',
+      state: device.paired === true ? 'connecting' : 'pairing',
       error: '',
       done: false,
       finished_at: 0,
@@ -87,6 +94,7 @@ export const create_pairer = ({ backend, now = Date.now, timeout = PAIR_TIMEOUT_
       awaiting: false,
     }
     jobs.set(key, job)
+    on_change()
     run(job).catch(the_error)
     return job
   }

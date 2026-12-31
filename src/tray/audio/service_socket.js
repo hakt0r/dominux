@@ -55,7 +55,10 @@ export const create_control_client = (options = {}) => {
   const decoder = new TextDecoder()
   let connection = null
   let buffer = ''
-  let chain = Promise.resolve()
+  let draining = false
+  const high_queue = []
+  const normal_queue = []
+  let pending_snapshot = null
   const connected = () => connection !== null
   const open = async () => {
     if (connection !== null) return null
@@ -139,10 +142,49 @@ export const create_control_client = (options = {}) => {
     }
     return parsed
   }
+  const drain = () => {
+    if (draining) return
+    draining = true
+    Promise.resolve().then(async () => {
+      try {
+        while (high_queue.length > 0 || normal_queue.length > 0) {
+          const item = high_queue.length > 0 ? high_queue.shift() : normal_queue.shift()
+          let result
+          try {
+            result = await send_request(item.op, item.params, item.timeout)
+          } catch (error) {
+            result = the_error(error)
+          }
+          item.resolve(result)
+        }
+      } finally {
+        draining = false
+        if (high_queue.length > 0 || normal_queue.length > 0) drain()
+      }
+    }).catch(noop)
+  }
   const request = (op, params = {}, request_options = {}) => {
     const timeout = Number.isFinite(request_options.timeout_ms) ? request_options.timeout_ms : timeout_ms
-    const task = chain.then(() => send_request(op, params, timeout).catch(the_error))
-    chain = task.then(noop, noop)
+    const high = request_options.priority === 'high'
+    const coalesce = request_options.coalesce === true ||
+      (text_of(op) === 'snapshot' && request_options.coalesce !== false)
+    if (coalesce && pending_snapshot !== null) return pending_snapshot
+    let item = null
+    const task = new Promise((resolve) => {
+      item = {
+        op,
+        params,
+        timeout,
+        resolve: (value) => {
+          if (coalesce && pending_snapshot === task) pending_snapshot = null
+          resolve(value)
+        },
+      }
+    })
+    if (coalesce) pending_snapshot = task
+    if (high) high_queue.push(item)
+    else normal_queue.push(item)
+    drain()
     return task
   }
   return { path, connected, open, request, close }

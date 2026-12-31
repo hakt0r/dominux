@@ -77,3 +77,13 @@ test('a failing update rejects refresh and the failed attempt still honours the 
   assert.equal(error.message, 'backend down')
   assert.equal(await provider.refresh(1500), false)
 })
+
+test('pending is only emitted on normalized items when explicitly true', () => {
+  const plain = item({ label: 'Plain', action: 'a' })
+  assert.equal('pending' in plain, false)
+  const off = item({ label: 'Off', action: 'a', pending: false })
+  assert.equal('pending' in off, false)
+  const busy = item({ label: 'Busy', action: 'a', pending: true })
+  assert.equal(busy.pending, true)
+  assert.equal(item({ label: 'Again', action: 'a' }).pending, undefined)
+})

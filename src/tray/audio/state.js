@@ -167,6 +167,44 @@ export const normalize_state = (raw = {}) => {
 }
 export const empty_state = () =>
   Object.freeze({ sink: '', source: '', levels: null, devices: Object.freeze([]), nodes: Object.freeze([]) })
+const node_patch = (state, id, fields) => ({
+  ...state,
+  nodes: state.nodes.map((node) => (node.id === id ? { ...node, ...fields } : node)),
+})
+const device_patch = (state, id, fields) => ({
+  ...state,
+  devices: state.devices.map((device) => (device.id === id ? { ...device, ...fields } : device)),
+})
+// Apply one optimistic patch to a normalized snapshot. Pending overlays are
+// replayed on top of every fresh snapshot so a late poll cannot erase them.
+export const patch_state = (state, patch) => {
+  if (patch === null || patch === undefined) return state
+  if (patch.type === 'volume') {
+    return node_patch(state, patch.id, { volume: patch.volume, percent: patch.percent })
+  }
+  if (patch.type === 'mute') return node_patch(state, patch.id, { mute: patch.mute })
+  if (patch.type === 'default') return { ...state, [patch.target]: patch.name }
+  if (patch.type === 'profile') return device_patch(state, patch.device, { profile: patch.profile })
+  if (patch.type === 'port') {
+    return {
+      ...state,
+      devices: state.devices.map((device) => {
+        if (device.id !== patch.device) return device
+        const ports = device.ports.map((entry) => ({
+          ...entry,
+          active: entry.direction === patch.direction ? entry.index === patch.index : entry.active,
+        }))
+        return { ...device, ports }
+      }),
+    }
+  }
+  return state
+}
+export const pending_state = (state, entries) => {
+  let next = state
+  for (const entry of entries) next = patch_state(next, entry.patch)
+  return next
+}
 const node_named = (state, klass, name) => state.nodes.find((node) => node.kind === klass && node.name === name) ?? null
 export const default_sink = (state) => node_named(state, 'sink', state.sink)
 export const default_source = (state) => node_named(state, 'source', state.source)

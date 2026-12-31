@@ -165,7 +165,7 @@ test('a newer icon click drops the earlier click still awaiting its update', asy
   assert.ok(last[1].includes('<title>Network</title>'))
 })
 
-test('page messages carrying the replaced document sequence are dropped', async () => {
+test('actions and dismiss from the displayed menu ignore a stale document sequence', async () => {
   const seen = []
   const registry = {
     menu: (id) => (id === 'net' ? net_model() : null),
@@ -177,11 +177,25 @@ test('page messages carrying the replaced document sequence are dropped', async 
   const seq = host.seq
   popup.inbox.push({ type: 'action', action: 'toggle', seq: seq + 5 })
   await host.poll()
+  assert.deepEqual(seen, ['net:toggle'])
   popup.inbox.push({ type: 'dismiss', seq: seq + 5 })
   await host.poll()
+  assert.equal(host.open_id, null)
+})
+
+test('actions for another menu id are ignored', async () => {
+  const seen = []
+  const registry = {
+    menu: (id) => (id === 'net' ? net_model() : id === 'bt' ? bt_model() : null),
+    act: async (id, action) => seen.push(`${id}:${action}`),
+  }
+  const popup = fake_popup()
+  const host = create_host({ registry, popup })
+  await host.open('net', 40, 24)
+  popup.inbox.push({ type: 'action', action: 'toggle', menu: 'bt' })
+  await host.poll()
   assert.deepEqual(seen, [])
-  assert.equal(host.open_id, 'net')
-  popup.inbox.push({ type: 'action', action: 'toggle', seq })
+  popup.inbox.push({ type: 'action', action: 'toggle', menu: 'net' })
   await host.poll()
   assert.deepEqual(seen, ['net:toggle'])
 })

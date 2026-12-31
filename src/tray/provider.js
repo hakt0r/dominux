@@ -80,6 +80,7 @@ export const normalize_item = (raw = {}) => {
     disabled: raw.disabled === true,
   }
   if (max !== undefined) normalized.max = max
+  if (raw.pending === true) normalized.pending = true
   for (const key of ['image', 'mnemonic', 'accessible', 'icon_action', 'icon_accessible']) {
     const value = text_of(raw[key])
     if (value !== '') normalized[key] = value
@@ -118,6 +119,20 @@ const require_id = (id) => {
 const require_function = (name, value) => {
   if (typeof value !== 'function') throw new Error(`tray: provider ${name} must be a function`)
   return value
+}
+export const create_change_signal = () => {
+  const listeners = new Set()
+  const notify = () => {
+    for (const listener of [...listeners]) Promise.resolve().then(() => listener()).catch(noop)
+  }
+  return Object.freeze({
+    on_change(listener) {
+      if (typeof listener !== 'function') return noop
+      listeners.add(listener)
+      return () => listeners.delete(listener)
+    },
+    notify,
+  })
 }
 export const create_refresher = ({ interval = DEFAULT_INTERVAL, run, due = null }) => {
   let updated_at = null
@@ -182,10 +197,14 @@ export const create_provider = (spec = {}) => {
     menu() {
       return menu_of()
     },
-    async act(action, fields = null) {
+    act(action, fields = null) {
       if (act === null) return false
-      await act(String(action), fields)
-      return true
+      const result = act(String(action), fields)
+      return result !== null && typeof result === 'object' && typeof result.then === 'function'
+        ? result.then(() => true, (error) => {
+          throw error
+        })
+        : true
     },
   })
 }

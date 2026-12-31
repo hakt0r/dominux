@@ -1,6 +1,6 @@
 import { assert, test } from 'test:runner'
 import { create_registry } from '../src/tray/registry.js'
-import { create_provider, menu } from '../src/tray/provider.js'
+import { create_change_signal, create_provider, menu } from '../src/tray/provider.js'
 import { create_menu_proxy } from '../src/tray/menu-proxy.js'
 import { create_host } from '../src/tray/host.js'
 import { fake_popup, kind_calls } from './tray-host-helpers.js'
@@ -95,6 +95,70 @@ test('registry refresh_one forces only the named provider', async () => {
   assert.deepEqual(calls, ['net', 'bt', 'net'])
   assert.equal(await registry.refresh_one('missing', 1002), false)
   assert.deepEqual(calls, ['net', 'bt', 'net'])
+})
+
+test('registry.act reports acceptance immediately and announces when a slow action settles', async () => {
+  const gate = deferred()
+  let title = 'Network 1'
+  const provider = provider_of('net', {
+    interval: 10000,
+    update: async () => {},
+    act: async () => {
+      await gate.promise
+      title = 'Network 2'
+    },
+    menu: () => menu({ title, sections: [] }),
+  })
+  const registry = create_registry([provider])
+  const changed = []
+  registry.on_change((id) => changed.push(id))
+  assert.equal(registry.act('net', 'go'), true)
+  await flush()
+  assert.deepEqual(changed, [], 'the slow action has not announced yet')
+  gate.resolve(true)
+  await flush()
+  assert.deepEqual(changed, ['net'])
+  assert.equal(registry.menu('net').title, 'Network 2')
+})
+
+test('registry.act never throws and reports missing providers', () => {
+  const provider = provider_of('net', {
+    act: () => {
+      throw new Error('boom')
+    },
+  })
+  const registry = create_registry([provider])
+  assert.equal(registry.act('missing', 'go'), false)
+  assert.equal(registry.act('net', 'go'), false)
+  const no_provider_act = provider_of('net2')
+  assert.equal(create_registry([no_provider_act]).act('net2', 'go'), false)
+})
+
+test('provider change signals and registry.notify refresh open menus through on_change', async () => {
+  const signal = create_change_signal()
+  let title = 'Network 1'
+  const provider = {
+    id: 'net',
+    title: 'Network',
+    interval: 10000,
+    refresh: async () => false,
+    element: () => ({ text: 'net', tone: 'text' }),
+    menu: () => menu({ title, sections: [] }),
+    act: () => true,
+    on_change: signal.on_change,
+  }
+  const registry = create_registry([provider])
+  const changed = []
+  registry.on_change((id) => changed.push(id))
+  title = 'Network 2'
+  signal.notify()
+  await flush()
+  assert.deepEqual(changed, ['net'])
+  title = 'Network 3'
+  assert.equal(registry.notify('net'), true)
+  await flush()
+  assert.deepEqual(changed, ['net', 'net'])
+  assert.equal(registry.notify('missing'), false)
 })
 
 test('opening a menu refreshes its provider in the background without delaying the menu', async () => {

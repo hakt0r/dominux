@@ -185,6 +185,10 @@ test('reopening the same provider updates in place without a second window', asy
   assert.ok(kinds(native).indexOf('move') < kinds(native).indexOf('update'))
 })
 
+const flush = async (rounds = 24) => {
+  for (let step = 0; step < rounds; step += 1) await Promise.resolve()
+}
+
 test('an action reaches the open provider and re-renders even when it returns false', async () => {
   const { native, seen, host } = host_fixture()
   await host.open('bt', 20, 24)
@@ -195,6 +199,7 @@ test('an action reaches the open provider and re-renders even when it returns fa
   await host.open('net', 20, 24)
   native.inbox.push('{"type":"action","action":"toggle"}')
   await host.poll()
+  await flush()
   assert.deepEqual(seen, ['bt:scan', 'net:toggle'])
   const rendered = native.calls.filter((call) => call[0] === 'update').pop()
   assert.ok(rendered[1].includes('data-on="true"'))

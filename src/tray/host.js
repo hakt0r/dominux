@@ -85,8 +85,12 @@ export const create_host = (
     generation: 0,
     opening: null,
     refreshing: false,
+    target: null,
+    target_token: 0,
   }
   let chain = Promise.resolve()
+  const scroll_by_menu = new Map()
+  const seen_actions = new Set()
   const warmed = new Map()
   const keep_warmed = (id, record) => {
     warmed.delete(id)
@@ -118,14 +122,39 @@ export const create_host = (
   }
   const begin = () => {
     state.generation += 1
+    seen_actions.clear()
     return state.generation
   }
   const stale = (token) => token !== state.generation
   const stale_message = (message) => message.seq !== undefined && Number(message.seq) !== state.seq
+  const message_menu = (message) =>
+    message.menu === undefined || message.menu === null || message.menu === '' ? null : String(message.menu)
+  const from_current_menu = (message) => {
+    if (state.id === null || state.handle === null) return false
+    if (state.target !== null && state.target !== state.id) return false
+    const menu = message_menu(message)
+    return menu === null || menu === state.id
+  }
+  const remember_action = (action_id) => {
+    if (action_id === '') return true
+    if (seen_actions.has(action_id)) return false
+    seen_actions.add(action_id)
+    if (seen_actions.size > 512) seen_actions.delete(seen_actions.values().next().value)
+    return true
+  }
+  const document_options = (id) => {
+    const key = id === null || id === undefined ? '' : String(id)
+    const scroll = scroll_by_menu.get(key)
+    return {
+      bottom: position === 'bottom',
+      id: key,
+      scroll_top: Math.max(0, Math.round(Number(scroll?.top) || 0)),
+    }
+  }
   // A page from a replaced menu can still report its size; the sequence keeps it from resizing the new menu.
-  const document_of = (model, width) => {
+  const document_of = (model, width, id = state.id) => {
     state.seq += 1
-    return menu_document(model, theme, state.seq, width, { bottom: position === 'bottom' })
+    return menu_document(model, theme, state.seq, width, document_options(id))
   }
   const prefetch = async (document, width, height) => {
     if (typeof popup.prefetch !== 'function') return false
@@ -172,6 +201,8 @@ export const create_host = (
   }
   const close = () => {
     const token = begin()
+    state.target = null
+    state.target_token = 0
     return serialize(() => close_now(token))
   }
   const show_document = async (document, box, token, warmed_document) => {
@@ -198,6 +229,7 @@ export const create_host = (
     return handle
   }
   const rerender = async (id, token) => {
+    if (stale(token) || state.handle === null) return null
     const built = Date.now(), model = registry.menu(id)
     if (model === null || state.handle === null) {
       await close_now(begin())
@@ -205,7 +237,7 @@ export const create_host = (
     }
     mark('model', `${id} ${Date.now() - built}ms`)
     const width = logical_width_of(model)
-    const document = document_of(model, width)
+    const document = document_of(model, width, id)
     const written = await state.handle.update(document).catch(as_false)
     if (stale(token) || !written) return null
     state.key = menu_key(model)
@@ -232,7 +264,7 @@ export const create_host = (
     mark('model', `${id} ${Date.now() - built}ms`)
     const refresh = refresh_of(id)
     const { logical_width, width, height } = box_for(model)
-    const document = document_of(model, logical_width)
+    const document = document_of(model, logical_width, id)
     const left = clamp_x(x, width)
     const top = top_of(y, height)
     const key = menu_key(model)
@@ -255,6 +287,8 @@ export const create_host = (
     mark('click', String(id))
     const token = begin()
     state.opening = token
+    state.target = String(id)
+    state.target_token = token
     return serialize(async () => {
       try {
         if (stale(token)) return null
@@ -262,24 +296,78 @@ export const create_host = (
         return result instanceof Error || stale(token) ? null : result
       } finally {
         if (state.opening === token) state.opening = null
+        if (state.target_token === token) {
+          state.target = null
+          state.target_token = 0
+        }
       }
     })
   }
-  const act_now = async (message) => {
-    if (stale_message(message)) return null
-    const id = state.id
-    if (id === null) return null
-    if (message.action === DISMISS) {
-      await close_now(begin())
-      return null
+  const track_act = (id, action, fields) => {
+    try {
+      if (typeof registry.act_tracked === 'function') {
+        const tracked = registry.act_tracked(id, action, fields)
+        if (tracked !== null && typeof tracked === 'object' && 'accepted' in tracked) {
+          return {
+            accepted: tracked.accepted !== false,
+            done: tracked.done !== null && typeof tracked.done === 'object' && typeof tracked.done.then === 'function'
+              ? tracked.done
+              : Promise.resolve(tracked.accepted !== false),
+          }
+        }
+        if (tracked !== null && typeof tracked === 'object' && typeof tracked.then === 'function') {
+          return { accepted: true, done: Promise.resolve(tracked) }
+        }
+        return { accepted: tracked !== false, done: Promise.resolve(tracked !== false) }
+      }
+      const outcome = registry.act(id, action, fields)
+      if (outcome !== null && typeof outcome === 'object' && typeof outcome.then === 'function') {
+        return { accepted: true, done: Promise.resolve(outcome) }
+      }
+      return { accepted: outcome !== false, done: Promise.resolve(outcome !== false) }
+    } catch (error) {
+      return { accepted: false, done: Promise.resolve(false) }
     }
-    const token = state.generation, action = String(message.action)
+  }
+  const clear_client_pending = async (action_id, ok) => {
+    const handle = state.handle
+    if (action_id === '' || handle === null || typeof handle.eval !== 'function') return
+    const script = `window.__dominux_action_done && window.__dominux_action_done(${
+      JSON.stringify(String(action_id))
+    },${ok ? 'true' : 'false'})`
+    await handle.eval(script).catch(as_false)
+  }
+  const complete_action = (id, token, action_id, ok) => {
+    if (stale(token) || state.id !== id) return null
+    if (state.target !== null && state.target !== state.id) return null
+    return serialize(async () => {
+      if (stale(token) || state.id !== id || state.handle === null) return null
+      await clear_client_pending(action_id, ok)
+      if (stale(token) || state.id !== id || state.handle === null) return null
+      return rerender(id, token).catch(noop)
+    }).catch(noop)
+  }
+  const start_action = (message, id, token, action_id) => {
+    const action = String(message.action)
     const started = Date.now()
     mark('action', `${id} ${action}`)
-    await registry.act(id, action, message.fields ?? null).catch(the_error)
-    mark('action-done', `${id} ${action} ${Date.now() - started}ms`)
-    if (stale(token) || state.id !== id) return null
-    return rerender(id, token)
+    const tracked = track_act(id, action, message.fields ?? null)
+    if (tracked.accepted === false) {
+      serialize(() => clear_client_pending(action_id, false)).catch(noop)
+      return
+    }
+    Promise.resolve(tracked.done).then((result) => {
+      const ok = result !== false && !(result instanceof Error)
+      mark('action-done', `${id} ${action} ${Date.now() - started}ms`)
+      return complete_action(id, token, action_id, ok)
+    }).catch(noop)
+  }
+  const handle_scroll = (message) => {
+    const id = message_menu(message) ?? state.id
+    if (id === null) return
+    const top = Math.max(0, Number(message.top) || 0)
+    const max = Math.max(0, Number(message.max) || 0)
+    scroll_by_menu.set(String(id), { top, max })
   }
   const resize_now = async (message) => {
     if (state.handle === null || stale_message(message)) return null
@@ -302,16 +390,35 @@ export const create_host = (
     const written = await handle.eval(script).catch(as_false)
     return written === false ? null : state.id
   }
+  const dismiss_now = () => {
+    const token = begin()
+    state.target = null
+    state.target_token = 0
+    return serialize(() => close_now(token))
+  }
   const dispatch = (message) => {
     switch (message.type) {
-      case 'action':
-        return serialize(() => act_now(message))
+      case 'action': {
+        if (!from_current_menu(message)) return null
+        const action_id = message.action_id === undefined || message.action_id === null
+          ? ''
+          : String(message.action_id)
+        if (!remember_action(action_id)) return null
+        if (String(message.action) === DISMISS) return dismiss_now()
+        const id = state.id
+        if (id === null || state.handle === null) return null
+        start_action(message, id, state.generation, action_id)
+        return null
+      }
       case 'dismiss':
-        return serialize(() => (stale_message(message) ? null : close_now(begin())))
+        return from_current_menu(message) ? dismiss_now() : null
       case 'size':
         return serialize(() => resize_now(message))
       case 'key':
-        return serialize(() => (stale_message(message) ? null : key_now(message)))
+        return from_current_menu(message) ? serialize(() => key_now(message)) : null
+      case 'scroll':
+        if (from_current_menu(message)) handle_scroll(message)
+        return null
       default:
         return null
     }
@@ -342,7 +449,8 @@ export const create_host = (
     const message = await handle.poll().catch(the_error)
     refresh_live()
     if (message === null || message instanceof Error) return null
-    await Promise.resolve(dispatch(message)).catch(the_error)
+    const dispatched = dispatch(message)
+    if (dispatched !== null && dispatched !== undefined) await Promise.resolve(dispatched).catch(the_error)
     return message
   }
   const warm = async (id) => {
@@ -353,7 +461,7 @@ export const create_host = (
     const key = menu_key(model)
     const held = warmed.get(id)
     if (held !== undefined && held.key === key && held.width === width && held.height === height) return as_true()
-    const document = menu_document(model, theme, 0, logical_width, { bottom: position === 'bottom' })
+    const document = menu_document(model, theme, 0, logical_width, document_options(id))
     const record = keep_warmed(id, { id, key, document, width, height })
     const done = await prefetch(document, width, height)
     if (!done && warmed.get(id) === record) warmed.delete(id)

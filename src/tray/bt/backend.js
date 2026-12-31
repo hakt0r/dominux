@@ -16,6 +16,16 @@ import {
 import { adapter_from, compare_devices, device_from } from './device.js'
 const DISCOVERY_MS = 30000
 const PAIR_TIMEOUT_MS = 25000
+const ALREADY_EXISTS = 'org.bluez.Error.AlreadyExists'
+const IN_PROGRESS = 'org.bluez.Error.InProgress'
+const FAILED = 'org.bluez.Error.Failed'
+const error_name = (value) => (value instanceof Error ? String(value.name ?? '') : '')
+const already_running = (value) => {
+  const name = error_name(value)
+  return name === ALREADY_EXISTS || name === IN_PROGRESS
+}
+const no_discovery = (value) =>
+  error_name(value) === FAILED && /no discovery started|not discovering/i.test(String(value?.message ?? ''))
 const named = (name, detail) => Object.assign(new Error(detail || name), { name })
 const missing_adapter = () => named('org.bluez.Error.DoesNotExist', 'no Bluetooth adapter')
 const missing_device = (address) => named('org.bluez.Error.DoesNotExist', `unknown device ${address}`)
@@ -165,17 +175,32 @@ export const create_backend = (
     const target = adapter()
     if (target === null) return missing_adapter()
     return serialize(`adapter:${target.path}`, async () => {
+      const was_discovering = target.discovering === true
+      const previous_deadline = discovery_deadline
       const filter = new Map([['Transport', variant('s', options.transport ?? 'auto')], [
         'DuplicateData',
         variant('b', false),
       ]])
-      await call(bus, target.path, ADAPTER_IFACE, 'SetDiscoveryFilter', 'a{sv}', [filter])
-      const started = await call(bus, target.path, ADAPTER_IFACE, 'StartDiscovery')
-      if (!(started instanceof Error)) {
-        discovery_deadline = now() + discovery_ms
-        patch(target.path, ADAPTER_IFACE, { Discovering: true })
+      // Patch optimistically and arm the stop deadline before the D-Bus round trip.
+      discovery_deadline = now() + discovery_ms
+      patch(target.path, ADAPTER_IFACE, { Discovering: true })
+      const restore = () => {
+        discovery_deadline = previous_deadline
+        if (!was_discovering) patch(target.path, ADAPTER_IFACE, { Discovering: false })
       }
-      return started
+      const filtered = await call(bus, target.path, ADAPTER_IFACE, 'SetDiscoveryFilter', 'a{sv}', [filter])
+      if (filtered instanceof Error) {
+        restore()
+        return filtered
+      }
+      const started = await call(bus, target.path, ADAPTER_IFACE, 'StartDiscovery')
+      if (started instanceof Error && !already_running(started)) {
+        restore()
+        return started
+      }
+      discovery_deadline = now() + discovery_ms
+      patch(target.path, ADAPTER_IFACE, { Discovering: true })
+      return started instanceof Error ? [] : started
     })
   }
   const stop_discovery = async () => {
@@ -183,9 +208,14 @@ export const create_backend = (
     if (target === null) return missing_adapter()
     discovery_deadline = 0
     return serialize(`adapter:${target.path}`, async () => {
+      if (target.discovering !== true) {
+        patch(target.path, ADAPTER_IFACE, { Discovering: false })
+        return []
+      }
       const stopped = await call(bus, target.path, ADAPTER_IFACE, 'StopDiscovery')
-      if (!(stopped instanceof Error)) patch(target.path, ADAPTER_IFACE, { Discovering: false })
-      return stopped
+      if (stopped instanceof Error && !already_running(stopped) && !no_discovery(stopped)) return stopped
+      patch(target.path, ADAPTER_IFACE, { Discovering: false })
+      return stopped instanceof Error ? [] : stopped
     })
   }
   const tick = (at = now()) => {
@@ -206,8 +236,15 @@ export const create_backend = (
   }
   const device_call = (entry, member, timeout) =>
     serialize(entry.address, async () => {
+      if (member === 'Pair' && entry.paired === true) return []
+      if (member === 'Connect' && entry.connected === true) return []
+      if (member === 'Disconnect' && entry.connected !== true) return []
       const result = await call(bus, entry.path, DEVICE_IFACE, member, '', [], timeout)
-      if (!(result instanceof Error)) patch_device(entry, member)
+      if (!(result instanceof Error)) return patch_device(entry, member) ?? result
+      if (already_running(result)) {
+        patch_device(entry, member)
+        return []
+      }
       return result
     })
   const pair = (address) => with_device(address, (entry) => device_call(entry, 'Pair', PAIR_TIMEOUT_MS))
@@ -216,6 +253,8 @@ export const create_backend = (
   const set_device_property = (address, name, signature, value) =>
     with_device(address, (entry) =>
       serialize(entry.address, async () => {
+        if (name === 'Trusted' && entry.trusted === (value === true)) return []
+        if (name === 'Alias' && entry.alias === String(value)) return []
         const result = await set_property(bus, entry.path, DEVICE_IFACE, name, signature, value)
         if (!(result instanceof Error)) patch(entry.path, DEVICE_IFACE, { [name]: value })
         return result

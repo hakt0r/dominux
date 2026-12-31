@@ -1,15 +1,22 @@
-import { the_error } from '../../async.js'
-import { create_provider } from '../provider.js'
+import { noop, the_error } from '../../async.js'
+import { create_change_signal, create_provider } from '../provider.js'
 import { parse_action } from './actions.js'
 import { create_audio_backend } from './backend.js'
 import { audio_menu } from './menu.js'
 import { next_expansion } from './nav.js'
-import { perform } from './perform.js'
-import { audio_element, empty_state, normalize_state } from './state.js'
+import { plan_action } from './perform.js'
+import { audio_element, empty_state, normalize_state, patch_state, pending_state } from './state.js'
 const AUDIO_INTERVAL = 1000
 const RECONCILE_MS = 30_000
 const RETRY_MS = 30_000
 const CLOSES = Object.freeze(['sink', 'source', 'profile', 'port'])
+const deferred = () => {
+  let resolve = noop
+  const promise = new Promise((done) => {
+    resolve = done
+  })
+  return { promise, resolve }
+}
 export const create_audio = ({
   backend = null,
   interval = AUDIO_INTERVAL,
@@ -25,7 +32,23 @@ export const create_audio = ({
   let blocked = 0
   let expanded = ''
   let levels = undefined
+  let dirty = false
+  let off_backend = null
+  const signal = create_change_signal()
+  const pending = new Map()
+  const versions = new Map()
+  const committed = new Map()
+  const volume_queues = new Map()
   const shown = () => action_failure || failure
+  const notify = () => {
+    signal.notify()
+  }
+  const mark_dirty = () => {
+    dirty = true
+    signal.notify()
+  }
+  const view_state = () => pending_state(state, pending.values())
+  const pending_entries = () => [...pending.values()]
   const read_levels = async () => {
     if (client === null || typeof client.readLevels !== 'function') return null
     const value = await client.readLevels().catch(the_error)
@@ -34,6 +57,37 @@ export const create_audio = ({
   const adopt_levels = (value) => {
     levels = value === null || value === undefined ? undefined : value
   }
+  const adopt_snapshot = (raw, pushed = false) => {
+    if (raw === null || raw === undefined) return false
+    state = normalize_state(raw)
+    if (raw.levels !== undefined) adopt_levels(raw.levels)
+    if (pushed === true) {
+      failure = ''
+      offline = false
+    }
+    return true
+  }
+  const detach_backend = () => {
+    if (off_backend === null) return
+    try {
+      off_backend()
+    } catch {
+      // The backend may already have closed its connection.
+    }
+    off_backend = null
+  }
+  const watch_backend = (live) => {
+    detach_backend()
+    if (live === null || live === undefined || typeof live.on_change !== 'function') return
+    try {
+      off_backend = live.on_change((snapshot) => {
+        if (adopt_snapshot(snapshot, true)) mark_dirty()
+      })
+    } catch {
+      off_backend = null
+    }
+  }
+  if (client !== null) watch_backend(client)
   const ensure = async (now) => {
     if (client !== null) return client
     if (now < blocked) return null
@@ -45,64 +99,178 @@ export const create_audio = ({
       return null
     }
     client = made
+    watch_backend(client)
     return client
   }
   const load = async ({ now }) => {
+    dirty = false
     const live = await ensure(now)
     if (live === null) return
     if (reconciled === null || now - reconciled >= RECONCILE_MS) {
       reconciled = now
       if (typeof live.reconcile === 'function') await live.reconcile().catch(the_error)
     }
-    const raw = await live.poll().catch(the_error)
-    if (raw instanceof Error) {
-      failure = raw.message
-      offline = true
-    } else if (raw !== null && raw !== undefined) {
-      state = normalize_state(raw)
-      failure = ''
-      offline = false
+    // A periodic snapshot must not fight an in-flight action. Pending overlays
+    // still win over any push or late snapshot that sneaks in.
+    if (pending.size === 0) {
+      const raw = await live.poll().catch(the_error)
+      if (raw instanceof Error) {
+        failure = raw.message
+        offline = true
+      } else if (raw !== null && raw !== undefined) {
+        state = normalize_state(raw)
+        failure = ''
+        offline = false
+      }
     }
     adopt_levels(await read_levels())
   }
-  const act = async (action) => {
-    const next = next_expansion(expanded, action)
+  const next_version = (target) => {
+    const next = (versions.get(target) ?? 0) + 1
+    versions.set(target, next)
+    return next
+  }
+  const commit_entry = (entry) => {
+    if (entry.version < (committed.get(entry.target) ?? 0)) return
+    state = patch_state(state, entry.patch)
+    committed.set(entry.target, entry.version)
+  }
+  const finalize = (entry, error) => {
+    const ok = !(error instanceof Error)
+    if (ok) commit_entry(entry)
+    const current = pending.get(entry.target)
+    const latest = current !== undefined && current.version === entry.version
+    if (latest) {
+      pending.delete(entry.target)
+      action_failure = ok ? '' : error.message
+    }
+    mark_dirty()
+    return ok
+  }
+  const call_plan = async (entry, live) => {
+    let result
+    try {
+      result = await entry.plan.call(live)
+    } catch (reason) {
+      result = reason instanceof Error ? reason : new Error(String(reason))
+    }
+    return result instanceof Error ? result : null
+  }
+  const run_plan = async (entry) => {
+    const live = await ensure(Date.now())
+    if (live === null) {
+      const error = new Error(failure || 'audio: backend unavailable')
+      const ok = finalize(entry, error)
+      entry.done.resolve(ok)
+      return ok
+    }
+    const error = await call_plan(entry, live)
+    const ok = finalize(entry, error)
+    entry.done.resolve(ok)
+    return ok
+  }
+  const pump_volume = async (key) => {
+    const queue = volume_queues.get(key)
+    if (queue === undefined || queue.busy === true) return
+    queue.busy = true
+    try {
+      while (queue.latest !== null) {
+        const entry = queue.latest
+        queue.latest = null
+        const live = await ensure(Date.now())
+        if (live === null) {
+          const error = new Error(failure || 'audio: backend unavailable')
+          entry.done.resolve(finalize(entry, error))
+          continue
+        }
+        // A newer slider value landed while we were waiting for the backend;
+        // drop this unsent value and loop onto the latest desired percent.
+        if (queue.latest !== null) {
+          entry.done.resolve(true)
+          continue
+        }
+        const error = await call_plan(entry, live)
+        entry.done.resolve(finalize(entry, error))
+      }
+    } finally {
+      queue.busy = false
+      if (queue.latest === null) volume_queues.delete(key)
+    }
+  }
+  const start_volume = (key, entry) => {
+    let queue = volume_queues.get(key)
+    if (queue === undefined) {
+      queue = { busy: false, latest: null }
+      volume_queues.set(key, queue)
+    }
+    if (queue.latest !== null) queue.latest.done.resolve(true)
+    queue.latest = entry
+    pump_volume(key).catch(noop)
+    return entry.done.promise
+  }
+  const start_plan = (plan) => {
+    const version = next_version(plan.target)
+    const entry = {
+      target: plan.target,
+      version,
+      type: plan.type,
+      node: plan.node,
+      default_kind: plan.default_kind,
+      device: plan.device,
+      desired: plan.desired,
+      patch: plan.patch,
+      plan,
+      done: deferred(),
+    }
+    pending.set(plan.target, entry)
+    if (plan.coalesce !== undefined) {
+      notify()
+      return start_volume(plan.coalesce, entry)
+    }
+    notify()
+    run_plan(entry).catch(() => entry.done.resolve(false))
+    return entry.done.promise
+  }
+  const act = (action) => {
+    const text = String(action ?? '')
+    const next = next_expansion(expanded, text)
     if (next !== null) {
       expanded = next
-      return true
+      notify()
+      return Promise.resolve(true)
     }
-    const parsed = parse_action(action)
+    const parsed = parse_action(text)
     if (parsed === null) {
-      action_failure = `unknown action: ${action}`
-      return false
+      action_failure = `unknown action: ${text}`
+      mark_dirty()
+      return Promise.resolve(false)
     }
-    const live = await ensure(Date.now())
-    if (live === null) return false
-    const result = await perform(parsed, state, live).catch(the_error)
-    if (result instanceof Error) {
-      action_failure = result.message
-      return false
+    const plan = plan_action(parsed, view_state())
+    if (plan instanceof Error) {
+      action_failure = plan.message
+      mark_dirty()
+      return Promise.resolve(false)
     }
-    state = result.state
     if (CLOSES.includes(parsed.kind)) expanded = ''
-    action_failure = result.error === null || result.error === undefined ? '' : result.error.message
-    return result.error === null || result.error === undefined
+    return start_plan(plan)
   }
   const provider = create_provider({
     id: 'audio',
     title: 'Audio',
     icon: '󰕾',
     interval,
+    due: () => dirty,
     update: load,
     element: () => {
       read_levels().then(adopt_levels, the_error)
-      return audio_element(state, shown(), levels, offline)
+      return audio_element(view_state(), shown(), levels, offline)
     },
-    menu: () => audio_menu(state, { failure: shown(), expanded }),
+    menu: () => audio_menu(view_state(), { failure: shown(), expanded, pending: pending_entries() }),
     act,
   })
   return Object.freeze({
     ...provider,
+    on_change: signal.on_change,
     async act(action, fields = null) {
       return await act(String(action), fields) === true
     },

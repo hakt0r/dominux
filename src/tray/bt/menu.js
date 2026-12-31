@@ -59,45 +59,59 @@ const unavailable_detail = (state) => {
 }
 const error_row = (error) =>
   item({ kind: 'label', action: '', label: 'Action failed', detail: error, tone: 'bad', icon: '󰅙' })
-const bluetooth_toggle = (adapter) =>
+const pending_entry = (state, kind, address = null) =>
+  typeof state.pending_entry === 'function' ? state.pending_entry(kind, address) : null
+const bluetooth_toggle = (adapter, pending) =>
   item({
     kind: 'toggle',
     action: adapter.powered ? 'power:off' : 'power:on',
     label: 'Bluetooth',
-    detail: adapter.powered ? 'enabled' : 'disabled',
+    detail: pending === null ? (adapter.powered ? 'enabled' : 'disabled') : pending.detail,
     icon: adapter.powered ? '󰂯' : '󰂲',
     checked: adapter.powered,
     tone: adapter.powered ? 'accent' : 'dim',
+    pending: pending !== null,
   })
-const scan_action = (adapter) =>
+const scan_action = (adapter, pending) =>
   item({
     action: adapter.discovering ? 'scan:stop' : 'scan:start',
     label: adapter.discovering ? 'Stop scan' : 'Scan',
-    detail: adapter.discovering ? 'searching for devices' : 'find nearby devices',
+    detail: pending === null
+      ? (adapter.discovering ? 'searching for devices' : 'find nearby devices')
+      : pending.detail,
     icon: '󰗧',
     tone: adapter.discovering ? 'accent' : 'text',
     disabled: !adapter.powered,
+    pending: pending !== null,
   })
-const discoverable_toggle = (adapter) =>
+const discoverable_toggle = (adapter, pending) =>
   item({
     kind: 'toggle',
     action: adapter.discoverable ? 'discoverable:off' : 'discoverable:on',
     label: 'Discoverable',
-    detail: adapter.discoverable ? 'visible to nearby devices' : 'hidden',
+    detail: pending === null
+      ? (adapter.discoverable ? 'visible to nearby devices' : 'hidden')
+      : pending.detail,
     icon: '󰈈',
     checked: adapter.discoverable,
     tone: adapter.discoverable ? 'accent' : 'text',
+    pending: pending !== null,
   })
 const adapter_section = (state) => {
   const adapter = state.adapter
-  const rows = [bluetooth_toggle(adapter), scan_action(adapter)]
-  if (adapter.powered) rows.push(discoverable_toggle(adapter))
+  const rows = [
+    bluetooth_toggle(adapter, pending_entry(state, 'power')),
+    scan_action(adapter, pending_entry(state, 'scan')),
+  ]
+  if (adapter.powered) rows.push(discoverable_toggle(adapter, pending_entry(state, 'discoverable')))
   return section('', rows)
 }
 const kind_of = (device) => TYPE_LABELS[device.type] ?? device.type
 const short_detail = (state, device) => {
   const progress = state.progress(device.address)
   if (progress !== '') return progress
+  const pending = pending_entry(state, null, device.address)
+  if (pending !== null && pending.detail !== '') return pending.detail
   const kind = kind_of(device)
   if (device.connected) return `${kind} · connected`
   if (device.paired) return `${kind} · paired`
@@ -109,15 +123,16 @@ const primary_action = (device) =>
     : device.paired
     ? `device:${device.address}:connect`
     : `device:pair:${device.address}`
-const device_tone = (device, progress) => {
+const device_tone = (device, progress, pending) => {
   if (progress.startsWith('failed')) return 'bad'
+  if (pending !== null || progress !== '') return 'accent'
   if (device.battery !== null && device.battery < 20) return 'warn'
   if (device.connected) return 'good'
-  if (progress !== '') return 'accent'
   return device.paired ? 'text' : 'dim'
 }
 const device_row = (state, device) => {
   const progress = state.progress(device.address)
+  const pending = pending_entry(state, null, device.address)
   const detail = short_detail(state, device)
   return item({
     action: primary_action(device),
@@ -126,12 +141,14 @@ const device_row = (state, device) => {
     detail,
     icon: device.glyph,
     trailing: device.battery === null ? '' : `${device.battery}%`,
-    tone: device_tone(device, progress),
+    tone: device_tone(device, progress, pending),
     checked: device.connected,
     accessible: `${device.name}, ${detail}`,
+    pending: pending !== null,
   })
 }
-const is_active = (state, device) => device.connected || state.progress(device.address) !== ''
+const is_active = (state, device) =>
+  device.connected || state.progress(device.address) !== '' || pending_entry(state, null, device.address) !== null
 const empty_row = (state) =>
   item({
     kind: 'label',
@@ -168,7 +185,8 @@ const device_sections = (state) => {
   }
   return groups.length === 0 ? [section('', [empty_row(state)])] : groups
 }
-const action_row = (action, label, icon, tone = 'text', detail = '') => item({ action, label, icon, tone, detail })
+const action_row = (action, label, icon, tone = 'text', detail = '', pending = false) =>
+  item({ action, label, icon, tone, detail, pending })
 const context_action = (device) =>
   device.connected
     ? ['disconnect', 'Disconnect', '󰂲', 'warn']
@@ -180,18 +198,43 @@ const context_section = (state) => {
   if (device === null) return null
   const address = device.address
   const [verb, label, icon, tone] = context_action(device)
+  const link_pending = pending_entry(state, verb === 'disconnect' ? 'disconnect' : 'connect', address)
+  const trust_pending = pending_entry(state, 'trust', address)
+  const rename_pending = pending_entry(state, 'rename', address)
+  const remove_pending = pending_entry(state, 'remove', address)
+  const progress = state.progress(address)
+  const link_detail = progress !== ''
+    ? progress
+    : link_pending !== null
+    ? link_pending.detail
+    : ''
   return section(device.name, [
-    action_row(`device:${address}:${verb}`, label, icon, tone),
+    action_row(`device:${address}:${verb}`, label, icon, tone, link_detail, link_pending !== null),
     item({
       kind: 'toggle',
       action: `device:${address}:trust`,
       label: 'Trusted',
-      detail: 'reconnect automatically',
+      detail: trust_pending === null ? 'reconnect automatically' : trust_pending.detail,
       icon: '󰌾',
       checked: device.trusted,
+      pending: trust_pending !== null,
     }),
-    action_row(`device:${address}:rename`, 'Rename', '󰏫'),
-    action_row(`device:${address}:remove`, 'Remove', '󰆴', 'bad', 'forget pairing and keys'),
+    action_row(
+      `device:${address}:rename`,
+      'Rename',
+      '󰏫',
+      'text',
+      rename_pending === null ? '' : rename_pending.detail,
+      rename_pending !== null,
+    ),
+    action_row(
+      `device:${address}:remove`,
+      'Remove',
+      '󰆴',
+      'bad',
+      remove_pending === null ? 'forget pairing and keys' : remove_pending.detail,
+      remove_pending !== null,
+    ),
     action_row('bt:back', 'Back', '󰁍', 'dim'),
   ])
 }
