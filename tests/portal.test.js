@@ -1,5 +1,8 @@
 import { assert, test } from 'test:runner'
-import { APPEARANCE_NAMESPACE } from '../src/subsystems/portal/settings.js'
+import {
+  APPEARANCE_NAMESPACE,
+  DESKTOP_INTERFACE_NAMESPACE,
+} from '../src/subsystems/portal/settings.js'
 import { PORTAL_NAME, PORTAL_PATH, REQUEST_INTERFACE, SESSION_INTERFACE } from '../src/subsystems/portal/service.js'
 import {
   SECRET_BACKEND_INTERFACE,
@@ -46,6 +49,54 @@ await test('Settings.Read returns the legacy nested variant while ReadOne unwrap
   const table = all.body[0].get(APPEARANCE_NAMESPACE)
   assert.deepEqual(table.get('color-scheme'), { signature: 'u', value: 1 })
   assert.deepEqual(table.get('contrast'), { signature: 'u', value: 0 })
+})
+
+await test('Settings exposes org.gnome.desktop.interface defaults for GTK icon and theme lookups', async () => {
+  const { bus, portal } = fixture()
+  await portal.start()
+  await deliver(bus, call('org.freedesktop.portal.Settings', 'Read', 'ss', [
+    DESKTOP_INTERFACE_NAMESPACE,
+    'icon-theme',
+  ]))
+  assert.deepEqual(last_reply(bus).body, [
+    { signature: 'v', value: { signature: 's', value: 'Adwaita' } },
+  ])
+  await deliver(bus, call('org.freedesktop.portal.Settings', 'ReadOne', 'ss', [
+    DESKTOP_INTERFACE_NAMESPACE,
+    'enable-animations',
+  ]))
+  assert.deepEqual(last_reply(bus).body, [{ signature: 'b', value: true }])
+  await deliver(bus, call('org.freedesktop.portal.Settings', 'ReadOne', 'ss', [
+    DESKTOP_INTERFACE_NAMESPACE,
+    'cursor-size',
+  ]))
+  assert.deepEqual(last_reply(bus).body, [{ signature: 'i', value: 24 }])
+  await deliver(bus, call('org.freedesktop.portal.Settings', 'ReadAll', 'as', [[DESKTOP_INTERFACE_NAMESPACE]]))
+  const all = last_reply(bus)
+  assert.equal(all.signature, 'a{sa{sv}}')
+  const table = all.body[0].get(DESKTOP_INTERFACE_NAMESPACE)
+  for (const key of [
+    'icon-theme',
+    'gtk-theme',
+    'font-name',
+    'monospace-font-name',
+    'cursor-theme',
+    'cursor-size',
+    'enable-animations',
+  ]) {
+    assert.ok(table.has(key), `${key} is exposed`)
+  }
+  assert.deepEqual(table.get('gtk-theme'), { signature: 's', value: 'Adwaita' })
+})
+
+await test('Settings icon-theme honours DOMINUX_ICON_THEME from the portal environment', async () => {
+  const { bus, portal } = fixture({ portal_env: { DOMINUX_ICON_THEME: 'Papirus' } })
+  await portal.start()
+  await deliver(bus, call('org.freedesktop.portal.Settings', 'ReadOne', 'ss', [
+    DESKTOP_INTERFACE_NAMESPACE,
+    'icon-theme',
+  ]))
+  assert.deepEqual(last_reply(bus).body, [{ signature: 's', value: 'Papirus' }])
 })
 
 await test('Settings.Read of an unknown key is the portal NotFound error', async () => {

@@ -29,7 +29,12 @@ import { LOG, print_plan, start_theme, tail } from '../../session/report.js'
 import { finish_supervisor, supervise_session, supervisor_for, supervisor_pids } from '../../session/supervisor.js'
 import { build_parked, create_park_registry } from '../../session/parking.js'
 import { wait_for } from '../../session/wait.js'
-import { keyring_stdin_requested, read_stdin_secret, unlock_session_keyring } from '../../session/keyring.js'
+import {
+  keyring_stdin_requested,
+  read_env_secret,
+  read_stdin_secret,
+  unlock_session_keyring,
+} from '../../session/keyring.js'
 import { milli_from_dpi, scale_of, write_display } from '../../../src/display.js'
 import { ensure_network } from '../../../src/net/ensure.js'
 import { the_error, the_null } from '../../../src/async.js'
@@ -127,6 +132,11 @@ const has_secrets = (prepared) => (prepared.services?.rows ?? []).some((row) =>
   row?.name === 'secrets' && row.manager === 'session' && row.mode !== 'inherit'
 )
 const session_keyring = (prepared, password) => has_secrets(prepared) ? password : null
+const env_secret_if_needed = async (flags, stdin_password) =>
+  stdin_password === null && !keyring_stdin_requested(flags) ? await read_env_secret(env) : null
+const discard_env_secret = async () => {
+  await read_env_secret(env)
+}
 const unlock_keyring = (password, child_env, started = null) => {
   if (password === null || (started?.failed ?? []).includes('secrets')) return Promise.resolve(null)
   return unlock_session_keyring(password, child_env.set)
@@ -179,15 +189,19 @@ const launch = async (config, flags) => {
   const is_child = child_requested(flags)
   const stdin_password = keyring_stdin_requested(flags) ? await read_stdin_secret() : null
   const kept = await keep_session(display, { user: flags.user, child: is_child })
-  if (kept !== null) return kept
+  if (kept !== null) {
+    await discard_env_secret()
+    return kept
+  }
   const prepared = await prepare(config, flags, display)
   if (prepared instanceof Error) {
     console.error(`dominux: ${prepared.message}`)
     return 1
   }
+  const env_password = await env_secret_if_needed(flags, stdin_password)
   warm_network()
   const argv = prepared.argv
-  const keyring_password = session_keyring(prepared, stdin_password)
+  const keyring_password = session_keyring(prepared, stdin_password ?? env_password)
   const pam = await session_pam(display, { child: is_child })
   const child_env = merge_pam_env(prepared.base_child_env, pam.env)
   const wm_env = prepared.wayland.active ? merge_pam_env(prepared.base_wm_env, pam.env) : child_env
@@ -239,21 +253,26 @@ const attach = async (config, flags) => {
   }
   const is_child = child_requested(flags)
   const stdin_password = keyring_stdin_requested(flags) ? await read_stdin_secret() : null
-  if (!(flags.dryRun || flag_set(flags, 'plan'))) {
+  const dry = flags.dryRun || flag_set(flags, 'plan')
+  if (!dry) {
     const kept = await keep_session(display, { user: flags.user, child: is_child })
-    if (kept !== null) return kept
+    if (kept !== null) {
+      await discard_env_secret()
+      return kept
+    }
   }
   const prepared = await prepare(config, flags, display, true)
   if (prepared instanceof Error) {
     console.error(`dominux: ${prepared.message}`)
     return 1
   }
-  if (flags.dryRun || flag_set(flags, 'plan')) {
+  if (dry) {
     print_plan(attach_plan({ ...prepared, session: prepared.profile.name, argv: null, log: LOG }))
     return 0
   }
+  const env_password = await env_secret_if_needed(flags, stdin_password)
   warm_network()
-  const keyring_password = session_keyring(prepared, stdin_password)
+  const keyring_password = session_keyring(prepared, stdin_password ?? env_password)
   const pam = await session_pam(display, { user: flags.user, child: is_child })
   const child_env = merge_pam_env(prepared.base_child_env, pam.env)
   const wm_env = prepared.wayland.active ? merge_pam_env(prepared.base_wm_env, pam.env) : child_env

@@ -1,3 +1,4 @@
+import { env as runtime_env } from 'rt:io'
 import { attempt, noop } from '../../async.js'
 import { default_settings, setting_value, settings_snapshot } from './settings.js'
 import { portal_xml, request_xml, session_xml } from './introspection.js'
@@ -49,7 +50,10 @@ const sender_key = (sender) => String(sender ?? '').replace(/^:/, '').replace(/\
 const body_of = (message) => (Array.isArray(message.body) ? message.body : [])
 export const create_portal = (options = {}) => {
   const bus = options.bus
-  const settings = options.settings ?? default_settings()
+  const settings = options.settings ?? default_settings({
+    icon_theme: options.icon_theme ?? options.iconTheme,
+    env: options.env ?? options.get_env ?? runtime_env,
+  })
   const network = { ...DEFAULT_NETWORK, ...(options.network ?? {}) }
   const state = {
     owned: false,

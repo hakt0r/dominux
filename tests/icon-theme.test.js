@@ -175,6 +175,44 @@ Type=Fixed
   assert.equal(missing.path, '/usr/share/icons/hicolor/16x16/apps/fallback.xpm')
 })
 
+test('the default theme is Adwaita and DOMINUX_ICON_THEME overrides it', async () => {
+  const fs = make_fs()
+  const index = `[Icon Theme]
+Name=Theme
+Directories=16x16/apps
+
+[16x16/apps]
+Size=16
+Type=Fixed
+`
+  fs.put('/usr/share/icons/Adwaita/index.theme', index)
+  fs.put('/usr/share/icons/Adwaita/16x16/apps/app.xpm', xpm(1, 1, 1))
+  fs.put('/usr/share/icons/Papirus/index.theme', index)
+  fs.put('/usr/share/icons/Papirus/16x16/apps/app.xpm', xpm(2, 2, 2))
+  const fallback = await resolver_of(fs).resolve('app', { target: 16, scale: 1 })
+  assert.equal(fallback.path, '/usr/share/icons/Adwaita/16x16/apps/app.xpm')
+  const env_resolver = resolver_of(fs, { env: { DOMINUX_ICON_THEME: 'Papirus' } })
+  const custom = await env_resolver.resolve('app', { target: 16, scale: 1 })
+  assert.equal(custom.path, '/usr/share/icons/Papirus/16x16/apps/app.xpm')
+})
+
+test('releasing the input buffer after decoding leaves the cached icon pixels intact', async () => {
+  const fs = test_theme()
+  const source = fs.read
+  const read = async (path) => {
+    const raw = await source(path)
+    const bytes = typeof raw === 'string' ? new TextEncoder().encode(raw) : new Uint8Array(raw)
+    bytes.release = () => bytes.fill(0xee)
+    return bytes
+  }
+  const resolver = resolver_of(fs, { readFile: read })
+  const first = await resolver.resolve('app', { theme: 'Test', target: 16, scale: 1 })
+  assert.deepEqual([...first.rgba], [255, 0, 0, 255])
+  assert.deepEqual([...first.rgba], [255, 0, 0, 255], 'the input release does not clear the decoded pixels')
+  const second = await resolver.resolve('app', { theme: 'Test', target: 16, scale: 1 })
+  assert.deepEqual([...second.rgba], [255, 0, 0, 255])
+})
+
 test('IconThemePath is searched before home and XDG and supports colon lists', async () => {
   const fs = test_theme()
   fs.put('/custom/one/app.xpm', xpm(9, 9, 9), 100)

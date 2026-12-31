@@ -1,10 +1,11 @@
+import { env as runtime_env } from 'rt:io'
 import { change_property } from 'rt:x11/server/properties.js'
 import { notify_property } from 'rt:x11/server/events.js'
 import { set_owner } from 'rt:x11/server/selections.js'
 import { default_attributes } from 'rt:x11/server/windows.js'
 const SETTINGS_ATOM = '_XSETTINGS_SETTINGS', SELECTION_ATOM = '_XSETTINGS_S0', MANAGER_ATOM = 'RESOURCE_MANAGER'
 const STRING_ATOM = 'STRING', FIRST_WINDOW_ID = 0x101, HEADER_SIZE = 12, UNSCALED_DPI = 96 * 1024, CURSOR_SIZE = 24
-const DEFAULT_ICON_THEME = 'hicolor'
+const DEFAULT_ICON_THEME = 'Adwaita'
 const DEFAULT_SCALE = Object.freeze({ milli: 1000, dpi: 96, icon_theme: DEFAULT_ICON_THEME })
 const encoder = new TextEncoder()
 const SETTINGS = Object.freeze([
@@ -19,6 +20,12 @@ const SETTINGS = Object.freeze([
   { name: 'Net/IconThemeName', kind: 1, value: ({ icon_theme }) => icon_theme },
 ])
 const pad4 = (size) => (size + 3) & ~3, finite_or = (value, fallback) => (Number.isFinite(value) ? value : fallback)
+const env_reader = (env) =>
+  typeof env === 'function'
+    ? env
+    : env !== null && env !== undefined && typeof env === 'object'
+    ? (name) => env[name] ?? null
+    : runtime_env
 const theme_of = (value, fallback) => {
   const name = String(value ?? '').trim()
   return name === '' ? fallback : name
@@ -124,7 +131,11 @@ const is_state = (state) =>
   state.selections instanceof Map && state.screen !== undefined && state.atoms !== undefined
 export const create_xsettings = (options = {}) => {
   const state = options?.state ?? null
-  const icon_theme = theme_of(options?.iconTheme ?? options?.icon_theme, DEFAULT_ICON_THEME)
+  const read_env = env_reader(options?.env ?? options?.get_env)
+  const icon_theme = theme_of(
+    options?.iconTheme ?? options?.icon_theme ?? read_env('DOMINUX_ICON_THEME'),
+    DEFAULT_ICON_THEME,
+  )
   let serial = 0, applied = null
   const bytes = (scale) => build_bytes(scale_of(scale, icon_theme), serial)
   const apply = (scale) => {

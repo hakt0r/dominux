@@ -41,6 +41,23 @@ export const store_psk = (settings, psk) => {
   outer.set(WIFI_SECURITY, security)
   return outer
 }
+export const merge_secrets = (settings, secrets) => {
+  const outer = new Map(as_map(settings))
+  for (const [name, value] of as_map(secrets)) {
+    const incoming = as_map(value)
+    if (incoming.size === 0) continue
+    const merged = new Map(section(outer, name))
+    for (const [key, entry] of incoming) merged.set(key, entry)
+    outer.set(name, merged)
+  }
+  const psk = text(field(outer, WIFI_SECURITY, 'psk'))
+  if (psk !== '') {
+    const security = new Map(section(outer, WIFI_SECURITY))
+    security.set('psk-flags', variant('u', 0))
+    outer.set(WIFI_SECURITY, security)
+  }
+  return outer
+}
 export const clear_permissions = (settings) => {
   const outer = new Map(as_map(settings))
   const connection = new Map(section(outer, 'connection'))

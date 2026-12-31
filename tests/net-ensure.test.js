@@ -3,7 +3,13 @@
 
 import { assert, test } from 'test:runner'
 import { ensure_network, current_identity } from '../src/net/ensure.js'
-import { candidate_profiles, parse_connection, permission_allowed, store_psk } from '../src/net/profiles.js'
+import {
+  candidate_profiles,
+  merge_secrets,
+  parse_connection,
+  permission_allowed,
+  store_psk,
+} from '../src/net/profiles.js'
 import {
   active_connection,
   active_path,
@@ -125,6 +131,56 @@ await test('an already connected restricted link is opened so it survives sessio
   assert.equal(update.body[0].get('connection').has('permissions'), false)
 })
 
+await test('stabilizing a restricted active Wi-Fi link preserves the saved PSK from GetSecrets', async () => {
+  const p = profile_path(1)
+  const d = device_path(1)
+  const a = active_path(1)
+  const bus = fake_bus({
+    properties: new Map([
+      [NM_PATH, manager({ Devices: [d], ActiveConnections: [a], PrimaryConnection: a, State: 70 })],
+      [d, device_path(1)],
+      [a, active_connection({ Type: '802-11-wireless', State: 2 })],
+    ]),
+    profiles: new Map([[p, wifi_settings({ permissions: ['user:awt'], psk: null, psk_flags: 1 })]]),
+    responses: { GetSecrets: () => secrets_reply('glitter-secret') },
+  })
+  const result = await ensure_network({ bus, identity: AWT, ...fast })
+  assert.equal(result.ok, true)
+  assert.equal(result.status, 'already-active')
+  assert.equal(result.stabilized.changed, true)
+  const secrets = calls(bus, 'GetSecrets')[0]
+  assert.equal(secrets.path, p)
+  assert.deepEqual(secrets.body, [WIFI_SECURITY])
+  const update = calls(bus, 'Update')[0]
+  assert.equal(update.path, p)
+  assert.equal(update.body[0].get('connection').has('permissions'), false)
+  const security = update.body[0].get(WIFI_SECURITY)
+  assert.deepEqual(security.get('psk'), { signature: 's', value: 'glitter-secret' })
+  assert.deepEqual(security.get('psk-flags'), { signature: 'u', value: 0 })
+  assert.deepEqual(security.get('key-mgmt'), { signature: 's', value: 'wpa-psk' })
+})
+
+await test('stabilizing an active Wi-Fi link persists an inline agent-owned PSK with psk-flags 0', async () => {
+  const p = profile_path(1)
+  const d = device_path(1)
+  const a = active_path(1)
+  const bus = fake_bus({
+    properties: new Map([
+      [NM_PATH, manager({ Devices: [d], ActiveConnections: [a], PrimaryConnection: a, State: 70 })],
+      [d, device_path(1)],
+      [a, active_connection({ Type: '802-11-wireless', State: 2 })],
+    ]),
+    profiles: new Map([[p, wifi_settings({ permissions: ['user:awt'], psk: 'stored-secret', psk_flags: 1 })]]),
+  })
+  const result = await ensure_network({ bus, identity: AWT, ...fast })
+  assert.equal(result.ok, true)
+  assert.equal(result.stabilized.changed, true)
+  assert.equal(calls(bus, 'GetSecrets').length, 0)
+  const security = calls(bus, 'Update')[0].body[0].get(WIFI_SECURITY)
+  assert.deepEqual(security.get('psk'), { signature: 's', value: 'stored-secret' })
+  assert.deepEqual(security.get('psk-flags'), { signature: 'u', value: 0 })
+})
+
 await test('an already connected open link is left untouched', async () => {
   const p = profile_path(1)
   const d = device_path(1)
@@ -226,6 +282,13 @@ await test('permission, profile and candidate helpers keep the policy explicit',
   const stored = store_psk(wifi.raw, 'pw')
   assert.deepEqual(stored.get(WIFI_SECURITY).get('psk'), { signature: 's', value: 'pw' })
   assert.deepEqual(stored.get(WIFI_SECURITY).get('psk-flags'), { signature: 'u', value: 0 })
+  const merged = merge_secrets(wifi.raw, new Map([
+    [WIFI_SECURITY, new Map([['psk', variant('s', 'saved')], ['wep-key0', variant('s', 'extra')]])],
+  ]))
+  assert.deepEqual(merged.get(WIFI_SECURITY).get('psk'), { signature: 's', value: 'saved' })
+  assert.deepEqual(merged.get(WIFI_SECURITY).get('psk-flags'), { signature: 'u', value: 0 })
+  assert.deepEqual(merged.get(WIFI_SECURITY).get('key-mgmt'), { signature: 's', value: 'wpa-psk' })
+  assert.deepEqual(merged.get(WIFI_SECURITY).get('wep-key0'), { signature: 's', value: 'extra' })
 })
 
 await test('the default identity reads uid and resolves the name from passwd', async () => {

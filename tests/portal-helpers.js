@@ -79,7 +79,12 @@ export const fake_bus = (options = {}) => {
 }
 export const fixture = (options = {}) => {
   const bus = fake_bus(options)
-  const portal = create_portal({ bus, settings: options.settings, network: options.network })
+  const portal = create_portal({
+    bus,
+    settings: options.settings,
+    network: options.network,
+    env: options.portal_env ?? options.env,
+  })
   return { bus, portal }
 }
 export const replied = (bus) => bus.calls.sent.filter((fields) => fields.type === 'method_return')

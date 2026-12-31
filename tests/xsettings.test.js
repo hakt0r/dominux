@@ -97,7 +97,7 @@ await test('bytes encodes integer and string values to spec', () => {
   assert.equal(value('Xft/HintStyle'), 'hintslight')
   assert.equal(value('Xft/RGBA'), 'rgb')
   assert.equal(value('Gtk/CursorThemeSize'), 36)
-  assert.equal(value('Net/IconThemeName'), 'hicolor')
+  assert.equal(value('Net/IconThemeName'), 'Adwaita')
   assert.deepEqual(parsed.settings.map((setting) => setting.kind), [0, 0, 0, 0, 0, 1, 1, 0, 1])
   assert.equal(kind('Xft/RGBA'), 1)
 })
@@ -208,6 +208,10 @@ await test('Net/IconThemeName follows manager and scale overrides', () => {
   const custom = parse(create_xsettings({ iconTheme: 'Papirus' }).bytes({ milli: 1000, dpi: 96 }))
   const nameOf = (parsed) => parsed.settings.find((setting) => setting.name === 'Net/IconThemeName')
   assert.equal(nameOf(custom).value, 'Papirus')
+  const env_theme = parse(
+    create_xsettings({ env: { DOMINUX_ICON_THEME: 'Qogir' } }).bytes({ milli: 1000, dpi: 96 }),
+  )
+  assert.equal(nameOf(env_theme).value, 'Qogir')
   const scaled = parse(create_xsettings().bytes({ milli: 1000, dpi: 96, icon_theme: 'Adwaita' }))
   assert.equal(nameOf(scaled).value, 'Adwaita')
   const state = create_state({ width: 100, height: 100 })

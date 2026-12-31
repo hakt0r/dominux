@@ -36,6 +36,7 @@ import { sync_pointer_focus } from 'rt:x11/server/core/pointer-focus.js'
 import { own_compositor_selection } from './compositor-selection.js'
 import { ensure_atlas, glyph_rect, release_glyph, upload_glyph } from '../backend/glyphs.js'
 import { load_shim } from '../backend/shim.js'
+import { DRM_FORMAT_MOD_LINEAR } from '../backend/drm_common.js'
 import { free_gpu_image, read_gpu } from '../backend/dri3-gpu.js'
 import { current_msc, vblank_ust } from '../backend/vblank.js'
 import {
@@ -65,6 +66,13 @@ const active_mode = (state) =>
   state.backend?.kms?.mode ??
     state.backend?.outputs?.find((output) => output.active === true)?.mode ??
     state.backend?.display?.outputs?.[0]?.mode ?? null
+// Clients get the GPU dmabuf path, but a single-fd linear pixmap is the only
+// layout the server can import and composite without auxiliary planes.
+const dri3_modifiers = (state) => {
+  const listed = state.backend?.planeModifiers
+  if (listed == null || (Array.isArray(listed) && listed.length === 0)) return []
+  return [DRM_FORMAT_MOD_LINEAR]
+}
 const render = {
   copy,
   fill,
@@ -111,7 +119,7 @@ export const create_hooks = (overrides = {}) => ({
   present: { notify_configure, notify_msc, present, queue_present, select_input },
   cursor: { cursor_from_pixmaps, hide_cursor, set_cursor, show_cursor },
   ext: {
-    dri3: { free_gpu: free_gpu_image, load_shim, read_gpu },
+    dri3: { free_gpu: free_gpu_image, load_shim, modifiers: dri3_modifiers, read_gpu },
     glyphs: { ensure_atlas, glyph_rect, release_glyph, upload_glyph },
     input: {
       add_master,

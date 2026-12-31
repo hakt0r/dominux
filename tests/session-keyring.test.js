@@ -4,6 +4,7 @@ import { keep_session } from '../tools/session/keeper.js'
 import {
   KEYRING_SECRET_ENV,
   KEYRING_STDIN_ARG,
+  read_env_secret,
   read_secret,
   secret_path,
   unlock_keyring,
@@ -36,6 +37,22 @@ await test('the keyring secret is written 0600 and removed on read', async () =>
     assert.equal(await read_secret(path), null)
     assert.equal(await read_secret(''), null)
     assert.equal(secret_path(''), '')
+  } finally {
+    await remove(root, { recursive: true }).catch(() => {})
+  }
+})
+
+await test('the env secret file is consumed once and removed', async () => {
+  const root = await temp_root()
+  try {
+    const path = await write_secret(secret_path(root), 'hunter2')
+    const values = { [KEYRING_SECRET_ENV]: path }
+    const read_env = (key) => values[key] ?? null
+    assert.equal(await read_env_secret(read_env), 'hunter2')
+    assert.ok((await stat(path).catch((error) => error)) instanceof Error)
+    assert.equal(await read_env_secret(read_env), null)
+    assert.equal(await read_env_secret(() => null), null)
+    assert.equal(await read_env_secret(() => ''), null)
   } finally {
     await remove(root, { recursive: true }).catch(() => {})
   }

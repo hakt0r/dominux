@@ -20,6 +20,7 @@ import { unwrap_variant as unwrap } from '../tray/value.js'
 import {
   candidate_profiles,
   clear_permissions,
+  merge_secrets,
   parse_connection,
   permission_allowed,
   store_psk,
@@ -91,6 +92,17 @@ const active_link = async (bus, manager) => {
   }))
   return rows.find((row) => (row.state === ACTIVATED || row.state === ACTIVATING) && link_type(row.type)) ?? null
 }
+const secrets_from_reply = (reply) => {
+  if (reply instanceof Error) return null
+  const settings = Array.isArray(reply) ? reply[0] : reply
+  return settings instanceof Map ? settings : null
+}
+const settings_with_secrets = async (bus, profile) => {
+  if (!profile.is_wifi) return profile.raw
+  if (profile.psk !== '') return store_psk(profile.raw, profile.psk)
+  const reply = await get_secrets(bus, profile.path, WIFI_SECURITY)
+  return merge_secrets(profile.raw, secrets_from_reply(reply))
+}
 const stabilize_active = async (bus, link) => {
   if (link.connection === null || link.connection === '/' || link.connection === '') {
     return { changed: false, reason: 'no-profile' }
@@ -100,7 +112,8 @@ const stabilize_active = async (bus, link) => {
   const profile = parse_connection(link.connection, settings)
   if (profile === null) return { changed: false, reason: 'no-profile' }
   if (profile.permissions.length === 0) return { changed: false, reason: 'open' }
-  const updated = await update_settings(bus, profile.path, clear_permissions(profile.raw))
+  const merged = await settings_with_secrets(bus, profile)
+  const updated = await update_settings(bus, profile.path, clear_permissions(merged))
   if (updated instanceof Error) return { changed: false, reason: message_of(updated) }
   return { changed: true, profile: profile_summary(profile), permissions: profile.permissions }
 }

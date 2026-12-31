@@ -6,7 +6,8 @@ import { sniff } from './format.js'
 import { parse_index_theme, sort_directories } from './index-theme.js'
 import { scale_down, tint_icon } from './scale.js'
 const EXTENSIONS = Object.freeze(['.svg', '.png', '.xpm'])
-const D_THEME = 'hicolor'
+const D_THEME = 'Adwaita'
+const D_FALLBACK_THEME = 'hicolor'
 const D_TARGET = 22
 const D_SCALE = 1
 const D_COLOR = '#ffffff'
@@ -78,14 +79,15 @@ export const create_theme_resolver = (options = {}) => {
   const cache = options.cache ?? create_lru({ capacity: options.cache_capacity ?? 256, now })
   const index_cache = new Map()
   const inflight = new Map()
-  const paths = search_paths(options)
+  const read_env = env_reader(options.env)
+  const paths = search_paths({ ...options, env: read_env })
   const icon_decoder = options.decode === undefined || options.decode === null
     ? create_decoder({ native: options.native ?? null, backend: options.backend ?? null })
     : null
   const custom_decode = typeof options.decode === 'function' ? options.decode : null
   const default_target = Number(options.target) > 0 ? Number(options.target) : D_TARGET
   const default_scale = Number(options.scale) > 0 ? Number(options.scale) : D_SCALE
-  const default_theme = text(options.theme ?? options.icon_theme) || D_THEME
+  const default_theme = text(options.theme ?? options.icon_theme) || text(read_env('DOMINUX_ICON_THEME')) || D_THEME
   const default_color = options.color ?? options.tint ?? D_COLOR
   const index_at = async (path) => {
     const info = await file_info(stat, path)
@@ -123,7 +125,7 @@ export const create_theme_resolver = (options = {}) => {
       for (const inherited of index.inherits) await visit(inherited)
     }
     await visit(start)
-    await visit(D_THEME)
+    await visit(D_FALLBACK_THEME)
     return result
   }
   const decode_result = async (bytes, meta) => {

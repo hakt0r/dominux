@@ -1,7 +1,7 @@
 import { attempt, noop } from '../../async.js'
 import { connect as connect_bus } from '../../dbus/index.js'
 import { create_portal, PORTAL_NAME } from './service.js'
-import { retry_delay, sleep, WAIT_MS, wait_signal } from '../worker.js'
+import { read_var, retry_delay, sleep, WAIT_MS, wait_signal } from '../worker.js'
 export const start_portal = async (ctx = {}, raw_options = {}) => {
   const deps = ctx.deps !== null && typeof ctx.deps === 'object' ? ctx.deps : {}
   const options = { ...deps, ...(raw_options ?? {}) }
@@ -14,10 +14,14 @@ export const start_portal = async (ctx = {}, raw_options = {}) => {
   let closed = false
   let next_bus_attempt = 0
   let failures = 0
-  const make_service = (connected) =>
-    options.portal_factory
-      ? options.portal_factory({ bus: connected, ...(options.portal ?? {}) })
-      : create_portal({ bus: connected, ...(options.portal ?? {}) })
+  const make_service = (connected) => {
+    const portal_options = {
+      bus: connected,
+      env: (key) => read_var(ctx, options, key),
+      ...(options.portal ?? {}),
+    }
+    return options.portal_factory ? options.portal_factory(portal_options) : create_portal(portal_options)
+  }
   const ensure_bus = async () => {
     if (service !== null) return true
     if (now() < next_bus_attempt) return false

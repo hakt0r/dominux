@@ -1,4 +1,4 @@
-import { chmod, readFile, remove, writeFile } from 'rt:io'
+import { chmod, env, readFile, remove, writeFile } from 'rt:io'
 import { Command } from 'rt:process'
 import { the_error, the_null } from '../../src/async.js'
 export const KEYRING_SECRET_FILE = 'keyring-secret'
@@ -29,6 +29,10 @@ export const read_stdin_secret = async () => {
   const text = await readFile('/dev/stdin', { encoding: 'utf8' }).catch(the_null)
   const value = clean_secret(text)
   return value === '' ? null : value
+}
+export const read_env_secret = async (read_env = env) => {
+  const path = typeof read_env === 'function' ? read_env(KEYRING_SECRET_ENV) : null
+  return path === null || path === undefined || path === '' ? null : read_secret(String(path))
 }
 const spawn_unlock = (environment, spawn) => {
   const make = spawn ?? ((program, options) => new Command(program, options).spawn())

@@ -490,3 +490,28 @@ if (shim !== null) {
     is_error(output, ERROR.Window)
   })
 }
+
+await test('GetSupportedModifiers advertises only linear for tiled plane modifiers', async () => {
+  const { state, client } = open()
+  state.backend.planeModifiers = [0x0100000000000002n, 0x0200000028a01f04n]
+  const body = [...u32(state.screen.root), ...u8(24), ...u8(32), 0, 0]
+  const output = await deliver(state, client, packet(state, DRI3.GetSupportedModifiers, body))
+  const reply = view(output.bytes)
+  assert.equal(output.bytes[0], 1, 'GetSupportedModifiers replies')
+  assert.equal(reply.getUint32(8, true), 1, 'one window modifier')
+  assert.equal(reply.getUint32(12, true), 1, 'one screen modifier')
+  assert.equal(reply.getBigUint64(32, true), 0n, 'window modifier is linear')
+  assert.equal(reply.getBigUint64(40, true), 0n, 'screen modifier is linear')
+  assert.equal(output.bytes.length, 48, 'header plus one linear modifier twice')
+})
+
+await test('GetSupportedModifiers stays empty when planeModifiers is empty', async () => {
+  const { state, client } = open()
+  state.backend.planeModifiers = []
+  const body = [...u32(state.screen.root), ...u8(24), ...u8(32), 0, 0]
+  const output = await deliver(state, client, packet(state, DRI3.GetSupportedModifiers, body))
+  assert.equal(output.bytes[0], 1, 'GetSupportedModifiers replies')
+  assert.equal(view(output.bytes).getUint32(8, true), 0, 'no window modifiers')
+  assert.equal(view(output.bytes).getUint32(12, true), 0, 'no screen modifiers')
+  assert.equal(output.bytes.length, 32, 'header only')
+})
