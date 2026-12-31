@@ -7,8 +7,11 @@ import {
   AGENT_PATH,
   AGENT_REJECTED,
   call,
+  UI_TIMEOUT_MS,
   UNKNOWN_METHOD,
 } from './bluez.js'
+const ALREADY_EXISTS = 'org.bluez.Error.AlreadyExists'
+const already_registered = (value) => value instanceof Error && value.name === ALREADY_EXISTS
 let serial = 0
 const next_id = () => {
   serial += 1
@@ -153,9 +156,13 @@ export const create_agent = ({ bus, on_prompt = noop } = {}) => {
     const registered = await call(bus, manager_path, AGENT_MANAGER_IFACE, 'RegisterAgent', 'os', [
       AGENT_PATH,
       AGENT_CAPABILITY,
-    ])
-    if (registered instanceof Error) return registered
-    return call(bus, manager_path, AGENT_MANAGER_IFACE, 'RequestDefaultAgent', 'o', [AGENT_PATH])
+    ], UI_TIMEOUT_MS)
+    if (registered instanceof Error && !already_registered(registered)) return registered
+    const defaulted = await call(bus, manager_path, AGENT_MANAGER_IFACE, 'RequestDefaultAgent', 'o', [
+      AGENT_PATH,
+    ], UI_TIMEOUT_MS)
+    if (defaulted instanceof Error && !already_registered(defaulted)) return defaulted
+    return defaulted instanceof Error ? [] : defaulted
   }
   return Object.freeze({ register, handle, answer, reject })
 }

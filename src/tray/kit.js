@@ -394,24 +394,39 @@ window.__dominux_key = (message) => {
   if (text !== '' && input !== null && typeof input.value === 'string') { input.value += text; input.dispatchEvent(new Event('input', { bubbles: true })); return true }
   return false
 }
-const report = () => {
+let report_pending = false
+let last_size = ''
+const measure = () => {
   const scale = ratio(); const menu = document.querySelector('.menu'); const main = document.querySelector('main')
   const header = document.querySelector('header')
   const frame = document.querySelector('.frame')
   const padding = frame !== null && typeof getComputedStyle === 'function' ? (parseFloat(getComputedStyle(frame).paddingTop) || 0) + (parseFloat(getComputedStyle(frame).paddingBottom) || 0) : 0
   const border = menu === null ? 0 : menu.offsetHeight - menu.clientHeight
   const height = main === null ? document.body.scrollHeight : (header === null ? 0 : header.offsetHeight) + main.scrollHeight + border + padding
-  send({ type: 'size', seq: window.__dominux_seq || 0, width: Math.ceil(document.body.scrollWidth * scale), height: Math.ceil(height * scale) })
+  return { width: Math.ceil(document.body.scrollWidth * scale), height: Math.ceil(height * scale) }
+}
+const send_size = () => {
+  report_pending = false
+  const size = measure()
+  const key = size.width + 'x' + size.height
+  if (key === last_size) return
+  last_size = key
+  send({ type: 'size', seq: window.__dominux_seq || 0, width: size.width, height: size.height })
+}
+const report = () => {
+  if (report_pending) return
+  report_pending = true
+  if (typeof requestAnimationFrame === 'function') requestAnimationFrame(send_size)
+  else if (typeof setTimeout === 'function') setTimeout(send_size, 0)
+  else send_size()
 }
 const init_main = main_node()
 if (init_main !== null && init_main !== undefined && typeof init_main.addEventListener === 'function') { init_main.addEventListener('scroll', report_scroll) }
 if (typeof document.addEventListener === 'function') { document.addEventListener('focusin', (event) => { remember_focus(event && event.target) }) }
 const noop = () => {}
 restore_scroll(); restore_focus()
-requestAnimationFrame(() => { restore_scroll(); restore_focus(); requestAnimationFrame(report) })
+requestAnimationFrame(() => { restore_scroll(); restore_focus(); report() })
 if (document.fonts !== undefined) document.fonts.ready.then(report).catch(noop)
-// A resident view can measure before the last row has been laid out.
-setTimeout(() => { restore_scroll(); report() }, 60); setTimeout(report, 220)
 if (typeof ResizeObserver !== 'undefined') { new ResizeObserver(report).observe(document.body) }
 `
 export const menu_document = (model, theme = {}, seq = 0, width = model.width, options = {}) =>

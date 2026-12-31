@@ -67,6 +67,7 @@ export const create_popup = ({ native = shim_native, device = null, frames = nul
   let committed = null
   let target = null
   let pending = null
+  let last_moved = null
   let moving = false
   let document_seq = null
   let unmatched = 0
@@ -95,6 +96,7 @@ export const create_popup = ({ native = shim_native, device = null, frames = nul
       console.error('dominux popup: move rejected', value)
       return false
     }
+    last_moved = box
     return true
   }
   const commit_pending = async () => {
@@ -149,6 +151,9 @@ export const create_popup = ({ native = shim_native, device = null, frames = nul
         const next = box_of(box)
         expected = { width: next.width, height: next.height }
         if (same_box(next, target) && pending !== null) return true
+        if (same_box(next, committed) && same_box(next, target) && pending === null && same_box(next, last_moved)) {
+          return true
+        }
         target = next
         unmatched = 0
         moving = true
@@ -187,6 +192,7 @@ export const create_popup = ({ native = shim_native, device = null, frames = nul
           committed = null
           target = null
           pending = null
+          last_moved = null
           moving = false
           document_seq = null
           unmatched = 0
@@ -215,6 +221,7 @@ export const create_popup = ({ native = shim_native, device = null, frames = nul
       committed = box
       target = box
       pending = null
+      last_moved = null
       moving = false
       document_seq = document_seq_of(document)
       unmatched = 0

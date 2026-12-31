@@ -16,9 +16,6 @@ __attribute__((constructor)) static void dx_disable_a11y_bridge(void)
 }
 
 pthread_mutex_t dx_lock = PTHREAD_MUTEX_INITIALIZER;
-pthread_cond_t dx_sync_cond = PTHREAD_COND_INITIALIZER;
-unsigned long dx_sync_queued;
-unsigned long dx_sync_done;
 struct dx_job *dx_jobs_head;
 struct dx_job *dx_jobs_tail;
 int dx_idle_posted;
@@ -103,6 +100,8 @@ int dx_prior_focus_valid;
 int dx_modal;
 int dx_keyboard_grabbed;
 int dx_pointer_grabbed;
+Cursor dx_blank_cursor;
+Display *dx_blank_cursor_display;
 
 int dx_trace(void)
 {
@@ -190,7 +189,9 @@ int dx_popup_move(int x, int y, int width, int height)
         errno = EINVAL;
         return -1;
     }
-    return dx_push_job_wait(DX_JOB_MOVE, NULL, x, y, width, height);
+    /* Queued like update/eval: FIFO job ordering applies the move before any
+       later operation while the caller (the bar thread) never blocks. */
+    return dx_push_job(DX_JOB_MOVE, NULL, x, y, width, height);
 }
 
 int dx_popup_eval(const char *script)
@@ -361,36 +362,6 @@ int dx_push_job(enum dx_job_kind kind, const char *html, int x, int y, int width
     return dx_jobs_posted(post);
 }
 
-int dx_push_job_wait(enum dx_job_kind kind, const char *html, int x, int y, int width, int height)
-{
-    struct dx_job *job;
-    struct timespec deadline;
-    unsigned long seq;
-    int post;
-
-    if (kind != DX_JOB_CLOSE && kind != DX_JOB_PREFETCH && !dx_is_open()) {
-        errno = EINVAL;
-        return -1;
-    }
-    job = dx_job_make(kind, html, x, y, width, height);
-    if (job == NULL) return -1;
-    pthread_mutex_lock(&dx_lock);
-    job->sync = 1;
-    seq = ++dx_sync_queued;
-    job->sync_seq = seq;
-    dx_job_post_locked(job, &post);
-    pthread_mutex_unlock(&dx_lock);
-    if (dx_jobs_posted(post) < 0) return -1;
-    clock_gettime(CLOCK_REALTIME, &deadline);
-    deadline.tv_sec += 5;
-    pthread_mutex_lock(&dx_lock);
-    while (dx_sync_done < seq) {
-        if (pthread_cond_timedwait(&dx_sync_cond, &dx_lock, &deadline) != 0) break;
-    }
-    pthread_mutex_unlock(&dx_lock);
-    return 0;
-}
-
 gboolean dx_on_drain(gpointer data)
 {
     struct dx_job *job;
@@ -406,12 +377,6 @@ gboolean dx_on_drain(gpointer data)
     while (job != NULL) {
         next = job->next;
         dx_apply_job(job);
-        if (job->sync) {
-            pthread_mutex_lock(&dx_lock);
-            dx_sync_done = job->sync_seq;
-            pthread_cond_broadcast(&dx_sync_cond);
-            pthread_mutex_unlock(&dx_lock);
-        }
         free(job->html);
         free(job);
         job = next;

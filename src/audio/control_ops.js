@@ -19,7 +19,7 @@ import {
 } from './pulse/sample.js'
 import { configured_latency, expand_cvolume, period_frames_for, playback_attr, record_attr } from './pulse/stream.js'
 import { emit_facility } from './service/events.js'
-import { engine_diagnostics } from './model.js'
+import { engine_diagnostics, snapshot_of } from './model.js'
 import { set_endpoint_suspended } from './service/idle.js'
 import { load_null_module, unload_null_module } from './service/modules.js'
 import { rescan_engine } from './service/devices.js'
@@ -43,7 +43,25 @@ export const failure = (message) => ({ ok: false, error: String(message) })
 const mark_dirty = (service) => {
   if (service !== null && service !== undefined) service.state_dirty = true
 }
-const snapshot_result = async (service, extra = {}) => ({ ok: true, ...extra, state: await service.snapshot() })
+const snapshot_result = async (service, extra = {}, options = {}) => ({
+  ok: true,
+  ...extra,
+  state: await service.snapshot(options),
+})
+// Simple mutations only change server state that snapshot_of already reads from
+// service.state; reuse the last levels/devices instead of re-querying the
+// engine for a full snapshot on every click.
+const action_result = (service, extra = {}) => {
+  const cache = service.snapshot_cache ?? null
+  return {
+    ok: true,
+    ...extra,
+    state: snapshot_of(service.state, {
+      levels: cache?.levels ?? null,
+      devices: cache?.devices ?? [],
+    }),
+  }
+}
 const find_endpoint = (state, kind, request) => {
   if (typeof request.name === 'string' && request.name !== '') {
     return kind === 'sink' ? find_sink_by_name(state, request.name) : find_source_by_name(state, request.name)
@@ -130,7 +148,7 @@ const apply_volume = async (service, request) => {
   } else record.volume = cvolume
   mark_dirty(service)
   emit_facility(service.state, kind_facility(kind, record), SUBSCRIPTION_EVENT_CHANGE, record.index)
-  return snapshot_result(service)
+  return action_result(service)
 }
 const apply_mute = async (service, request) => {
   const kind = request.kind ?? 'sink'
@@ -148,7 +166,7 @@ const apply_mute = async (service, request) => {
   record.mute = mute
   mark_dirty(service)
   emit_facility(service.state, kind_facility(kind, record), SUBSCRIPTION_EVENT_CHANGE, record.index)
-  return snapshot_result(service)
+  return action_result(service)
 }
 const apply_default = async (service, request) => {
   const source = request.source === true
@@ -163,7 +181,7 @@ const apply_default = async (service, request) => {
   set_default_name(service.state, target, source)
   mark_dirty(service)
   emit_facility(service.state, SUBSCRIPTION_EVENT_SERVER, SUBSCRIPTION_EVENT_CHANGE, 0)
-  return snapshot_result(service)
+  return action_result(service)
 }
 const find_card_for_request = (state, request) => {
   if (Number.isInteger(request.card)) return find_card(state, request.card)
@@ -201,6 +219,15 @@ const apply_port = async (service, request, card) => {
   }
   return null
 }
+const patch_cached_device = (service, card) => {
+  const cache = service.snapshot_cache
+  if (cache === null || cache === undefined || !Array.isArray(cache.devices)) return
+  cache.devices = cache.devices.map((device) => Number(device.id) !== card.device_id ? device : {
+    ...device,
+    profile: card.active_profile,
+    ports: card.ports.map((port) => ({ ...port, active: port.active === true })),
+  })
+}
 const apply_device_change = async (service, request) => {
   const card = find_card_for_request(service.state, request)
   if (card === null) return failure('audio: device not found')
@@ -208,9 +235,10 @@ const apply_device_change = async (service, request) => {
     ? await apply_profile(service, request, card)
     : await apply_port(service, request, card)
   if (failure_value instanceof Error) return failure(failure_value.message)
+  patch_cached_device(service, card)
   mark_dirty(service)
   emit_facility(service.state, SUBSCRIPTION_EVENT_CARD, SUBSCRIPTION_EVENT_CHANGE, card.index)
-  return snapshot_result(service)
+  return action_result(service)
 }
 const apply_suspend = async (service, request) => {
   const kind = request.kind === 'source' ? 'source' : 'sink'
@@ -223,11 +251,11 @@ const apply_suspend = async (service, request) => {
     const result = await set_endpoint_suspended(service, record, kind, request.suspend === true)
     if (result instanceof Error) return failure(result.message)
   }
-  return snapshot_result(service)
+  return action_result(service)
 }
 const apply_rescan = async (service) => {
   await rescan_engine(service)
-  return snapshot_result(service)
+  return action_result(service)
 }
 const target_endpoint = (service, request) => {
   const source = request.source === true || request.kind === 'source'
@@ -257,7 +285,7 @@ const move_stream_record = async (service, record, request) => {
   }
   mark_dirty(service)
   emit_facility(service.state, stream_facility(record), SUBSCRIPTION_EVENT_CHANGE, record.index)
-  return snapshot_result(service)
+  return action_result(service)
 }
 const apply_move = async (service, request) => {
   const record = find_any_stream(service.state, {
@@ -287,19 +315,19 @@ const apply_buffer_attr = async (service, request) => {
   record.buffer_attr = attr
   if (Number.isInteger(attr.maxlength) && attr.maxlength > 0) record.capacity_bytes = attr.maxlength
   record.latency = configured_latency(record.sample_spec, period_frames_for(service.config))
-  return snapshot_result(service)
+  return action_result(service)
 }
 const apply_load_module = async (service, request) => {
   const loaded = await load_null_module(service, request.name, request.argument ?? request.args ?? '')
   if (loaded instanceof Error) return failure(loaded.message)
   mark_dirty(service)
-  return snapshot_result(service, { index: loaded.module.index })
+  return action_result(service, { index: loaded.module.index })
 }
 const apply_unload_module = async (service, request) => {
   const unloaded = await unload_null_module(service, Number(request.index))
   if (unloaded instanceof Error) return failure(unloaded.message)
   mark_dirty(service)
-  return snapshot_result(service)
+  return action_result(service)
 }
 const status_report = async (service) => ({
   ok: true,
@@ -316,8 +344,8 @@ const status_report = async (service) => ({
 })
 const OPS = {
   snapshot: (service) => snapshot_result(service),
-  levels: async (service) => ({ ok: true, levels: (await service.snapshot()).levels }),
-  devices: async (service) => ({ ok: true, devices: (await service.snapshot()).devices }),
+  levels: async (service) => ({ ok: true, levels: (await service.snapshot({ devices: false })).levels }),
+  devices: async (service) => ({ ok: true, devices: (await service.snapshot({ levels: false })).devices }),
   status: (service) => status_report(service),
   set_default: apply_default,
   set_volume: apply_volume,

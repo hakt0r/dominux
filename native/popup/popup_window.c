@@ -77,6 +77,7 @@ void dx_show_window(const struct dx_job *job)
     pthread_mutex_lock(&dx_lock);
     dx_open_flag = 1;
     pthread_mutex_unlock(&dx_lock);
+    if (dx_modal || dx_keyboard_grabbed || dx_pointer_grabbed) dx_ungrab_seat();
     dx_modal = 0;
     if (dx_window == NULL && dx_build_window(job->width, job->height) < 0) return;
     dx_prefetch_release(job->html, job->width, job->height);

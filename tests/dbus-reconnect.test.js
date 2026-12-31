@@ -41,6 +41,12 @@ const make_link = (state) => {
     async pump_readable() {
       return inbox.length > 0
     },
+    async wait_readable(timeout) {
+      if (inbox.length > 0 || link.dead) return true
+      if (!(Number(timeout) > 0)) return false
+      await new Promise((resolve) => setTimeout(resolve, Math.min(Number(timeout), 10)))
+      return inbox.length > 0 || link.dead
+    },
     take() {
       return inbox.length > 0 ? join(inbox.splice(0)) : new Uint8Array(0)
     },

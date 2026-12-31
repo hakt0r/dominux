@@ -5,11 +5,13 @@ import { node_target, port_direction, snapshot_of_response } from './service_sna
 import { normalize_levels } from './state.js'
 export { service_socket_path } from './service_env.js'
 // Every control request (snapshot, action or levels) uses the same 2 s reply
-// timeout; actions are prioritised ahead of queued periodic snapshots.
+// timeout. Actions use an independent lane/connection when a snapshot is in
+// flight so a stale snapshot timeout cannot delay or drop a mute action.
 const DEFAULT_TIMEOUT_MS = 2000
 const DEFAULT_RETRY_MS = 250
 const MAX_RETRY_MS = 30_000
 const nonempty = (value) => (typeof value === 'string' && value !== '' ? value : '')
+const create_lane_state = () => ({ failures: 0, next_attempt: 0, last_error: null, opening: null })
 export const create_service_backend = (options = {}) => {
   const path = nonempty(options.socket) || nonempty(options.path) || service_socket_path(options.env)
   const read = typeof options.now === 'function' ? options.now : Date.now
@@ -18,11 +20,9 @@ export const create_service_backend = (options = {}) => {
   const timeout_ms = Number.isFinite(options.timeout_ms) ? options.timeout_ms : DEFAULT_TIMEOUT_MS
   let latest = null
   let latest_levels = undefined
-  let failures = 0
-  let next_attempt = 0
-  let last_error = null
   let pending_actions = 0
   let polling = null
+  const lanes = { normal: create_lane_state(), action: create_lane_state() }
   const change_listeners = new Set()
   if (typeof options.on_change === 'function') change_listeners.add(options.on_change)
   const emit_change = (snapshot) => {
@@ -50,41 +50,64 @@ export const create_service_backend = (options = {}) => {
       emit_change(snapshot)
     },
   })
-  const delay_of = () => Math.min(max_retry_ms, retry_ms * 2 ** failures)
-  const fail_connect = (error) => {
+  const delay_of = (lane) => Math.min(max_retry_ms, retry_ms * 2 ** lane.failures)
+  const fail_connect = (lane, error) => {
     const detail = error?.message ?? 'audio: service unavailable'
     const wrapped = new Error(
       detail.startsWith('audio: service unavailable') ? detail : `audio: service unavailable: ${detail}`,
     )
-    last_error = wrapped
-    next_attempt = read() + delay_of()
-    failures += 1
+    lane.last_error = wrapped
+    lane.next_attempt = read() + delay_of(lane)
+    lane.failures += 1
     return wrapped
   }
-  const unavailable = () => new Error(last_error === null ? 'audio: service unavailable' : last_error.message)
-  const drop = async (error) => {
-    await client.close().catch(noop)
-    last_error = error
-    next_attempt = read() + delay_of()
-    failures += 1
+  const unavailable = (lane) => new Error(
+    lane.last_error === null ? 'audio: service unavailable' : lane.last_error.message,
+  )
+  const drop = async (lane, error) => {
+    await client.close(lane === lanes.action ? 'action' : 'normal').catch(noop)
+    lane.last_error = error
+    lane.next_attempt = read() + delay_of(lane)
+    lane.failures += 1
     return error
   }
-  const open = async () => {
-    if (client.connected() === true) return null
-    if (read() < next_attempt) return unavailable()
-    if (path === '') return fail_connect(new Error('socket path is not configured'))
-    const failure = await client.open().catch(the_error)
-    if (failure instanceof Error) return fail_connect(failure)
-    failures = 0
-    next_attempt = 0
-    last_error = null
-    return null
+  const open_lane = async (name) => {
+    const lane = lanes[name]
+    if (client.connected(name) === true) return null
+    if (lane.opening !== null) return lane.opening
+    if (read() < lane.next_attempt) return unavailable(lane)
+    if (path === '') return fail_connect(lane, new Error('socket path is not configured'))
+    const task = (async () => {
+      const failure = await client.open(name).catch(the_error)
+      if (failure instanceof Error) return fail_connect(lane, failure)
+      lane.failures = 0
+      lane.next_attempt = 0
+      lane.last_error = null
+      return null
+    })()
+    lane.opening = task
+    const result = await task
+    if (lane.opening === task) lane.opening = null
+    return result
+  }
+  const open = () => open_lane('normal')
+  const lane_for_request = (request_options = {}) => {
+    if (request_options.lane === 'action' || request_options.lane === 'normal') return request_options.lane
+    if (request_options.priority !== 'high') return 'normal'
+    if (client.lane_for(request_options) === 'action') return 'action'
+    const normal = lanes.normal
+    if (read() < normal.next_attempt || (normal.last_error !== null && client.connected('normal') !== true)) {
+      return 'action'
+    }
+    return 'normal'
   }
   const request = async (op, params, request_options = {}) => {
-    const failure = await open()
+    const name = lane_for_request(request_options)
+    const failure = await open_lane(name)
     if (failure instanceof Error) return failure
-    const response = await client.request(op, params, request_options).catch(the_error)
-    if (response instanceof Error) return response.transport === true ? drop(response) : response
+    const routed = { ...request_options, lane: name }
+    const response = await client.request(op, params, routed).catch(the_error)
+    if (response instanceof Error) return response.transport === true ? drop(lanes[name], response) : response
     adopt(snapshot_of_response(response))
     return response
   }
@@ -107,10 +130,10 @@ export const create_service_backend = (options = {}) => {
     polling = wrapped
     return wrapped
   }
-  const reconcile = async () => client.connected() === true ? null : open()
+  const reconcile = async () => client.connected('normal') === true ? null : open()
   const readLevels = async () => {
     if (latest_levels !== undefined) return latest_levels
-    if (client.connected() !== true) return null
+    if (client.connected('normal') !== true) return null
     const response = await request('levels')
     if (response instanceof Error) return response
     const levels = normalize_levels(response.levels)
@@ -152,9 +175,12 @@ export const create_service_backend = (options = {}) => {
     const failure = await client.close().catch(the_error)
     latest = null
     latest_levels = undefined
-    failures = 0
-    next_attempt = 0
-    last_error = null
+    for (const lane of [lanes.normal, lanes.action]) {
+      lane.failures = 0
+      lane.next_attempt = 0
+      lane.last_error = null
+      lane.opening = null
+    }
     return failure instanceof Error ? failure : null
   }
   return {

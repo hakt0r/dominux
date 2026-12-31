@@ -21,6 +21,7 @@ static const struct pw_stream_events LEVEL_EVENTS = {
     .process = on_level_process,
 };
 static uint32_t now_ms(void);
+static void levels_refresh_locked(dxpw *self);
 static void sync_level(dxpw *self, dxpw_level *level, const char *target, int force);
 static void open_level(dxpw *self, dxpw_level *level, const char *target);
 static void close_level(dxpw *self, dxpw_level *level);
@@ -47,10 +48,15 @@ int dxpw_levels(float *out, int capacity)
 {
     dxpw *self = &dxpw_global;
     int written = 0;
+    int dirty = 0;
 
     if (out == NULL || capacity < DXPW_LEVEL_VALUES) return 0;
     if (!self->open || !dxpw_pw.streams) return 0;
     if (pthread_mutex_trylock(&self->lock) != 0) return 0;
+    if (self->levels_dirty) {
+        self->levels_dirty = 0;
+        dirty = 1;
+    }
     if (self->level_seq > 0) {
         out[0] = self->level_sink[0];
         out[1] = self->level_sink[1];
@@ -59,10 +65,11 @@ int dxpw_levels(float *out, int capacity)
         written = DXPW_LEVEL_VALUES;
     }
     pthread_mutex_unlock(&self->lock);
+    if (dirty) dxpw_levels_refresh(self);
     return written;
 }
 
-void dxpw_levels_refresh(dxpw *self)
+static void levels_refresh_locked(dxpw *self)
 {
     char sink[DXPW_TEXT];
     char source[DXPW_TEXT];
@@ -93,12 +100,37 @@ void dxpw_levels_refresh(dxpw *self)
     sink_stale = sink_wait ? 0 : sink_dead || !sink_synced || strcmp(self->sink_level.target, sink) != 0;
     source_stale = source_wait ? 0 : source_dead || !source_synced || strcmp(self->source_level.target, source) != 0;
     if (!sink_stale && !source_stale) return;
-    pw_thread_loop_lock(self->loop);
     if (sink_stale) sync_level(self, &self->sink_level, sink, sink_dead);
     if (source_stale) sync_level(self, &self->source_level, source, source_dead);
-    pw_thread_loop_unlock(self->loop);
 }
 
+static int run_levels_refresh(struct spa_loop *loop, bool async, uint32_t seq, const void *data, size_t size,
+                              void *user_data)
+{
+    dxpw *self = user_data;
+
+    (void)loop;
+    (void)async;
+    (void)seq;
+    (void)data;
+    (void)size;
+    levels_refresh_locked(self);
+    return 0;
+}
+
+/* Queue the meter (re)targeting on the PipeWire loop instead of waiting for
+   its lock from the caller. The loop thread runs this with the loop locked. */
+void dxpw_levels_refresh(dxpw *self)
+{
+    struct pw_loop *loop;
+
+    if (!dxpw_pw.streams || self->loop == NULL || self->core == NULL) return;
+    loop = pw_thread_loop_get_loop(self->loop);
+    if (loop == NULL) return;
+    pw_loop_invoke(loop, run_levels_refresh, 0, NULL, 0, false, self);
+}
+
+/* Retarget the meters; the PipeWire thread loop must already be held. */
 void dxpw_levels_retarget(dxpw *self)
 {
     char sink[DXPW_TEXT];

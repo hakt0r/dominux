@@ -3,7 +3,14 @@
 
 import { assert, test } from 'test:runner'
 import { device_type } from '../src/tray/bt/device.js'
-import { ADAPTER_IFACE, BLUEZ, DEVICE_IFACE, OBJECT_MANAGER, ROOT_PATH } from '../src/tray/bt/bluez.js'
+import {
+  ADAPTER_IFACE,
+  BLUEZ,
+  DEVICE_IFACE,
+  OBJECT_MANAGER,
+  ROOT_PATH,
+  UI_TIMEOUT_MS,
+} from '../src/tray/bt/bluez.js'
 import {
   by_action,
   by_more,
@@ -33,6 +40,7 @@ await test('GetManagedObjects seeds the live adapter, devices, battery and glyph
     member: 'GetManagedObjects',
     signature: '',
     body: [],
+    timeout: UI_TIMEOUT_MS,
   })
   const element = provider.element()
   assert.equal(element.text, '󰂱')

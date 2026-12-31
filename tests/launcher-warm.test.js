@@ -172,6 +172,7 @@ test('enter runs the default verb, saves, and hides without exiting', async () =
   assert.equal(session.performed[0].object.id, 'app:term')
   assert.equal(session.performed[0].action.id, 'open')
   assert.equal(session.saves(), 1)
+  assert.equal(session.fake.calls.ungrabbed, 1)
   assert.equal(session.fake.calls.unmapped, 1)
 })
 
@@ -181,7 +182,31 @@ test('escape hides and the launcher stays resident', async () => {
   session.control.verbs.push('toggle', null, 'quit')
   await session.promise
   assert.equal(session.performed.length, 0)
+  assert.equal(session.fake.calls.ungrabbed, 1)
   assert.equal(session.fake.calls.unmapped, 1)
+  assert.equal(session.fake.calls.closed, 1)
+})
+
+test('pointer motion and clicks outside do not release a visible launcher grab', async () => {
+  const session = drive()
+  session.fake.queue.push([{ type: 6, x: -40, y: -40 }, { type: 4, button: 1 }, { type: 5, button: 1 }])
+  session.control.verbs.push('toggle', null, 'quit')
+  await session.promise
+  assert.equal(session.performed.length, 0)
+  assert.equal(session.views.length, 1, 'pointer motion does not repaint or dismiss the launcher')
+  assert.equal(session.fake.calls.grabbed, 1)
+  assert.equal(session.fake.calls.ungrabbed, 1, 'only the final hide releases the grab')
+  assert.equal(session.fake.calls.unmapped, 1)
+})
+
+test('pointer motion outside keeps keyboard input with the launcher', async () => {
+  const session = drive()
+  session.fake.queue.push([{ type: 6, x: -120, y: -120 }, key(0, 0, 'term')], [key(KEYVAL.RETURN)])
+  session.control.verbs.push('toggle', null, 'quit')
+  await session.promise
+  assert.equal(session.performed.length, 1, 'the launcher still ran the typed command')
+  assert.equal(session.performed[0].object.id, 'app:term')
+  assert.equal(session.fake.calls.grabbed, 1)
   assert.equal(session.fake.calls.closed, 1)
 })
 
@@ -544,6 +569,29 @@ test('a hidden daemon retries show after a refused grab', async () => {
   })
   assert.equal(fake.calls.presents.length, 2)
   assert.equal(fake.calls.grabbed, 2)
+  assert.equal(fake.calls.ungrabbed, 2, 'the refused show and the final quit both release')
+  assert.equal(fake.calls.unmapped, 2)
+  assert.equal(fake.calls.closed, 1)
+})
+
+test('quitting while visible releases the grab and unmaps before closing', async () => {
+  const command = create_command({ objects: app, actions: verbs })
+  const fake = fake_surface()
+  const control = fake_control()
+  control.verbs.push('quit')
+  await run_warm({
+    command,
+    surface: fake.surface,
+    painter: { paint: (view) => view },
+    control,
+    perform: async () => true,
+    save: async () => true,
+    visible: true,
+    sleep: async () => {},
+    should_stop: () => false,
+    now: () => 0,
+  })
+  assert.equal(fake.calls.grabbed, 1)
   assert.equal(fake.calls.ungrabbed, 1)
   assert.equal(fake.calls.unmapped, 1)
   assert.equal(fake.calls.closed, 1)

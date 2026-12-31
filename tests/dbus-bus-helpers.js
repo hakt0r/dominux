@@ -21,7 +21,11 @@ export const join = (parts) => {
 export const create_link = (on_send) => {
   const inbox = []
   const sent = []
+  const waiters = []
   let closed = false
+  const wake = () => {
+    for (const notify of waiters.splice(0)) notify()
+  }
   const link = {
     sent,
     inbox,
@@ -31,25 +35,52 @@ export const create_link = (on_send) => {
     async send(bytes) {
       sent.push(bytes.slice())
       const reply = await on_send(bytes.slice(), link)
-      if (reply !== null && reply !== undefined) inbox.push(reply)
+      if (reply !== null && reply !== undefined) enqueue(reply)
       return undefined
     },
     async pump_readable() {
       return inbox.length > 0
+    },
+    wait_readable(timeout) {
+      if (inbox.length > 0 || closed) return Promise.resolve(true)
+      if (!(Number(timeout) > 0)) return Promise.resolve(false)
+      return new Promise((resolve) => {
+        let settled = false
+        let timer = null
+        const finish = (value) => {
+          if (settled) return
+          settled = true
+          if (timer !== null) clearTimeout(timer)
+          const index = waiters.indexOf(notify)
+          if (index >= 0) waiters.splice(index, 1)
+          resolve(value)
+        }
+        const notify = () => finish(true)
+        waiters.push(notify)
+        timer = setTimeout(() => finish(inbox.length > 0 || closed), Math.max(0, Number(timeout)))
+      })
     },
     take() {
       if (inbox.length === 0) return new Uint8Array(0)
       return join(inbox.splice(0))
     },
     unread(bytes) {
-      if (bytes.length > 0) inbox.unshift(bytes)
+      if (bytes.length > 0) {
+        inbox.unshift(bytes)
+        wake()
+      }
     },
     async close() {
       closed = true
+      wake()
     },
     push(bytes) {
-      inbox.push(bytes)
+      enqueue(bytes)
     },
+  }
+  const enqueue = (bytes) => {
+    inbox.push(bytes)
+    wake()
   }
   return link
 }
@@ -151,6 +182,12 @@ export const scripted_link = (lines) => {
     },
     async pump_readable() {
       return chunks.length > 0
+    },
+    async wait_readable(timeout) {
+      if (chunks.length > 0 || closed) return true
+      if (!(Number(timeout) > 0)) return false
+      await sleep(Number(timeout))
+      return chunks.length > 0 || closed
     },
     take() {
       return chunks.length > 0 ? chunks.shift() : new Uint8Array(0)

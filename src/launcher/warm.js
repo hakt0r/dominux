@@ -74,11 +74,11 @@ export const run_warm = async (options = {}) => {
     const presented = await surface.present(frame, { map: true })
     trace('presented')
     if (presented === false) return false
-    const grabbed = await surface.grab()
+    const grabbed = await Promise.resolve().then(() => surface.grab()).catch(the_null)
     trace('grabbed')
-    if (grabbed === false) {
-      await surface.ungrab().catch(noop)
-      await surface.unmap().catch(noop)
+    if (grabbed !== true) {
+      await Promise.resolve().then(() => surface.ungrab()).catch(noop)
+      await Promise.resolve().then(() => surface.unmap()).catch(noop)
       return false
     }
     shown = true
@@ -87,8 +87,8 @@ export const run_warm = async (options = {}) => {
   }
   const hide = async () => {
     shown = false
-    await surface.ungrab()
-    await surface.unmap()
+    await Promise.resolve().then(() => surface.ungrab()).catch(noop)
+    await Promise.resolve().then(() => surface.unmap()).catch(noop)
     if (one_shot) open = false
   }
   const browse_effect = async (effect) => {
@@ -198,6 +198,7 @@ export const run_warm = async (options = {}) => {
       refresh_in_background()
     }
   }
+  if (shown) await hide()
   await surface.close()
   return true
 }

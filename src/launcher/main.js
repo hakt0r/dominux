@@ -110,7 +110,7 @@ export const run_surface = async (
   return true
 }
 const close_popup = async (handle) => {
-  await handle.grab(false)
+  if (typeof handle.grab === 'function') await Promise.resolve().then(() => handle.grab(false)).catch(noop)
   await handle.close()
 }
 export const run_ui = async (
@@ -136,7 +136,13 @@ export const run_ui = async (
     height: view_height(first),
   })
   if (handle === null) return false
-  await handle.grab(true)
+  const grabbed = typeof handle.grab === 'function'
+    ? await Promise.resolve().then(() => handle.grab(true)).catch(as_false)
+    : true
+  if (grabbed === false) {
+    await close_popup(handle)
+    return false
+  }
   let closed = false, current = command
   const shutdown = async () => {
     if (closed) return
@@ -293,7 +299,13 @@ export const run_resident = async (
 const run_once = async ({ command, surface, config, save, trace, milli = 1000 }) => {
   const { painter } = await make_painter({ width: surface.width, height: surface.height, milli })
   trace('painter')
-  await surface.grab()
+  const grabbed = await Promise.resolve().then(() => surface.grab()).catch(as_false)
+  if (grabbed === false) {
+    await Promise.resolve().then(() => surface.ungrab()).catch(noop)
+    await Promise.resolve().then(() => surface.unmap()).catch(noop)
+    await surface.close()
+    return 1
+  }
   await run_surface({ command, surface, painter, config, save })
   await surface.close()
   return 0

@@ -14,7 +14,7 @@ export const connect = async (options = {}) => {
   const link =
     await (transport !== null && transport !== undefined
       ? resolve_link(transport)
-      : open_link(address, uid, options.auth_timeout, want_fds))
+      : open_link(address, uid, options.auth_timeout, want_fds, options.unix ?? null))
   if (link instanceof Error) return link
   const unique_name = await hello_over(link, timeout)
   if (unique_name instanceof Error) {

@@ -1,5 +1,5 @@
 import { noop, the_error } from '../../async.js'
-import { create_change_signal, create_refresher } from '../provider.js'
+import { create_change_signal } from '../provider.js'
 import { sleep } from '../sleep.js'
 import { system_bus } from '../system-bus.js'
 import { create_agent } from './agent.js'
@@ -10,8 +10,31 @@ import { create_pairer } from './pairing.js'
 import { element_of, ICON_GLYPH, menu_of } from './menu.js'
 const TITLE = 'Bluetooth'
 const INTERVAL = 1000
-const PUMP_MS = 250
+const PUMP_MS = 2000
 const RECONNECT_MS = 5000
+const AGENT_RETRY_MS = 1000
+const AGENT_RETRY_MAX_MS = 10000
+const UI_WAIT_MS = 50
+const agent_retry_delay = (attempt) =>
+  Math.min(AGENT_RETRY_MS * Math.pow(2, Math.max(0, attempt - 1)), AGENT_RETRY_MAX_MS)
+const drain_microtasks = async (count = 8) => {
+  for (let turn = 0; turn < count; turn += 1) await Promise.resolve()
+}
+const with_deadline = (promise, ms) => new Promise((resolve) => {
+  let settled = false
+  const timer = setTimeout(() => {
+    if (settled) return
+    settled = true
+    resolve(undefined)
+  }, ms)
+  const done = (value) => {
+    if (settled) return
+    settled = true
+    clearTimeout(timer)
+    resolve(value)
+  }
+  Promise.resolve(promise).then(done, done)
+})
 const DEVICE_ACTION = /^device:([0-9a-f:]{17}):(connect|disconnect|pair|trust|remove|rename)$/i
 const MORE_ACTION = /^bt:more:([0-9a-f:]{17})$/i
 const PAIR_INTENT = /^device:pair:([0-9a-f:]{17})$/i
@@ -26,6 +49,10 @@ export const create_bt = (options = {}) => {
   let bus = options.bus ?? null
   let backend = null
   let agent = null
+  let agent_ready = false
+  let agent_attempt = null
+  let agent_retry_at = 0
+  let agent_failures = 0
   let pairer = null
   let dialog = null
   let started = false
@@ -36,6 +63,10 @@ export const create_bt = (options = {}) => {
   let known_open = false
   let dirty = false
   let pumping = false
+  let pump_pending = null
+  let updated_at = null
+  let running = null
+  let queued = null
   const pending = new Map()
   const signal = create_change_signal()
   const notify = () => {
@@ -66,31 +97,90 @@ export const create_bt = (options = {}) => {
     if (pumping) return true
     if (bus === null || bus.connected === false) return false
     pumping = true
+    let instant = 0
     const tick = async () => {
       if (bus === null || bus.connected === false) {
         pumping = false
         return
       }
-      await bus.pump({ timeout: PUMP_MS }).catch(noop)
+      const at = Date.now()
+      const count = await bus.pump({ timeout: PUMP_MS }).catch(() => 0)
+      if (pumping === false) return
+      if (bus === null || bus.connected === false) {
+        pumping = false
+        return
+      }
+      if (count === 0 && Date.now() - at < 1) {
+        instant += 1
+        if (instant >= 2) {
+          pumping = false
+          return
+        }
+      } else {
+        instant = 0
+      }
       if (pumping) Promise.resolve().then(tick).catch(noop)
     }
     Promise.resolve().then(tick).catch(noop)
     return true
   }
-  const pump_bus = async () => {
+  const pump_bus = () => {
     if (pump_loop()) return
-    if (bus !== null) await Promise.resolve().then(() => bus.pump()).catch(the_error)
+    if (bus === null || pump_pending !== null) return
+    if (owns_bus && bus.connected === false) return
+    let task
+    try {
+      task = Promise.resolve(bus.pump())
+    } catch {
+      return
+    }
+    pump_pending = task
+    const clear = () => {
+      if (pump_pending === task) pump_pending = null
+    }
+    task.then(clear, clear)
   }
-  const register_agent = async () => {
-    if (agent !== null) return true
-    agent = create_agent({ bus, on_prompt })
-    return agent.register()
+  const set_error = (detail) => {
+    if (last_error === detail) return false
+    last_error = detail
+    signal.notify()
+    return true
+  }
+  const kick_agent = (now) => {
+    if (agent_ready || agent_attempt !== null || bus === null) return false
+    if (bus.connected === false) return false
+    if (now < agent_retry_at) return false
+    if (agent === null) agent = create_agent({ bus, on_prompt })
+    const token = {}
+    agent_attempt = token
+    const run = async () => {
+      let result
+      try {
+        result = await agent.register()
+      } catch (error) {
+        result = error instanceof Error ? error : new Error(String(error))
+      }
+      if (agent_attempt === token) agent_attempt = null
+      if (result instanceof Error) {
+        agent_failures += 1
+        agent_retry_at = clock() + agent_retry_delay(agent_failures)
+        set_error(`pairing: ${error_text(result)}`)
+        return result
+      }
+      agent_ready = true
+      agent_failures = 0
+      agent_retry_at = 0
+      if (last_error.startsWith('pairing: ')) set_error('')
+      return true
+    }
+    run()
+    return true
   }
   const begin = async (now) => {
     if (bus === null) {
       const link = await Promise.resolve().then(connect).catch(the_error)
       if (link instanceof Error) {
-        last_error = error_text(link)
+        set_error(error_text(link))
         reconnect_at = now + RECONNECT_MS
         return link
       }
@@ -102,15 +192,18 @@ export const create_bt = (options = {}) => {
     }
     const ready = await backend.start()
     if (ready instanceof Error) {
-      last_error = error_text(ready)
+      set_error(error_text(ready))
       reconnect_at = now + RECONNECT_MS
       return ready
     }
     started = true
-    last_error = ''
-    const registered = await register_agent()
-    if (registered instanceof Error) last_error = `pairing: ${error_text(registered)}`
+    if (last_error !== '') set_error('')
+    else signal.notify()
+    kick_agent(now)
     pump_loop()
+    // Let immediate/builtin replies settle without ever awaiting the agent
+    // registration or a slow system bus on the refresh path.
+    await drain_microtasks(8)
     return true
   }
   const ensure = async (now) => {
@@ -508,24 +601,70 @@ export const create_bt = (options = {}) => {
       return Promise.resolve(finish_error(error instanceof Error ? error : new Error(String(error))))
     }
   }
-  const load = async (now) => {
-    await ensure(now)
-    await pump_bus()
+  const settle_ensure = async (task, force) => {
+    let done = false
+    let value
+    Promise.resolve(task).then((result) => {
+      done = true
+      value = result
+    }, (error) => {
+      done = true
+      value = error
+    })
+    await drain_microtasks(8)
+    if (done) return value
+    if (force) return undefined
+    return with_deadline(task, UI_WAIT_MS)
+  }
+  const load = async (now, force = false) => {
+    await settle_ensure(ensure(now), force)
+    pump_bus()
     if (backend !== null) {
       backend.tick(now)
-      pairer.tick(now)
+      if (pairer !== null) pairer.tick(now)
       if (context !== '' && backend.device(context) === null) context = ''
     }
+    if (started) kick_agent(now)
     return true
   }
-  const refresh = create_refresher({
-    interval,
-    due: () => dirty,
-    run: (now) => {
+  const is_due = (now, force) =>
+    force || dirty || updated_at === null || now - updated_at >= interval
+  const launch = (now, force) => {
+    updated_at = now
+    return (async () => {
       dirty = false
-      return load(now)
-    },
-  })
+      return load(now, force)
+    })()
+  }
+  const track = (task) => {
+    const settled = task.finally(() => {
+      if (running === settled) running = null
+    })
+    running = settled
+    return settled
+  }
+  const refresh = (now = Date.now(), force = false) => {
+    if (!is_due(now, force)) return Promise.resolve(false)
+    if (force) {
+      // A forced menu-open refresh returns stale state if the periodic load is
+      // still waiting on the bus; it never queues behind it forever.
+      if (running !== null) return launch(now, true).catch(the_error)
+      return track(launch(now, true))
+    }
+    if (running === null) return track(launch(now, false))
+    if (queued === null) {
+      const request = { now, force }
+      request.promise = running.catch(noop).then(() => {
+        queued = null
+        return refresh(request.now, request.force)
+      })
+      queued = request
+    } else {
+      queued.now = Math.max(queued.now, now)
+      queued.force = queued.force || force
+    }
+    return queued.promise
+  }
   return Object.freeze({
     id: 'bt',
     title: TITLE,

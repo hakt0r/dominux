@@ -8,6 +8,7 @@ const DISMISS = '__dismiss'
 const MAX_HEIGHT_FRACTION = 0.75
 const DEFAULT_WIDTH = 340
 const WARM_REFRESH_MS = 1000, WARMED_LIMIT = 16
+const POLL_BATCH = 32
 const tracing = env('DOMINUX_BAR_TRACE') === '1'
 const trace = (...args) => {
   if (tracing) console.error('dominux host:', ...args)
@@ -87,6 +88,8 @@ export const create_host = (
     refreshing: false,
     target: null,
     target_token: 0,
+    size_key: null,
+    rendered: 0,
   }
   let chain = Promise.resolve()
   const scroll_by_menu = new Map()
@@ -183,7 +186,7 @@ export const create_host = (
     return Math.round(origin_y + Math.max(Number(y) || 0, bar))
   }
   const forget = () => {
-    Object.assign(state, { id: null, handle: null, key: null, x: 0, y: 0, width: 0, height: 0 })
+    Object.assign(state, { id: null, handle: null, key: null, x: 0, y: 0, width: 0, height: 0, size_key: null })
   }
   const shutdown = async () => {
     const handle = state.handle
@@ -241,6 +244,8 @@ export const create_host = (
     const written = await state.handle.update(document).catch(as_false)
     if (stale(token) || !written) return null
     state.key = menu_key(model)
+    state.size_key = null
+    state.rendered += 1
     keep_warmed(id, { id, key: state.key, document, width: state.width, height: state.height })
     return id
   }
@@ -254,6 +259,25 @@ export const create_host = (
     if (model === null) return null
     if (menu_key(model) === state.key) return null
     return rerender(id, token)
+  }
+  let refresh_pending = null
+  let refresh_running = false
+  const schedule_refresh = (id, token) => {
+    if (stale(token)) return
+    refresh_pending = { id, token }
+    if (refresh_running) return
+    refresh_running = true
+    serialize(async () => {
+      try {
+        while (refresh_pending !== null) {
+          const next = refresh_pending
+          refresh_pending = null
+          await Promise.resolve().then(() => refresh_changed(next.id, next.token)).catch(noop)
+        }
+      } finally {
+        refresh_running = false
+      }
+    }).catch(noop)
   }
   const place = async (id, x, y, token) => {
     const built = Date.now(), model = registry.menu(id)
@@ -279,8 +303,10 @@ export const create_host = (
     state.width = width
     state.height = height
     state.key = key
+    state.size_key = null
+    state.rendered += 1
     keep_warmed(id, { id, key, document, width, height })
-    if (refresh !== null) refresh.then(() => serialize(() => refresh_changed(id, token))).catch(noop)
+    if (refresh !== null) refresh.then(() => schedule_refresh(id, token)).catch(noop)
     return state.id
   }
   const open = (id, x, y) => {
@@ -337,13 +363,16 @@ export const create_host = (
     },${ok ? 'true' : 'false'})`
     await handle.eval(script).catch(as_false)
   }
-  const complete_action = (id, token, action_id, ok) => {
+  const complete_action = (id, token, action_id, ok, render_base) => {
     if (stale(token) || state.id !== id) return null
     if (state.target !== null && state.target !== state.id) return null
     return serialize(async () => {
       if (stale(token) || state.id !== id || state.handle === null) return null
       await clear_client_pending(action_id, ok)
       if (stale(token) || state.id !== id || state.handle === null) return null
+      // An announcement or refresh that already rendered during this action
+      // makes completion a no-op unless the settlement model differs again.
+      if (state.rendered !== render_base) return refresh_changed(id, token).catch(noop)
       return rerender(id, token).catch(noop)
     }).catch(noop)
   }
@@ -351,6 +380,7 @@ export const create_host = (
     const action = String(message.action)
     const started = Date.now()
     mark('action', `${id} ${action}`)
+    const render_base = state.rendered
     const tracked = track_act(id, action, message.fields ?? null)
     if (tracked.accepted === false) {
       serialize(() => clear_client_pending(action_id, false)).catch(noop)
@@ -359,7 +389,7 @@ export const create_host = (
     Promise.resolve(tracked.done).then((result) => {
       const ok = result !== false && !(result instanceof Error)
       mark('action-done', `${id} ${action} ${Date.now() - started}ms`)
-      return complete_action(id, token, action_id, ok)
+      return complete_action(id, token, action_id, ok, render_base)
     }).catch(noop)
   }
   const handle_scroll = (message) => {
@@ -372,9 +402,14 @@ export const create_host = (
   const resize_now = async (message) => {
     if (state.handle === null || stale_message(message)) return null
     // The page's size supersedes the model estimate queued at open; geometry is
-    // re-sent unchanged so the popup never resizes while mapped.
+    // re-sent unchanged so the popup never resizes while mapped. Repeated
+    // reports for the same document and box are a no-op.
+    const key = `${state.seq}:${state.x}:${state.y}:${state.width}:${state.height}`
+    if (state.size_key === key) return state.id
+    state.size_key = key
     const moved = await state.handle.move({ x: state.x, y: state.y, width: state.width, height: state.height })
     trace('resize', message.seq, state.seq, state.width, state.height, moved, state.handle.closed)
+    if (moved === false) state.size_key = null
     return state.id
   }
   const key_now = async (message) => {
@@ -441,17 +476,28 @@ export const create_host = (
     })
   }
   const poll = async () => {
-    const handle = state.handle
-    if (handle === null) {
+    if (state.handle === null) {
       if (state.opening === null && warmed.size > 0 && now() - last_warm_check >= WARM_REFRESH_MS) refresh_warmed()
       return null
     }
-    const message = await handle.poll().catch(the_error)
-    refresh_live()
-    if (message === null || message instanceof Error) return null
-    const dispatched = dispatch(message)
-    if (dispatched !== null && dispatched !== undefined) await Promise.resolve(dispatched).catch(the_error)
-    return message
+    const batch = []
+    for (let index = 0; index < POLL_BATCH; index += 1) {
+      const handle = state.handle
+      if (handle === null) break
+      const message = await handle.poll().catch(the_error)
+      if (message === null || message instanceof Error) break
+      batch.push(message)
+      if (message.type === 'dismiss' || (message.type === 'action' && String(message.action) === DISMISS)) break
+    }
+    if (state.handle !== null) refresh_live()
+    let last = null
+    for (const message of batch) {
+      if (state.handle === null) break
+      const dispatched = dispatch(message)
+      if (dispatched !== null && dispatched !== undefined) await Promise.resolve(dispatched).catch(the_error)
+      last = message
+    }
+    return last
   }
   const warm = async (id) => {
     if (state.handle !== null || state.opening !== null) return false
@@ -495,7 +541,7 @@ export const create_host = (
     if (state.handle === null || state.id === null) return null
     const id = state.id
     const token = state.generation
-    serialize(() => refresh_changed(id, token)).catch(noop)
+    schedule_refresh(id, token)
     return null
   }
   if (typeof registry.on_change === 'function') registry.on_change(registry_changed)

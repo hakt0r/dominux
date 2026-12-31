@@ -1,4 +1,5 @@
 import { attempt } from '../../async.js'
+import { delay } from '../time.js'
 const ENCODER = new TextEncoder()
 const MAX_LINE = 65536, MAX_WRITES_PER_TICK = 8
 export const create_control_socket = () => ({ listeners: [], connections: [], next_id: 1 })
@@ -25,6 +26,8 @@ const add_connection = (service, listener, conn) => {
     decoder: new TextDecoder(),
     text: '',
     outbound: new Uint8Array(0),
+    pending: [],
+    task: null,
     eof: false,
     closing: false,
   }
@@ -46,21 +49,43 @@ const response_text = (value) => {
   if (typeof value === 'string') return value
   return JSON.stringify({ ok: false, error: value instanceof Error ? value.message : 'audio: control failed' })
 }
-const consume_text = async (service, record, chunk) => {
+const consume_text = (record, chunk) => {
   record.text += chunk
   for (;;) {
     const cut = record.text.indexOf('\n')
     if (cut < 0) break
     const line = record.text.slice(0, cut).replace(/\r$/, '')
     record.text = record.text.slice(cut + 1)
-    const response = await attempt(() => service.control_line(line))
-    queue_text(record, response_text(response))
+    record.pending.push(line)
   }
   if (record.text.length > MAX_LINE) {
     record.text = ''
-    queue_text(record, JSON.stringify({ ok: false, error: 'audio: control line too long' }))
+    record.pending.push(new Error('audio: control line too long'))
     record.closing = true
   }
+}
+// Each connection processes its own lines in order, but one connection's slow
+// control op (for example a snapshot waiting on the engine) must not block the
+// action connection or the rest of the service loop.
+const process_connection = (service, record) => {
+  if (record.task !== null && record.task !== undefined) return record.task
+  const task = (async () => {
+    for (;;) {
+      const line = record.pending.shift()
+      if (line === undefined) break
+      if (line instanceof Error) {
+        queue_text(record, response_text(line))
+        continue
+      }
+      const response = await attempt(() => service.control_line(line))
+      queue_text(record, response_text(response))
+    }
+  })()
+  const tracked = task.finally(() => {
+    if (record.task === tracked) record.task = null
+  })
+  record.task = tracked
+  return tracked
 }
 const read_connection = async (service, record, counts) => {
   const limit = Math.min(service.limits.read_chunk, service.limits.read_budget)
@@ -78,7 +103,7 @@ const read_connection = async (service, record, counts) => {
     const bytes = outcome.bytes instanceof Uint8Array ? outcome.bytes : new Uint8Array(0)
     if (bytes.length === 0) return
     counts.read_bytes += bytes.length
-    await consume_text(service, record, record.decoder.decode(bytes, { stream: true }))
+    consume_text(record, record.decoder.decode(bytes, { stream: true }))
     if (record.closing) return
   }
 }
@@ -103,6 +128,7 @@ const reap_connections = async (service, counts) => {
   const connections = service.control_socket.connections
   for (let index = connections.length - 1; index >= 0; index -= 1) {
     const record = connections[index]
+    if (record.task !== null && record.task !== undefined) continue
     if (!record.closing && !(record.eof === true && record.outbound.length === 0)) continue
     connections.splice(index, 1)
     await close_record(service, record)
@@ -133,6 +159,18 @@ export const control_socket_tick = async (service, counts) => {
   for (const record of [...state.connections]) {
     if (record.closing || record.eof) continue
     await read_connection(service, record, counts)
+  }
+  const started = []
+  for (const record of [...state.connections]) {
+    if (record.pending.length > 0 && (record.task === null || record.task === undefined)) {
+      started.push(process_connection(service, record))
+    }
+  }
+  if (started.length > 0) {
+    // Fast control ops settle through microtasks before this timer; a slow one
+    // keeps running in the background so actions on another connection are not
+    // held behind it.
+    await Promise.race([Promise.allSettled(started), delay(0)])
   }
   for (const record of [...state.connections]) {
     if (record.outbound.length > 0) await flush_connection(service, record, counts)

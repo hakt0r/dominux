@@ -259,6 +259,7 @@ const grab_open = async ({ keyboard = 0, pointer = 0 } = {}) => {
   const connection = {
     ...base,
     async send(packet) {
+      order.push('x11')
       sent.push(packet)
       return packet.length
     },
@@ -281,10 +282,22 @@ const grab_open = async ({ keyboard = 0, pointer = 0 } = {}) => {
     connect_of: async () => connection,
     frames: fake_frames(order, []),
   })
-  return { surface, sent, requests }
+  return { surface, sent, requests, order }
 }
 
 const grab_requests = (requests) => requests.filter((packet) => packet[0] === 31 || packet[0] === 26)
+const packets_in = (bytes) => {
+  const out = []
+  let at = 0
+  while (at + 4 <= bytes.length) {
+    const words = bytes[at + 2] | (bytes[at + 3] << 8), length = words * 4
+    if (words === 0 || at + length > bytes.length) break
+    out.push(bytes.subarray(at, at + length))
+    at += length
+  }
+  return out
+}
+const sent_packets = (sent) => sent.flatMap(packets_in)
 
 test('grab takes the keyboard and the pointer so no other window stays interactive', async () => {
   const { surface, requests } = await grab_open()
@@ -321,4 +334,52 @@ test('ungrab releases both the keyboard and the pointer', async () => {
   assert.equal(sent[0][0], 32, 'UngrabKeyboard comes first')
   assert.equal(sent[0].length, 16)
   assert.equal(sent[0][8], 27, 'UngrabPointer follows it')
+})
+
+test('grab creates and installs a blank cursor for the pointer grab', async () => {
+  const { surface, sent, requests } = await grab_open()
+  assert.equal(await surface.grab(), true)
+  const packets = sent_packets(sent)
+  const created = packets.find((packet) => packet[0] === 93)
+  assert.ok(created !== null && created !== undefined, 'CreateCursor is sent')
+  const cursor = new DataView(created.buffer, created.byteOffset, created.byteLength).getUint32(4, true)
+  assert.notEqual(cursor, 0, 'the blank cursor has a resource id')
+  const pixmap = packets.find((packet) => packet[0] === 53)
+  assert.ok(pixmap !== undefined, 'the blank cursor source pixmap is created')
+  assert.equal(pixmap[1], 1, 'the source pixmap has depth 1')
+  const image = packets.find((packet) => packet[0] === 72)
+  assert.ok(image !== undefined, 'the blank source is cleared')
+  assert.equal(image[21], 1, 'PutImage targets the depth-1 pixmap')
+  assert.equal(image[24], 0, 'the single source bit is transparent')
+  const pointer = requests.find((packet) => packet[0] === 26)
+  const pv = new DataView(pointer.buffer, pointer.byteOffset, pointer.byteLength)
+  assert.equal(pv.getUint32(16, true), cursor, 'GrabPointer uses the blank cursor')
+})
+
+test('a later grab reuses the blank cursor instead of leaking cursors', async () => {
+  const { surface, sent, requests } = await grab_open()
+  await surface.grab()
+  await surface.ungrab()
+  sent.length = 0
+  requests.length = 0
+  assert.equal(await surface.grab(), true)
+  assert.equal(sent_packets(sent).some((packet) => packet[0] === 93), false, 'no second cursor is created')
+  const pointers = requests.filter((packet) => packet[0] === 26)
+  assert.equal(pointers.length, 1)
+  const cursor = new DataView(pointers[0].buffer, pointers[0].byteOffset, pointers[0].byteLength)
+    .getUint32(16, true)
+  assert.notEqual(cursor, 0)
+})
+
+test('closing a visible launcher releases the grab and frees the blank cursor', async () => {
+  const { surface, sent, order } = await grab_open()
+  await surface.grab()
+  sent.length = 0
+  order.length = 0
+  await surface.close()
+  const types = sent_packets(sent).map((packet) => packet[0])
+  assert.ok(types.includes(32), 'UngrabKeyboard is sent')
+  assert.ok(types.includes(27), 'UngrabPointer restores the previous cursor')
+  assert.ok(types.includes(95), 'FreeCursor releases the blank cursor')
+  assert.deepEqual(order, ['x11', 'x11', 'canvas-close', 'close'], 'grabs release before teardown')
 })

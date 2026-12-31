@@ -9,7 +9,29 @@ import { audio_element, empty_state, normalize_state, patch_state, pending_state
 const AUDIO_INTERVAL = 1000
 const RECONCILE_MS = 30_000
 const RETRY_MS = 30_000
+const OVERLAY_TTL_MS = 2000
 const CLOSES = Object.freeze(['sink', 'source', 'profile', 'port'])
+const matches_patch = (state, patch) => {
+  if (patch === null || patch === undefined) return true
+  if (patch.type === 'mute' || patch.type === 'volume') {
+    const node = state.nodes.find((entry) => entry.id === patch.id) ?? null
+    if (node === null) return false
+    if (patch.type === 'mute') return node.mute === patch.mute
+    return Math.abs(node.volume - patch.volume) < 1e-4 || node.percent === patch.percent
+  }
+  if (patch.type === 'default') return state[patch.target] === patch.name
+  if (patch.type === 'profile') {
+    const device = state.devices.find((entry) => entry.id === patch.device) ?? null
+    return device !== null && device.profile === patch.profile
+  }
+  if (patch.type === 'port') {
+    const device = state.devices.find((entry) => entry.id === patch.device) ?? null
+    if (device === null) return false
+    const port = device.ports.find((entry) => entry.direction === patch.direction && entry.active === true) ?? null
+    return port !== null && port.index === patch.index
+  }
+  return true
+}
 const deferred = () => {
   let resolve = noop
   const promise = new Promise((done) => {
@@ -34,10 +56,12 @@ export const create_audio = ({
   let levels = undefined
   let dirty = false
   let off_backend = null
+  let generation = 0
   const signal = create_change_signal()
   const pending = new Map()
   const versions = new Map()
   const committed = new Map()
+  const committed_overlays = new Map()
   const volume_queues = new Map()
   const shown = () => action_failure || failure
   const notify = () => {
@@ -57,14 +81,35 @@ export const create_audio = ({
   const adopt_levels = (value) => {
     levels = value === null || value === undefined ? undefined : value
   }
+  const apply_overlays = (next, prune) => {
+    const now = Date.now()
+    let result = next
+    for (const [target, overlay] of [...committed_overlays]) {
+      if (now - overlay.at > OVERLAY_TTL_MS) {
+        committed_overlays.delete(target)
+        continue
+      }
+      if (prune && matches_patch(result, overlay.patch)) {
+        committed_overlays.delete(target)
+        continue
+      }
+      result = patch_state(result, overlay.patch)
+    }
+    return result
+  }
   const adopt_snapshot = (raw, pushed = false) => {
     if (raw === null || raw === undefined) return false
-    state = normalize_state(raw)
-    if (raw.levels !== undefined) adopt_levels(raw.levels)
+    let next = normalize_state(raw)
     if (pushed === true) {
+      // A push may have been queued before an optimistic action landed; keep
+      // the committed overlay on top until the snapshot confirms it.
+      next = apply_overlays(next, false)
+      generation += 1
       failure = ''
       offline = false
     }
+    state = next
+    if (raw.levels !== undefined) adopt_levels(raw.levels)
     return true
   }
   const detach_backend = () => {
@@ -108,17 +153,29 @@ export const create_audio = ({
     if (live === null) return
     if (reconciled === null || now - reconciled >= RECONCILE_MS) {
       reconciled = now
-      if (typeof live.reconcile === 'function') await live.reconcile().catch(the_error)
+      if (typeof live.reconcile === 'function') {
+        // Reconcile is background maintenance; never hold the bar's snapshot
+        // load behind an open/reconcile round-trip.
+        try {
+          const task = live.reconcile()
+          if (task !== null && task !== undefined && typeof task.catch === 'function') task.catch(noop)
+        } catch {
+          // The backend may already be gone.
+        }
+      }
     }
     // A periodic snapshot must not fight an in-flight action. Pending overlays
-    // still win over any push or late snapshot that sneaks in.
+    // still win over any push or late snapshot that sneaks in. A snapshot that
+    // started before a committed action is stale and must not replace it.
     if (pending.size === 0) {
+      const baseline = generation
       const raw = await live.poll().catch(the_error)
+      if (generation !== baseline || pending.size > 0) return
       if (raw instanceof Error) {
         failure = raw.message
         offline = true
       } else if (raw !== null && raw !== undefined) {
-        state = normalize_state(raw)
+        state = apply_overlays(normalize_state(raw), true)
         failure = ''
         offline = false
       }
@@ -134,6 +191,8 @@ export const create_audio = ({
     if (entry.version < (committed.get(entry.target) ?? 0)) return
     state = patch_state(state, entry.patch)
     committed.set(entry.target, entry.version)
+    generation += 1
+    committed_overlays.set(entry.target, { generation, at: Date.now(), patch: entry.patch })
   }
   const finalize = (entry, error) => {
     const ok = !(error instanceof Error)

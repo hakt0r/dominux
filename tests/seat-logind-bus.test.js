@@ -64,6 +64,9 @@ const create_link = (calls) => {
     async pump_readable() {
       return inbox.length > 0
     },
+    async wait_readable() {
+      return inbox.length > 0 || closed
+    },
     take() {
       return inbox.length > 0 ? inbox.shift() : new Uint8Array(0)
     },

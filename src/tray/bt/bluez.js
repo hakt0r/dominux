@@ -14,6 +14,9 @@ export const AGENT_MANAGER_PATH = '/org/bluez'
 export const AGENT_CAPABILITY = 'KeyboardDisplay'
 export const AGENT_REJECTED = 'org.bluez.Error.Rejected'
 export const UNKNOWN_METHOD = 'org.freedesktop.DBus.Error.UnknownMethod'
+// UI-facing calls (listing, agent setup, discovery) must fail fast; long
+// operations like Pair/Connect pass their own deadline.
+export const UI_TIMEOUT_MS = 1500
 export const variant = (signature, value) => ({ signature, value })
 const is_variant = (value) =>
   value !== null && typeof value === 'object' && typeof value.signature === 'string' && 'value' in value
@@ -30,5 +33,5 @@ export const call = (bus, path, iface, member, signature = '', body = [], timeou
     body,
     ...(timeout === undefined ? {} : { timeout }),
   })
-export const set_property = (bus, path, iface, name, signature, value) =>
-  call(bus, path, PROPERTIES, 'Set', 'ssv', [iface, name, variant(signature, value)])
+export const set_property = (bus, path, iface, name, signature, value, timeout = undefined) =>
+  call(bus, path, PROPERTIES, 'Set', 'ssv', [iface, name, variant(signature, value)], timeout)

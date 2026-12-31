@@ -23,6 +23,7 @@ export const create_engine_adapter = (backend, options, shm_pool = null) => {
   let started = false
   let closed = false
   let snapshot_cache = null
+  let known_devices = new Map()
   const stream_meta = new Map()
   const virtual_endpoints = new Map()
   const virtual_defaults = { sink: undefined, source: undefined }
@@ -41,6 +42,7 @@ export const create_engine_adapter = (backend, options, shm_pool = null) => {
     const parsed = parse_snapshot(text)
     if (parsed instanceof Error) return parsed
     snapshot_cache = parsed
+    known_devices = new Map(snapshot_devices(parsed).map((device) => [Number(device.id), device]))
     return parsed
   }
   const guard = (body) => async (...args) => {
@@ -54,6 +56,7 @@ export const create_engine_adapter = (backend, options, shm_pool = null) => {
   }
   const reset_runtime = () => {
     snapshot_cache = null
+    known_devices = new Map()
     stream_meta.clear()
     virtual_endpoints.clear()
     virtual_defaults.sink = undefined
@@ -110,12 +113,17 @@ export const create_engine_adapter = (backend, options, shm_pool = null) => {
     const slot = is_source ? 'source' : 'sink'
     const target = name === null || name === undefined || name === '@NONE@' ? '' : String(name)
     if (target !== '') {
-      const snapshot = await refresh()
-      if (snapshot instanceof Error) return snapshot
       const direction = is_source ? DXA.DIRECTION_CAPTURE : DXA.DIRECTION_PLAYBACK
-      const found = snapshot_devices(snapshot).some((device) =>
+      const matches = (device) =>
         device.direction === direction && (device.name === target || device.hw === target)
-      )
+      let found = snapshot_cache === null
+        ? false
+        : snapshot_devices(snapshot_cache).some(matches)
+      if (snapshot_cache === null) {
+        const snapshot = await refresh()
+        if (snapshot instanceof Error) return snapshot
+        found = snapshot_devices(snapshot).some(matches)
+      }
       const virtual = virtual_by_name(slot, target) !== null
       if (!found && !virtual) return new Error(is_source ? 'audio: no such source' : 'audio: no such sink')
       if (virtual) {
@@ -138,18 +146,24 @@ export const create_engine_adapter = (backend, options, shm_pool = null) => {
       virtual.endpoint.volume = values
       return null
     }
-    const snapshot = await refresh()
-    if (snapshot instanceof Error) return snapshot
-    const device = snapshot_devices(snapshot).find((entry) => Number(entry.id) === sid)
-    if (device !== undefined) {
-      const count = Number.isInteger(channels) ? channels : raw_channels(device.channels, 2)
-      const values = volume_values(linear, count)
-      if (values instanceof Error) return values
-      const result = await backend_call('set_volume', sid, values, count)
-      return result instanceof Error ? result : null
+    let device = known_devices.get(sid)
+    if (device === undefined) {
+      if (stream_meta.has(sid)) return stream_methods.stream_set_volume(sid, linear, channels)
+      const snapshot = await refresh()
+      if (snapshot instanceof Error) return snapshot
+      device = known_devices.get(sid)
+      if (device === undefined) {
+        if (stream_meta.has(sid)) return stream_methods.stream_set_volume(sid, linear, channels)
+        return new Error('audio: engine object not found')
+      }
     }
-    if (stream_meta.has(sid)) return stream_methods.stream_set_volume(sid, linear, channels)
-    return new Error('audio: engine object not found')
+    const count = Number.isInteger(channels) ? channels : raw_channels(device.channels, 2)
+    const values = volume_values(linear, count)
+    if (values instanceof Error) return values
+    const result = await backend_call('set_volume', sid, values, count)
+    if (result instanceof Error) return result
+    device.volume = [...values]
+    return null
   })
   const set_mute = guard(async (id, mute) => {
     const sid = Number(id)
@@ -158,15 +172,21 @@ export const create_engine_adapter = (backend, options, shm_pool = null) => {
       virtual.endpoint.mute = mute === true
       return null
     }
-    const snapshot = await refresh()
-    if (snapshot instanceof Error) return snapshot
-    const device = snapshot_devices(snapshot).find((entry) => Number(entry.id) === sid)
-    if (device !== undefined) {
-      const result = await backend_call('set_mute', sid, mute === true)
-      return result instanceof Error ? result : null
+    let device = known_devices.get(sid)
+    if (device === undefined) {
+      if (stream_meta.has(sid)) return stream_methods.stream_set_mute(sid, mute)
+      const snapshot = await refresh()
+      if (snapshot instanceof Error) return snapshot
+      device = known_devices.get(sid)
+      if (device === undefined) {
+        if (stream_meta.has(sid)) return stream_methods.stream_set_mute(sid, mute)
+        return new Error('audio: engine object not found')
+      }
     }
-    if (stream_meta.has(sid)) return stream_methods.stream_set_mute(sid, mute)
-    return new Error('audio: engine object not found')
+    const result = await backend_call('set_mute', sid, mute === true)
+    if (result instanceof Error) return result
+    device.mute = mute === true
+    return null
   })
   const set_profile = guard(async (id, profile) => {
     const value = Number(profile)

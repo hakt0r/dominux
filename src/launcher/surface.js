@@ -5,6 +5,7 @@ import {
   concat,
   configure_window,
   create_colormap,
+  create_gc,
   create_window,
   CW_OVERRIDE_REDIRECT,
   EVENT_MASK,
@@ -14,7 +15,11 @@ import {
   grab_pointer,
   keyboard_mapping,
   map_window,
+  put_image,
+  request,
   select_input,
+  u16,
+  u32,
   ungrab_keyboard,
   ungrab_pointer,
   unmap_window,
@@ -26,6 +31,8 @@ import { hotkey_requests, is_toggle_key, ungrab_key } from './hotkey.js'
 import { create_key_translator } from './keymap.js'
 import { as_false, as_true, the_error, the_null } from '../async.js'
 const FIRST_KEYCODE = 8, KEYCODE_COUNT = 248, FALLBACK_BACKGROUND = '#08080f', ARGB_DEPTH = 32, COLORMAP_ID = 2
+const BLANK_CURSOR_OFFSET = 0x0f0000, CREATE_PIXMAP = 53, CREATE_CURSOR = 93, FREE_CURSOR = 95, FREE_GC = 60
+const FREE_PIXMAP = 54
 export const open_surface = async (
   {
     socket,
@@ -47,6 +54,48 @@ export const open_surface = async (
     y = Math.max(0, Math.floor((screen.height - height) / 3))
   const visual = visual_for_depth(screen.depths, ARGB_DEPTH), argb = visual !== 0,
     depth = argb ? ARGB_DEPTH : connection.depth
+  const aux = (offset) => (connection.id_base | (BLANK_CURSOR_OFFSET + offset)) >>> 0
+  const blank = { pixmap: aux(0), gc: aux(1), cursor: aux(2) }
+  let blank_cursor = 0, grabbed = false
+  const blank_cursor_packets = () => [
+    request(CREATE_PIXMAP, 1, concat([
+      u32(blank.pixmap), u32(connection.root), u16(1), u16(1),
+    ])),
+    create_gc(blank.gc, blank.pixmap),
+    put_image({
+      drawable: blank.pixmap,
+      gc: blank.gc,
+      width: 1,
+      height: 1,
+      dst_y: 0,
+      depth: 1,
+      bytes: Uint8Array.of(0),
+    }),
+    request(CREATE_CURSOR, 0, concat([
+      u32(blank.cursor), u32(blank.pixmap), u32(0),
+      u16(0), u16(0), u16(0), u16(0), u16(0), u16(0), u16(0), u16(0),
+    ])),
+  ]
+  const ensure_blank_cursor = async () => {
+    if (blank_cursor !== 0) return blank_cursor
+    const sent = await connection.send(concat(blank_cursor_packets())).catch(the_error)
+    if (sent instanceof Error) return 0
+    blank_cursor = blank.cursor
+    return blank_cursor
+  }
+  const free_blank_cursor = async () => {
+    if (blank_cursor === 0) return
+    blank_cursor = 0
+    await connection.send(concat([
+      request(FREE_CURSOR, 0, u32(blank.cursor)),
+      request(FREE_GC, 0, u32(blank.gc)),
+      request(FREE_PIXMAP, 0, u32(blank.pixmap)),
+    ])).catch(the_error)
+  }
+  const ungrab = () => {
+    grabbed = false
+    return connection.send(concat([ungrab_keyboard(), ungrab_pointer()])).catch(the_error)
+  }
   const canvas = frames ?? create_frames({ connection_of: async () => connection })
   await connection.send(
     concat([
@@ -168,25 +217,35 @@ export const open_surface = async (
     present,
     pump,
     grab: async () => {
+      if (grabbed) return true
       await keymap()
       const keyboard = await connection.roundtrip(grab_keyboard({ window })).catch(the_null)
       if (keyboard === null || keyboard[1] !== 0) return false
+      const cursor = await ensure_blank_cursor()
+      if (cursor === 0) {
+        await connection.send(ungrab_keyboard()).catch(the_error)
+        return false
+      }
       const pointer = await connection.roundtrip(grab_pointer({
         window,
         event_mask: EVENT_MASK.BUTTON_PRESS | EVENT_MASK.BUTTON_RELEASE | EVENT_MASK.POINTER_MOTION,
+        cursor,
       })).catch(the_null)
       if (pointer === null || pointer[1] !== 0) {
         await connection.send(ungrab_keyboard()).catch(the_error)
         return false
       }
+      grabbed = true
       return true
     },
-    ungrab: () => connection.send(concat([ungrab_keyboard(), ungrab_pointer()])).catch(the_error),
+    ungrab,
     grab_hotkey,
     ungrab_hotkey,
     map: () => connection.send(map_window(window)),
     unmap: () => connection.send(unmap_window(window)),
     close: async () => {
+      if (grabbed) await ungrab()
+      await free_blank_cursor()
       await ungrab_hotkey()
       await canvas.close().catch(the_error)
       return connection.close()

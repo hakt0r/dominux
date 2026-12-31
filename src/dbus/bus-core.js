@@ -260,6 +260,19 @@ export const create_bus = (initial_link, default_timeout, fds_enabled = false, s
     buffer = concat_bytes([buffer, fresh])
     return { more: true, count: drain() }
   }
+  const IDLE_WAIT_MAX_MS = 1000
+  const wait_idle = async (deadline) => {
+    const left = deadline - Date.now()
+    if (left <= 0) return
+    const slice = Math.max(1, Math.min(left, IDLE_WAIT_MAX_MS))
+    if (!alive()) {
+      const reconnect_left = reconnect_at === null ? slice : Math.max(1, reconnect_at - time.now())
+      await time.sleep(Math.max(1, Math.min(slice, reconnect_left)))
+      return
+    }
+    const target = link
+    if (typeof target?.wait_readable === 'function') await attempt(() => target.wait_readable(slice))
+  }
   const pump = async (options = {}) => {
     const timeout = options.timeout ?? 0
     const until = options.until ?? null
@@ -272,7 +285,8 @@ export const create_bus = (initial_link, default_timeout, fds_enabled = false, s
       if (step.more) continue
       if (until !== null && until()) return count
       if (Date.now() >= deadline) return count
-      await time.sleep(1)
+      await wait_idle(deadline)
+      if (until !== null && until()) return count
     }
   }
   const call_result = async (request = {}) => {

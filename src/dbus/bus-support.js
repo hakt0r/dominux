@@ -101,10 +101,12 @@ export const resolve_link = async (value) => {
   if (made instanceof Error) return made
   return made === null || made === undefined ? new Error('dbus: the transport factory returned no transport') : made
 }
-export const open_link = async (address, uid, auth_timeout, want_fds) => {
+export const open_link = async (address, uid, auth_timeout, want_fds, socket_adapter = null) => {
   const endpoint = parse_address(address ?? env('DBUS_SESSION_BUS_ADDRESS'))
   if (endpoint instanceof Error) return endpoint
-  const link = await open_socket(endpoint, { fds: want_fds === true })
+  const settings = { fds: want_fds === true }
+  if (socket_adapter !== null && socket_adapter !== undefined) settings.unix = socket_adapter
+  const link = await open_socket(endpoint, settings)
   if (link instanceof Error) return link
   const authenticated = await authenticate(link, {
     uid,
@@ -121,7 +123,30 @@ export const open_factory_of = (options, want_fds) => {
   if (typeof options.connect_transport === 'function') return () => resolve_link(options.connect_transport)
   if (typeof transport === 'function') return () => resolve_link(transport)
   if (transport !== null && transport !== undefined) return null
-  return () => open_link(address, uid, options.auth_timeout, want_fds)
+  return () => open_link(address, uid, options.auth_timeout, want_fds, options.unix ?? null)
+}
+const parse_hello = (buffer) => {
+  let rest = buffer
+  for (;;) {
+    const total = message_length(rest)
+    if (total === null) return { result: null, rest }
+    const message = parse_message(rest.subarray(0, total))
+    rest = rest.subarray(total)
+    if (message instanceof Error || message.fields.replySerial !== 1) continue
+    if (message.type === 'error') return { result: reply_error(message), rest }
+    if (message.type === 'method_return') {
+      const result = typeof message.body[0] === 'string'
+        ? message.body[0]
+        : new Error('dbus: Hello returned no unique name')
+      return { result, rest }
+    }
+  }
+}
+const wake_link = (link, timeout) => {
+  if (typeof link.wait_readable === 'function') {
+    return Promise.resolve().then(() => link.wait_readable(timeout)).catch(the_error)
+  }
+  return Promise.resolve().then(() => link.pump_readable()).catch(noop)
 }
 export const hello_over = async (link, timeout) => {
   const request = build_message({ type: 'method_call', serial: 1, ...BUS_FIELDS, member: 'Hello' })
@@ -130,27 +155,21 @@ export const hello_over = async (link, timeout) => {
   const deadline = Date.now() + timeout
   let buffer = new Uint8Array(0)
   for (;;) {
-    if (link.closed === true) return new Error(CLOSED)
-    await Promise.resolve().then(() => link.pump_readable()).catch(noop)
     const fresh = link.take()
     if (fresh !== undefined && fresh !== null && fresh.length > 0) {
       buffer = concat_bytes([buffer, fresh])
-      for (;;) {
-        const total = message_length(buffer)
-        if (total === null) break
-        const message = parse_message(buffer.subarray(0, total))
-        buffer = buffer.subarray(total)
-        if (message instanceof Error || message.fields.replySerial !== 1) continue
-        if (message.type === 'error') return reply_error(message)
-        if (message.type === 'method_return') {
-          return typeof message.body[0] === 'string'
-            ? message.body[0]
-            : new Error('dbus: Hello returned no unique name')
-        }
-      }
     }
-    if (Date.now() >= deadline) return no_reply_error('Hello', timeout)
-    await sleep_ms(1)
+    const parsed = parse_hello(buffer)
+    buffer = parsed.rest
+    if (parsed.result !== null) {
+      if (buffer.length > 0 && typeof link.unread === 'function') link.unread(buffer)
+      return parsed.result
+    }
+    if (link.closed === true) return new Error(CLOSED)
+    const left = deadline - Date.now()
+    if (left <= 0) return no_reply_error('Hello', timeout)
+    const waited = await wake_link(link, left)
+    if (waited instanceof Error) return waited
   }
 }
 export const clock_of = (setup) => {

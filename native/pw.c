@@ -51,6 +51,7 @@ static void release_threads(dxpw *self)
     if (self->loop == NULL) return;
     dxpw_levels_shutdown(self);
     if (self->started) pw_thread_loop_stop(self->loop);
+    self->started = 0;
     for (index = 0; index < DXPW_MAX_NODES; index++)
         free(self->nodes[index]);
     for (index = 0; index < DXPW_MAX_DEVICES; index++)
@@ -102,18 +103,9 @@ int dxpw_open(void)
     pw_thread_loop_unlock(self->loop);
     if (pw_thread_loop_start(self->loop) < 0) goto fail_context;
     self->started = 1;
-    /* Two synchronous round-trips: the first delivers the registry and queues
-       the binds, the second delivers their info and initial params, so the
-       first snapshot the bar paints is complete. */
-    pw_thread_loop_lock(self->loop);
-    for (int round = 0; round < 2; round++) {
-        self->synced = 0;
-        self->wait_seq = pw_core_sync(self->core, PW_ID_CORE, 0);
-        while (!self->synced) {
-            if (pw_thread_loop_timed_wait(self->loop, 1) < 0) break;
-        }
-    }
-    pw_thread_loop_unlock(self->loop);
+    /* Do not wait for core round-trips on the caller's thread: the registry
+       and initial params arrive on the loop thread and bump the snapshot
+       version, so the next poll paints the complete state. */
     pthread_mutex_lock(&self->lock);
     if (self->dead) {
         pthread_mutex_unlock(&self->lock);

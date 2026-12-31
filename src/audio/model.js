@@ -92,11 +92,26 @@ export const engine_diagnostics = async (service) => {
     engine_xruns: Number.isFinite(Number(snapshot.xruns)) ? Number(snapshot.xruns) : 0,
   }
 }
-export const service_snapshot = async (service) => {
-  const levels = typeof service.engine.levels === 'function' ? await attempt(() => service.engine.levels()) : null
-  const devices = typeof service.engine.devices === 'function' ? await attempt(() => service.engine.devices()) : []
-  return snapshot_of(service.state, {
+export const service_snapshot = async (service, options = {}) => {
+  const reuse = options.reuse === true
+  const cache = service.snapshot_cache ?? null
+  const fresh_levels = !reuse && options.levels !== false
+  const fresh_devices = !reuse && options.devices !== false
+  const levels = fresh_levels
+    ? (typeof service.engine.levels === 'function' ? await attempt(() => service.engine.levels()) : null)
+    : (cache?.levels ?? null)
+  const devices = fresh_devices
+    ? (typeof service.engine.devices === 'function' ? await attempt(() => service.engine.devices()) : [])
+    : (cache?.devices ?? [])
+  const snapshot = snapshot_of(service.state, {
     levels: levels instanceof Error ? null : levels,
     devices: devices instanceof Error ? [] : devices,
   })
+  if (fresh_levels || fresh_devices) {
+    service.snapshot_cache = {
+      levels: fresh_levels ? snapshot.levels : (cache?.levels ?? snapshot.levels),
+      devices: fresh_devices ? snapshot.devices : (cache?.devices ?? snapshot.devices),
+    }
+  }
+  return snapshot
 }

@@ -11,12 +11,23 @@
 #define DXPW_MILLI_MAX 10000
 #define DXPW_MILLI_UNIT 1000.0f
 
-static int lock_loop(dxpw *self)
-{
-    if (!self->open || self->loop == NULL) return -1;
-    pw_thread_loop_lock(self->loop);
-    return 0;
-}
+typedef enum {
+    DXPW_ACTION_VOLUME,
+    DXPW_ACTION_MUTE,
+    DXPW_ACTION_PROFILE,
+    DXPW_ACTION_PORT,
+    DXPW_ACTION_DEFAULT,
+} dxpw_action_kind;
+
+typedef struct {
+    int kind;
+    int id;
+    int arg;
+    int channels;
+    int direction;
+    int device;
+    char name[DXPW_TEXT];
+} dxpw_action;
 
 static dxpw_node *node_for(dxpw *self, int id, int *channels)
 {
@@ -33,6 +44,16 @@ static dxpw_node *node_for(dxpw *self, int id, int *channels)
     }
     pthread_mutex_unlock(&self->lock);
     return node;
+}
+
+static dxpw_device *device_for(dxpw *self, int id)
+{
+    dxpw_device *device;
+
+    pthread_mutex_lock(&self->lock);
+    device = dxpw_device_of(self, (uint32_t)id);
+    pthread_mutex_unlock(&self->lock);
+    return device;
 }
 
 static int send_volume(dxpw_node *node, int channels, float volume)
@@ -66,89 +87,6 @@ static int send_mute(dxpw_node *node, int mute)
     return pw_node_set_param((struct pw_node *)node->proxy, SPA_PARAM_Props, 0, pod);
 }
 
-int dxpw_set_volume(int id, int milli)
-{
-    dxpw *self = &dxpw_global;
-    dxpw_node *node;
-    int channels = 1;
-    int result;
-
-    if (milli < 0) milli = 0;
-    if (milli > DXPW_MILLI_MAX) milli = DXPW_MILLI_MAX;
-    if (lock_loop(self) < 0) return -1;
-    node = node_for(self, id, &channels);
-    result = node == NULL ? -1 : send_volume(node, channels, (float)milli / DXPW_MILLI_UNIT);
-    pw_thread_loop_unlock(self->loop);
-    return result;
-}
-
-int dxpw_set_mute(int id, int mute)
-{
-    dxpw *self = &dxpw_global;
-    dxpw_node *node;
-    int channels = 1;
-    int result;
-
-    if (lock_loop(self) < 0) return -1;
-    node = node_for(self, id, &channels);
-    result = node == NULL ? -1 : send_mute(node, mute != 0);
-    pw_thread_loop_unlock(self->loop);
-    return result;
-}
-
-int dxpw_set_profile(int id, int profile)
-{
-    dxpw *self = &dxpw_global;
-    dxpw_device *device;
-    uint8_t buffer[512];
-    struct spa_pod_builder builder = SPA_POD_BUILDER_INIT(buffer, sizeof(buffer));
-    struct spa_pod *pod;
-    int result = -1;
-
-    if (lock_loop(self) < 0) return -1;
-    pthread_mutex_lock(&self->lock);
-    device = dxpw_device_of(self, (uint32_t)id);
-    pthread_mutex_unlock(&self->lock);
-    if (device != NULL) {
-        spa_pod_builder_add_object(&builder, SPA_TYPE_OBJECT_ParamProfile, SPA_PARAM_Profile, SPA_PARAM_PROFILE_index,
-                                   SPA_POD_Int(profile), SPA_PARAM_PROFILE_save, SPA_POD_Bool(true));
-        pod = spa_pod_builder_deref(&builder, 0);
-        if (pod != NULL) result = pw_device_set_param((struct pw_device *)device->proxy, SPA_PARAM_Profile, 0, pod);
-    }
-    pw_thread_loop_unlock(self->loop);
-    return result;
-}
-
-int dxpw_set_port(int id, int index)
-{
-    dxpw *self = &dxpw_global;
-    dxpw_device *device;
-    dxpw_port *port = NULL;
-    uint8_t buffer[512];
-    struct spa_pod_builder builder = SPA_POD_BUILDER_INIT(buffer, sizeof(buffer));
-    struct spa_pod *pod;
-    uint32_t slot;
-    int result = -1;
-
-    if (lock_loop(self) < 0) return -1;
-    pthread_mutex_lock(&self->lock);
-    device = dxpw_device_of(self, (uint32_t)id);
-    for (slot = 0; device != NULL && slot < device->n_ports; slot++) {
-        if (device->ports[slot].index == index) port = &device->ports[slot];
-    }
-    pthread_mutex_unlock(&self->lock);
-    if (port != NULL) {
-        spa_pod_builder_add_object(&builder, SPA_TYPE_OBJECT_ParamRoute, SPA_PARAM_Route, SPA_PARAM_ROUTE_index,
-                                   SPA_POD_Int(port->index), SPA_PARAM_ROUTE_direction, SPA_POD_Id(port->direction),
-                                   SPA_PARAM_ROUTE_device, SPA_POD_Int(port->device), SPA_PARAM_ROUTE_save,
-                                   SPA_POD_Bool(true));
-        pod = spa_pod_builder_deref(&builder, 0);
-        if (pod != NULL) result = pw_device_set_param((struct pw_device *)device->proxy, SPA_PARAM_Route, 0, pod);
-    }
-    pw_thread_loop_unlock(self->loop);
-    return result;
-}
-
 static void escape(char *dest, size_t size, const char *value)
 {
     size_t used = 0;
@@ -160,36 +98,200 @@ static void escape(char *dest, size_t size, const char *value)
     dest[used] = '\0';
 }
 
-int dxpw_set_default(const char *name, int source)
+static int run_action(struct spa_loop *loop, bool async, uint32_t seq, const void *data, size_t size, void *user_data)
 {
-    dxpw *self = &dxpw_global;
-    char escaped[DXPW_TEXT * 2];
-    char value[DXPW_TEXT * 2 + 24];
-    const char *key = source ? "default.audio.source" : "default.audio.sink";
-    int result;
+    dxpw *self = user_data;
+    const dxpw_action *action = data;
+    dxpw_node *node;
+    dxpw_device *device;
+    int channels = 1;
 
-    if (name == NULL) return -1;
-    if (lock_loop(self) < 0) return -1;
-    if (self->metadata == NULL) {
-        pw_thread_loop_unlock(self->loop);
+    (void)loop;
+    (void)async;
+    (void)seq;
+    if (action == NULL || size < sizeof(*action)) return -1;
+    switch (action->kind) {
+    case DXPW_ACTION_VOLUME:
+        node = node_for(self, action->id, &channels);
+        return node == NULL ? -1 : send_volume(node, action->channels, (float)action->arg / DXPW_MILLI_UNIT);
+    case DXPW_ACTION_MUTE:
+        node = node_for(self, action->id, &channels);
+        return node == NULL ? -1 : send_mute(node, action->arg != 0);
+    case DXPW_ACTION_PROFILE: {
+        uint8_t buffer[512];
+        struct spa_pod_builder builder = SPA_POD_BUILDER_INIT(buffer, sizeof(buffer));
+        struct spa_pod *pod;
+        int result = -1;
+
+        device = device_for(self, action->id);
+        if (device == NULL) return -1;
+        spa_pod_builder_add_object(&builder, SPA_TYPE_OBJECT_ParamProfile, SPA_PARAM_Profile, SPA_PARAM_PROFILE_index,
+                                   SPA_POD_Int(action->arg), SPA_PARAM_PROFILE_save, SPA_POD_Bool(true));
+        pod = spa_pod_builder_deref(&builder, 0);
+        if (pod != NULL) result = pw_device_set_param((struct pw_device *)device->proxy, SPA_PARAM_Profile, 0, pod);
+        return result;
+    }
+    case DXPW_ACTION_PORT: {
+        uint8_t buffer[512];
+        struct spa_pod_builder builder = SPA_POD_BUILDER_INIT(buffer, sizeof(buffer));
+        struct spa_pod *pod;
+        int result = -1;
+
+        device = device_for(self, action->id);
+        if (device == NULL) return -1;
+        spa_pod_builder_add_object(&builder, SPA_TYPE_OBJECT_ParamRoute, SPA_PARAM_Route, SPA_PARAM_ROUTE_index,
+                                   SPA_POD_Int(action->arg), SPA_PARAM_ROUTE_direction, SPA_POD_Id(action->direction),
+                                   SPA_PARAM_ROUTE_device, SPA_POD_Int(action->device), SPA_PARAM_ROUTE_save,
+                                   SPA_POD_Bool(true));
+        pod = spa_pod_builder_deref(&builder, 0);
+        if (pod != NULL) result = pw_device_set_param((struct pw_device *)device->proxy, SPA_PARAM_Route, 0, pod);
+        return result;
+    }
+    case DXPW_ACTION_DEFAULT: {
+        char escaped[DXPW_TEXT * 2];
+        char value[DXPW_TEXT * 2 + 24];
+        const char *key = action->arg ? "default.audio.source" : "default.audio.sink";
+        int result;
+
+        if (self->metadata == NULL) return -1;
+        escape(escaped, sizeof(escaped), action->name);
+        snprintf(value, sizeof(value), "{\"name\":\"%s\"}", escaped);
+        result = pw_metadata_set_property(self->metadata, 0, key, "Spa:String:JSON", value);
+        return result < 0 ? -1 : 0;
+    }
+    default:
         return -1;
     }
-    escape(escaped, sizeof(escaped), name);
-    snprintf(value, sizeof(value), "{\"name\":\"%s\"}", escaped);
-    result = pw_metadata_set_property(self->metadata, 0, key, "Spa:String:JSON", value);
-    pw_thread_loop_unlock(self->loop);
+}
+
+static int enqueue_action(dxpw *self, const dxpw_action *action)
+{
+    struct pw_loop *loop;
+    int result;
+
+    if (!self->open || self->loop == NULL) return -1;
+    loop = pw_thread_loop_get_loop(self->loop);
+    if (loop == NULL) return -1;
+    /* Async invoke copies the small action payload and returns immediately;
+       the PipeWire loop thread performs the actual object call later. */
+    result = pw_loop_invoke(loop, run_action, 0, action, sizeof(*action), false, self);
     return result < 0 ? -1 : 0;
 }
 
-int dxpw_reconcile(void)
+int dxpw_set_volume(int id, int milli)
 {
     dxpw *self = &dxpw_global;
+    dxpw_node *node;
+    dxpw_action action;
+    int channels = 1;
+
+    if (milli < 0) milli = 0;
+    if (milli > DXPW_MILLI_MAX) milli = DXPW_MILLI_MAX;
+    if (!self->open || self->loop == NULL) return -1;
+    node = node_for(self, id, &channels);
+    if (node == NULL) return -1;
+    memset(&action, 0, sizeof(action));
+    action.kind = DXPW_ACTION_VOLUME;
+    action.id = id;
+    action.arg = milli;
+    action.channels = channels;
+    return enqueue_action(self, &action);
+}
+
+int dxpw_set_mute(int id, int mute)
+{
+    dxpw *self = &dxpw_global;
+    dxpw_node *node;
+    dxpw_action action;
+    int channels = 1;
+
+    if (!self->open || self->loop == NULL) return -1;
+    node = node_for(self, id, &channels);
+    if (node == NULL) return -1;
+    memset(&action, 0, sizeof(action));
+    action.kind = DXPW_ACTION_MUTE;
+    action.id = id;
+    action.arg = mute != 0 ? 1 : 0;
+    return enqueue_action(self, &action);
+}
+
+int dxpw_set_profile(int id, int profile)
+{
+    dxpw *self = &dxpw_global;
+    dxpw_device *device;
+    dxpw_action action;
+
+    if (!self->open || self->loop == NULL) return -1;
+    device = device_for(self, id);
+    if (device == NULL) return -1;
+    memset(&action, 0, sizeof(action));
+    action.kind = DXPW_ACTION_PROFILE;
+    action.id = id;
+    action.arg = profile;
+    return enqueue_action(self, &action);
+}
+
+int dxpw_set_port(int id, int index)
+{
+    dxpw *self = &dxpw_global;
+    dxpw_device *device;
+    dxpw_port *port = NULL;
+    dxpw_action action;
+    uint32_t slot;
+
+    if (!self->open || self->loop == NULL) return -1;
+    pthread_mutex_lock(&self->lock);
+    device = dxpw_device_of(self, (uint32_t)id);
+    for (slot = 0; device != NULL && slot < device->n_ports; slot++) {
+        if (device->ports[slot].index == index) port = &device->ports[slot];
+    }
+    if (port != NULL) {
+        memset(&action, 0, sizeof(action));
+        action.kind = DXPW_ACTION_PORT;
+        action.id = id;
+        action.arg = port->index;
+        action.direction = port->direction;
+        action.device = port->device;
+    }
+    pthread_mutex_unlock(&self->lock);
+    if (port == NULL) return -1;
+    return enqueue_action(self, &action);
+}
+
+int dxpw_set_default(const char *name, int source)
+{
+    dxpw *self = &dxpw_global;
+    dxpw_action action;
+
+    if (name == NULL) return -1;
+    if (!self->open || self->loop == NULL) return -1;
+    pthread_mutex_lock(&self->lock);
+    if (self->metadata == NULL) {
+        pthread_mutex_unlock(&self->lock);
+        return -1;
+    }
+    pthread_mutex_unlock(&self->lock);
+    memset(&action, 0, sizeof(action));
+    action.kind = DXPW_ACTION_DEFAULT;
+    action.arg = source != 0 ? 1 : 0;
+    snprintf(action.name, sizeof(action.name), "%s", name);
+    return enqueue_action(self, &action);
+}
+
+static int run_reconcile(struct spa_loop *loop, bool async, uint32_t seq, const void *data, size_t size,
+                         void *user_data)
+{
+    dxpw *self = user_data;
     uint32_t node_ids[1] = {SPA_PARAM_Props};
     uint32_t device_ids[2] = {SPA_PARAM_Profile, SPA_PARAM_Route};
     uint32_t device_params[4] = {SPA_PARAM_Profile, SPA_PARAM_Route, SPA_PARAM_EnumProfile, SPA_PARAM_EnumRoute};
     uint32_t slot;
 
-    if (lock_loop(self) < 0) return -1;
+    (void)loop;
+    (void)async;
+    (void)seq;
+    (void)data;
+    (void)size;
     pthread_mutex_lock(&self->lock);
     for (slot = 0; slot < DXPW_MAX_NODES; slot++) {
         dxpw_node *node = self->nodes[slot];
@@ -207,10 +309,21 @@ int dxpw_reconcile(void)
         }
     }
     pthread_mutex_unlock(&self->lock);
-    /* The loop is already held; this is the safe place to retry a dead meter. */
     dxpw_levels_retarget(self);
-    pw_thread_loop_unlock(self->loop);
     return 0;
+}
+
+int dxpw_reconcile(void)
+{
+    dxpw *self = &dxpw_global;
+    struct pw_loop *loop;
+    int result;
+
+    if (!self->open || self->loop == NULL) return -1;
+    loop = pw_thread_loop_get_loop(self->loop);
+    if (loop == NULL) return -1;
+    result = pw_loop_invoke(loop, run_reconcile, 0, NULL, 0, false, self);
+    return result < 0 ? -1 : 0;
 }
 
 const char *dxpw_error(void) { return dxpw_global.error; }

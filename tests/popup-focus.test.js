@@ -49,6 +49,45 @@ test('the grab job records the modal request and open resets it for menus', () =
   assert.ok(show.indexOf('dx_modal = 0') >= 0, 'a new open starts non-modal')
 })
 
+test('a modal grab installs an invisible cursor and restores it on ungrab', () => {
+  const grab = body_of(focus_source, 'dx_grab_seat')
+  assert.ok(grab.includes('dx_blank_cursor_for('))
+  assert.ok(grab.includes('cursor'), 'the pointer grab carries the blank cursor')
+  assert.ok(!grab.includes('None, None, CurrentTime'), 'the pointer grab no longer leaves the cursor untouched')
+  const make = body_of(focus_source, 'dx_make_blank_cursor')
+  assert.ok(make.includes('XCreatePixmap('))
+  assert.ok(make.includes('XFillRectangle('))
+  assert.ok(make.includes('XCreatePixmapCursor('))
+  const ungrab = body_of(focus_source, 'dx_ungrab_seat')
+  assert.ok(ungrab.includes('XUngrabPointer('))
+  assert.ok(ungrab.includes('dx_release_blank_cursor('))
+  assert.ok(ungrab.indexOf('XUngrabPointer(') < ungrab.indexOf('dx_release_blank_cursor('))
+  const release = body_of(focus_source, 'dx_release_blank_cursor')
+  assert.ok(release.includes('XFreeCursor('))
+})
+
+test('a failed modal grab rolls back the seat instead of staying half-modal', () => {
+  const grab = body_of(focus_source, 'dx_grab_seat')
+  const keyboard_fail = grab.slice(grab.indexOf('XGrabKeyboard('), grab.indexOf('dx_keyboard_grabbed = 1'))
+  assert.ok(keyboard_fail.includes('dx_ungrab_seat()'))
+  assert.ok(keyboard_fail.includes('dx_modal_grab_failed()'))
+  const pointer_fail = grab.slice(grab.indexOf('XGrabPointer('), grab.indexOf('dx_pointer_grabbed = 1'))
+  assert.ok(pointer_fail.includes('dx_ungrab_seat()'))
+  assert.ok(pointer_fail.includes('dx_modal_grab_failed()'))
+  const failed = body_of(focus_source, 'dx_modal_grab_failed')
+  assert.ok(failed.includes('dismiss'), 'the launcher tells the page to close')
+  assert.ok(failed.includes('dx_hide_window()'), 'a failed modal grab never leaves the popup visible')
+})
+
+test('opening a new popup releases the previous modal grab before resetting modal state', () => {
+  const show = body_of(window_source, 'dx_show_window')
+  const reset = show.indexOf('dx_modal = 0')
+  const release = show.indexOf('dx_ungrab_seat()')
+  assert.ok(release >= 0 && release < reset, 'the previous modal grab is released first')
+  assert.ok(show.includes('dx_keyboard_grabbed'))
+  assert.ok(show.includes('dx_pointer_grabbed'))
+})
+
 test('focus loss cannot hide a modal launcher', () => {
   const schedule = body_of(focus_source, 'dx_schedule_focus_check')
   assert.ok(schedule.includes('if (dx_modal) return'))

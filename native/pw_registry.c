@@ -285,9 +285,10 @@ static int on_metadata_property(void *data, uint32_t subject, const char *key, c
     else if (strcmp(key, "default.audio.source") == 0)
         metadata_name(self->default_source, value);
     dxpw_dirty(self);
+    /* Retargeting creates/destroys streams; defer it instead of doing that
+       inside a PipeWire callback. The next levels read or reconcile runs it. */
+    self->levels_dirty = 1;
     pthread_mutex_unlock(&self->lock);
-    /* This runs on the PipeWire loop, so the meters can be retargeted here. */
-    dxpw_levels_retarget(self);
     return 0;
 }
 

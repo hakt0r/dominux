@@ -56,6 +56,36 @@ test('a popup that cannot open is reported, not thrown', async () => {
   const command = create_command({ objects: app, actions: verbs })
   assert.equal(await run_ui({ command, config: {}, popup, sleep: async () => {} }), false)
 })
+
+test('a refused popup modal grab closes the popup instead of leaving it non-modal', async () => {
+  const seen = { grabs: [], closed: 0 }
+  const handle = {
+    async eval() { return true },
+    async update() { return true },
+    async poll() { return null },
+    async alive() { return true },
+    async grab(enable) {
+      seen.grabs.push(enable)
+      return enable !== true
+    },
+    async close() {
+      seen.closed += 1
+      return true
+    },
+  }
+  const popup = { open: async () => handle }
+  const command = create_command({ objects: app, actions: verbs })
+  assert.equal(await run_ui({ command, config: {}, popup, sleep: async () => {} }), false)
+  assert.deepEqual(seen.grabs, [true, false], 'the refused grab is rolled back')
+  assert.equal(seen.closed, 1, 'the popup is closed instead of left half-visible')
+})
+
+test('closing the popup releases its modal grab before close on every exit path', async () => {
+  const session = ui([{ type: 'dismiss' }])
+  assert.equal(await session.run, true)
+  assert.deepEqual(session.fake.seen.grabs, [true, false])
+  assert.equal(session.fake.seen.closed, 1)
+})
 test('a stop signal closes the window', async () => {
   const session = ui([], { should_stop: () => true })
   assert.equal(await session.run, true)

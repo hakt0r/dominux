@@ -119,6 +119,7 @@ struct dxpw {
     float level_source[DXPW_LEVEL_CHANNELS];
     uint32_t level_seq;
     uint32_t level_retry;
+    int levels_dirty;
     char error[DXPW_TEXT];
     char buffer[DXPW_BUFFER];
     int open;

@@ -50,8 +50,6 @@ struct dx_job {
     int y;
     int width;
     int height;
-    int sync;
-    unsigned long sync_seq;
     struct dx_job *next;
 };
 
@@ -131,6 +129,8 @@ extern int dx_prior_focus_valid;
 extern int dx_modal;
 extern int dx_keyboard_grabbed;
 extern int dx_pointer_grabbed;
+extern Cursor dx_blank_cursor;
+extern Display *dx_blank_cursor_display;
 extern int dx_motion_x;
 extern int dx_motion_y;
 extern int dx_drag_active;
@@ -230,7 +230,6 @@ void dx_on_realize(GtkWidget *widget, gpointer data);
 void dx_json_escape(char *out, size_t capacity, const char *text);
 void dx_center_window(int *x, int *y, int width, int height);
 int dx_push_job(enum dx_job_kind kind, const char *html, int x, int y, int width, int height);
-int dx_push_job_wait(enum dx_job_kind kind, const char *html, int x, int y, int width, int height);
 int dx_trace(void);
 extern int dx_offscreen_fits(int width, int height);
 extern int dx_document_epoch;

@@ -118,11 +118,79 @@ gboolean dx_on_key_press(GtkWidget *window, GdkEventKey *event, gpointer data)
 
 static Display *dx_pointer_grab_on;
 
+static Cursor dx_make_blank_cursor(Display *display)
+{
+    Window root = DefaultRootWindow(display);
+    Pixmap source = XCreatePixmap(display, root, 1, 1, 1);
+    Pixmap mask = XCreatePixmap(display, root, 1, 1, 1);
+    XGCValues values;
+    XColor fore, back;
+    GC gc;
+    Cursor cursor;
+
+    if (source == None || mask == None) {
+        if (source != None) XFreePixmap(display, source);
+        if (mask != None) XFreePixmap(display, mask);
+        return None;
+    }
+    values.foreground = 0;
+    gc = XCreateGC(display, source, GCForeground, &values);
+    if (gc == None) {
+        XFreePixmap(display, source);
+        XFreePixmap(display, mask);
+        return None;
+    }
+    XSetForeground(display, gc, 0);
+    /* A 1x1 source and mask with every bit clear is an invisible cursor. It is
+       attached to the active pointer grab, so X restores the previous cursor
+       as soon as the grab is released or fails. */
+    XFillRectangle(display, source, gc, 0, 0, 1, 1);
+    XFillRectangle(display, mask, gc, 0, 0, 1, 1);
+    memset(&fore, 0, sizeof(fore));
+    memset(&back, 0, sizeof(back));
+    cursor = XCreatePixmapCursor(display, source, mask, &fore, &back, 0, 0);
+    XFreeGC(display, gc);
+    XFreePixmap(display, source);
+    XFreePixmap(display, mask);
+    return cursor;
+}
+
+static Cursor dx_blank_cursor_for(Display *display)
+{
+    if (display == NULL) return None;
+    if (dx_blank_cursor != None && dx_blank_cursor_display == display) return dx_blank_cursor;
+    if (dx_blank_cursor != None && dx_blank_cursor_display != NULL) {
+        XFreeCursor(dx_blank_cursor_display, dx_blank_cursor);
+        XFlush(dx_blank_cursor_display);
+    }
+    dx_blank_cursor = dx_make_blank_cursor(display);
+    dx_blank_cursor_display = dx_blank_cursor != None ? display : NULL;
+    return dx_blank_cursor;
+}
+
+static void dx_release_blank_cursor(void)
+{
+    if (dx_blank_cursor != None && dx_blank_cursor_display != NULL) {
+        XFreeCursor(dx_blank_cursor_display, dx_blank_cursor);
+        XFlush(dx_blank_cursor_display);
+    }
+    dx_blank_cursor = None;
+    dx_blank_cursor_display = NULL;
+}
+
+static void dx_modal_grab_failed(void)
+{
+    if (dx_trace()) g_printerr("dxpopup: modal grab rolled back\n");
+    dx_push_message("{\"type\":\"dismiss\"}");
+    if (dx_window != NULL) dx_hide_window();
+}
+
 void dx_grab_seat(void)
 {
     Display *display = dx_xdisplay();
     Display *pointer_display = dx_wheel_display != NULL ? dx_wheel_display : display;
     Window xid = dx_popup_xid();
+    Cursor cursor;
     int status;
 
     /* A menu only takes focus so the bar stays clickable; the launcher asks
@@ -130,23 +198,39 @@ void dx_grab_seat(void)
        whichever window happens to be focused or clicked next. */
     dx_request_focus();
     if (!dx_modal || dx_closing || !dx_window_visible() || xid == None) return;
-    if (display != NULL && !dx_keyboard_grabbed) {
+    if (display == NULL) {
+        dx_modal_grab_failed();
+        return;
+    }
+    if (!dx_keyboard_grabbed) {
         status = XGrabKeyboard(display, xid, False, GrabModeAsync, GrabModeAsync, CurrentTime);
-        if (status == GrabSuccess)
-            dx_keyboard_grabbed = 1;
-        else if (dx_trace())
-            g_printerr("dxpopup: keyboard grab failed status=%d\n", status);
+        if (status != GrabSuccess) {
+            if (dx_trace()) g_printerr("dxpopup: keyboard grab failed status=%d\n", status);
+            dx_ungrab_seat();
+            dx_modal_grab_failed();
+            return;
+        }
+        dx_keyboard_grabbed = 1;
         XFlush(display);
     }
-    if (pointer_display != NULL && !dx_pointer_grabbed) {
+    if (!dx_pointer_grabbed) {
+        if (pointer_display == NULL) {
+            dx_ungrab_seat();
+            dx_modal_grab_failed();
+            return;
+        }
+        cursor = dx_blank_cursor_for(pointer_display);
         status = XGrabPointer(pointer_display, xid, False,
                               ButtonPressMask | ButtonReleaseMask | PointerMotionMask | ButtonMotionMask,
-                              GrabModeAsync, GrabModeAsync, None, None, CurrentTime);
-        if (status == GrabSuccess) {
-            dx_pointer_grabbed = 1;
-            dx_pointer_grab_on = pointer_display;
-        } else if (dx_trace())
-            g_printerr("dxpopup: pointer grab failed status=%d\n", status);
+                              GrabModeAsync, GrabModeAsync, None, cursor, CurrentTime);
+        if (status != GrabSuccess) {
+            if (dx_trace()) g_printerr("dxpopup: pointer grab failed status=%d\n", status);
+            dx_ungrab_seat();
+            dx_modal_grab_failed();
+            return;
+        }
+        dx_pointer_grabbed = 1;
+        dx_pointer_grab_on = pointer_display;
         XFlush(pointer_display);
     }
 }
@@ -172,6 +256,7 @@ void dx_ungrab_seat(void)
         dx_pointer_grab_on = NULL;
         dx_pointer_grabbed = 0;
     }
+    dx_release_blank_cursor();
     if (display == NULL) return;
     seat = gdk_display_get_default_seat(display);
     if (seat != NULL) gdk_seat_ungrab(seat);

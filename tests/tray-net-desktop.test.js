@@ -245,10 +245,17 @@ await test('signal-driven menu changes notify the registry without a full reload
 
 await test('bursty concurrent calls keep every reply and never overlap socket reads', async () => {
   const inbox = []
+  const waiters = []
   let active_reads = 0
   let overlaps = 0
   let closed = false
-  const enqueue = (bytes, delay) => setTimeout(() => inbox.push(bytes), delay)
+  const wake = () => {
+    for (const notify of waiters.splice(0)) notify()
+  }
+  const enqueue = (bytes, delay) => setTimeout(() => {
+    inbox.push(bytes)
+    wake()
+  }, delay)
   const link = {
     get closed() {
       return closed
@@ -286,6 +293,25 @@ await test('bursty concurrent calls keep every reply and never overlap socket re
       active_reads -= 1
       return inbox.length > 0
     },
+    wait_readable(timeout) {
+      if (inbox.length > 0 || closed) return Promise.resolve(true)
+      if (!(Number(timeout) > 0)) return Promise.resolve(false)
+      return new Promise((resolve) => {
+        let settled = false
+        let timer = null
+        const finish = (value) => {
+          if (settled) return
+          settled = true
+          if (timer !== null) clearTimeout(timer)
+          const index = waiters.indexOf(notify)
+          if (index >= 0) waiters.splice(index, 1)
+          resolve(value)
+        }
+        const notify = () => finish(true)
+        waiters.push(notify)
+        timer = setTimeout(() => finish(inbox.length > 0 || closed), Math.max(0, Number(timeout)))
+      })
+    },
     take() {
       return inbox.length === 0 ? new Uint8Array(0) : join(inbox.splice(0))
     },
@@ -294,6 +320,7 @@ await test('bursty concurrent calls keep every reply and never overlap socket re
     },
     async close() {
       closed = true
+      wake()
     },
   }
   const bus = await connect({ transport: link })

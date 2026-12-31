@@ -11,6 +11,7 @@ import {
   properties_of,
   ROOT_PATH,
   set_property,
+  UI_TIMEOUT_MS,
   variant,
 } from './bluez.js'
 import { adapter_from, compare_devices, device_from } from './device.js'
@@ -99,7 +100,7 @@ export const create_backend = (
     materialize(path)
   }
   const read_objects = async () => {
-    const reply = await call(bus, ROOT_PATH, OBJECT_MANAGER, 'GetManagedObjects')
+    const reply = await call(bus, ROOT_PATH, OBJECT_MANAGER, 'GetManagedObjects', '', [], UI_TIMEOUT_MS)
     if (reply instanceof Error) return reply
     const objects = reply[0]
     if (!(objects instanceof Map)) return new Error('Bluetooth service returned no object map')
@@ -149,7 +150,7 @@ export const create_backend = (
   const record = (path) => devices.get(path) ?? adapters.get(path) ?? null
   const on_adapter = (target, name, signature, value) =>
     serialize(`adapter:${target.path}`, async () => {
-      const result = await set_property(bus, target.path, ADAPTER_IFACE, name, signature, value)
+      const result = await set_property(bus, target.path, ADAPTER_IFACE, name, signature, value, UI_TIMEOUT_MS)
       if (!(result instanceof Error)) patch(target.path, ADAPTER_IFACE, { [name]: value })
       return result
     })
@@ -188,12 +189,20 @@ export const create_backend = (
         discovery_deadline = previous_deadline
         if (!was_discovering) patch(target.path, ADAPTER_IFACE, { Discovering: false })
       }
-      const filtered = await call(bus, target.path, ADAPTER_IFACE, 'SetDiscoveryFilter', 'a{sv}', [filter])
+      const filtered = await call(
+        bus,
+        target.path,
+        ADAPTER_IFACE,
+        'SetDiscoveryFilter',
+        'a{sv}',
+        [filter],
+        UI_TIMEOUT_MS,
+      )
       if (filtered instanceof Error) {
         restore()
         return filtered
       }
-      const started = await call(bus, target.path, ADAPTER_IFACE, 'StartDiscovery')
+      const started = await call(bus, target.path, ADAPTER_IFACE, 'StartDiscovery', '', [], UI_TIMEOUT_MS)
       if (started instanceof Error && !already_running(started)) {
         restore()
         return started
@@ -212,7 +221,7 @@ export const create_backend = (
         patch(target.path, ADAPTER_IFACE, { Discovering: false })
         return []
       }
-      const stopped = await call(bus, target.path, ADAPTER_IFACE, 'StopDiscovery')
+      const stopped = await call(bus, target.path, ADAPTER_IFACE, 'StopDiscovery', '', [], UI_TIMEOUT_MS)
       if (stopped instanceof Error && !already_running(stopped) && !no_discovery(stopped)) return stopped
       patch(target.path, ADAPTER_IFACE, { Discovering: false })
       return stopped instanceof Error ? [] : stopped
@@ -234,7 +243,7 @@ export const create_backend = (
     if (member === 'Disconnect') return patch(entry.path, DEVICE_IFACE, { Connected: false, ServicesResolved: false })
     return undefined
   }
-  const device_call = (entry, member, timeout) =>
+  const device_call = (entry, member, timeout = UI_TIMEOUT_MS) =>
     serialize(entry.address, async () => {
       if (member === 'Pair' && entry.paired === true) return []
       if (member === 'Connect' && entry.connected === true) return []
@@ -255,7 +264,7 @@ export const create_backend = (
       serialize(entry.address, async () => {
         if (name === 'Trusted' && entry.trusted === (value === true)) return []
         if (name === 'Alias' && entry.alias === String(value)) return []
-        const result = await set_property(bus, entry.path, DEVICE_IFACE, name, signature, value)
+        const result = await set_property(bus, entry.path, DEVICE_IFACE, name, signature, value, UI_TIMEOUT_MS)
         if (!(result instanceof Error)) patch(entry.path, DEVICE_IFACE, { [name]: value })
         return result
       }))
@@ -266,7 +275,7 @@ export const create_backend = (
       const adapter_path = entry.adapter_path || adapter()?.path
       if (!adapter_path) return Promise.resolve(missing_adapter())
       return serialize(entry.address, async () => {
-        const removed = await call(bus, adapter_path, ADAPTER_IFACE, 'RemoveDevice', 'o', [entry.path])
+        const removed = await call(bus, adapter_path, ADAPTER_IFACE, 'RemoveDevice', 'o', [entry.path], UI_TIMEOUT_MS)
         if (!(removed instanceof Error)) {
           raw.delete(entry.path)
           materialize(entry.path)

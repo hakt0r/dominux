@@ -155,6 +155,7 @@ const create_service_record = (options, config, cookie, engine, state, transport
       root: options.hotplug_root,
     })),
     control_socket: create_control_socket(),
+    snapshot_cache: null,
     degraded: '',
   }
 }
@@ -190,7 +191,7 @@ const install_service_methods = (service) => {
   service.tick = () => tick(service)
   service.run = (signal) => run_loop(service, signal)
   service.stop = () => stop_service(service)
-  service.snapshot = () => service_snapshot(service)
+  service.snapshot = (options) => service_snapshot(service, options)
   service.control = (request) => handle_control(service, request)
   service.control_line = (line) => handle_control_line(service, line)
   service.status = () => status_line(service)

@@ -1,6 +1,6 @@
 import { readFile } from 'rt:io'
 import { the_error } from '../async.js'
-import { concat_bytes, sleep_ms } from './socket.js'
+import { concat_bytes } from './socket.js'
 const BEGIN = 'BEGIN\r\n'
 const AUTH_TIMEOUT_MS = 5000
 const ENCODER = new TextEncoder()
@@ -26,11 +26,15 @@ const next_line = async (transport, state) => {
       return line.text
     }
     if (transport.closed === true) return new Error('dbus: the bus closed the connection during authentication')
-    if (Date.now() >= state.deadline) return new Error('dbus: authentication timed out')
-    await transport.pump_readable()
+    const left = state.deadline - Date.now()
+    if (left <= 0) return new Error('dbus: authentication timed out')
+    const step = typeof transport.wait_readable === 'function'
+      ? () => transport.wait_readable(left)
+      : () => transport.pump_readable()
+    const waited = await Promise.resolve().then(step).catch(the_error)
+    if (waited instanceof Error) return waited
     const fresh = transport.take()
     if (fresh.length > 0) state.buffer = concat_bytes([state.buffer, fresh])
-    else await sleep_ms(1)
   }
 }
 const enter_unix = async (transport, state) => {
