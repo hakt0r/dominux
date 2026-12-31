@@ -111,9 +111,21 @@ static void dx_pointer_motion(int x, int y)
     dx_hit(x, y, "move");
 }
 
+int dx_point_outside_popup(const XButtonEvent *button)
+{
+    Window popup = dx_popup_xid();
+    XWindowAttributes attributes;
+
+    if (dx_wheel_display == NULL || popup == None) return 0;
+    if (!XGetWindowAttributes(dx_wheel_display, popup, &attributes)) return 0;
+    return button->x_root < attributes.x || button->y_root < attributes.y ||
+           button->x_root >= attributes.x + attributes.width ||
+           button->y_root >= attributes.y + attributes.height;
+}
+
 static void dx_wheel_press(const XButtonEvent *button)
 {
-    if (button->window == dx_catcher) {
+    if (button->window == dx_catcher || dx_point_outside_popup(button)) {
         dx_push_message("{\"type\":\"dismiss\"}");
         return;
     }

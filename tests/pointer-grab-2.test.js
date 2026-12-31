@@ -139,8 +139,8 @@ await test('a grabbed pointer follows ButtonNMotion selection while a button is 
   motion(state, 170, 150)
   assert.equal(
     client.out.filter((bytes) => bytes[0] === 6).length,
-    0,
-    'PointerMotion alone does not receive held-button motion',
+    1,
+    'PointerMotion receives held-button motion as on Xorg',
   )
 
   send(
@@ -148,11 +148,25 @@ await test('a grabbed pointer follows ButtonNMotion selection while a button is 
     client,
     request(CORE.ChangeActivePointerGrab, 0, [...u32(0), ...u32(0), ...u16(EVENT_MASK.Button1Motion), 0, 0]),
   )
+  client.out.length = 0
   motion(state, 180, 150)
   assert.equal(
     client.out.filter((bytes) => bytes[0] === 6).length,
     1,
     'Button1Motion receives motion while button 1 is held',
+  )
+
+  send(
+    state,
+    client,
+    request(CORE.ChangeActivePointerGrab, 0, [...u32(0), ...u32(0), ...u16(EVENT_MASK.Button2Motion), 0, 0]),
+  )
+  client.out.length = 0
+  motion(state, 190, 150)
+  assert.equal(
+    client.out.filter((bytes) => bytes[0] === 6).length,
+    0,
+    'Button2Motion alone ignores motion while only button 1 is held',
   )
 })
 

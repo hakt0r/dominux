@@ -11,10 +11,12 @@ import {
   get_input_focus,
   get_keyboard_mapping,
   grab_keyboard,
+  grab_pointer,
   keyboard_mapping,
   map_window,
   select_input,
   ungrab_keyboard,
+  ungrab_pointer,
   unmap_window,
 } from 'rt:x11/wire.js'
 import { pixel_of, visual_for_depth } from '../bar/x11.js'
@@ -22,7 +24,7 @@ import { load_shim } from '../backend/shim.js'
 import { create_frames } from '../x11p/frames.js'
 import { hotkey_requests, is_toggle_key, ungrab_key } from './hotkey.js'
 import { create_key_translator } from './keymap.js'
-import { as_false, as_true, the_error } from '../async.js'
+import { as_false, as_true, the_error, the_null } from '../async.js'
 const FIRST_KEYCODE = 8, KEYCODE_COUNT = 248, FALLBACK_BACKGROUND = '#08080f', ARGB_DEPTH = 32, COLORMAP_ID = 2
 export const open_surface = async (
   {
@@ -167,9 +169,19 @@ export const open_surface = async (
     pump,
     grab: async () => {
       await keymap()
-      return (await connection.roundtrip(grab_keyboard({ window })))[1] === 0
+      const keyboard = await connection.roundtrip(grab_keyboard({ window })).catch(the_null)
+      if (keyboard === null || keyboard[1] !== 0) return false
+      const pointer = await connection.roundtrip(grab_pointer({
+        window,
+        event_mask: EVENT_MASK.BUTTON_PRESS | EVENT_MASK.BUTTON_RELEASE | EVENT_MASK.POINTER_MOTION,
+      })).catch(the_null)
+      if (pointer === null || pointer[1] !== 0) {
+        await connection.send(ungrab_keyboard()).catch(the_error)
+        return false
+      }
+      return true
     },
-    ungrab: () => connection.send(ungrab_keyboard()),
+    ungrab: () => connection.send(concat([ungrab_keyboard(), ungrab_pointer()])).catch(the_error),
     grab_hotkey,
     ungrab_hotkey,
     map: () => connection.send(map_window(window)),

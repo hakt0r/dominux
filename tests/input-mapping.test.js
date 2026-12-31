@@ -45,7 +45,7 @@ await test('a left-handed pointer map remaps button events and state mask bits',
 
   button(state, 1, true)
   assert.deepEqual(last_button(client), { type: 4, button: 3 }, 'physical button 1 becomes logical button 3')
-  assert.equal(state.input.pointer.buttons, 1 << 2, 'the logical button is recorded')
+  assert.equal(state.input.pointer.buttons, 1 << 3, 'the logical button is recorded as its X button bit')
   assert.equal(state_mask(state), 1 << (8 + 2), 'Button3Mask is reported')
 
   button(state, 1, false)
@@ -78,7 +78,7 @@ await test('buttons above five route but never enter the core state mask', () =>
 
   button(state, 8, true)
   assert.deepEqual(last_button(client), { type: 4, button: 8 }, 'button 8 is routed to the client')
-  assert.equal(state.input.pointer.buttons, 1 << 7, 'XI2 keeps the high button bit')
+  assert.equal(state.input.pointer.buttons, 1 << 8, 'XI2 keeps the high button bit')
   assert.equal(state_mask(state), 0, 'the core mask only has buttons 1-5')
   button(state, 8, false)
 

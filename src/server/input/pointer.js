@@ -1,14 +1,13 @@
 import { EVENT_MASK, FOCUS } from 'rt:x11/server/protocol/opcodes.js'
 import { button_event, motion_event } from 'rt:x11/server/protocol/events.js'
 import { client_mask } from 'rt:x11/server/events.js'
-import { absolute_position } from 'rt:x11/server/windows.js'
+import { absolute_position, child_at } from 'rt:x11/server/windows.js'
 import {
   active_pointer,
   claim_button,
   grabbed_button,
   grabbed_motion,
   pointer_frozen,
-  pointer_motion_mask,
   pointer_owned_by,
   queue_pointer_event,
 } from 'rt:x11/server/grabs.js'
@@ -87,6 +86,23 @@ const XI2_BIT = Object.freeze([
   [EVENT_MASK.PointerMotion, 6],
   [EVENT_MASK.ButtonMotion, 6],
 ])
+const BUTTON_MOTION_BITS = Object.freeze([
+  EVENT_MASK.Button1Motion,
+  EVENT_MASK.Button2Motion,
+  EVENT_MASK.Button3Motion,
+  EVENT_MASK.Button4Motion,
+  EVENT_MASK.Button5Motion,
+])
+const motion_mask = (state, master = null) => {
+  const pointer = pointer_of(state, master) ?? state.input.pointer, buttons = pointer.buttons ?? 0
+  let mask = EVENT_MASK.PointerMotion
+  if (buttons === 0) return mask
+  mask |= EVENT_MASK.ButtonMotion
+  for (let index = 0; index < BUTTON_MOTION_BITS.length; index++) {
+    if ((buttons & (1 << (index + 1))) !== 0) mask |= BUTTON_MOTION_BITS[index]
+  }
+  return mask
+}
 const xi2_bits = (mask) => XI2_BIT.flatMap(([core, bit]) => ((mask & core) !== 0 ? [bit] : []))
 const xi2_selected = (state, client, chain, depth, bits, device) => {
   const selections = state.xiSelections
@@ -139,6 +155,11 @@ export const pointer_fields = (state, eventWindow, child = 0, master = null) => 
 export const xi_notify = (state, event) => {
   if (typeof state.xiDeliver === 'function') state.xiDeliver(event)
 }
+const child_under = (state, window, master = null) => {
+  const pointer = pointer_of(state, master) ?? state.input.pointer, point = to_logical(state, pointer.x, pointer.y)
+  const origin = absolute_position(state, window)
+  return child_at(state, window, point.x - origin.x, point.y - origin.y)
+}
 const confine_bounds = (state, master = null) => {
   const grab = active_pointer(state, master)
   const pointer = pointer_of(state, master) ?? state.input.pointer, id = grab?.confineTo || pointer?.confineTo || 0
@@ -167,16 +188,36 @@ export const motion = (state, x, y, dx = null, dy = null, source = null, master 
   if (pointer_frozen(state, pair)) return queue_pointer_event(state, { kind: 'motion', x, y, dx, dy, source }, pair)
   apply_motion(state, x, y, dx, dy, source, pair)
 }
-const deliver_motion = (state, window, device, master = null) => {
-  const grab = active_pointer(state, master)
-  if (grab !== null && !pointer_owned_by(state, grab, window)) {
+const implicit_motion = (state, grab, device, master) => {
+  const window = state.resources.get(grab.window), client = grab.client
+  if (window == null || window.type !== 'window' || client == null || client.closed === true) return
+  const mask = motion_mask(state, master)
+  if ((client_mask(window, client) & mask) === 0) return
+  if (xi2_selected(state, client, [window], 0, xi2_bits(mask), device)) return
+  const fields = pointer_fields(state, window, child_under(state, window, master), master)
+  client.out.push(motion_event(client.sequence & 0xffff, fields, client.little))
+}
+const grabbed_core_motion = (state, grab, device, master) => {
+  if (grab.source === 'xi2') {
     grabbed_motion(state, grab, state_mask(state, master), device, master)
     return
+  }
+  if (!is_core_master(state, master) || (grab.eventMask & motion_mask(state, master)) === 0) return
+  const window = state.resources.get(grab.window), client = grab.client
+  if (window == null || window.type !== 'window' || client == null || client.closed === true) return
+  const fields = pointer_fields(state, window, child_under(state, window, master), master)
+  client.out.push(motion_event(client.sequence & 0xffff, fields, client.little))
+}
+const deliver_motion = (state, window, device, master = null) => {
+  const grab = active_pointer(state, master)
+  if (grab !== null) {
+    if (grab.implicit === true) return implicit_motion(state, grab, device, master)
+    if (!pointer_owned_by(state, grab, window)) return grabbed_core_motion(state, grab, device, master)
   }
   deliver_propagating(
     state,
     window,
-    pointer_motion_mask(state, master),
+    motion_mask(state, master),
     (client, target, seq, child) => motion_event(seq, pointer_fields(state, target, child, master), client.little),
     device,
   )
@@ -235,9 +276,27 @@ export const scroll = (state, horizontal, vertical, source = null, master = null
   })
   if (is_core_master(state, pair)) wayland_scroll(state, horizontal, vertical)
 }
+const implicit_button = (state, grab, number, pressed, device, master) => {
+  const window = state.resources.get(grab.window), client = grab.client
+  if (window == null || window.type !== 'window' || client == null || client.closed === true) return
+  const mask = pressed ? EVENT_MASK.ButtonPress : EVENT_MASK.ButtonRelease
+  if ((client_mask(window, client) & mask) === 0) return
+  if (xi2_selected(state, client, [window], 0, xi2_bits(mask), device)) return
+  const fields = pointer_fields(state, window, child_under(state, window, master), master)
+  client.out.push(button_event(
+    pressed ? 4 : 5,
+    client.sequence & 0xffff,
+    { ...fields, keycode: number },
+    client.little,
+  ))
+}
 const active_button_wins = (state, number, pressed, window, device, master = null) => {
   const grab = active_pointer(state, master)
   if (grab === null) return null
+  if (grab.implicit === true) {
+    implicit_button(state, grab, number, pressed, device, master)
+    return grab
+  }
   if (grab.ownerEvents && window !== null && window.owner === grab.client.id) return null
   grabbed_button(state, grab, number, pressed, state_mask(state, master), device, master)
   return grab
@@ -258,9 +317,56 @@ export const deliver_button = (state, window, number, pressed, device, master = 
     device,
   )
 }
+const begin_implicit_grab = (state, start, device, master = null) => {
+  if (start == null) return
+  const pair = resolve_master(state, master)
+  if (pair == null || pair.grabs == null || active_pointer(state, pair) !== null) return
+  const chain = ancestors(state, start), bits = xi2_bits(EVENT_MASK.ButtonPress)
+  for (let index = 0; index < chain.length; index++) {
+    const window = chain[index]
+    let client = null
+    for (const candidate of state.clients) {
+      if (candidate.closed) continue
+      if (xi2_selected(state, candidate, chain, index, bits, device)) {
+        client = candidate
+        break
+      }
+    }
+    if (client === null) {
+      for (const candidate of state.clients) {
+        if (candidate.closed) continue
+        if ((client_mask(window, candidate) & EVENT_MASK.ButtonPress) !== 0) {
+          client = candidate
+          break
+        }
+      }
+    }
+    if (client !== null) {
+      pair.grabs.pointer = {
+        client,
+        window: window.id,
+        ownerEvents: false,
+        eventMask: client_mask(window, client),
+        pointerMode: 0,
+        keyboardMode: 1,
+        time: state.time >>> 0,
+        confineTo: 0,
+        cursor: 0,
+        deviceid: device?.deviceid,
+        implicit: true,
+      }
+      return
+    }
+    if ((window.attributes.dontPropagate & EVENT_MASK.ButtonPress) !== 0) break
+  }
+}
+const end_implicit_grab = (state, master = null) => {
+  const pair = resolve_master(state, master)
+  if (pair?.grabs?.pointer?.implicit === true) pair.grabs.pointer = null
+}
 const route_button = (state, window, number, pressed, device, master = null) => {
   const active = active_button_wins(state, number, pressed, window, device, master)
-  if (active !== null) return active.source === 'xi2'
+  if (active !== null) return { skip_xi: active.source === 'xi2' && active.implicit !== true }
   const claimed = claim_button(state, {
     code: number,
     pressed,
@@ -269,9 +375,9 @@ const route_button = (state, window, number, pressed, device, master = null) => 
     stateMask: state_mask(state, master),
     device,
   }, master)
-  if (claimed) return resolve_master(state, master)?.grabs?.button?.source === 'xi2'
+  if (claimed) return { skip_xi: true }
   deliver_button(state, window, number, pressed, device, master)
-  return false
+  return { skip_xi: false, delivered: true }
 }
 const mapped_button = (state, number) => {
   const map = state.pointerMap
@@ -285,11 +391,10 @@ export const apply_button = (state, number, pressed, source = null, master = nul
   const mapped = mapped_button(state, number)
   if (mapped === 0) return
   sync_focus(state, { master: pair })
-  const bit = 1 << (mapped - 1), pointer = pointer_of(state, pair) ?? state.input.pointer
-  pointer.buttons = pressed ? pointer.buttons | bit : pointer.buttons & ~bit
-  const device = pointer_device(state, source, pair)
-  const skip_xi = route_button(state, pointer_window(state, pair), mapped, pressed, device, pair)
-  if (!skip_xi) {
+  const bit = 1 << mapped, pointer = pointer_of(state, pair) ?? state.input.pointer
+  const device = pointer_device(state, source, pair), window = pointer_window(state, pair)
+  const route = route_button(state, window, mapped, pressed, device, pair)
+  if (!route.skip_xi) {
     xi_notify(state, {
       type: 'button',
       pressed,
@@ -299,7 +404,30 @@ export const apply_button = (state, number, pressed, source = null, master = nul
       master: device.master,
     })
   }
+  if (pressed && route.delivered === true) begin_implicit_grab(state, window, device, pair)
+  pointer.buttons = pressed ? pointer.buttons | bit : pointer.buttons & ~bit
+  if (!pressed && pointer.buttons === 0) end_implicit_grab(state, pair)
   wayland_button(state, mapped, pressed, source, pair)
+}
+export const replay_button = (state, number, device, master = null) => {
+  bind_state_aliases(state)
+  const pair = event_master(state, null, master)
+  if (pair === null) return
+  const pointer = pointer_of(state, pair) ?? state.input.pointer, bit = 1 << number
+  const held = pointer.buttons ?? 0
+  pointer.buttons = held & ~bit
+  const window = pointer_window(state, pair)
+  deliver_button(state, window, number, true, device, pair)
+  xi_notify(state, {
+    type: 'button',
+    pressed: true,
+    button: number,
+    deviceid: device.deviceid,
+    sourceid: device.sourceid,
+    master: device.master,
+  })
+  pointer.buttons = held
+  begin_implicit_grab(state, window, device, pair)
 }
 export const button = (state, number, pressed, source = null, master = null) => {
   bind_state_aliases(state)

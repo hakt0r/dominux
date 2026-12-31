@@ -128,6 +128,9 @@ extern guint dx_wheel_source;
 extern Window dx_catcher;
 extern Window dx_prior_focus;
 extern int dx_prior_focus_valid;
+extern int dx_modal;
+extern int dx_keyboard_grabbed;
+extern int dx_pointer_grabbed;
 extern int dx_motion_x;
 extern int dx_motion_y;
 extern int dx_drag_active;
@@ -240,6 +243,7 @@ int dx_surface_width(cairo_surface_t *surface);
 int dx_surface_height(cairo_surface_t *surface);
 int dx_surface_blank(cairo_surface_t *surface);
 int dx_popup_outside(const GdkEventButton *event);
+int dx_point_outside_popup(const XButtonEvent *button);
 int dx_size_report_for_document(const char *text);
 
 #endif

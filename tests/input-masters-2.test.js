@@ -78,7 +78,7 @@ await test('multiple masters are representable and resolve independently', () =>
   state.input.pointer.y = 2
   state.input.pointer.buttons = 0
   button(state, 1, true, null, second)
-  assert.equal(second.pointer.buttons, 1, 'optional master plumbing routes button state to the second pointer')
+  assert.equal(second.pointer.buttons, 1 << 1, 'optional master plumbing routes button state to the second pointer')
   assert.equal(state.input.pointer.buttons, 0, 'the core pointer button state is untouched')
   button(state, 1, false, null, second)
 

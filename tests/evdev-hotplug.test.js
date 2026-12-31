@@ -151,7 +151,7 @@ await test('unplugging a device releases its held button, emits events and close
 
   node.push({ type: EV_KEY, code: BTN_LEFT, value: 1 }, { type: EV_SYN, code: SYN_REPORT, value: 0 })
   await input.drain(state)
-  assert.equal(state.input.pointer.buttons & 1, 1, 'the button is held')
+  assert.equal(state.input.pointer.buttons & 2, 2, 'the button is held')
   client.out.length = 0
 
   const fd = node.fd
@@ -159,7 +159,7 @@ await test('unplugging a device releases its held button, emits events and close
   paths.length = 0
   await input.drain(state)
 
-  assert.equal(state.input.pointer.buttons & 1, 0, 'the removed device released the held button')
+  assert.equal(state.input.pointer.buttons & 2, 0, 'the removed device released the held button')
   assert.equal(state.input.devices.some((device) => device.id === 6), false, 'the slave left the device tree')
   assert.equal(input.devices.length, 0, 'no devices remain')
   assert.equal(input.fds.length, 0, 'the poll fd list dropped the removed node')

@@ -252,3 +252,73 @@ test('a later Super+d press is not dropped because an earlier release shared its
   assert.equal(messages.length, 1)
   assert.equal(messages[0].keyval, 0x64)
 })
+
+const grab_open = async ({ keyboard = 0, pointer = 0 } = {}) => {
+  const order = [], sent = [], requests = []
+  const base = fake_connection(order, sent)
+  const connection = {
+    ...base,
+    async send(packet) {
+      sent.push(packet)
+      return packet.length
+    },
+    async roundtrip(packet) {
+      requests.push(packet)
+      if (packet[0] === 101) return mapping_reply([[0x61, 0x41], [0x64, 0x44]])
+      const reply = new Uint8Array(32)
+      reply[0] = 1
+      if (packet[0] === 31) reply[1] = keyboard
+      else if (packet[0] === 26) reply[1] = pointer
+      return reply
+    },
+  }
+  const surface = await open_surface({
+    socket: ':1',
+    width: 760,
+    height: 400,
+    visible: false,
+    shim: {},
+    connect_of: async () => connection,
+    frames: fake_frames(order, []),
+  })
+  return { surface, sent, requests }
+}
+
+const grab_requests = (requests) => requests.filter((packet) => packet[0] === 31 || packet[0] === 26)
+
+test('grab takes the keyboard and the pointer so no other window stays interactive', async () => {
+  const { surface, requests } = await grab_open()
+  assert.equal(await surface.grab(), true)
+  const grabbed = grab_requests(requests)
+  assert.deepEqual(grabbed.map((packet) => packet[0]), [31, 26])
+  const keyboard = grabbed[0], pointer = grabbed[1]
+  const kv = new DataView(keyboard.buffer, keyboard.byteOffset, keyboard.byteLength)
+  const pv = new DataView(pointer.buffer, pointer.byteOffset, pointer.byteLength)
+  assert.equal(kv.getUint32(4, true), 0x200001, 'the keyboard grab is on the launcher window')
+  assert.equal(keyboard[1], 0, 'the grab is not owner-events')
+  assert.equal(pv.getUint32(4, true), 0x200001, 'the pointer grab is on the launcher window')
+  assert.equal(pv.getUint16(8, true), 4 | 8 | 64, 'the pointer grab watches buttons and motion')
+})
+
+test('a refused pointer grab releases the keyboard grab instead of staying half-modal', async () => {
+  const { surface, sent, requests } = await grab_open({ pointer: 1 })
+  assert.equal(await surface.grab(), false)
+  assert.deepEqual(grab_requests(requests).map((packet) => packet[0]), [31, 26])
+  assert.equal(sent[sent.length - 1][0], 32, 'the keyboard grab is rolled back')
+})
+
+test('a refused keyboard grab never attempts the pointer grab', async () => {
+  const { surface, requests } = await grab_open({ keyboard: 1 })
+  assert.equal(await surface.grab(), false)
+  assert.deepEqual(grab_requests(requests).map((packet) => packet[0]), [31])
+})
+
+test('ungrab releases both the keyboard and the pointer', async () => {
+  const { surface, sent } = await grab_open()
+  sent.length = 0
+  await surface.ungrab()
+  assert.equal(sent.length, 1)
+  assert.equal(sent[0][0], 32, 'UngrabKeyboard comes first')
+  assert.equal(sent[0].length, 16)
+  assert.equal(sent[0][8], 27, 'UngrabPointer follows it')
+})

@@ -467,6 +467,88 @@ test('Super+d closes a visible launcher without quitting the daemon', async () =
   assert.equal(session.fake.calls.closed, 1)
 })
 
+const grab_surface = (grab_results) => {
+  const queue = []
+  const calls = { presents: [], grabbed: 0, ungrabbed: 0, unmapped: 0, closed: 0 }
+  const surface = {
+    async present(frame, options = {}) {
+      calls.presents.push(options)
+      return true
+    },
+    async pump() {
+      return queue.shift() ?? []
+    },
+    async grab() {
+      calls.grabbed += 1
+      return grab_results.shift() ?? true
+    },
+    async ungrab() {
+      calls.ungrabbed += 1
+      return true
+    },
+    async unmap() {
+      calls.unmapped += 1
+      return true
+    },
+    alive: () => true,
+    async close() {
+      calls.closed += 1
+      return true
+    },
+  }
+  return { surface, calls, queue }
+}
+
+test('a refused grab unmaps the window instead of leaving it non-modal', async () => {
+  const command = create_command({ objects: app, actions: verbs })
+  const fake = grab_surface([false])
+  const control = fake_control()
+  await run_warm({
+    command,
+    surface: fake.surface,
+    painter: { paint: (view) => view },
+    control,
+    perform: async () => true,
+    save: async () => true,
+    visible: true,
+    one_shot: true,
+    sleep: async () => {},
+    should_stop: () => false,
+    now: () => 0,
+  })
+  assert.equal(fake.calls.presents.length, 1)
+  assert.equal(fake.calls.grabbed, 1)
+  assert.equal(fake.calls.ungrabbed, 1)
+  assert.equal(fake.calls.unmapped, 1)
+  assert.equal(fake.calls.closed, 1)
+})
+
+test('a hidden daemon retries show after a refused grab', async () => {
+  const command = create_command({ objects: app, actions: verbs })
+  const fake = grab_surface([false, true])
+  const control = fake_control()
+  let ticks = 0
+  control.verbs.push('toggle', 'toggle', 'quit')
+  await run_warm({
+    command,
+    surface: fake.surface,
+    painter: { paint: (view) => view },
+    control,
+    perform: async () => true,
+    save: async () => true,
+    sleep: async () => {
+      ticks += 1
+    },
+    should_stop: () => ticks > 4,
+    now: () => 0,
+  })
+  assert.equal(fake.calls.presents.length, 2)
+  assert.equal(fake.calls.grabbed, 2)
+  assert.equal(fake.calls.ungrabbed, 1)
+  assert.equal(fake.calls.unmapped, 1)
+  assert.equal(fake.calls.closed, 1)
+})
+
 test('a one-shot toggle launcher exits once hidden instead of staying resident', async () => {
   const command = create_command({ objects: app, actions: verbs })
   const fake = fake_surface()

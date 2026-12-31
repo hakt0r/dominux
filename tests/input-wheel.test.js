@@ -111,9 +111,9 @@ await test('raw REL_WHEEL_HI_RES 120 yields a core button 4 press and release wi
   frame(node, [rel(REL_WHEEL_HI_RES, 120)])
   await input.drain(state)
   assert.deepEqual(core_buttons(client), [
-    { type: 4, button: 4, state: BUTTON4_MASK, rootX: 150, rootY: 180, eventX: 50, eventY: 80 },
-    { type: 5, button: 4, state: 0, rootX: 150, rootY: 180, eventX: 50, eventY: 80 },
-  ], 'press carries Button4Mask, release clears it, both use the pointer position')
+    { type: 4, button: 4, state: 0, rootX: 150, rootY: 180, eventX: 50, eventY: 80 },
+    { type: 5, button: 4, state: BUTTON4_MASK, rootX: 150, rootY: 180, eventX: 50, eventY: 80 },
+  ], 'press carries the pre-press state and release carries Button4Mask at the pointer position')
   assert.equal(state.input.pointer.buttons, 0, 'no stuck wheel button')
 })
 

@@ -100,6 +100,9 @@ guint dx_wheel_source;
 Window dx_catcher;
 Window dx_prior_focus;
 int dx_prior_focus_valid;
+int dx_modal;
+int dx_keyboard_grabbed;
+int dx_pointer_grabbed;
 
 int dx_trace(void)
 {
@@ -205,15 +208,15 @@ int dx_popup_show(void) { return dx_push_job(DX_JOB_SHOW, NULL, 0, 0, 0, 0) < 0 
 
 int dx_popup_close(void)
 {
-    int open;
+    int started;
 
     pthread_mutex_lock(&dx_lock);
-    open = dx_open_flag;
+    started = dx_started;
     dx_open_flag = 0;
     dx_slot_head = 0;
     dx_slot_count = 0;
     pthread_mutex_unlock(&dx_lock);
-    if (!open) return 0;
+    if (!started) return 0;
     return dx_push_job(DX_JOB_CLOSE, NULL, 0, 0, 0, 0) < 0 ? -1 : 0;
 }
 
@@ -269,6 +272,7 @@ void *dx_popup_main(void *data)
     if (!gtk_init_check(NULL, NULL)) {
         pthread_mutex_lock(&dx_lock);
         dx_open_flag = 0;
+        dx_started = 0;
         pthread_mutex_unlock(&dx_lock);
         return NULL;
     }

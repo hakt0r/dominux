@@ -63,6 +63,7 @@ export const run_warm = async (options = {}) => {
     await Promise.resolve().then(() => surface.present(prepared)).catch(the_null)
   }
   const show = async () => {
+    shown = false
     if (typeof trace.reset === 'function') trace.reset()
     if (scale_due()) await swap()
     current.reset()
@@ -73,8 +74,13 @@ export const run_warm = async (options = {}) => {
     const presented = await surface.present(frame, { map: true })
     trace('presented')
     if (presented === false) return false
-    await surface.grab()
+    const grabbed = await surface.grab()
     trace('grabbed')
+    if (grabbed === false) {
+      await surface.ungrab().catch(noop)
+      await surface.unmap().catch(noop)
+      return false
+    }
     shown = true
     trace('mapped')
     return true

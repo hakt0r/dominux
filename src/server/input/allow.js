@@ -9,7 +9,7 @@ import {
 } from 'rt:x11/server/grabs.js'
 import { XINPUT_ALLOW } from 'rt:x11/server/protocol/xinput.js'
 import { deliver_key, dispatch_key } from './keyboard.js'
-import { apply_button, apply_motion, deliver_button, pointer_device, pointer_window } from './pointer.js'
+import { apply_button, apply_motion, pointer_device, replay_button } from './pointer.js'
 import { bind_state_aliases } from './state.js'
 const THAW_POINTER = new Set([ALLOW.AsyncPointer, ALLOW.SyncPointer, ALLOW.AsyncBoth, ALLOW.SyncBoth])
 const THAW_KEYBOARD = new Set([ALLOW.AsyncKeyboard, ALLOW.SyncKeyboard, ALLOW.AsyncBoth, ALLOW.SyncBoth])
@@ -39,16 +39,7 @@ const thaw_both = (state, client, master = null) => {
 }
 const replay_pointer = (state, client, master = null) => {
   const grab = take_replay_pointer(state, client, master)
-  if (grab !== null) {
-    deliver_button(
-      state,
-      pointer_window(state, master),
-      grab.code,
-      true,
-      pointer_device(state, grab.device, master),
-      master,
-    )
-  }
+  if (grab !== null) replay_button(state, grab.code, pointer_device(state, grab.device, master), master)
   if (pointer_frozen_for(state, client, master)) flush_pointer(state, master)
 }
 const replay_keyboard = (state, client, master = null) => {

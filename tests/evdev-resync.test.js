@@ -75,7 +75,7 @@ await test('SYN_DROPPED releases a held pointer button and clears the device key
   const device = input.devices[0]
   mouse.push({ type: EV_KEY, code: BTN_LEFT, value: 1 }, { type: EV_SYN, code: SYN_REPORT, value: 0 })
   await input.drain(state)
-  assert.equal(state.input.pointer.buttons & 1, 1, 'the button is held before the drop')
+  assert.equal(state.input.pointer.buttons & 2, 2, 'the button is held before the drop')
   client.out.length = 0
 
   mouse.set_key_state([])
@@ -105,7 +105,7 @@ await test('SYN_DROPPED releases a held touch contact on a direct touchscreen', 
   const device = input.devices[0]
   screen.push({ type: EV_KEY, code: BTN_TOUCH, value: 1 }, { type: EV_SYN, code: SYN_REPORT, value: 0 })
   await input.drain(state)
-  assert.equal(state.input.pointer.buttons & 1, 1, 'the touch pressed button 1')
+  assert.equal(state.input.pointer.buttons & 2, 2, 'the touch pressed button 1')
   client.out.length = 0
 
   screen.set_key_state([])

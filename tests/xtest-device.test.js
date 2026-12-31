@@ -89,7 +89,7 @@ await test('XTest buttons and keys route to the named master pair', () => {
     y: 50,
     deviceid: 6,
   })
-  assert.equal(second.pointer.buttons, 1, 'the second pointer holds button 1')
+  assert.equal(second.pointer.buttons, 1 << 1, 'the second pointer holds button 1')
   assert.equal(state.input.pointer.buttons, 0, 'the core pointer button state is untouched')
   fake(state, client, xtest, {
     type: XTEST_FAKE_INPUT.ButtonRelease,

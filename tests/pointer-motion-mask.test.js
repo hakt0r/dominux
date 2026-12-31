@@ -1,5 +1,5 @@
-// pointer-motion-mask — PointerMotion applies without buttons, while held
-// buttons select ButtonMotion and the matching ButtonN Motion masks.
+// pointer-motion-mask — PointerMotion always matches; while a button is held
+// ButtonMotion and the matching ButtonN Motion masks match as well.
 
 import { assert, test } from 'test:runner'
 import { EVENT, EVENT_MASK } from 'rt:x11/server/protocol/opcodes.js'
@@ -66,25 +66,25 @@ await test('held buttons select ButtonMotion and the matching ButtonN Motion bit
   motion(state, 160, 150)
   assert.deepEqual(
     fired(sensors),
-    ['button', 'b1'],
-    'button 1 selects ButtonMotion and Button1Motion, not PointerMotion',
+    ['pointer', 'button', 'b1'],
+    'button 1 selects PointerMotion, ButtonMotion and Button1Motion',
   )
 
   button(state, 2, true)
   fired(sensors)
   motion(state, 170, 150)
-  assert.deepEqual(fired(sensors), ['button', 'b1', 'b2'], 'a second held button adds Button2Motion')
+  assert.deepEqual(fired(sensors), ['pointer', 'button', 'b1', 'b2'], 'a second held button adds Button2Motion')
 
   button(state, 5, true)
   fired(sensors)
   motion(state, 180, 150)
-  assert.deepEqual(fired(sensors), ['button', 'b1', 'b2', 'b5'], 'button 5 adds Button5Motion')
+  assert.deepEqual(fired(sensors), ['pointer', 'button', 'b1', 'b2', 'b5'], 'button 5 adds Button5Motion')
 
   button(state, 1, false)
   button(state, 5, false)
   fired(sensors)
   motion(state, 190, 150)
-  assert.deepEqual(fired(sensors), ['button', 'b2'], 'releasing buttons removes their individual bits')
+  assert.deepEqual(fired(sensors), ['pointer', 'button', 'b2'], 'releasing buttons removes their individual bits')
 
   button(state, 2, false)
   fired(sensors)

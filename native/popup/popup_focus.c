@@ -116,13 +116,39 @@ gboolean dx_on_key_press(GtkWidget *window, GdkEventKey *event, gpointer data)
     return TRUE;
 }
 
+static Display *dx_pointer_grab_on;
+
 void dx_grab_seat(void)
 {
-    /* Focus, not a seat grab. A pointer or keyboard grab would swallow the
-       bar's clicks and every global shortcut, so a menu could not be switched
-       or the launcher opened while it is up. Outside clicks are caught by the
-       dedicated window below instead. */
+    Display *display = dx_xdisplay();
+    Display *pointer_display = dx_wheel_display != NULL ? dx_wheel_display : display;
+    Window xid = dx_popup_xid();
+    int status;
+
+    /* A menu only takes focus so the bar stays clickable; the launcher asks
+       for a modal grab through dx_popup_grab and may not leave its input to
+       whichever window happens to be focused or clicked next. */
     dx_request_focus();
+    if (!dx_modal || dx_closing || !dx_window_visible() || xid == None) return;
+    if (display != NULL && !dx_keyboard_grabbed) {
+        status = XGrabKeyboard(display, xid, False, GrabModeAsync, GrabModeAsync, CurrentTime);
+        if (status == GrabSuccess)
+            dx_keyboard_grabbed = 1;
+        else if (dx_trace())
+            g_printerr("dxpopup: keyboard grab failed status=%d\n", status);
+        XFlush(display);
+    }
+    if (pointer_display != NULL && !dx_pointer_grabbed) {
+        status = XGrabPointer(pointer_display, xid, False,
+                              ButtonPressMask | ButtonReleaseMask | PointerMotionMask | ButtonMotionMask,
+                              GrabModeAsync, GrabModeAsync, None, None, CurrentTime);
+        if (status == GrabSuccess) {
+            dx_pointer_grabbed = 1;
+            dx_pointer_grab_on = pointer_display;
+        } else if (dx_trace())
+            g_printerr("dxpopup: pointer grab failed status=%d\n", status);
+        XFlush(pointer_display);
+    }
 }
 
 void dx_ungrab_seat(void)
@@ -130,6 +156,22 @@ void dx_ungrab_seat(void)
     GdkDisplay *display = gdk_display_get_default();
     GdkSeat *seat;
 
+    if (dx_keyboard_grabbed) {
+        Display *xdisplay = dx_xdisplay();
+        if (xdisplay != NULL) {
+            XUngrabKeyboard(xdisplay, CurrentTime);
+            XFlush(xdisplay);
+        }
+        dx_keyboard_grabbed = 0;
+    }
+    if (dx_pointer_grabbed) {
+        if (dx_pointer_grab_on != NULL) {
+            XUngrabPointer(dx_pointer_grab_on, CurrentTime);
+            XFlush(dx_pointer_grab_on);
+        }
+        dx_pointer_grab_on = NULL;
+        dx_pointer_grabbed = 0;
+    }
     if (display == NULL) return;
     seat = gdk_display_get_default_seat(display);
     if (seat != NULL) gdk_seat_ungrab(seat);
@@ -247,6 +289,7 @@ void dx_request_focus(void)
 
 void dx_schedule_focus_check(void)
 {
+    if (dx_modal) return;
     if (dx_focus_timer == 0) dx_focus_timer = g_timeout_add(60, dx_focus_check_cb, NULL);
 }
 
@@ -255,11 +298,16 @@ gboolean dx_focus_check_cb(gpointer data)
     (void)data;
     dx_focus_timer = 0;
     if (dx_window == NULL || dx_closing || !gtk_widget_get_visible(dx_window)) return G_SOURCE_REMOVE;
+    if (dx_modal) {
+        if (dx_trace()) g_printerr("dxpopup: modal grab keeps focus check open\n");
+        return G_SOURCE_REMOVE;
+    }
     if (!dx_focus_lost()) {
         if (dx_trace()) g_printerr("dxpopup: focus out ignored, still inside\n");
         return G_SOURCE_REMOVE;
     }
     if (dx_trace()) g_printerr("dxpopup: focus out to 0x%lx, closing\n", (unsigned long)dx_current_focus());
+    dx_push_message("{\"type\":\"dismiss\"}");
     dx_hide_window();
     return G_SOURCE_REMOVE;
 }

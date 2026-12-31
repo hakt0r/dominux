@@ -41,11 +41,11 @@ await test('opened input devices are grabbed, ungrab on pause and regrab on resu
 
   frame(node, [{ type: EV_KEY, code: BTN_LEFT, value: 1 }])
   await input.drain(state)
-  assert.equal(state.input.pointer.buttons & 1, 1, 'the button is held before the pause')
+  assert.equal(state.input.pointer.buttons & 2, 2, 'the button is held before the pause')
 
   await input.pause(state)
   assert.equal(input.paused, true)
-  assert.equal(state.input.pointer.buttons & 1, 0, 'pausing releases held input to clients')
+  assert.equal(state.input.pointer.buttons & 2, 0, 'pausing releases held input to clients')
   assert.deepEqual(grabs.at(-1), [node.fd, EVIOCGRAB, 0], 'pause ungrabs the device')
   assert.deepEqual(input.fds, [], 'a paused input exposes no poll fds')
 
@@ -62,13 +62,13 @@ await test('opened input devices are grabbed, ungrab on pause and regrab on resu
   assert.equal(input.paused, false)
   assert.deepEqual(grabs.at(-1), [node.fd, EVIOCGRAB, 1], 'resume grabs the device again')
   assert.equal(state.input.pointer.x, x, 'the stale queued motion was discarded')
-  assert.equal(state.input.pointer.buttons & 1, 0, 'the stale queued press was discarded')
+  assert.equal(state.input.pointer.buttons & 2, 0, 'the stale queued press was discarded')
   assert.equal(input.fds.length, 1)
 
   await input.pause(state)
   node.set_key_state([BTN_LEFT])
   await input.resume(state)
-  assert.equal(state.input.pointer.buttons & 1, 1, 'resync re-presses a physically held button')
+  assert.equal(state.input.pointer.buttons & 2, 2, 'resync re-presses a physically held button')
   await input.close()
   assert.equal(grabs.at(-1)[2], 0, 'close releases the grab')
 })

@@ -99,12 +99,12 @@ await test('a GTK4-style XI2 ButtonPress carries device, button mask and window 
   assert.equal(p.getUint16(50, true), 0, 'no valuator words on a button event')
   assert.equal(p.getUint16(52, true), SLAVE_POINTER, 'sourceid names the slave')
   assert.equal(p.getUint32(56, true), 0, 'no flags')
-  assert.equal(p.getUint32(80, true), 1, 'button 1 is held in the mask')
+  assert.equal(p.getUint32(80, true), 0, 'ButtonPress carries the pre-press mask')
 
   button(state, 1, false)
   const release = pick(client, XINPUT_EVENT.ButtonRelease)
   assert.ok(release !== undefined, 'the release follows')
-  assert.equal(view(release).getUint32(80, true), 0, 'the release clears the button mask')
+  assert.equal(view(release).getUint32(80, true), 2, 'ButtonRelease carries button 1 as bit 1')
 })
 
 await test('a GTK4 client is told the pointer entered before the click', () => {
@@ -147,7 +147,7 @@ await test('an XI2 Leave carries the button mask GPUI indexes at buttons[0]', ()
   const l = view(leave)
   assert.equal(leave.length, 76, 'the Leave has a button word')
   assert.equal(l.getUint16(50, true), 1, 'buttons_len is one 4-byte unit, never zero')
-  assert.equal(l.getUint32(72, true), 1, 'the held button is reported')
+  assert.equal(l.getUint32(72, true), 2, 'the held button is reported as XI2 bit 1')
 })
 
 await test('an XI2 Motion always carries a non-empty valuator mask with both axes', () => {

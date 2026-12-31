@@ -74,6 +74,6 @@ export const state_mask = (state, master = null) => {
   const pair = pair_of(state, master)
   const pointer = pointer_of(state, pair) ?? state.input.pointer, buttons = pointer.buttons ?? 0
   let mask = 0
-  for (let button = 0; button < 5; button++) if (buttons & (1 << button)) mask |= 1 << (8 + button)
+  for (let button = 1; button <= 5; button++) if (buttons & (1 << button)) mask |= 1 << (7 + button)
   return mask | keyboard_mods(state, pair).effective
 }

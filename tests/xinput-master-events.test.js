@@ -134,7 +134,7 @@ await test('floating slaves generate no events and reattaching resumes routing',
   const source = device_source(evdev, state)
   assert.equal(source.deviceid, 6, 'attachment is resolved live')
   button(state, 1, true, source)
-  assert.equal(second.pointer.buttons, 1, 'the reattached slave routes to its new master')
+  assert.equal(second.pointer.buttons, 1 << 1, 'the reattached slave routes to its new master')
   assert.equal(xi_events(client, XINPUT_EVENT.ButtonPress).length, 1)
 })
 

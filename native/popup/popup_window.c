@@ -20,7 +20,8 @@ void dx_apply_job(const struct dx_job *job)
         dx_eval(job->html);
         break;
     case DX_JOB_GRAB:
-        if (job->x != 0)
+        dx_modal = job->x != 0;
+        if (dx_modal)
             dx_grab_seat();
         else
             dx_ungrab_seat();
@@ -76,6 +77,7 @@ void dx_show_window(const struct dx_job *job)
     pthread_mutex_lock(&dx_lock);
     dx_open_flag = 1;
     pthread_mutex_unlock(&dx_lock);
+    dx_modal = 0;
     if (dx_window == NULL && dx_build_window(job->width, job->height) < 0) return;
     dx_prefetch_release(job->html, job->width, job->height);
     if (dx_cache_has(job->html, job->width, job->height)) {
@@ -334,6 +336,7 @@ void dx_hide_window(void)
     dx_show_ready = 0;
     dx_presented = 0;
     dx_drag_active = 0;
+    dx_modal = 0;
     if (dx_focus_timer != 0) {
         g_source_remove(dx_focus_timer);
         dx_focus_timer = 0;
@@ -344,6 +347,7 @@ void dx_hide_window(void)
     }
     dx_ungrab_seat();
     if (dx_window != NULL) gtk_widget_hide(dx_window);
+    dx_catcher_hide();
     dx_reload_pending = 0;
     if (dx_pending_geometry) {
         dx_pending_geometry = 0;
@@ -368,6 +372,7 @@ void dx_destroy_all(void)
     cairo_surface_t *present = dx_present;
     GtkWidget *window = dx_window;
     GtkWidget *offscreen = dx_offscreen;
+    dx_modal = 0;
     dx_ungrab_seat();
     dx_catcher_hide();
     if (dx_focus_watch != NULL) {
