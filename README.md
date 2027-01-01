@@ -54,6 +54,8 @@ If you are offended by any of this, good. Close the tab. Go back to your flatpak
 
 **"Why not just fork Xorg?"** Because deleting 400k lines is faster than explaining why they exist. We read the spec and reimplemented the wire; the corpse can stay in the museum where tourists can take pictures of it.
 
+**Mean comment #2 — "Ever thought about putting a shim called `sudo` or `pkexec` in your PATH? It's not new, it's been happening in the wild for decades, ffs."** Correct, and that is exactly the point: local code execution already owns the session. A portal prompt did not fix PATH hijacking; it put a consent form in front of the same user. We are not selling X11 as a sandbox, and a permission dialog is not one either. We are selling a display server that does not need permission to draw a rectangle. Keep your PATH clean and your threat model honest.
+
 **"Why is the homepage like this?"** Because a display server that owns KMS does not need a brand guidelines PDF. The nerds said it was not meta enough, so we added this line about the nerds. Meta enough yet? If not, the line is now also about the feedback. We can keep going; we have a display server to ship.
 
 **"Does it run my app?"** Probably. If it is an X11 client, yes. If it is Wayland, waylandX hosts it as a guest. If it is Electron, it will run, but we cannot fix the twelve processes it spawns to draw a checkbox.

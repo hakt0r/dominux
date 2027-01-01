@@ -579,6 +579,7 @@ file dominux
         <li><strong>"It did not compile/run/install."</strong> Good. That is where you learn what a bug report is: include the log, your GPU, your distro and the exact command. "Works on my machine" is not a debugger, and an issue tracker is not a personality.</li>
         <li><strong>"Benchmarks?"</strong> In the repo, with hardware names and numbers. If you need a screenshot of a benchmark that proves your stack is faster, read a press release. We are busy replacing daemons with syscalls.</li>
         <li><strong>"It will never be finished."</strong> Unlike your compositor, which is finished every quarter and then announces the next rewrite. The release is one hashed executable and a reproducible build; finished enough to install, broken only in ways you can actually report.</li>
+        <li><strong>Mean comment #2 — "Ever thought about putting a shim called <code>sudo</code> or <code>pkexec</code> in your PATH? It's not new, it's been happening in the wild for decades, ffs."</strong> Correct, and that is exactly the point: local code execution already owns the session. A portal prompt did not fix PATH hijacking; it put a consent form in front of the same user. We are not selling X11 as a sandbox, and a permission dialog is not one either. We are selling a display server that does not need permission to draw a rectangle. Keep your PATH clean and your threat model honest.</li>
       </ul>
     </section>
   </main>
