@@ -66,6 +66,11 @@ test('the generic verbs cover the object types the catalog produces', () => {
     'trash',
     'compress',
     'collection-run',
+    'invoke',
+    'encode-url',
+    'uppercase-text',
+    'lowercase-text',
+    'append-text',
   ])
   const open = GENERIC_ACTIONS.find((action) => action.id === 'open')
   assert.ok(applies(open, 'application'))
@@ -87,6 +92,11 @@ test('copy and move take a folder argument and rename asks for a name field', ()
   assert.deepEqual(rename.fields, [{ name: 'name', label: 'New name', secret: false, value: null, default: null }])
   assert.equal(run.indirect, null)
   assert.deepEqual(run.types, ['collection'])
+  const ssh = GENERIC_ACTIONS.find((action) => action.id === 'ssh')
+  assert.deepEqual(ssh.indirect, ['command', 'text'])
+  const append = GENERIC_ACTIONS.find((action) => action.id === 'append-text')
+  assert.equal(append.indirect, 'file')
+  assert.deepEqual(append.types, ['text'])
 })
 
 test('desktop actions are bound to their object and carry the file Exec', () => {

@@ -119,6 +119,22 @@ test('a locked pane shows its chosen value and a pending pane its placeholder', 
   assert.ok(html.includes('<span class="q is-ghost">argument</span>'))
 })
 
+test('a windowed pane renders global indices and marks the global cursor', () => {
+  const view = {
+    ...VIEW,
+    stage: 0,
+    panes: VIEW.panes.map((pane) =>
+      pane.role === 'object'
+        ? { ...pane, active: true, pending: false, cursor: 5, offset: 4, rows: [row('Fourth'), row('Fifth')] }
+        : { ...pane, active: false }
+    ),
+  }
+  const html = client_render(view)
+  assert.ok(html.includes('<li class="row" data-index="4">'))
+  assert.ok(html.includes('<li class="row is-on" data-index="5">'))
+  assert.ok(!html.includes('data-index="0"'))
+})
+
 test('the cursor row is marked and rows carry their index and chips', () => {
   const html = client_render({
     ...VIEW,
@@ -258,4 +274,43 @@ test('an empty view still renders a shell', () => {
   assert.ok(html.includes('<header>'))
   assert.ok(html.includes('<footer>'))
   assert.ok(!html.includes('<ol class="rows">'))
+})
+
+test('the settings dialog renders its rows, toggles and hint in place of the sentence', () => {
+  const dialog = {
+    title: 'Launcher settings',
+    index: 1,
+    total: 4,
+    rows: [
+      {
+        key: 'sources.desktop',
+        label: 'Applications',
+        detail: 'catalog source',
+        kind: 'toggle',
+        value: true,
+        active: false,
+      },
+      { key: 'maxRows', label: 'Visible rows', detail: '3 to 40', kind: 'number', value: '9', active: true },
+      {
+        key: 'sources.path',
+        label: 'Commands',
+        detail: 'catalog source',
+        kind: 'toggle',
+        value: false,
+        active: false,
+      },
+      { key: '__save', label: 'Save <changes>', detail: '', kind: 'action', value: '', active: false },
+    ],
+  }
+  const html = client_render({ ...VIEW, dialog })
+  assert.ok(html.includes('<main class="dialog">'))
+  assert.ok(!html.includes('class="sentence"'))
+  assert.ok(html.includes('Launcher settings'))
+  assert.ok(html.includes('2/4'))
+  assert.ok(html.includes('<span class="val">[x]</span>'))
+  assert.ok(html.includes('<span class="val">[ ]</span>'))
+  assert.ok(html.includes('Save &lt;changes&gt;'))
+  assert.equal((html.match(/class="row dlg is-on"/g) ?? []).length, 1)
+  assert.ok(html.includes('<span>enter toggle/save · tab move · space toggle · esc cancel</span>'))
+  assert.ok(!html.includes('results</span>'))
 })

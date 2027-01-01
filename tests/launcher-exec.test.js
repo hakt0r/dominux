@@ -187,10 +187,12 @@ const fake_io = (tree = {}) => {
   return { io, calls, tree }
 }
 
-test('copy joins the object name onto the destination folder', async () => {
+test('copy joins the object name onto the destination folder and returns the result object', async () => {
   const fake = fake_io({ '/home/u/notes.txt': { bytes: Uint8Array.from([1, 2]) }, '/dest': { dir: true } })
-  const ok = await perform({ object: FILE, action: COPY, indirect: FOLDER }, { io: fake.io })
-  assert.equal(ok, true)
+  const result = await perform({ object: FILE, action: COPY, indirect: FOLDER }, { io: fake.io })
+  assert.equal(result.id, 'file:/dest/notes.txt')
+  assert.equal(result.payload.path, '/dest/notes.txt')
+  assert.equal(result.source, 'transform')
   assert.deepEqual(fake.calls, [['read', '/home/u/notes.txt'], ['write', '/dest/notes.txt', Uint8Array.from([1, 2])]])
 })
 
@@ -205,14 +207,13 @@ test('copy and move refuse a missing destination with an Error value', async () 
 
 test('move renames within the filesystem and falls back to copy plus remove', async () => {
   const direct = fake_io({ '/src/a': { bytes: Uint8Array.from([9]) }, '/dest': { dir: true } })
-  assert.equal(
-    await perform({
-      object: object({ id: 'f', label: 'a', payload: { path: '/src/a' } }),
-      action: MOVE,
-      indirect: FOLDER,
-    }, { io: direct.io }),
-    true,
-  )
+  const moved_direct = await perform({
+    object: object({ id: 'f', label: 'a', payload: { path: '/src/a' } }),
+    action: MOVE,
+    indirect: FOLDER,
+  }, { io: direct.io })
+  assert.equal(moved_direct.id, 'file:/dest/a')
+  assert.equal(moved_direct.payload.path, '/dest/a')
   assert.deepEqual(direct.calls, [['rename', '/src/a', '/dest/a']])
 
   const fallback = fake_io({ '/src/b': { bytes: Uint8Array.from([8]) }, '/dest': { dir: true } })
@@ -221,7 +222,8 @@ test('move renames within the filesystem and falls back to copy plus remove', as
     throw new Error('cross-device')
   }
   const moved = object({ id: 'f', label: 'b', payload: { path: '/src/b' } })
-  assert.equal(await perform({ object: moved, action: MOVE, indirect: FOLDER }, { io: fallback.io }), true)
+  const moved_fallback = await perform({ object: moved, action: MOVE, indirect: FOLDER }, { io: fallback.io })
+  assert.equal(moved_fallback.payload.path, '/dest/b')
   assert.deepEqual(fallback.calls, [
     ['rename', '/src/b', '/dest/b'],
     ['read', '/src/b'],
@@ -236,11 +238,25 @@ test('rename reads the new name field and rejects an empty one', async () => {
     { object: FILE, action: RENAME, indirect: null, fields: [{ name: 'name', value: 'renamed.txt' }] },
     { io: fake.io },
   )
-  assert.equal(ok, true)
+  assert.equal(ok.id, 'file:/home/u/renamed.txt')
+  assert.equal(ok.payload.path, '/home/u/renamed.txt')
   assert.deepEqual(fake.calls, [['rename', '/home/u/notes.txt', '/home/u/renamed.txt']])
 
   const missing = await perform({ object: FILE, action: RENAME, fields: [] }, { io: fake.io })
   assert.ok(missing instanceof Error)
+})
+
+test('a file verb result feeds the next verb in a pipeline', async () => {
+  const fake = fake_io({ '/home/u/notes.txt': { bytes: Uint8Array.from([1, 2]) }, '/dest': { dir: true } })
+  const copied = await perform({ object: FILE, action: COPY, indirect: FOLDER }, { io: fake.io })
+  const renamed = await perform(
+    { object: copied, action: RENAME, fields: [{ name: 'name', value: 'final.txt' }] },
+    { io: fake.io },
+  )
+  assert.equal(renamed.id, 'file:/dest/final.txt')
+  assert.equal(renamed.payload.path, '/dest/final.txt')
+  assert.equal(renamed.source, 'transform')
+  assert.deepEqual(fake.calls.at(-1), ['rename', '/dest/notes.txt', '/dest/final.txt'])
 })
 
 test('trash moves the file into the XDG trash and writes a trashinfo', async () => {

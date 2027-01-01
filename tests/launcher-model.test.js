@@ -67,13 +67,27 @@ test('the default verb follows the type and falls back to open', () => {
   assert.equal(default_action('host'), 'ssh')
   assert.equal(default_action('media'), 'play')
   assert.equal(default_action('collection'), 'collection-run')
+  assert.equal(default_action('action'), 'invoke')
+  assert.equal(default_action('text'), 'encode-url')
   assert.equal(default_action('nope'), 'open')
 })
 
-test('media and collection are first-class object types', () => {
-  assert.deepEqual(TYPES, ['application', 'command', 'file', 'folder', 'host', 'media', 'collection'])
+test('media, collection and launcher actions are first-class object types', () => {
+  assert.deepEqual(TYPES, [
+    'application',
+    'command',
+    'file',
+    'folder',
+    'host',
+    'media',
+    'collection',
+    'action',
+    'text',
+  ])
   assert.equal(create_object({ id: 'm', type: 'media' }).type, 'media')
   assert.equal(create_object({ id: 'c', type: 'collection' }).type, 'collection')
+  assert.equal(create_object({ id: 'a', type: 'action' }).type, 'action')
+  assert.equal(create_object({ id: 't', type: 'text' }).type, 'text')
 })
 
 test('action fields are normalised, deduped by name and frozen', () => {
@@ -118,4 +132,11 @@ test('an action may carry its own Exec string', () => {
   assert.equal(create_action({ id: 'a', exec: 'term --window' }).exec, 'term --window')
   assert.equal(create_action({ id: 'a' }).exec, null)
   assert.equal(create_action({ id: 'a', exec: '  ' }).exec, null)
+})
+
+test('an action may carry a command argv template', () => {
+  assert.deepEqual(create_action({ id: 'a', command: ['echo', '{path}'] }).command, ['echo', '{path}'])
+  assert.deepEqual(create_action({ id: 'a', command: 'echo {path}' }).command, ['echo', '{path}'])
+  assert.equal(create_action({ id: 'a', command: [] }).command, null)
+  assert.equal(create_action({ id: 'a' }).command, null)
 })

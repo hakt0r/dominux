@@ -8,7 +8,7 @@ const GENERIC = Object.freeze([
   { id: 'open-with', label: 'Open With', types: ['file', 'media'], indirect: 'application' },
   { id: 'run', label: 'Run', types: ['command'] },
   { id: 'run-in-terminal', label: 'Run in Terminal', types: ['command'] },
-  { id: 'ssh', label: 'SSH', types: ['host'], indirect: 'command' },
+  { id: 'ssh', label: 'SSH', types: ['host'], indirect: ['command', 'text'] },
   { id: 'reveal', label: 'Reveal', types: FILES },
   {
     id: 'play',
@@ -35,8 +35,24 @@ const GENERIC = Object.freeze([
   { id: 'trash', label: 'Trash', types: FILES },
   { id: 'compress', label: 'Compress', types: FILES },
   { id: 'collection-run', label: 'Run Collection', types: ['collection'] },
+  { id: 'invoke', label: 'Invoke', types: ['action'] },
+  { id: 'encode-url', label: 'URL Encode', types: ['text'] },
+  { id: 'uppercase-text', label: 'Uppercase', types: ['text'] },
+  { id: 'lowercase-text', label: 'Lowercase', types: ['text'] },
+  { id: 'append-text', label: 'Append To File', types: ['text'], indirect: 'file' },
 ])
 export const GENERIC_ACTIONS = Object.freeze(GENERIC.map(create_action).filter((action) => action !== null))
+export const config_actions = (entries = []) =>
+  Object.freeze(
+    entries
+      .map((raw) =>
+        create_action({
+          ...raw,
+          id: String(raw?.id ?? '').trim() === '' ? '' : `config:${String(raw.id).replace(/^config:/, '')}`,
+        })
+      )
+      .filter((action) => action !== null),
+  )
 export const desktop_actions = (object) => {
   const declared = object?.type === 'application' ? object.payload?.actions ?? [] : []
   return declared
@@ -51,5 +67,5 @@ export const desktop_actions = (object) => {
     )
     .filter((action) => action !== null)
 }
-export const actions_for_objects = (objects = []) =>
-  Object.freeze([...GENERIC_ACTIONS, ...objects.flatMap(desktop_actions)])
+export const actions_for_objects = (objects = [], extra = []) =>
+  Object.freeze([...GENERIC_ACTIONS, ...extra, ...objects.flatMap(desktop_actions)])

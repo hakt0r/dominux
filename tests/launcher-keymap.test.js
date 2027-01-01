@@ -31,6 +31,15 @@ test('a one-column map ignores shift instead of reading past the end', () => {
   assert.equal(keysym_for(single, 8, 1), 0x62)
 })
 
+test('an empty shifted level falls back to the base level', () => {
+  const sparse = { first: 8, per: 4, keysyms: [0xff09, 0, 0, 0] }
+  assert.equal(keysym_for(sparse, 8, 0x01), 0xff09)
+  assert.equal(keysym_for(sparse, 8, 0x81), 0xff09)
+  const shift_tab = { first: 8, per: 2, keysyms: [0xff09, 0] }
+  assert.equal(keysym_for(shift_tab, 8, 0), 0xff09)
+  assert.equal(keysym_for(shift_tab, 8, 0x01), 0xff09)
+})
+
 test('text covers ASCII, Latin-1 and the 0x01000000 Unicode keysyms', () => {
   assert.equal(keysym_text(0x74), 't')
   assert.equal(keysym_text(0x20), ' ')

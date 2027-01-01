@@ -1,4 +1,14 @@
-export const TYPES = Object.freeze(['application', 'command', 'file', 'folder', 'host', 'media', 'collection'])
+export const TYPES = Object.freeze([
+  'application',
+  'command',
+  'file',
+  'folder',
+  'host',
+  'media',
+  'collection',
+  'action',
+  'text',
+])
 export const ANY = '*'
 const DEFAULT_ACTIONS = Object.freeze({
   application: 'open',
@@ -8,6 +18,8 @@ const DEFAULT_ACTIONS = Object.freeze({
   host: 'ssh',
   media: 'play',
   collection: 'collection-run',
+  action: 'invoke',
+  text: 'encode-url',
 })
 const text_of = (value) => String(value ?? '').trim()
 const list_of = (value) => {
@@ -43,6 +55,15 @@ const field_of = (raw = {}) => {
 }
 const fields_of = (value) =>
   Object.freeze((Array.isArray(value) ? value : []).map(field_of).filter((field) => field !== null))
+const command_of = (value) => {
+  if (typeof value === 'string') {
+    const parts = value.trim().split(/\s+/).filter((part) => part !== '')
+    return parts.length === 0 ? null : Object.freeze(parts)
+  }
+  if (!Array.isArray(value)) return null
+  const argv = value.map(String).filter((part) => part !== '')
+  return argv.length === 0 ? null : Object.freeze(argv)
+}
 export const create_object = (raw = {}) => {
   const source = raw ?? {}, id = text_of(source.id)
   if (id === '') return null
@@ -69,6 +90,7 @@ export const create_action = (raw = {}) => {
     fields: fields_of(source.fields),
     object: text_of(source.object) || null,
     exec: text_of(source.exec) || null,
+    command: command_of(source.command),
     when: typeof source.when === 'function' ? source.when : null,
     run: typeof source.run === 'function' ? source.run : null,
   })

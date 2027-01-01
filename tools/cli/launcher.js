@@ -6,6 +6,7 @@ const SWITCHES = Object.freeze([
   { key: 'webkit', flag: '--webkit' },
   { key: 'daemon', flag: '--daemon' },
   { key: 'reindex', flag: '--reindex' },
+  { key: 'settings', flag: '--settings' },
   { key: 'dumpConfig', flag: '--dump-config' },
   { key: 'noDesktop', flag: '--no-desktop' },
   { key: 'noPath', flag: '--no-path' },

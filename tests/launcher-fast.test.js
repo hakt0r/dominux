@@ -54,6 +54,20 @@ await test('help and dump-config print from the fast path without touching contr
   assert.deepEqual(sent, [])
 })
 
+await test('--settings sends the settings verb to the resident launcher', async () => {
+  const sent = []
+  const outcome = await try_fast(['--settings'], {
+    send: async (path, command) => {
+      sent.push([path, command])
+      return true
+    },
+    control: () => '/run/user/1/dominux/launcher-X1',
+    output: () => {},
+  })
+  assert.equal(outcome, 0)
+  assert.deepEqual(sent, [['/run/user/1/dominux/launcher-X1', 'settings']])
+})
+
 await test('non-toggle modes never send a toggle', async () => {
   const sent = []
   const send = async (...args) => {

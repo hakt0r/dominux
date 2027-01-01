@@ -36,6 +36,7 @@ test('config defaults enable every source and clamp the row count', () => {
     files: true,
     media: true,
     collections: true,
+    system: true,
   })
   assert.deepEqual(config.terminal, ['xterm'])
   assert.equal(config.desktopEnv, null)
@@ -43,6 +44,8 @@ test('config defaults enable every source and clamp the row count', () => {
   assert.deepEqual(config.files, { depth: 4, limit: 4000 })
   assert.equal(config.mediaDirs, null)
   assert.ok(Object.isFrozen(config))
+  assert.deepEqual(config.plugins, { dirs: [], disabled: [] })
+  assert.deepEqual(config.actions, [])
   assert.equal(normalize_config({ maxRows: 1 }).maxRows, 3)
   assert.equal(normalize_config({ maxRows: 999 }).maxRows, 40)
   assert.equal(normalize_config({ maxRows: 'nope' }).maxRows, 9)
@@ -68,8 +71,27 @@ test('terminal and desktopEnv accept lists and reject junk', () => {
 })
 test('the sample config is valid JSON with every published key', () => {
   const parsed = JSON.parse(sample_config())
-  assert.deepEqual(Object.keys(parsed).sort(), ['desktopEnv', 'files', 'maxRows', 'mediaDirs', 'sources', 'terminal'])
-  assert.deepEqual(Object.keys(parsed.sources).sort(), ['collections', 'desktop', 'files', 'hosts', 'media', 'path'])
+  assert.deepEqual(Object.keys(parsed).sort(), [
+    'actions',
+    'desktopEnv',
+    'files',
+    'maxRows',
+    'mediaDirs',
+    'plugins',
+    'sources',
+    'terminal',
+  ])
+  assert.deepEqual(Object.keys(parsed.sources).sort(), [
+    'collections',
+    'desktop',
+    'files',
+    'hosts',
+    'media',
+    'path',
+    'system',
+  ])
+  assert.deepEqual(parsed.plugins, { dirs: [], disabled: [] })
+  assert.deepEqual(parsed.actions, [])
   assert.deepEqual(parsed.files, { depth: 4, limit: 4000 })
   assert.equal(parsed.mediaDirs, null)
 })
@@ -84,6 +106,7 @@ test('the argument parser reads the diagnostic flags', () => {
     webkit: false,
     daemon: false,
     reindex: false,
+    settings: false,
     config: null,
     display: null,
     socket: null,

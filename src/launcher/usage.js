@@ -32,6 +32,10 @@ export const create_usage = ({ entries = {}, clock = () => Date.now() } = {}) =>
       table.set(String(key), Object.freeze({ count, at }))
       return count
     },
+    clear() {
+      table.clear()
+      return true
+    },
     get size() {
       return table.size
     },

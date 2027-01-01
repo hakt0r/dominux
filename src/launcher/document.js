@@ -2,6 +2,7 @@ import { DEFAULT_THEME, rgb } from '../bar/theme.js'
 import { escape_html, FONT_STACK } from '../tray/kit.js'
 import {
   ARROW,
+  DIALOG_HINT,
   FORM_HINT,
   glyph_of,
   HINTS,
@@ -69,17 +70,43 @@ export const client_render = (view) => {
       ? ''
       : (entry.rows ?? []).length === 0
       ? empty_html(entry)
-      : `<ol class="rows">${(entry.rows ?? []).map((item, at) => row(item, at, entry.cursor)).join('')}</ol>`
+      : `<ol class="rows">${
+        (entry.rows ?? []).map((item, at) => row(item, (Number(entry.offset) || 0) + at, entry.cursor)).join('')
+      }</ol>`
     return `<section class="${classes}" data-role="${esc(entry.role)}">${field}${rows}</section>`
   }
+  const dialog_row = (entry, index, active) => {
+    const value = entry.kind === 'toggle'
+      ? (entry.value === true ? '[x]' : '[ ]')
+      : entry.kind === 'action'
+      ? ''
+      : String(entry.value ?? '')
+    return `<li class="row dlg${index === active ? ' is-on' : ''}" data-index="${index}">` +
+      `<span class="txt"><span class="lb">${esc(entry.label)}</span>${
+        entry.detail === '' ? '' : `<span class="dt">${esc(entry.detail)}</span>`
+      }</span>${value === '' ? '' : `<span class="val">${esc(value)}</span>`}</li>`
+  }
+  const dialog_html = (dialog) => {
+    const rows = (dialog.rows ?? []).map((entry, at) => dialog_row(entry, at, dialog.index)).join('')
+    return `<main class="dialog"><ol class="rows dialog-rows">${rows}</ol></main>`
+  }
   const stage = Math.max(0, Math.min(Number(view.stage) || 0, STAGES.length - 1)), panes = panes_of(view)
-  const hint = panes[1]?.form != null ? FORM_HINT : HINTS[stage]
+  const visible = panes.filter((entry) => entry.open !== false)
+  const dialog = view.dialog === null || view.dialog === undefined ? null : view.dialog
+  const hint = dialog !== null ? DIALOG_HINT : panes[1]?.form != null ? FORM_HINT : HINTS[stage]
   const active = panes.find((entry) => entry.active === true) ?? null
+  const title = dialog !== null ? dialog.title : view.title,
+    subtitle = dialog !== null
+      ? `${Number(dialog.index) + 1}/${Number(dialog.total) || (dialog.rows ?? []).length}`
+      : view.subtitle
+  const columns = `repeat(${Math.max(1, visible.length)},minmax(0,1fr))`
   return `<div class="launcher" data-stage="${stage}">` +
-    `<header><span class="title">${esc(view.title)}</span><span class="sub">${esc(view.subtitle)}</span></header>` +
-    `<main class="sentence">${panes.map(pane).join('')}</main>` +
+    `<header><span class="title">${esc(title)}</span><span class="sub">${esc(subtitle)}</span></header>` +
+    `${dialog !== null ? dialog_html(dialog) : `<main class="sentence" style="grid-template-columns:${columns}">${
+      visible.map(pane).join('')
+    }</main>`}` +
     `<footer><span>${esc(hint)}</span>${
-      active === null ? '' : `<span class="count">${esc(count_of(active, stage))}</span>`
+      active === null || dialog !== null ? '' : `<span class="count">${esc(count_of(active, stage))}</span>`
     }</footer></div>`
 }
 const panel_alpha_of = (panel) => {
@@ -107,7 +134,7 @@ main{flex:1;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));grid-temp
 .pane{display:contents}.pane:nth-of-type(1)>.field{grid-column:1}.pane:nth-of-type(2)>.field{grid-column:2}.pane:nth-of-type(3)>.field{grid-column:3}
 .pane.is-pending .field{opacity:.7}
 .field{grid-row:1;display:flex;align-items:center;gap:10px;min-width:0;padding:13px 18px;border-right:1px solid var(--border);border-bottom:1px solid var(--border)}
-.pane:nth-of-type(3)>.field{border-right:0}
+.pane:nth-of-type(3)>.field,.pane:nth-last-of-type(1)>.field{border-right:0}
 .field .role{flex:none;padding:2px 7px;border-radius:6px;background:transparent;box-shadow:inset 0 0 0 1px var(--border);color:var(--dim);font-size:9.5px;letter-spacing:.12em;text-transform:uppercase}
 .pane.is-active .field .role{box-shadow:inset 0 0 0 1px var(--accent);background:rgba(34,211,238,.14);color:var(--accent)}.pane.is-done .field .q{color:var(--text);opacity:.78}
 .field .q{flex:1;white-space:pre;overflow:hidden;text-overflow:ellipsis;font-size:14px}.pane:not(.is-active) .field .q{color:var(--dim)}
@@ -133,6 +160,9 @@ main{flex:1;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));grid-temp
 .empty .t{color:var(--text);font-size:14px}.empty .d{font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
 footer{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:9px 18px;border-top:1px solid var(--border);color:var(--dim);font-size:10.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:none}
 footer .count{color:var(--dim);flex:none}
+.dialog{flex:1;min-height:0;display:flex;overflow:hidden}
+.dialog-rows{grid-row:auto;grid-column:auto;flex:1;width:100%}
+.row.dlg{gap:12px}.row.dlg .lb{font-size:14px}.val{flex:none;color:var(--accent);font-size:12px;letter-spacing:.04em}
 `
 const json_text = (value) => JSON.stringify(value ?? null).replace(/</g, '\\u003c')
 const CLIENT = (view) => `

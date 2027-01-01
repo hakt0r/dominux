@@ -13,7 +13,7 @@ test('the sentence always renders three panes, the future ones pending', () => {
   )
   assert.deepEqual(
     view.panes.map((pane) => pane.open),
-    [true, true, true],
+    [true, true, false],
   )
   assert.deepEqual(
     view.panes.map((pane) => pane.active),

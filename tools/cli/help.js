@@ -195,6 +195,8 @@ flags:
   --html           print the page document for --print's query
   --dump-config    print the default launcher.json
   --config PATH    config file (default ~/.config/dominux/launcher.json)
+  --settings       open the settings dialog
+  --reindex        rebuild the catalog
   --no-desktop     skip .desktop entries
   --no-path        skip $PATH executables
   --no-hosts       skip ~/.ssh/config hosts`,

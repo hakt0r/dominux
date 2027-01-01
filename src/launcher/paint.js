@@ -1,10 +1,12 @@
 import { draw_text as bitmap_text, text_width as bitmap_width } from '../bar/bitmap.js'
 import { mix, palette_of } from '../bar/theme.js'
 import { GLYPH_HEIGHT } from '../backend/font8x8.js'
+import { draw_dialog } from './dialog-paint.js'
 import { metrics_of } from './metrics.js'
 import { fill_box, fill_rect, fill_round_rect } from './raster.js'
 import {
   ARROW,
+  DIALOG_HINT,
   FORM_HINT,
   glyph_of,
   HINTS,
@@ -84,6 +86,10 @@ export const create_painter = ({ width, height, theme = {}, typeface = null, sma
     fill_rect(frame, width, height, panel.x + line, y - line, panel.w - line * 2, line, palette.border)
   const header = (view) => {
     divider(header_bottom)
+    const title = view.dialog !== null && view.dialog !== undefined ? view.dialog.title : view.title
+    const detail = view.dialog !== null && view.dialog !== undefined
+      ? `${Number(view.dialog.index) + 1}/${Number(view.dialog.total) || (view.dialog.rows ?? []).length}`
+      : view.subtitle
     const dot = Math.max(line, at(3)), height = at(12)
     fill_round_rect(
       frame,
@@ -97,8 +103,8 @@ export const create_painter = ({ width, height, theme = {}, typeface = null, sma
       palette.accent,
     )
     const title_x = inner_x + dot + metrics.gap, title_top = center_top(small_line, header_center)
-    text_fit(upper(view.title), title_x, title_top, palette.accent, inner_right - metrics.gap, small)
-    right_text(upper(view.subtitle), inner_right, title_top, palette.dim, small, title_x + at(80))
+    text_fit(upper(title), title_x, title_top, palette.accent, inner_right - metrics.gap, small)
+    right_text(upper(detail), inner_right, title_top, palette.dim, small, title_x + at(80))
   }
   const chip = (label, x, center, active, pending) => {
     const color = active ? palette.accent : pending ? mix(palette.panel, palette.dim, 0.55) : palette.dim
@@ -133,9 +139,9 @@ export const create_painter = ({ width, height, theme = {}, typeface = null, sma
       palette.accent,
     )
   }
-  const col_at = (index) => inner_x + Math.round((inner_w * index) / STAGES.length)
-  const pane_field = (entry, index) => {
-    const left = col_at(index), right = col_at(index + 1)
+  const col_at = (index, count) => inner_x + Math.round((inner_w * index) / Math.max(1, count))
+  const pane_field = (entry, index, count) => {
+    const left = col_at(index, count), right = col_at(index + 1, count)
     const active = entry.active === true, pending = entry.pending === true
     if (index > 0) {
       fill_rect(
@@ -166,7 +172,7 @@ export const create_painter = ({ width, height, theme = {}, typeface = null, sma
     const role = ROLES[entry.role] ?? entry.role
     const chip_x = left + (index === 0 ? 0 : metrics.gap)
     const chip_w = chip(upper(role), chip_x, field_center, active, pending)
-    const x = chip_x + chip_w + at(10), limit = right - (index === STAGES.length - 1 ? 0 : metrics.gap)
+    const x = chip_x + chip_w + at(10), limit = right - (index === count - 1 ? 0 : metrics.gap)
     const typed = active ? entry.query : entry.chosen, ghost = typed === ''
     const value = ghost ? PLACEHOLDERS[entry.role] ?? '' : typed
     const color = ghost
@@ -182,7 +188,7 @@ export const create_painter = ({ width, height, theme = {}, typeface = null, sma
       const used = text_fit(value, x, y, color, limit, null)
       if (active) caret_at(x + used, field_center)
     }
-    if (index < STAGES.length - 1) {
+    if (index < count - 1) {
       const arrow_w = wide(ARROW, small)
       const arrow_right = right - metrics.gap
       right_text(ARROW, arrow_right, center_top(small_line, field_center), palette.dim, small, arrow_right - arrow_w)
@@ -322,21 +328,33 @@ export const create_painter = ({ width, height, theme = {}, typeface = null, sma
     }
     return y
   }
+  const window_of = (count, index, visible) =>
+    count <= visible ? 0 : Math.max(0, Math.min(index - visible + 1, count - visible))
   const rows_of = (entry) => {
     if (entry.active !== true) return
     if (entry.form !== null && entry.form !== undefined) return form_rows(entry.form, field_bottom)
     const rows = entry.rows ?? []
     if (rows.length === 0) return empty_state(entry)
-    let y = field_bottom
-    for (const [index, item] of rows.entries()) {
-      if (y + metrics.row > footer_y) break
-      row(item, index, entry.cursor, y)
-      y += metrics.row
+    const base = Math.max(0, Number(entry.offset) || 0),
+      cursor = Math.max(0, Number(entry.cursor) || 0),
+      local_cursor = Math.max(0, Math.min(rows.length - 1, cursor - base)),
+      visible = Math.max(1, Math.floor((footer_y - field_bottom) / metrics.row)),
+      start = window_of(rows.length, local_cursor, visible)
+    for (let at = 0, index = start; at < visible && rows[index] !== undefined; at += 1, index += 1) {
+      row(rows[index], base + index, cursor, field_bottom + at * metrics.row)
     }
   }
+  const dialog_ctx = {
+    frame, width, height, palette, metrics, at, line, panel, inner_x, inner_right, center_top, main_line,
+    small_line, small_face: small, text_fit, right_text, wide, fill_box,
+  }
   const panes = (view) => {
-    const list = panes_of(view)
-    list.forEach(pane_field)
+    if (view.dialog !== null && view.dialog !== undefined) {
+      draw_dialog(dialog_ctx, view.dialog, { top: header_bottom, bottom: footer_y })
+      return
+    }
+    const list = panes_of(view).filter((entry) => entry.open !== false)
+    list.forEach((entry, index) => pane_field(entry, index, list.length))
     divider(field_bottom)
     const active = list.find((entry) => entry.active === true) ?? null
     if (active !== null) rows_of(active)
@@ -345,10 +363,12 @@ export const create_painter = ({ width, height, theme = {}, typeface = null, sma
     divider(footer_y + line)
     const stage = Math.max(0, Math.min(Number(view.stage) || 0, STAGES.length - 1))
     const list = panes_of(view), form = list[1]?.form != null
-    const hint = form ? FORM_HINT : HINTS[stage]
+    const hint = view.dialog !== null && view.dialog !== undefined ? DIALOG_HINT : form ? FORM_HINT : HINTS[stage]
     const y = center_top(small_line, footer_center)
     text_fit(hint, inner_x, y, palette.dim, inner_right - at(120), small)
-    const active = list.find((entry) => entry.active === true) ?? null
+    const active = view.dialog !== null && view.dialog !== undefined
+      ? null
+      : list.find((entry) => entry.active === true) ?? null
     if (active === null) return
     const count = Number(active.total ?? active.rows?.length ?? 0), label = KIND_LABELS[stage] ?? 'results'
     right_text(`${count} ${label}`, inner_right, y, palette.dim, small, inner_x + at(180))

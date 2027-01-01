@@ -4,7 +4,7 @@ import { basename, classify } from './catalogs/files.js'
 import { create_object } from './model.js'
 import { as_empty_array, the_null } from '../async.js'
 const MEDIA_KINDS = new Set(['video', 'audio', 'image'])
-const typed_object = ({ path, label, folder }) => {
+export const typed_object = ({ path, label, folder, source = 'browse' }) => {
   const classified = folder ? { mime: 'inode/directory', media: 'other' } : classify(path)
   const type = folder ? 'folder' : MEDIA_KINDS.has(classified.media) ? 'media' : 'file'
   return create_object({
@@ -13,7 +13,7 @@ const typed_object = ({ path, label, folder }) => {
     label,
     detail: path,
     keywords: [classified.media, path],
-    source: 'browse',
+    source,
     payload: { path, mime: classified.mime, size: 0, media: classified.media },
   })
 }

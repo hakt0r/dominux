@@ -1,63 +1,47 @@
-import { FD, waitFd } from 'rt:os'
-import { create_typeface } from '../bar/typeface.js'
-import { display_path, read_display } from '../display.js'
+import { config_actions } from './actions.js'
 import { parse, read_config, USAGE } from './cli.js'
+import { catalog_path, config_path, normalize_config, sample_config } from './config.js'
 import { create_command } from './command.js'
-import { catalog_path, config_path, normalize_config, sample_config, usage_path } from './config.js'
-import { open_control, send_command } from './control.js'
-import { apply_script, launcher_document } from './document.js'
-import { perform as perform_exec } from './exec.js'
-import { key_event } from './keys.js'
-import { load_catalog_cached, load_catalog_snapshot, reindex } from './load.js'
-import { create_painter, metrics_of } from './paint.js'
+import { send_command } from './control.js'
+import { launcher_document } from './document.js'
+import { DEFAULT_SCANNERS, load_catalog_cached } from './load.js'
+import { empty_registry, load_plugins } from './plugin.js'
+import { run_resident } from './resident.js'
 import { resolve_browse } from './scope.js'
-import { control_path_of, surface_socket } from './socket.js'
-import { open_surface } from './surface.js'
+import { create_session } from './session.js'
+import { control_path_of } from './socket.js'
 import { create_trace } from './trace.js'
-import { create_usage, read_usage, save_usage } from './usage.js'
-import { run_warm } from './warm.js'
-import { sleep as default_sleep } from '../tray/sleep.js'
-import { as_false, as_true, the_error, the_null, noop } from '../async.js'
-const WIDTH = metrics_of(1000).width, GUTTER = 24
-const READ_EVENTS = FD.READABLE | FD.HANGUP | FD.ERROR
-const EMPTY_CATALOG = Object.freeze({ objects: Object.freeze([]), actions: Object.freeze([]) })
-const idle = (surface, sleep) => typeof surface.wait === 'function' ? surface.wait() : sleep(0)
-const wait_popup = async (handle, sleep) => {
-  if (typeof handle.wait === 'function') return handle.wait()
-  if (typeof handle.event_fd === 'function' || typeof handle.fd === 'function') {
-    const read = typeof handle.event_fd === 'function' ? handle.event_fd : handle.fd
-    const fd = Number(await Promise.resolve().then(read).catch(the_error))
-    if (Number.isInteger(fd) && fd >= 0) {
-      const revents = await waitFd(fd, READ_EVENTS).catch(the_error)
-      return !(revents instanceof Error) && Number(revents) >= 0
-    }
-  }
-  await sleep(0)
-  return false
+import { run_surface, run_ui } from './ui.js'
+import { create_usage, read_usage } from './usage.js'
+import { view_height } from './view.js'
+import { the_null } from '../async.js'
+const RESCAN_MS = 5 * 60 * 1000
+export { parse, read_config, resolve_browse, run_surface, run_ui, view_height }
+const scanners_of = (registry) => ({ ...DEFAULT_SCANNERS, ...registry.scanners })
+const actions_of = (config, registry) => Object.freeze([...config_actions(config.actions ?? []), ...registry.actions])
+const offline = async ({ flags = {}, sources = {} } = {}) => {
+  const raw = await read_config(config_path(flags.config)),
+    base = normalize_config(raw, { sources }),
+    registry = await load_plugins({ config: base }).catch(empty_registry),
+    config = normalize_config(raw, { sources, pluginSources: registry.source_names })
+  return { config, registry, scanners: scanners_of(registry), actions: actions_of(config, registry) }
 }
-export { parse, read_config, resolve_browse }
-
-export const view_height = (view = {}, milli = 1000) => {
-  const metrics = metrics_of(milli), panes = Array.isArray(view.panes) ? view.panes : []
-  let height = metrics.margin * 2 + metrics.header + metrics.footer + metrics.field
-  for (const pane of panes) {
-    if (pane.active !== true) continue
-    height += (pane.rows ?? []).length * metrics.row
-    if (pane.form) height += (pane.form.fields ?? []).length * metrics.row
-  }
-  return Math.max(metrics.min_height, Math.min(metrics.max_height, height))
-}
-const browse_into = async (target, effect, resolve) => {
-  const scoped = await Promise.resolve().then(() => resolve(effect)).catch(the_null)
-  return scoped === null ? false : target.enter_scope(scoped)
-}
-const reindex_catalog = (config) =>
-  Promise.resolve().then(() => reindex(config, { cachePath: catalog_path() })).catch(the_null)
+const reindex_catalog = (flags, sources) =>
+  offline({ flags, sources }).then(({ config, registry, scanners, actions }) =>
+    load_catalog_cached(config, {
+      cachePath: catalog_path(),
+      force: true,
+      scanners,
+      actions,
+      fingerprint: registry.fingerprint,
+    })
+  ).catch(the_null)
 export const request_reindex = async (
-  { flags = {}, config = {}, send = send_command, scan = reindex_catalog } = {},
+  { flags = {}, config = {}, sources = {}, send = send_command, scan = null } = {},
 ) => {
   if (await send(control_path_of(flags), 'reindex')) return 'resident'
-  const catalog = await scan(config)
+  const run_scan = scan ?? (() => reindex_catalog(flags, sources))
+  const catalog = await run_scan(config)
   return catalog === null ? 'failed' : 'scanned'
 }
 const print_rows = (view, json) => {
@@ -72,272 +56,42 @@ const print_rows = (view, json) => {
   }
   if (pane.rows.length === 0) console.log('(no matches)')
 }
-const perform_effect = (effect, config) => perform_exec(effect, { terminal: config.terminal })
-export const run_surface = async (
-  {
-    command,
-    surface,
-    painter,
-    config = {},
-    perform = (effect) => perform_effect(effect, config),
-    browse = (effect) => resolve_browse(effect),
-    save = as_true,
-    should_stop = () => false,
-    sleep = default_sleep,
-  } = {},
-) => {
-  let open = true
-  const draw = async (options = {}) => {
-    await surface.present(painter.paint(command.view()), options)
-  }
-  const shutdown = () => {
-    open = false
-  }
-  const apply = async (event) => {
-    const outcome = command.key(event)
-    if (outcome.effect === null) {
-      if (outcome.changed) await draw()
-      return
-    }
-    if (outcome.effect.type === 'browse') {
-      if (await browse_into(command, outcome.effect, browse)) await draw()
-      return
-    }
-    shutdown()
-    if (outcome.effect.type !== 'run') return
-    await save()
-    await perform(outcome.effect)
-  }
-  await draw({ map: true })
-  while (open && !should_stop()) {
-    const messages = await surface.pump()
-    if (messages.length === 0) {
-      await idle(surface, sleep)
-      continue
-    }
-    for (const message of messages) {
-      if (message.type === 'key') {
-        const event = key_event(message)
-        if (event !== null) await apply(event)
-      } else if (message.type === 12 || message.type === 0) await draw()
-      if (!open) break
-    }
-  }
-  return true
-}
-const close_popup = async (handle) => {
-  if (typeof handle.grab === 'function') await Promise.resolve().then(() => handle.grab(false)).catch(noop)
-  await handle.close()
-}
-export const run_ui = async (
-  {
-    command,
-    config = {},
-    popup = null,
-    refresh = null,
-    refresh_initial = false,
-    perform = (effect) => perform_effect(effect, config),
-    browse = (effect) => resolve_browse(effect),
-    save = as_true,
-    should_stop = () => false,
-    sleep = default_sleep,
-  } = {},
-) => {
-  const opener = popup ?? (await import('../tray/popup.js')).create_popup(), first = command.view()
-  const handle = await opener.open({
-    document: launcher_document(first),
-    x: -1,
-    y: -1,
-    width: WIDTH,
-    height: view_height(first),
-  })
-  if (handle === null) return false
-  const grabbed = typeof handle.grab === 'function'
-    ? await Promise.resolve().then(() => handle.grab(true)).catch(as_false)
-    : true
-  if (grabbed === false) {
-    await close_popup(handle)
-    return false
-  }
-  let closed = false, current = command, dirty = false
-  const shutdown = async () => {
-    if (closed) return
-    closed = true
-    await close_popup(handle)
-  }
-  const push = async () => {
-    const view = current.view()
-    if (await handle.eval(apply_script(view)) === false) await handle.update(launcher_document(view))
-  }
-  const flush = async () => {
-    if (!dirty) return
-    dirty = false
-    await push()
-  }
-  const refresh_now = async () => {
-    if (refresh === null || closed) return
-    const next = await Promise.resolve().then(refresh).catch(the_null)
-    if (next === null || closed) return
-    current = next
-    dirty = false
-    await push()
-  }
-  if (refresh_initial) Promise.resolve().then(refresh_now).catch(noop)
-  const apply = async (event) => {
-    const outcome = current.key(event)
-    if (outcome.effect === null) {
-      if (outcome.changed) dirty = true
-      return false
-    }
-    if (outcome.effect.type === 'browse') {
-      if (await browse_into(current, outcome.effect, browse)) {
-        dirty = true
-        await flush()
-      }
-      return false
-    }
-    if (outcome.effect.type === 'run') {
-      await save()
-      await shutdown()
-      await perform(outcome.effect)
-      return true
-    }
-    await shutdown()
-    return true
-  }
-  const effect_event = (event) => event.type === 'run' || event.type === 'dismiss' || event.type === 'toggle'
-  while (!should_stop() && (await handle.alive())) {
-    const message = await handle.poll()
-    if (message === null) {
-      await flush()
-      await wait_popup(handle, sleep)
-      continue
-    }
-    if (message.type === 'key') {
-      const event = key_event(message)
-      if (event === null) continue
-      if (effect_event(event)) await flush()
-      if (await apply(event)) return true
-      continue
-    }
-    if (message.type === 'select') {
-      if (await apply({ type: 'select', index: Number(message.index) || 0 })) return true
-      continue
-    }
-    if (message.type === 'run') {
-      await flush()
-      if (await apply({ type: 'run' })) return true
-      continue
-    }
-    if (message.type === 'dismiss') break
-  }
-  await shutdown()
-  return true
-}
-
-const open_fitted = async ({ socket, width, height, visible }) => {
-  const surface = await open_surface({ socket, width, height, visible }),
-    fitted_w = Math.min(width, Math.max(1, surface.screen.width - GUTTER)),
-    fitted_h = Math.min(height, Math.max(1, surface.screen.height - GUTTER))
-  if (fitted_w === width && fitted_h === height) return surface
-  await surface.close()
-  return open_surface({ socket, width: fitted_w, height: fitted_h, visible })
-}
-const build_command = (catalog, usage) =>
-  create_command({ objects: catalog?.objects ?? [], actions: catalog?.actions ?? [], usage })
-const make_refresh = (config, usage) => async () => {
-  const next = await load_catalog_cached(config, { cachePath: catalog_path() }).catch(the_null)
-  return next === null ? null : build_command(next, usage)
-}
-const make_painter = async ({ width, height, milli }) => {
-  const metrics = metrics_of(milli)
-  const [typeface, small] = await Promise.all([
-    create_typeface({ height: metrics.face }),
-    create_typeface({ height: metrics.small }),
-  ])
-  return { typeface, painter: create_painter({ width, height, typeface, small, milli }) }
-}
-export const run_resident = async (
-  { command, usage, config, flags, save, refresh = null, initial_refresh = false, trace = () => {} },
-) => {
-  const socket = surface_socket(flags), { milli } = await read_display(display_path()), metrics = metrics_of(milli)
-  const surface = await open_fitted({
-    socket,
-    width: metrics.width,
-    height: view_height(command.view(), milli),
-    visible: false,
-  }).catch(the_null)
-  if (surface === null) {
-    console.error('dominux launcher: cannot open an X11 window (is $DISPLAY running?)')
-    return 1
-  }
-  trace('surface')
-  const control = await open_control(control_path_of(flags)).catch(the_null)
-  if (control === null) return run_once({ command, surface, config, save, trace, milli })
-  const refresh_command = typeof refresh === 'function' ? refresh : make_refresh(config, usage)
-  const reindex = async () => {
-    const next = await reindex_catalog(config)
-    return next === null ? null : build_command(next, usage)
-  }
-  const [made, hotkey] = await Promise.all([
-    make_painter({ width: surface.width, height: surface.height, milli }),
-    surface.grab_hotkey().catch(as_false),
-  ])
-  const { typeface, painter } = made
-  trace(typeface === null ? 'font bitmap' : 'font truetype')
-  trace('painter')
-  trace(hotkey ? 'hotkey' : 'no hotkey')
-  let scaled_to = milli
-  const rebuild = async () => {
-    const scale = await read_display(display_path())
-    if (scale.milli === scaled_to) return null
-    const next = await open_fitted({
-      socket,
-      width: metrics_of(scale.milli).width,
-      height: view_height(command.view(), scale.milli),
-      visible: false,
-    }).catch(the_null)
-    if (next === null) return null
-    scaled_to = scale.milli
-    const made = await make_painter({ width: next.width, height: next.height, milli: scale.milli })
-    const grabbed = await next.grab_hotkey().catch(as_false)
-    trace(`rescaled ${scale.milli}`)
-    return { surface: next, painter: made.painter, hotkey: grabbed }
-  }
-  const failure = await run_warm({
-    command,
-    surface,
-    painter,
-    control,
-    refresh: refresh_command,
-    refresh_now: initial_refresh,
-    reindex,
-    browse: (effect) => resolve_browse(effect),
-    rebuild,
-    visible: flags.daemon !== true,
-    prewarm: flags.daemon === true,
-    one_shot: flags.daemon !== true,
-    hotkey,
-    perform: (effect) => perform_effect(effect, config),
-    save,
-    trace,
-  }).catch(the_error)
-  if (failure instanceof Error) console.error(`dominux launcher: ${failure.message}`)
-  await control.close()
+const print_query = async (flags, sources) => {
+  const { config, registry, scanners, actions } = await offline({ flags, sources })
+  const catalog = await load_catalog_cached(config, {
+      cachePath: catalog_path(),
+      scanners,
+      actions,
+      fingerprint: registry.fingerprint,
+    }),
+    usage_file = config.usagePath,
+    usage = create_usage({ entries: await read_usage(usage_file) }),
+    settings = Object.freeze({ config, plugins: registry.plugins }),
+    command = create_command({ objects: catalog.objects, actions: catalog.actions, usage, settings })
+  command.key({ type: 'query', text: flags.print })
+  if (flags.html) console.log(launcher_document(command.view()))
+  else print_rows(command.view(), flags.json)
   return 0
 }
-const run_once = async ({ command, surface, config, save, trace, milli = 1000 }) => {
-  const { painter } = await make_painter({ width: surface.width, height: surface.height, milli })
-  trace('painter')
-  const grabbed = await Promise.resolve().then(() => surface.grab()).catch(as_false)
-  if (grabbed === false) {
-    await Promise.resolve().then(() => surface.ungrab()).catch(noop)
-    await Promise.resolve().then(() => surface.unmap()).catch(noop)
-    await surface.close()
+const run_webkit = async ({ flags, session, trace }) => {
+  const command = session.command()
+  if (flags.settings === true && typeof command.open_settings === 'function') command.open_settings()
+  const refresh = session.refresh,
+    fresh = session.store.status.peek().fresh === true
+  const opened = await run_ui({
+    command,
+    config: session.store.config.peek(),
+    save: session.save,
+    refresh,
+    refresh_initial: fresh !== true,
+    configure: session.configure,
+    operate: session.operate,
+  })
+  trace('webkit')
+  if (!opened) {
+    console.error('dominux launcher: the popup could not open (is WebKitGTK available?)')
     return 1
   }
-  await run_surface({ command, surface, painter, config, save })
-  await surface.close()
   return 0
 }
 export const run = async (argv = [], { toggled = false } = {}) => {
@@ -351,44 +105,34 @@ export const run = async (argv = [], { toggled = false } = {}) => {
     return 0
   }
   if ((flags.json || flags.html) && flags.print === null) flags.print = ''
-  const trace = create_trace(), socket = surface_socket(flags)
+  const trace = create_trace()
   const interactive = flags.print === null && flags.webkit !== true && flags.daemon !== true && flags.reindex !== true
-  if (interactive && !toggled && (await send_command(control_path_of(flags), 'toggle'))) {
-    trace('toggled')
-    return 0
+  if (interactive && !toggled) {
+    const verb = flags.settings === true ? 'settings' : 'toggle'
+    if (await send_command(control_path_of(flags), verb)) {
+      trace('toggled')
+      return 0
+    }
   }
-  const config = normalize_config(await read_config(config_path(flags.config)), { sources })
   if (flags.reindex) {
-    const outcome = await request_reindex({ flags, config })
+    const outcome = await request_reindex({ flags, config: normalize_config({}, { sources }), sources })
     trace('reindex')
     return outcome === 'failed' ? 1 : 0
   }
-  let catalog, refresh_initial = false
-  if (flags.print !== null) catalog = await load_catalog_cached(config, { cachePath: catalog_path() })
-  else {
-    const snapshot = await load_catalog_snapshot(config, { cachePath: catalog_path() }).catch(the_null)
-    catalog = snapshot === null ? EMPTY_CATALOG : snapshot.catalog
-    refresh_initial = snapshot === null || snapshot.fresh === false
-  }
+  if (flags.print !== null) return print_query(flags, sources)
+  const session = await create_session({
+    flags,
+    sources,
+    interval_ms: RESCAN_MS,
+  })
+  for (const error of session.errors()) console.error(`dominux launcher: plugin ${error.path}: ${error.message}`)
   trace('catalog')
-  const usage_file = config.usagePath ?? usage_path()
-  const usage = create_usage({ entries: await read_usage(usage_file) }),
-    command = build_command(catalog, usage)
-  const save = () => save_usage(usage_file, usage.snapshot()).then(as_true, as_true)
-  if (flags.print !== null) {
-    command.key({ type: 'query', text: flags.print })
-    if (flags.html) console.log(launcher_document(command.view()))
-    else print_rows(command.view(), flags.json)
-    return 0
+  try {
+    if (flags.webkit) return await run_webkit({ flags, session, trace })
+    const command = session.command()
+    session.watch()
+    return await run_resident({ command, session, flags, trace })
+  } finally {
+    session.dispose()
   }
-  if (flags.webkit) {
-    const refresh = make_refresh(config, usage)
-    if (!await run_ui({ command, config, save, refresh, refresh_initial })) {
-      console.error('dominux launcher: the popup could not open (is WebKitGTK available?)')
-      return 1
-    }
-    return 0
-  }
-  const refresh = make_refresh(config, usage)
-  return run_resident({ command, usage, config, flags, save, refresh, initial_refresh: refresh_initial, trace })
 }

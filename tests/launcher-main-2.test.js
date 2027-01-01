@@ -1,10 +1,13 @@
 import { assert, test } from 'test:runner'
+import { actions_for_objects } from '../src/launcher/actions.js'
 import { create_command } from '../src/launcher/command.js'
 import { config_path, normalize_config, sample_config, usage_path } from '../src/launcher/config.js'
 import { KEYVAL } from '../src/launcher/keys.js'
 import { load_catalog } from '../src/launcher/load.js'
 import { create_object, valid_actions, valid_objects } from '../src/launcher/model.js'
 import { parse, request_reindex, resolve_browse, run_surface, run_ui, view_height } from '../src/launcher/main.js'
+import { system_objects } from '../src/launcher/system.js'
+import { create_usage } from '../src/launcher/usage.js'
 import {
   app,
   env_of,
@@ -73,6 +76,92 @@ test('a stale catalog refresh is pushed into the open popup without blocking it'
   assert.equal(await session.run, true)
   assert.ok(session.fake.seen.opened.document.includes('dominux launcher'))
   release(refreshed)
+})
+
+test('a popup catalog refresh while the dialog is open keeps the dialog and edits', async () => {
+  const objects = system_objects(), actions = actions_for_objects(objects)
+  const command = create_command({
+    objects,
+    actions,
+    settings: { config: normalize_config({ maxRows: 11 }), plugins: [] },
+  })
+  command.key({ type: 'query', text: 'settings' })
+  command.key({ type: 'run' })
+  const max_index = command.view().dialog.rows.findIndex((row) => row.key === 'maxRows')
+  command.key({ type: 'select', index: max_index })
+  command.key({ type: 'query', text: '7' })
+  const next = create_command({
+    objects: valid_objects([{ id: 'app:new', type: 'application', label: 'New App' }]),
+    actions,
+    settings: { config: normalize_config({ maxRows: 5 }), plugins: [] },
+  })
+  const pushed = []
+  const handle = {
+    async eval(script) {
+      pushed.push(script)
+      return true
+    },
+    async update() {
+      return true
+    },
+    async poll() {
+      return pushed.length === 0 ? null : { type: 'dismiss' }
+    },
+    async alive() {
+      return true
+    },
+    async grab() {
+      return true
+    },
+    async close() {
+      return true
+    },
+  }
+  const result = await run_ui({
+    command,
+    config: normalize_config({}),
+    popup: { open: async () => handle },
+    refresh: async () => next,
+    refresh_initial: true,
+    perform: async () => true,
+    save: async () => true,
+    sleep: async () => {},
+  })
+  assert.equal(result, true)
+  assert.equal(pushed.length, 1)
+  assert.ok(pushed[0].includes('"title":"Launcher settings"'))
+  assert.ok(pushed[0].includes('"value":"7"'))
+  const dialog = command.view().dialog
+  assert.ok(dialog !== null)
+  assert.equal(dialog.rows[max_index].value, '7')
+  assert.equal(command.source().settings.config.maxRows, 5)
+})
+
+test('a system control action in the popup saves usage before operating', async () => {
+  const objects = system_objects(), actions = actions_for_objects(objects)
+  const usage = create_usage({ clock: () => 5 })
+  const command = create_command({ objects, actions, usage })
+  const fake = fake_popup([key(0, 0, 'rebuild'), key(KEYVAL.RETURN)])
+  const operated = []
+  let saved = 0
+  const result = await run_ui({
+    command,
+    config: {},
+    popup: fake.popup,
+    operate: async (verb) => {
+      operated.push(verb)
+      return true
+    },
+    perform: async () => true,
+    save: async () => {
+      saved += 1
+    },
+    sleep: async () => {},
+  })
+  assert.equal(result, true)
+  assert.equal(saved, 1, 'the control effect persists the usage bump')
+  assert.equal(usage.get('object:launcher:reindex').count, 1)
+  assert.deepEqual(operated, ['reindex'])
 })
 
 test('a popup that cannot open is reported, not thrown', async () => {

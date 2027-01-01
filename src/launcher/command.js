@@ -1,3 +1,4 @@
+import { create_settings_dialog, dialog_key, dialog_view } from './dialog.js'
 import { ANY, create_object, default_action, find_action } from './model.js'
 import { actions_for, indirects_for, objects_for, row_models } from './results.js'
 const STAGES = Object.freeze(['object', 'action', 'indirect']), EMPTY = Object.freeze([])
@@ -12,6 +13,7 @@ const INITIAL = Object.freeze({
   object: null,
   action: null,
   form: null,
+  dialog: null,
 })
 const replace = (list, index, value) => list.map((entry, at) => (at === index ? value : entry))
 const clamp = (value, count) => Math.max(0, Math.min(value, Math.max(0, count - 1)))
@@ -38,9 +40,16 @@ const indirect_name = (
 ) => (indirect === ANY ? 'anything' : Array.isArray(indirect) ? indirect.join(' / ') : String(indirect ?? ''))
 const command_key = ({ object, action, indirect }) =>
   `command:${object.id}|${action.id}|${indirect === null ? '' : indirect.id}`
-export const create_command = ({ objects = EMPTY, actions = EMPTY, usage = null, clock = () => Date.now() } = {}) => {
-  const base = Object.freeze([...objects]), hints = new WeakMap()
-  let state = Object.freeze({ ...INITIAL, entries: base }), ranked = null
+export const create_command = (input = {}) => {
+  const {
+    objects = EMPTY,
+    actions: initial_actions = EMPTY,
+    usage: initial_usage = null,
+    settings: initial_settings = null,
+    clock = () => Date.now(),
+  } = input
+  let base = Object.freeze([...objects]), actions = initial_actions, usage = initial_usage, settings = initial_settings
+  let hints = new WeakMap(), state = Object.freeze({ ...INITIAL, entries: base }), ranked = null
   const options = () => ({ usage, now: Number(clock()) || 0 })
   const rank_rows = (current) =>
     current.stage === 1
@@ -144,16 +153,30 @@ export const create_command = ({ objects = EMPTY, actions = EMPTY, usage = null,
     if (state.stage === 0 && state.scope.length > 0) return pop_scope()
     return retreat()
   }
+  const bump_usage = (object, action, indirect) => {
+    if (usage === null) return
+    usage.bump(`object:${object.id}`)
+    usage.bump(`action:${action.id}`)
+    usage.bump(command_key({ object, action, indirect }))
+  }
   const complete = (object, action, indirect) => {
-    if (usage !== null) {
-      usage.bump(`object:${object.id}`)
-      usage.bump(`action:${action.id}`)
-      usage.bump(command_key({ object, action, indirect }))
-    }
+    bump_usage(object, action, indirect)
     const fields = state.form !== null && state.form.action === action ? collected(state.form) : null
     return { changed: true, effect: Object.freeze({ type: 'run', object, action, indirect, fields }) }
   }
+  const control_of = (object, action) =>
+    action.id === 'invoke' && object?.type === 'action' ? String(object.payload?.command ?? '') : ''
+  const start_control = (object, action, command) => {
+    bump_usage(object, action, null)
+    if (command === 'settings' && settings !== null) {
+      const dialog = create_settings_dialog({ config: settings.config, plugins: settings.plugins ?? [] })
+      return act(() => patch({ dialog, form: null }))
+    }
+    return { changed: false, effect: Object.freeze({ type: 'control', command, object, action }) }
+  }
   const start_action = (object, action) => {
+    const command = control_of(object, action)
+    if (command !== '') return start_control(object, action, command)
     if (action.id === 'collection-run') return { changed: false, effect: Object.freeze({ type: 'browse', object }) }
     if (has_fields(action)) return act(() => open_form(object, action))
     if (action.indirect !== null) return act(() => move_to(2, { object, action }))
@@ -248,16 +271,31 @@ export const create_command = ({ objects = EMPTY, actions = EMPTY, usage = null,
       ),
     })
   const chosen_of = (stage) => (stage === 0 ? state.object?.label ?? '' : stage === 1 ? state.action?.label ?? '' : '')
+  const preview_action = () => {
+    if (state.stage === 2) return state.action
+    if (state.stage === 1) return current()
+    const object = current()
+    return object === null || object === undefined ? null : default_for(object)
+  }
+  const shows_indirect = () => {
+    const action = preview_action()
+    return action !== null && action !== undefined && action.indirect !== null
+  }
+  const window_of = (count, cursor, limit) =>
+    limit <= 0 || !Number.isFinite(limit) || count <= limit
+      ? 0
+      : Math.max(0, Math.min(cursor - limit + 1, count - limit))
   const pane = (stage, row_limit) => {
     const active = stage === state.stage, all = active ? rows() : EMPTY, limit = Math.min(all.length, row_limit)
-    const list = limit === all.length ? all : all.slice(0, limit), forming = stage === 1 && state.form !== null
+    const cursor = active ? clamp(state.cursors[stage], all.length) : 0,
+      offset = window_of(all.length, cursor, row_limit),
+      list = all.slice(offset, offset + limit), forming = stage === 1 && state.form !== null
     return Object.freeze({
       role: STAGES[stage],
-      open: true,
+      open: STAGES[stage] === 'indirect' ? shows_indirect() : true,
       pending: stage > state.stage,
-      active,
-      query: state.queries[stage],
-      cursor: active ? clamp(state.cursors[stage], all.length) : 0,
+      active, query: state.queries[stage],
+      cursor, offset,
       chosen: chosen_of(stage),
       total: all.length,
       rows: active && !forming ? row_models(list, hints_for(list)) : EMPTY,
@@ -266,17 +304,60 @@ export const create_command = ({ objects = EMPTY, actions = EMPTY, usage = null,
   }
   const view = (options_view = {}) => {
     const requested = Number(options_view.row_limit),
-      row_limit = Number.isFinite(requested) && requested >= 0 ? Math.floor(requested) : Infinity
+      limit = Number.isFinite(requested) && requested >= 0 ? Math.floor(requested) : Infinity,
+      configured = Number(settings?.config?.maxRows),
+      row_limit = Number.isFinite(configured) && configured > 0 ? Math.min(limit, configured) : limit
     return Object.freeze({
       title: 'dominux launcher',
       subtitle: `${base.length} objects · ${actions.length} actions`,
       stage: state.stage,
       scope: state.scope.length,
       panes: Object.freeze([0, 1, 2].map((stage) => pane(stage, row_limit))),
+      dialog: dialog_view(state.dialog),
     })
   }
+  const dialog_event = (event) => {
+    const outcome = dialog_key(state.dialog, event)
+    if (outcome.effect !== null) {
+      patch({ dialog: null })
+      return { changed: true, effect: outcome.effect }
+    }
+    if (!outcome.changed) return the_none
+    return act(() => patch({ dialog: outcome.state }))
+  }
+  const open_settings = () => {
+    if (settings === null) return false
+    const dialog = create_settings_dialog({ config: settings.config, plugins: settings.plugins ?? [] })
+    return patch({ dialog })
+  }
+  const focus_objects = (list) =>
+    patch({
+      entries: Object.freeze([...list]),
+      scope: EMPTY,
+      stage: 0,
+      queries: BLANK_QUERIES,
+      cursors: BLANK_CURSORS,
+      object: null,
+      action: null,
+      form: null,
+      dialog: null,
+    })
+  const inherit = (next = {}) => {
+    if (Array.isArray(next.objects)) {
+      base = Object.freeze([...next.objects])
+      if (state.scope.length === 0) state = Object.freeze({ ...state, entries: base })
+    }
+    if (next.actions !== undefined) actions = next.actions
+    if (next.settings !== undefined) settings = next.settings
+    if (next.usage !== undefined) usage = next.usage
+    hints = new WeakMap()
+    ranked = null
+    return true
+  }
+  const source = () => Object.freeze({ objects: base, actions, usage, settings })
   const key = (event = {}) => {
     if (event.type === 'toggle') return { changed: false, effect: Object.freeze({ type: 'close' }) }
+    if (state.dialog !== null) return dialog_event(event)
     if (state.form !== null && state.stage === 1) return form_key(event)
     switch (event.type) {
       case 'query':
@@ -306,6 +387,10 @@ export const create_command = ({ objects = EMPTY, actions = EMPTY, usage = null,
     view,
     enter_scope,
     pop_scope,
+    open_settings,
+    focus_objects,
+    inherit,
+    source,
     reset: () => patch({ ...INITIAL, entries: base }),
     get stage() {
       return state.stage

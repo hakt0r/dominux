@@ -1,6 +1,7 @@
 // launcher dpi — the pure geometry behind the scaled launcher and bar.
 
 import { assert, test } from 'test:runner'
+import { draw_dialog } from '../src/launcher/dialog-paint.js'
 import { create_painter, metrics_of } from '../src/launcher/paint.js'
 import { view_height } from '../src/launcher/main.js'
 import { normalize_config, scaled_geometry } from '../src/bar/config.js'
@@ -186,6 +187,141 @@ test('the frame has transparent corners, a translucent panel and opaque text', (
     glyph_pixels += 1
   }
   assert.ok(glyph_pixels > 0, 'the view paints text')
+})
+
+test('the painter draws a settings dialog and the view height covers its rows', () => {
+  const width = 760, height = 600, metrics = metrics_of(1000)
+  const painter = create_painter({ width, height, milli: 1000, typeface: null })
+  const dialog = {
+    title: 'Launcher settings',
+    index: 12,
+    total: 15,
+    rows: Array.from({ length: 15 }, (_, at) => ({
+      key: `row${at}`,
+      label: `Setting ${at}`,
+      detail: 'detail',
+      kind: at === 2 ? 'number' : 'toggle',
+      value: at === 2 ? '9' : at % 2 === 0,
+      active: at === 12,
+    })),
+  }
+  const frame = painter.paint({ ...three_panes(), dialog })
+  assert.equal(frame.length, width * height * 4)
+  let painted = 0
+  for (let at = 0; at < frame.length; at += 4) if (frame[at + 3] !== 0) painted += 1
+  assert.ok(painted > 0, 'the dialog frame carries the panel')
+  const dialog_height = view_height({ panes: [], dialog: { rows: Array.from({ length: 3 }, () => ({})) } })
+  assert.equal(dialog_height, 24 + 44 + 58 + 34 + 3 * metrics.row)
+  assert.ok(dialog_height < view_height({ panes: [], dialog: { rows: Array.from({ length: 20 }, () => ({})) } }))
+})
+
+test('a closed indirect pane gives the painter two columns', () => {
+  const width = 760, height = 300, metrics = metrics_of(1000)
+  const painter = create_painter({ width, height, milli: 1000, typeface: null })
+  const view = {
+    title: 't',
+    subtitle: 's',
+    stage: 0,
+    panes: [
+      pane({ role: 'object', active: true, rows: [row('Terminal')] }),
+      pane({ role: 'action' }),
+      pane({ role: 'indirect', open: false }),
+    ],
+  }
+  const frame = painter.paint(view)
+  const inner_x = metrics.margin + metrics.pad, inner_w = width - metrics.margin * 2 - metrics.pad * 2
+  const divider = mix(painter.palette.panel, painter.palette.border, 0.7)
+  const y = metrics.margin + metrics.header + 12
+  assert.deepEqual(pixel(frame, width, inner_x + Math.round(inner_w / 2), y), divider)
+  assert.notDeepEqual(pixel(frame, width, inner_x + Math.round((inner_w * 2) / 3), y), divider)
+})
+
+test('the painter scrolls the list so the selected row stays visible', () => {
+  const width = 760, metrics = metrics_of(1000), visible = 5
+  const height = metrics.margin * 2 + metrics.header + metrics.field + metrics.footer + visible * metrics.row
+  const rows = Array.from({ length: 20 }, (_, at) => row(`Row ${at}`))
+  const painter = create_painter({ width, height, milli: 1000, typeface: null })
+  const highlight = mix(painter.palette.panel, painter.palette.text, 0.08)
+  const field_bottom = metrics.margin + metrics.header + metrics.field
+  const selected_view = painter.paint({
+    title: 't',
+    subtitle: 's',
+    stage: 0,
+    panes: [pane({ role: 'object', active: true, rows, cursor: 15 })],
+  })
+  assert.deepEqual(pixel(selected_view, width, 27, field_bottom + 4 * metrics.row + 20), highlight)
+  assert.notDeepEqual(pixel(selected_view, width, 27, field_bottom + 20), highlight)
+  const first_view = painter.paint({
+    title: 't',
+    subtitle: 's',
+    stage: 0,
+    panes: [pane({ role: 'object', active: true, rows, cursor: 0 })],
+  })
+  assert.deepEqual(pixel(first_view, width, 27, field_bottom + 20), highlight)
+})
+
+test('the painter highlights the global cursor inside an offset window', () => {
+  const width = 760, height = 300, metrics = metrics_of(1000)
+  const painter = create_painter({ width, height, milli: 1000, typeface: null })
+  const view = {
+    title: 't',
+    subtitle: 's',
+    stage: 0,
+    panes: [pane({ role: 'object', active: true, rows: [row('Fourth'), row('Fifth')], cursor: 5, offset: 4 })],
+  }
+  const frame = painter.paint(view)
+  const field_bottom = metrics.margin + metrics.header + metrics.field
+  const highlight = mix(painter.palette.panel, painter.palette.text, 0.08)
+  assert.deepEqual(pixel(frame, width, 27, field_bottom + metrics.row + 20), highlight)
+  assert.notDeepEqual(pixel(frame, width, 27, field_bottom + 20), highlight)
+})
+
+test('the dialog preserves value case and measures width with its face', () => {
+  const SMALL = Object.freeze({ label: 'small' }), calls = [], metrics = metrics_of(1000)
+  const ctx = {
+    frame: null,
+    width: 0,
+    height: 0,
+    metrics,
+    palette: { panel: [0, 0, 0], text: [1, 1, 1], accent: [2, 2, 2], dim: [3, 3, 3] },
+    at: (value) => value,
+    line: 1,
+    inner_x: 20,
+    inner_right: 740,
+    center_top: (line, center) => center,
+    main_line: 26,
+    small_line: 20,
+    small_face: SMALL,
+    panel: { x: 0, w: 760, gap: 8 },
+    fill_box: () => {},
+    wide: (value, face) => (face === SMALL ? String(value).length * 4 : String(value).length * 10),
+    text_fit: (value, x, y, color, room, face) => calls.push({ kind: 'fit', value, room, face }),
+    right_text: (value, right, y, color, face, left) => calls.push({ kind: 'right', value, face, left }),
+  }
+  draw_dialog(
+    ctx,
+    {
+      rows: [{ key: 'x', label: 'Mixed Case', detail: 'detail', kind: 'text', value: 'Keep Me', active: true }],
+      index: 0,
+      total: 1,
+    },
+    { top: 100, bottom: 400 },
+  )
+  assert.equal(calls.find((call) => call.kind === 'fit' && call.value === 'Mixed Case') !== undefined, true)
+  const right = calls.find((call) => call.kind === 'right' && call.value === 'Keep Me')
+  assert.ok(right !== undefined)
+  assert.equal(right.left, 740 - Math.max(56, 'Keep Me'.length * 10 + 16))
+  assert.equal(calls.find((call) => call.kind === 'fit' && call.value === 'detail').face, SMALL)
+  calls.length = 0
+  draw_dialog(
+    ctx,
+    { rows: [{ key: 't', label: 'Toggle', detail: '', kind: 'toggle', value: false, active: true }], index: 0, total: 1 },
+    { top: 100, bottom: 400 },
+  )
+  const toggle = calls.find((call) => call.kind === 'right' && call.value === '[ ]')
+  assert.ok(toggle !== undefined)
+  assert.equal(toggle.face, SMALL)
+  assert.equal(toggle.left, 740 - Math.max(56, '[ ]'.length * 4 + 16))
 })
 
 test('bar geometry scales height and dock width', () => {

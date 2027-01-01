@@ -596,14 +596,19 @@ they return. Off a terminal the launcher prints a compact summary instead.
 ## Desktop launcher
 
 `dominux launcher` is the window launcher: applications from the XDG data
-dirs, executables on `$PATH` and the hosts in `~/.ssh/config`, searched with
+dirs, executables on `$PATH`, hosts in `~/.ssh/config`, files, media,
+collections, built-in launcher commands and plugin sources, searched with
 Quicksilver's three-pane sentence (object, action, argument) and a ranking that
-learns from what you pick. The window is drawn by the launcher itself on
-X11, so a keystroke is a rectangle fill, not a page render; `--webkit` draws
-the same view model in the WebKit popup instead. `--print QUERY` prints the
-ranked rows, `--json` dumps the view model and `--html` prints the page
-document, so the whole model can be inspected without a window. See
-[`LAUNCHER.md`](./LAUNCHER.md).
+learns from what you pick. The catalog is served from the cache and rebuilt in
+the background through a reactive store, so opening the window never waits for
+a scan. The window is drawn by the launcher itself on X11, so a keystroke is a
+rectangle fill, not a page render; `--webkit` draws the same view model in the
+WebKit popup instead. `--settings` (or the **Launcher Settings** command) opens
+the configuration dialog over `~/.config/dominux/launcher.json`. Plugins live in
+`~/.config/dominux/plugins` and contribute catalog sources and typed actions.
+`--print QUERY` prints the ranked rows, `--json` dumps the view model and
+`--html` prints the page document, so the whole model can be inspected without
+a window. See [`LAUNCHER.md`](./LAUNCHER.md).
 
 ## Troubleshooting
 

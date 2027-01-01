@@ -1,4 +1,5 @@
 import { key_event } from './keys.js'
+import { create_object } from './model.js'
 import { sleep as default_sleep } from '../tray/sleep.js'
 import { noop, the_null } from '../async.js'
 const VIEW_ROW_LIMIT = 48
@@ -19,6 +20,10 @@ export const run_warm = async (options = {}) => {
     prewarm = false,
     one_shot = false,
     refresh_now = false,
+    configure = null,
+    operate = null,
+    subscribe = null,
+    settings_on_show = false,
     now = Date.now,
     sleep = default_sleep,
     should_stop = () => false,
@@ -85,7 +90,8 @@ export const run_warm = async (options = {}) => {
   }
   const adopt = (next) => {
     if (next === null) return
-    current = next
+    if (typeof current.inherit === 'function' && typeof next.source === 'function') current.inherit(next.source())
+    else current = next
     prepared = null
     dirty = true
     wake()
@@ -122,7 +128,8 @@ export const run_warm = async (options = {}) => {
     if (typeof trace.reset === 'function') trace.reset()
     if (scale_due()) await swap()
     current.reset()
-    const frame = prepared ?? view_frame()
+    if (settings_on_show && typeof current.open_settings === 'function') current.open_settings()
+    const frame = settings_on_show ? view_frame() : prepared ?? view_frame()
     prepared = null
     dirty = false
     trace('painted')
@@ -171,15 +178,57 @@ export const run_warm = async (options = {}) => {
     else await show()
     return true
   }
+  const chain_list = (result) => {
+    if (result === null || result === undefined || typeof result === 'boolean' || result instanceof Error) return []
+    const raw = Array.isArray(result)
+      ? result
+      : Array.isArray(result.objects)
+      ? result.objects
+      : result.object !== undefined && result.object !== null
+      ? [result.object]
+      : result.id !== undefined
+      ? [result]
+      : []
+    return raw.map(create_object).filter((entry) => entry !== null)
+  }
+  const save_settings = async (config) =>
+    configure === null
+      ? false
+      : await Promise.resolve().then(() => configure(config)).then((value) => value === true, () => false)
+  const run_control = async (effect) => {
+    const command = String(effect.command ?? '')
+    if (command === 'settings' && typeof current.open_settings === 'function' && current.open_settings()) {
+      return { changed: true, keep: true }
+    }
+    await hide()
+    if (operate !== null) await Promise.resolve().then(() => operate(command, effect)).catch(noop)
+    return { changed: false, keep: command !== 'quit' }
+  }
   const apply = async (event) => {
     if (event.type === 'toggle' && !allow_toggle()) return { changed: false, keep: true }
     const outcome = current.key(event)
     if (outcome.effect === null) return { changed: outcome.changed, keep: true }
     if (outcome.effect.type === 'browse') return { changed: await browse_effect(outcome.effect), keep: true }
+    if (outcome.effect.type === 'settings') {
+      const applied = await save_settings(outcome.effect.config)
+      await save()
+      return { changed: applied, keep: true }
+    }
+    if (outcome.effect.type === 'control') {
+      await save()
+      return run_control(outcome.effect)
+    }
     await hide()
     if (outcome.effect.type === 'run') {
       await save()
-      await perform(outcome.effect)
+      const result = await perform(outcome.effect)
+      const chained = chain_list(result)
+      if (chained.length > 0 && await show() === true) {
+        open = true
+        current.focus_objects(chained)
+        await paint()
+        return { changed: false, keep: true }
+      }
       return { changed: false, keep: true }
     }
     return { changed: false, keep: outcome.effect.type === 'close' }
@@ -199,6 +248,11 @@ export const run_warm = async (options = {}) => {
     if (verb === 'reindex') {
       trace('reindex')
       refresh_in_background(reindex)
+      return true
+    }
+    if (verb === 'settings') {
+      if (!shown && (await show()) !== true) return true
+      if (typeof current.open_settings === 'function' && current.open_settings()) dirty = true
       return true
     }
     if (shown) await hide()
@@ -226,6 +280,13 @@ export const run_warm = async (options = {}) => {
     if (changed) await paint()
     return messages.length
   }
+  let stop_subscribe = null
+  if (typeof subscribe === 'function') {
+    const stop = await Promise.resolve().then(() => subscribe((next) => {
+      if (next !== null && next !== undefined) adopt(next)
+    })).catch(the_null)
+    if (typeof stop === 'function') stop_subscribe = stop
+  }
   if (prewarm && !visible) await prepaint()
   if (refresh_now) refresh_in_background()
   if (visible && (await show()) !== true && one_shot) open = false
@@ -252,6 +313,7 @@ export const run_warm = async (options = {}) => {
       refresh_in_background()
     }
   }
+  if (stop_subscribe !== null) stop_subscribe()
   if (shown) await hide()
   await surface.close()
   return true

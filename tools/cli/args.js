@@ -32,6 +32,7 @@ const BOOLEANS = new Set([
   'webkit',
   'daemon',
   'reindex',
+  'settings',
 ])
 const camel = (name) => name.replace(/-([a-z])/g, (_, letter) => letter.toUpperCase())
 const consume_flag = (argv, index, flags) => {

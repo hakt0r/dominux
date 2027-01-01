@@ -68,7 +68,7 @@ export const trash_entry = async (path, { io = DEFAULT_IO, dataHome = null, now 
   if (!await move_entry(path, target, io)) return false
   return io.writeFile(`${root}/info/${basename(target)}.trashinfo`, trashinfo(path, now)).then(as_true, as_false)
 }
-const archive_path = (path) => `${path}.tar.zst`
+export const archive_path = (path) => `${path}.tar.zst`
 export const archive_argv = (path) => {
   const text = String(path ?? '')
   return ['tar', '--zstd', '-cf', archive_path(text), '-C', dirname(text), basename(text)]

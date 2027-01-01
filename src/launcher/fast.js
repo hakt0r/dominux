@@ -20,5 +20,6 @@ export const try_fast = async (
   if (positional.length > 0 && positional[0] !== 'toggle') return null
   if ((flags.json || flags.html) && flags.print === null) flags.print = ''
   if (!is_interactive(flags)) return null
-  return (await send(control(flags), 'toggle')) ? 0 : null
+  const verb = flags.settings === true ? 'settings' : 'toggle'
+  return (await send(control(flags), verb)) ? 0 : null
 }

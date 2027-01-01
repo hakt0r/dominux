@@ -11,6 +11,7 @@ const BOOLS = Object.freeze({
   '--webkit': 'webkit',
   '--daemon': 'daemon',
   '--reindex': 'reindex',
+  '--settings': 'settings',
 })
 const NO = Object.freeze({ '--no-desktop': 'desktop', '--no-path': 'path', '--no-hosts': 'hosts' })
 export const USAGE = `dominux launcher — search applications, commands, files and ssh hosts
@@ -27,6 +28,7 @@ usage: dominux launcher [flags]
   --webkit          draw in the WebKit popup instead of the native surface
   --daemon          stay resident with the window prewarmed and hidden
   --reindex         rescan the catalog (via the resident launcher when one runs)
+  --settings        open the settings dialog (via the resident launcher when one runs)
   --no-desktop      skip .desktop entries
   --no-path         skip $PATH executables
   --no-hosts        skip ~/.ssh/config hosts
@@ -43,6 +45,7 @@ export const parse = (argv = []) => {
       webkit: false,
       daemon: false,
       reindex: false,
+      settings: false,
       config: null,
       display: null,
       socket: null,

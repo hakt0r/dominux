@@ -1,4 +1,4 @@
-import { ANY, applies, default_action, find_action } from './model.js'
+import { ANY, applies, create_object, default_action, find_action } from './model.js'
 import { rank_actions, rank_objects } from './match.js'
 const EMPTY = Object.freeze([]), UNITS = Object.freeze(['B', 'K', 'M', 'G', 'T'])
 const is_up = (object) => object?.payload?.up === true
@@ -41,14 +41,34 @@ const declared = (indirect) => {
   if (indirect === ANY) return null
   return Array.isArray(indirect) ? indirect : [indirect]
 }
+const accepts_text = (action) => {
+  const indirect = action?.indirect ?? null
+  if (indirect === ANY) return true
+  if (Array.isArray(indirect)) return indirect.includes('text') || indirect.includes(ANY)
+  return indirect === 'text'
+}
+const text_argument = (query) =>
+  create_object({
+    id: `text:${query}`,
+    type: 'text',
+    label: query,
+    detail: 'text argument',
+    keywords: ['text'],
+    source: 'text',
+    payload: Object.freeze({ text: query }),
+  })
 export const indirects_for = (action, query, objects, options = {}) => {
   const types = declared(action?.indirect ?? null)
   if (types === EMPTY) return EMPTY
-  return rank_objects(
+  const ranked = rank_objects(
     query,
     objects.filter((object) => !is_up(object) && (types === null || types.includes(object.type))),
     options,
   )
+  const text = String(query ?? '')
+  if (text.trim() === '' || !accepts_text(action)) return ranked
+  const argument = text_argument(text)
+  return argument === null ? ranked : [...ranked, argument]
 }
 export const row_of = (item, hint = '') =>
   Object.freeze({
