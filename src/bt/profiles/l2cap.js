@@ -1,6 +1,7 @@
 import { DXBT } from '../../backend/bt.js'
+import { FD } from 'rt:os'
 import { attempt, noop } from '../../async.js'
-import { is_again, ok_or_error, sleep } from './native.js'
+import { is_again, ok_or_error, wait_fd } from './native.js'
 export const open_native_l2cap = async (
   { native, address, address_type = 0, psm, security_level = DXBT.SECURITY_MEDIUM },
 ) => {
@@ -26,8 +27,9 @@ export const open_native_l2cap = async (
   return fd
 }
 export const create_native_l2cap_channel = (
-  { native, fd, now = Date.now, timeout_ms = 5000, wait = () => sleep(1), recv_size = 4096 } = {},
+  { native, fd, now = Date.now, timeout_ms = 5000, wait = null, recv_size = 4096 } = {},
 ) => {
+  const pause = typeof wait === 'function' ? wait : wait_fd(fd, 10)
   const handlers = new Set()
   let closed = false
   const deliver = (bytes) => {
@@ -45,7 +47,7 @@ export const create_native_l2cap_channel = (
       const result = await attempt(() => native.send(fd, data.subarray(sent)))
       if (result instanceof Error) {
         if (is_again(result)) {
-          await wait()
+          await pause(FD.WRITABLE, Math.max(1, deadline - now()))
           continue
         }
         return result

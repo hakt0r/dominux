@@ -146,3 +146,42 @@ test('scrolling is reported back in physical pixels', () => {
   assert.equal(main.scrollTop, 60)
   assert.deepEqual(sent, [{ type: 'scroll', top: 60, max: 200 }])
 })
+
+test('a wheel scroll sends one report even when the scroll event echoes it', () => {
+  const sent = []
+  const listeners = {}
+  const window = {
+    devicePixelRatio: 2,
+    webkit: { messageHandlers: { dominux: { postMessage: (body) => sent.push(JSON.parse(body)) } } },
+  }
+  const main = {
+    scrollTop: 0,
+    scrollHeight: 400,
+    clientHeight: 200,
+    addEventListener: (type, listener) => {
+      listeners[type] = listener
+    },
+  }
+  const document = {
+    addEventListener: (type, listener) => {
+      listeners[type] = listener
+    },
+    querySelector: (selector) => (selector === 'main' ? main : null),
+    querySelectorAll: () => [],
+  }
+  const run = new Function(
+    'window',
+    'document',
+    'requestAnimationFrame',
+    'setTimeout',
+    'ResizeObserver',
+    client_script(),
+  )
+  run(window, document, () => {}, () => {}, undefined)
+  window.__dominux_scroll(120)
+  listeners.scroll()
+  assert.deepEqual(sent, [{ type: 'scroll', top: 60, max: 200 }])
+  window.__dominux_scroll(40)
+  listeners.scroll()
+  assert.equal(sent.length, 2, 'a real position change still reports')
+})

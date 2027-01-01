@@ -37,7 +37,7 @@ export const create_hfp_host = (
 ) => {
   const connections = new Map()
   const invoke = native_invoke(native, 'bt')
-  const default_wait = () => native_wait(native)
+  const default_wait = (events, timeout_ms) => native_wait(native, timeout_ms)
   const close_fd = async (fd) => {
     if (typeof fd !== 'number' || fd < 0) return null
     const result = await invoke('close', fd)

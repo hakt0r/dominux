@@ -117,6 +117,7 @@ const route_call = (server, conn, wire, message, batch, delivered) => {
   if (!server.policy.allow_receive(target, message)) {
     return server.error(conn, message, ERROR_NAMES.AccessDenied, `Rejected receive by ${destination}`)
   }
+  server.track_call(conn, target, message)
   if (deliver(server, target, wire, batch)) delivered.add(target)
   return 1
 }
@@ -130,6 +131,10 @@ const route_reply = (server, conn, wire, message, batch, delivered) => {
   const destination = message.fields.destination
   if (typeof destination !== 'string' || destination === '') return 0
   if (!server.policy.allow_send(conn, message, { known_service: false })) return 0
+  const caller = server.names.resolve_connection(destination)
+  if (caller !== null && Number.isInteger(message.fields.replySerial)) {
+    server.settle_call(conn, caller, message.fields.replySerial)
+  }
   return route_to(server, wire, message, batch, delivered)
 }
 const ROUTES = Object.freeze({

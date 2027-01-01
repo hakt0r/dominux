@@ -1,7 +1,6 @@
 import { bytes_of, bytes_or_null } from './bytes.js'
 import { adler32, crc32 } from './checksum.js'
 const BPP = 4
-const ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
 const BMP_OFFSET = 14 + 108
 const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]
 const BLOCK = 65535
@@ -15,20 +14,11 @@ const valid_icon = (icon) => {
 }
 export const base64_encode = (value) => {
   const bytes = bytes_of(value)
-  const chunks = []
-  for (let at = 0; at < bytes.length; at += 3) {
-    const a = bytes[at]
-    const b = at + 1 < bytes.length ? bytes[at + 1] : 0
-    const c = at + 2 < bytes.length ? bytes[at + 2] : 0
-    const word = (a << 16) | (b << 8) | c
-    chunks.push(
-      ALPHABET[(word >> 18) & 63],
-      ALPHABET[(word >> 12) & 63],
-      at + 1 < bytes.length ? ALPHABET[(word >> 6) & 63] : '=',
-      at + 2 < bytes.length ? ALPHABET[word & 63] : '=',
-    )
+  let binary = ''
+  for (let at = 0; at < bytes.length; at += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(at, at + 0x8000))
   }
-  return chunks.join('')
+  return btoa(binary)
 }
 export const data_uri = (mime, value) => `data:${mime};base64,${base64_encode(value)}`
 const put_u16 = (v, at, value) => v.setUint16(at, value & 0xffff, true)

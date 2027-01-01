@@ -1,10 +1,18 @@
 import { remove } from 'rt:io'
+import { unix } from 'rt:net'
+import { waitAny } from 'rt:os'
 import { notify_socket_path } from './settings.js'
 import { ensure_socket_directory } from './activation.js'
-import * as sock from '../backend/sock.js'
-import { the_error } from '../async.js'
+import { attempt, the_error } from '../async.js'
 export const NOTIFY_MAX_BYTES = 4096, NOTIFY_SOCKET_MODE = 0o600
+const READ_EVENTS = 1 | 8 | 16 | 0x2000
 const decoder = new TextDecoder()
+const bytes_of = (data) => {
+  if (data === null || data === undefined) return new Uint8Array(0)
+  if (typeof data.retain === 'function') return data.retain()
+  if (data instanceof Uint8Array) return data.slice()
+  return new Uint8Array(data)
+}
 export const sanitize_status = (text) => String(text ?? '').replace(/[\r\n]+/g, ' ').slice(0, 1024)
 export const parse_notify = (text) => {
   const fields = {}
@@ -29,28 +37,29 @@ export const bind_notify_socket = async (spec = {}, options = {}) => {
   const mode = spec.mode ?? NOTIFY_SOCKET_MODE,
     dir_error = await ensure_socket_directory(path, { ...options, shared: false })
   if (dir_error instanceof Error) return dir_error
-  const fd = await sock.socket_dgram_unix(options.sock_options ?? {})
-  if (fd instanceof Error) return fd
-  const bound = await sock.bind_dgram_unix(fd, path, mode, options.sock_options ?? {})
-  if (bound instanceof Error) {
-    await sock.close(fd, options.sock_options ?? {})
-    return bound
-  }
-  return { name: spec.name ?? null, path, mode, owned: true, fd }
+  await attempt(() => remove(path))
+  const bound = await attempt(() => unix.dgram.bind({ path }, { mode }))
+  if (bound instanceof Error) return bound
+  return { name: spec.name ?? null, path, mode, owned: true, fd: bound.fd, dgram: bound }
 }
-const read_notify_datagram = async (fd, options = {}) => {
-  const result = await sock.recv_chunk(
-    typeof fd === 'number' ? fd : fd?.fd,
-    options.max_bytes ?? NOTIFY_MAX_BYTES,
-    options.sock_options ?? {},
-  )
-  if (result instanceof Error || result === null) return result
-  return result.eof ? '' : decoder.decode(result.bytes)
+export const next_notify = async (socket, options = {}) => {
+  const dgram = socket?.dgram ?? null
+  if (dgram === null) return null
+  const settings = {}
+  if (options.timeout !== undefined && options.timeout !== null) {
+    settings.timeout = Math.max(0, Math.ceil(Number(options.timeout) || 0))
+  }
+  if (options.signal !== undefined && options.signal !== null) settings.signal = options.signal
+  const message = await attempt(() => dgram.recv(settings))
+  if (message instanceof Error || message === null || message === undefined) return message ?? null
+  const bytes = bytes_of(message.data)
+  return decoder.decode(bytes.subarray(0, options.max_bytes ?? NOTIFY_MAX_BYTES))
 }
 export const drain_notify = async (socket, options = {}) => {
-  const messages = [], fd = typeof socket === 'number' ? socket : socket?.fd
+  const messages = []
+  if (socket?.dgram === null || socket?.dgram === undefined) return messages
   for (;;) {
-    const text = await read_notify_datagram(fd, options)
+    const text = await next_notify(socket, { ...options, timeout: 0 })
     if (text instanceof Error || text === null) break
     messages.push(text)
   }
@@ -59,11 +68,19 @@ export const drain_notify = async (socket, options = {}) => {
 export const poll_notify = async (socket, options = {}) => {
   const fd = typeof socket === 'number' ? socket : socket?.fd
   if (typeof fd !== 'number') return false
-  return (await sock.poll_ready(fd, sock.POLLIN, 0, options.sock_options ?? {})) === true
+  const ms = Number.isFinite(options.timeout_ms) ? Math.max(0, Math.ceil(options.timeout_ms)) : 0
+  const ready = await attempt(() =>
+    waitAny([{ fd, events: READ_EVENTS }], {
+      timeout: ms,
+      ...(options.signal ? { signal: options.signal } : {}),
+    })
+  )
+  return !(ready instanceof Error) && Array.isArray(ready) && ready.length > 0
 }
 export const close_notify_socket = async (socket, options = {}) => {
   if (socket === null || socket === undefined) return null
-  if (typeof socket.fd === 'number') await sock.close(socket.fd, options.sock_options ?? {})
+  if (socket.dgram !== undefined && socket.dgram !== null) await attempt(() => socket.dgram.close())
+  else if (typeof socket.fd === 'number') await attempt(() => unix.closeFd(socket.fd))
   if (socket.owned === true && typeof socket.path === 'string') {
     await Promise.resolve().then(() => (options.remove ?? remove)(socket.path)).catch(the_error)
   }
@@ -72,8 +89,9 @@ export const close_notify_socket = async (socket, options = {}) => {
 export const create_notify_server = async (spec = {}, options = {}) => {
   const socket = await bind_notify_socket(spec, options)
   if (socket instanceof Error) return socket
-  const poll_ms = options.poll_ms ?? 20, on_message = options.on_message ?? (() => null)
-  let timer = null
+  const on_message = options.on_message ?? (() => null)
+  let controller = null
+  let task = null
   let stopped = false
   const handle = (text) => {
     const fields = parse_notify(text)
@@ -86,21 +104,24 @@ export const create_notify_server = async (spec = {}, options = {}) => {
     return messages
   }
   const start = () => {
-    if (timer !== null || stopped) return
-    const tick = async () => {
-      timer = null
-      if (stopped) return
-      await poll()
-      if (!stopped) timer = setTimeout(tick, poll_ms)
-    }
-    timer = setTimeout(tick, poll_ms)
+    if (task !== null || stopped) return
+    controller = new AbortController()
+    const active = controller
+    task = (async () => {
+      while (!stopped && !active.signal.aborted) {
+        const text = await next_notify(socket, { signal: active.signal, max_bytes: options.max_bytes })
+        if (stopped || active.signal.aborted) return
+        if (text instanceof Error || text === null) return
+        handle(text)
+      }
+    })()
   }
   const stop = async () => {
     stopped = true
-    if (timer !== null) {
-      clearTimeout(timer)
-      timer = null
-    }
+    if (controller !== null) controller.abort()
+    const current = task
+    task = null
+    if (current !== null) await attempt(() => current)
     await close_notify_socket(socket, options)
     return null
   }

@@ -179,6 +179,10 @@ export const create_fake_display = ({ host, display }) => {
 
   const connection = (role, options = {}) => {
     const index = state.connections.length
+    const waiters = new Set()
+    const wake = () => {
+      for (const finish of [...waiters]) finish('ready')
+    }
     const conn = {
       role,
       display: state,
@@ -196,6 +200,20 @@ export const create_fake_display = ({ host, display }) => {
       pumped: [],
       closed: false,
       atom: atom_of,
+      wait_event(signal) {
+        if (signal?.aborted === true) return Promise.resolve('aborted')
+        if (conn.pumped.length > 0) return Promise.resolve('ready')
+        return new Promise((resolve) => {
+          const finish = (reason) => {
+            waiters.delete(finish)
+            signal?.removeEventListener?.('abort', on_abort)
+            resolve(reason)
+          }
+          const on_abort = () => finish('aborted')
+          waiters.add(finish)
+          signal?.addEventListener?.('abort', on_abort, { once: true })
+        })
+      },
       async intern_atoms(names) {
         const out = {}
         for (const name of names) out[name] = atom_of(name)
@@ -215,8 +233,10 @@ export const create_fake_display = ({ host, display }) => {
       },
       async close() {
         conn.closed = true
+        wake()
         return null
       },
+      wake,
     }
     state.connections.push(conn)
     return conn
@@ -246,6 +266,7 @@ export const create_fake_display = ({ host, display }) => {
     setup_source_window,
     push_event(conn, event) {
       conn.pumped.push(event)
+      conn.wake()
     },
     atom_id(name) {
       return state.atoms.get(name) ?? 0

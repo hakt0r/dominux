@@ -3,7 +3,7 @@ import { attempt, noop, the_error } from '../async.js'
 import { authenticate } from './auth.js'
 import { parse_address } from './address.js'
 import { build_message, message_length, parse_message } from './message.js'
-import { concat_bytes, open_socket, sleep_ms } from './socket.js'
+import { concat_bytes, open_socket } from './socket.js'
 export const BUS_DESTINATION = 'org.freedesktop.DBus'
 export const BUS_PATH = '/org/freedesktop/DBus'
 export const BUS_INTERFACE = 'org.freedesktop.DBus'
@@ -178,7 +178,6 @@ export const clock_of = (setup) => {
     now: setup.now ?? (typeof clock?.now === 'function' ? () => clock.now() : () => Date.now()),
     setTimeout: (fn, ms) => (typeof clock?.setTimeout === 'function' ? clock.setTimeout(fn, ms) : setTimeout(fn, ms)),
     clearTimeout: (id) => (typeof clock?.clearTimeout === 'function' ? clock.clearTimeout(id) : clearTimeout(id)),
-    sleep: setup.sleep ?? sleep_ms,
   }
 }
 export const create_rule_handler = (rules, send_fields) => {

@@ -399,5 +399,6 @@ void dx_push_message(const char *text)
     memcpy(dx_slots[index], text, length);
     dx_slots[index][length] = '\0';
     dx_slot_count += 1;
+    dx_event_fd_signal();
     pthread_mutex_unlock(&dx_lock);
 }

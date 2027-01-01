@@ -11,6 +11,8 @@ import * as sock from '../src/backend/sock.js'
 const WORKER = new URL('./fixtures/service/activation-worker.js', import.meta.url).pathname
 const CLI_ENTRY = new URL('../tools/dominux.js', import.meta.url).pathname
 const SHIM = new URL('../native/libdominux.so', import.meta.url).pathname
+const EXE_MODULES = `${execPath().replace(/\/[^/]*$/, '')}/modules`
+const FULL_MODULES = await stat(EXE_MODULES).catch(() => null) === null ? {} : { JSREX_MODULES: EXE_MODULES }
 const temp_dir = (label) => `/tmp/dom-i-${label}-${Date.now()}-${Math.floor(Math.random() * 1000)}`
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
@@ -83,7 +85,7 @@ await test('a supervisor binds the listener and notify socket, hands fd 3 to a r
     const supervisor = create_supervisor(plan, {
       roots,
       session_id: 'integ',
-      base_env: { DOMINUX_SHIM: SHIM },
+      base_env: { DOMINUX_SHIM: SHIM, ...FULL_MODULES },
       sweep: false,
       control: false,
       poll_interval_ms: 10,
@@ -144,7 +146,7 @@ await test('an on-demand listener starts the worker only on the first connection
     const supervisor = create_supervisor(plan, {
       roots,
       session_id: 'ond',
-      base_env: { DOMINUX_SHIM: SHIM },
+      base_env: { DOMINUX_SHIM: SHIM, ...FULL_MODULES },
       sweep: false,
       control: false,
       poll_interval_ms: 10,
@@ -210,7 +212,7 @@ await test('the builtin worker rt:systemd.notify reaches the supervisor notify d
     const supervisor = create_supervisor(plan, {
       roots,
       session_id: 'builtin',
-      base_env: { DOMINUX_SHIM: SHIM },
+      base_env: { DOMINUX_SHIM: SHIM, ...FULL_MODULES },
       sweep: false,
       control: false,
       poll_interval_ms: 10,

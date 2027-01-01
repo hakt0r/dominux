@@ -21,7 +21,7 @@ import { create_media_thread } from './media_thread.js'
 import { attempt, noop } from '../../../async.js'
 import { EMPTY } from '../../bytes.js'
 import { normalize_address } from '../../address.js'
-import { sleep } from '../native.js'
+import { channel_wait } from '../native.js'
 const remote_sep_type = (role) => (role === 'sink' ? SEP_TYPE.SOURCE : SEP_TYPE.SINK)
 const codec_capability = (config) =>
   encode_sbc_codec_capability({
@@ -81,7 +81,7 @@ export const create_a2dp_host = (
     media = null,
     now = Date.now,
     timeout_ms = 5000,
-    wait = () => sleep(1),
+    wait = null,
     security_level = DXBT.SECURITY_MEDIUM,
     sbc_backend = 'own',
     sbc_load = undefined,
@@ -110,7 +110,7 @@ export const create_a2dp_host = (
       wait,
       security_level,
     })
-  const await_result = async (promise, client) => {
+  const await_result = async (promise, client, pause = wait) => {
     if (client === null || typeof client.tick !== 'function') return promise
     let settled = false
     let value = null
@@ -119,6 +119,7 @@ export const create_a2dp_host = (
       value = result
     })
     const deadline = Date.now() + Math.max(50, timeout_ms)
+    const wait_fn = typeof pause === 'function' ? pause : () => null
     while (!settled && Date.now() < deadline) {
       await Promise.resolve()
       if (settled) break
@@ -128,7 +129,7 @@ export const create_a2dp_host = (
         await Promise.resolve()
         break
       }
-      await wait()
+      await wait_fn(Math.max(1, deadline - Date.now()))
     }
     if (!settled) {
       await client.tick(now() + timeout_ms)
@@ -161,21 +162,22 @@ export const create_a2dp_host = (
       purpose: 'signaling',
     })
     if (channel instanceof Error) return channel
-    const client = create_avdtp_client({ channel, now, timeout_ms, wait })
+    const pause = typeof wait === 'function' ? wait : channel_wait(channel)
+    const client = create_avdtp_client({ channel, now, timeout_ms, wait: pause })
     const fail = async (error) => {
       await attempt(() => client.close()).catch(noop)
       return error
     }
     let stream_channel = null
     try {
-      const seps = await await_result(client.discover(), client)
+      const seps = await await_result(client.discover(), client, pause)
       if (seps instanceof Error) return fail(seps)
       const wanted = remote_sep_type(role)
       const remote = seps.find((sep) => sep.type === wanted && sep.media_type === MEDIA_TYPE.AUDIO)
       if (remote === undefined) {
         return fail(new Error(`a2dp: no remote ${wanted === SEP_TYPE.SINK ? 'sink' : 'source'} SEP`))
       }
-      const remote_caps = await await_result(client.get_capabilities(remote.seid, { all: true }), client)
+      const remote_caps = await await_result(client.get_capabilities(remote.seid, { all: true }), client, pause)
       if (remote_caps instanceof Error) return fail(remote_caps)
       const codec_entry = find_capability(remote_caps, SERVICE_CATEGORY.MEDIA_CODEC)
       if (codec_entry === null) return fail(new Error('a2dp: remote codec capability missing'))
@@ -190,6 +192,7 @@ export const create_a2dp_host = (
       const configured = await await_result(
         client.set_configuration({ acp_seid: remote.seid, int_seid: local_seid, capabilities: chosen }),
         client,
+        pause,
       )
       if (configured instanceof Error) return fail(configured)
       stream_channel = await open_client_channel({
@@ -199,9 +202,9 @@ export const create_a2dp_host = (
         purpose: 'stream',
       })
       if (stream_channel instanceof Error) return fail(stream_channel)
-      const opened = await await_result(client.open(remote.seid), client)
+      const opened = await await_result(client.open(remote.seid), client, pause)
       if (opened instanceof Error) return fail(opened)
-      const started = await await_result(client.start(remote.seid), client)
+      const started = await await_result(client.start(remote.seid), client, pause)
       if (started instanceof Error) return fail(started)
       const endpoint = await create_sound_endpoint({
         sound,
@@ -245,7 +248,7 @@ export const create_a2dp_host = (
         connected_at: now(),
         state: STREAM_STATE.STREAMING,
         suspend: async () => {
-          const result = await await_result(client.suspend(remote.seid), client)
+          const result = await await_result(client.suspend(remote.seid), client, pause)
           if (result instanceof Error) return result
           thread.suspend()
           connection.state = STREAM_STATE.OPEN
@@ -255,7 +258,7 @@ export const create_a2dp_host = (
           return null
         },
         resume: async () => {
-          const result = await await_result(client.start(remote.seid), client)
+          const result = await await_result(client.start(remote.seid), client, pause)
           if (result instanceof Error) {
             return result
           }

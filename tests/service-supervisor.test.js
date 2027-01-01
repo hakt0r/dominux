@@ -137,6 +137,7 @@ await test('notify readiness times out to failed readiness-timeout', async () =>
 
 await test('socket readiness probes the resolved runtime path and activates', async () => {
   const seen = []
+  let onChange = null
   const ctx = harness([{ name: 'dbus', ready: 'socket', sockets: [{ name: 'bus', path: 'bus' }] }], {
     supervisor: {
       probe: {
@@ -144,13 +145,18 @@ await test('socket readiness probes the resolved runtime path and activates', as
           seen.push(path)
           return seen.length >= 2
         },
+        watch: (entry, context) => {
+          onChange = context.onChange
+          return () => {}
+        },
       },
     },
   })
   const starting = ctx.supervisor.start()
   await until(() => seen.length >= 1)
   assert.equal(seen[0], `${ROOTS.runtime}/bus`)
-  await ctx.clock.advance(100)
+  await until(() => onChange !== null)
+  onChange()
   const result = await starting
   assert.equal(result.ok, true, JSON.stringify(result))
   assert.equal(ctx.supervisor.records().dbus.active, 'active')
@@ -270,6 +276,7 @@ await test('attach passes sweep:false and never sweeps the cgroup', async () => 
 
 await test('dbus-name readiness activates when the probe reports ownership', async () => {
   const seen = []
+  let onChange = null
   const ctx = harness([{
     name: 'notify',
     ready: 'dbus-name',
@@ -282,12 +289,17 @@ await test('dbus-name readiness activates when the probe reports ownership', asy
           seen.push([name, bus])
           return seen.length >= 2
         },
+        watch: (entry, context) => {
+          onChange = context.onChange
+          return () => {}
+        },
       },
     },
   })
   const starting = ctx.supervisor.start()
   await until(() => seen.length >= 1)
-  await ctx.clock.advance(100)
+  await until(() => onChange !== null)
+  onChange()
   const result = await starting
   assert.equal(result.ok, true, JSON.stringify(result))
   assert.deepEqual(seen[0], ['org.freedesktop.Notifications', 'system'])

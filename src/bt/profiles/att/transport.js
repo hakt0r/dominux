@@ -1,5 +1,6 @@
+import { FD } from 'rt:os'
 import { attempt } from '../../../async.js'
-import { is_again, sleep } from '../native.js'
+import { is_again, wait_fd } from '../native.js'
 import { ATT_MTU_DEFAULT, ATT_MTU_MAX, ATT_MTU_MIN, is_att_event } from './constants.js'
 import { as_bytes, concat, EMPTY } from '../../bytes.js'
 import { decode_prefix, is_variable_op } from './decode.js'
@@ -11,10 +12,11 @@ export const create_att_transport = (
     mtu = ATT_MTU_DEFAULT,
     now = Date.now,
     timeout_ms = 5000,
-    wait = () => sleep(1),
+    wait = null,
     recv_size = 1024,
   } = {},
 ) => {
+  const pause = typeof wait === 'function' ? wait : wait_fd(fd, 10)
   let pending = EMPTY
   let current_mtu = mtu
   let handler = null
@@ -43,7 +45,7 @@ export const create_att_transport = (
       const result = await call('send', fd, bytes.subarray(sent))
       if (result instanceof Error) {
         if (is_again(result)) {
-          await wait()
+          await pause(FD.WRITABLE, Math.max(1, deadline - now()))
           continue
         }
         return result
@@ -107,7 +109,7 @@ export const create_att_transport = (
       const chunk = await read_chunk(deadline)
       if (chunk instanceof Error) {
         if (is_again(chunk)) {
-          await wait()
+          await pause(FD.READABLE, Math.max(1, deadline - now()))
           continue
         }
         return chunk

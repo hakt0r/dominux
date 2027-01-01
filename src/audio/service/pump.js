@@ -82,15 +82,16 @@ const pump_record = async (service, stream, session, counts) => {
   if (stream.corked) return
   const fragsize = stream.buffer_attr.fragsize ?? 0
   if (!Number.isInteger(fragsize) || fragsize <= 0) return
+  const interval = record_interval_ms(stream)
+  if (interval <= 0) return
   const now = service.now()
   const due = Number.isFinite(stream.next_pull_ms) ? stream.next_pull_ms : 0
   if (now < due) return
   const pulled = await attempt(() => service.engine.stream_pull(stream.engine_id, fragsize))
+  stream.next_pull_ms = now + interval
   if (pulled instanceof Error || !(pulled instanceof Uint8Array) || pulled.length === 0) return
   const failure = session.queue_frame({ channel: stream.channel, offset: 0, flags: 0, payload: pulled })
   if (failure instanceof Error) return
-  const interval = record_interval_ms(stream)
-  stream.next_pull_ms = interval > 0 ? now + interval : 0
   stream.write_index = (stream.write_index ?? 0) + pulled.length
   counts.frames += 1
 }

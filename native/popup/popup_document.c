@@ -204,9 +204,14 @@ void dx_document_load(const char *html, int width, int height, int quiet, int sn
 {
     char *copy;
     int same;
+    int reusable;
 
     if (html == NULL) return;
     same = dx_document_is(html, width, height);
+    /* The resident WebView already holds this exact document at this layout;
+       reloading it on cache adoption reloads WebKit and can publish a second,
+       unnecessary snapshot. Only the sequence metadata changed. */
+    reusable = same && quiet && !snapshot && dx_view != NULL && dx_load_done && dx_offscreen_fits(width, height);
     dx_reload_pending = 0;
     dx_fit_offscreen(width, height);
     if (!same) dx_surface_clear();
@@ -232,7 +237,10 @@ void dx_document_load(const char *html, int width, int height, int quiet, int sn
         dx_show_timer_arm();
         if (dx_trace()) g_printerr("dxpopup: LOAD seq=%u %dx%d pending=1\n", dx_document_seq, width, height);
     }
-    dx_load_html_mode(html, snapshot);
+    if (reusable && dx_trace())
+        g_printerr("dxpopup: LOAD reused seq=%u %dx%d\n", dx_document_seq, width, height);
+    else
+        dx_load_html_mode(html, snapshot);
     if (!quiet) dx_request_focus();
 }
 

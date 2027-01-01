@@ -1,14 +1,28 @@
-import { attempt, attempt_or } from '../../async.js'
+import { readFile, remove } from 'rt:io'
+import { unix } from 'rt:net'
+import { attempt } from '../../async.js'
 import { has_functions } from '../guards.js'
 const PROT_RW = 3
 const MAP_SHARED = 1
+const NOTIFY_MODE = 0o600
+const NOTIFY_TIMEOUT_MS = 5000
 const is_size = (value) => Number.isInteger(value) && value > 0 && value <= 64 * 1024 * 1024
 const MEM_FUNCS = ['memfd_create', 'mmap', 'munmap', 'close', 'ptr_offset', 'read_bytes', 'write_bytes']
-const NOTIFY_FUNCS = ['socket_dgram_unix', 'bind_dgram_unix', 'send_dgram_unix', 'alloc', 'free', 'write_bytes']
+let abstract_counter = 0
 const runtime_dir_from_path = (path) => {
   if (typeof path !== 'string' || path === '') return '/tmp'
   const cut = path.lastIndexOf('/')
   return cut <= 0 ? '/tmp' : path.slice(0, cut)
+}
+const self_pid = async () => {
+  const text = await attempt(() => readFile('/proc/self/stat', { encoding: 'utf8' }))
+  if (text instanceof Error) return 0
+  return Number.parseInt(String(text).split(' ')[0], 10) || 0
+}
+const signal_bytes = (value) => {
+  const bytes = new Uint8Array(8)
+  new DataView(bytes.buffer).setBigUint64(0, BigInt.asUintN(64, BigInt(Math.trunc(value))), true)
+  return bytes
 }
 export const create_pw_memory = (options = {}) => {
   const shim = options.shim ?? null
@@ -99,74 +113,42 @@ export const create_pw_memory = (options = {}) => {
   }
 }
 export const create_pw_notify = async (options = {}) => {
-  const shim = options.shim ?? null
   const base = runtime_dir_from_path(options.path)
   const counter = Number.isInteger(options.counter) ? options.counter : Math.floor(Math.random() * 100000)
-  if (!has_functions(shim, NOTIFY_FUNCS)) {
-    const record = {
-      kind: 'fake',
-      fd: Number.isInteger(options.fake_fd) ? options.fake_fd : 2000 + counter,
-      path: null,
-      signals: 0,
-      closed: false,
-      async signal() {
-        if (record.closed) return new Error('pw notify: closed')
-        record.signals += 1
-        if (typeof options.on_signal === 'function') await attempt(() => options.on_signal(record))
-        return null
-      },
-      async close() {
-        record.closed = true
-        return null
-      },
-    }
-    return record
-  }
-  const pid = await attempt_or(() => shim.getpid(), 0)
+  const pid = await self_pid()
   const path = `${base}/.dominux-pw-${pid}-${counter}`
-  const fd = await attempt(() => shim.socket_dgram_unix())
-  if (fd instanceof Error || !Number.isInteger(fd) || fd < 0) return new Error('pw notify: datagram socket failed')
-  const bound = await attempt(() => shim.bind_dgram_unix(fd, path, 0o600))
-  if (bound instanceof Error || bound < 0) {
-    await attempt(() => shim.close(fd))
-    return new Error('pw notify: bind failed')
-  }
-  const sender = await attempt(() => shim.socket_dgram_unix())
-  if (sender instanceof Error || !Number.isInteger(sender) || sender < 0) {
-    await attempt(() => shim.close(fd))
+  abstract_counter += 1
+  const sender_name = `dominux-pw-sender-${pid}-${counter}-${abstract_counter}`
+  await attempt(() => remove(path))
+  const bound = await attempt(() => unix.dgram.bind({ path }, { mode: NOTIFY_MODE }))
+  if (bound instanceof Error) return new Error('pw notify: bind failed')
+  const sender = await attempt(() => unix.dgram.bind({ abstract: sender_name }))
+  if (sender instanceof Error) {
+    await attempt(() => bound.close())
     return new Error('pw notify: sender socket failed')
   }
-  const signal_bytes = (value) => {
-    const bytes = new Uint8Array(8)
-    new DataView(bytes.buffer).setBigUint64(0, BigInt.asUintN(64, BigInt(Math.trunc(value))), true)
-    return bytes
-  }
   const record = {
-    kind: 'shim',
-    fd,
-    sender,
+    kind: 'dgram',
+    fd: bound.fd,
+    sender_fd: sender.fd,
     path,
     signals: 0,
     closed: false,
     async signal(value = 1) {
       if (record.closed) return new Error('pw notify: closed')
-      const pointer = await attempt(() => shim.alloc(8))
-      if (pointer instanceof Error) return pointer
-      const written = await attempt(() => shim.write_bytes(pointer, signal_bytes(value)))
-      const sent = written instanceof Error
-        ? written
-        : await attempt(() => shim.send_dgram_unix(sender, path, pointer, 8))
-      await attempt(() => shim.free(pointer))
+      const bytes = signal_bytes(value)
+      const sent = await attempt(() => sender.send(bytes, { path }, { timeout: NOTIFY_TIMEOUT_MS }))
       if (sent instanceof Error) return sent
-      if (sent !== 8) return new Error('pw notify: short datagram write')
+      if (Number(sent) !== bytes.length) return new Error('pw notify: short datagram write')
       record.signals += 1
       return null
     },
     async close() {
       if (record.closed) return null
       record.closed = true
-      await attempt(() => shim.close(sender))
-      await attempt(() => shim.close(fd))
+      await attempt(() => sender.close())
+      await attempt(() => bound.close())
+      await attempt(() => remove(path))
       return null
     },
   }

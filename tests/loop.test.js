@@ -86,28 +86,25 @@ const quiet_log = () => {
   return { warnings, log: { warn: (scope, message, extra) => warnings.push(extra) } }
 }
 
-const sending_shim = (written, closed = []) => ({
-  write_bytes: async () => {},
-  send: async (fd, buffer, count) => written(count),
-  send_fds: async () => 0,
-  close: async (fd) => {
-    closed.push(fd)
-    return 0
-  },
-  alloc: async () => 0,
+const sending_socket = (written) => ({
+  sendmsg: async (bytes) => written(bytes.length),
+  close: async () => 0,
 })
 
-const flush = (client, shim, log, until) => flush_client({}, shim, client, new Uint8Array(CHUNK), log, until)
+const flush = (client, socket, log, until, closer = async () => {}) => {
+  client.socket = socket
+  return flush_client({}, client, log, until, closer)
+}
 
 await test('a large reply is flushed in bounded slices instead of one tick', async () => {
   const client = client_of(5, 4 * BUDGET)
   const { log } = quiet_log()
-  await flush(client, sending_shim((count) => count), log)
+  await flush(client, sending_socket((count) => count), log)
   assert.equal(4 * BUDGET - client.pending.length, BUDGET, 'one tick sends at most one budget')
   assert.ok(client.pending.length > 0, 'the remainder waits for the next POLLOUT')
   let calls = 0
   while (client.pending.length > 0 && calls < 10) {
-    await flush(client, sending_shim((count) => count), log)
+    await flush(client, sending_socket((count) => count), log)
     calls += 1
   }
   assert.equal(client.pending.length, 0, 'the reply still drains across ticks')
@@ -118,11 +115,11 @@ await test('a spent tick budget still lets each client send one slice', async ()
   const client = client_of(5, 4 * BUDGET)
   const { log } = quiet_log()
   let writes = 0
-  const shim = sending_shim((count) => {
+  const socket = sending_socket((count) => {
     writes += 1
     return count
   })
-  await flush(client, shim, log, Date.now() - 1)
+  await flush(client, socket, log, Date.now() - 1)
   assert.equal(writes, 1, 'one 64 KiB slice keeps every client moving')
   assert.equal(4 * BUDGET - client.pending.length, CHUNK, 'the rest waits for the next POLLOUT')
   assert.equal(client.closed, false, 'a client that is merely behind is not a stalled one')
@@ -132,7 +129,7 @@ await test('a client that accepts no bytes past the stall window is closed', asy
   const client = client_of(5, 1024)
   client.stalledSince = Date.now() - 11000
   const { warnings, log } = quiet_log()
-  await flush(client, sending_shim(() => 0), log)
+  await flush(client, sending_socket(() => 0), log)
   assert.equal(client.closed, true, 'the stalled client is reaped')
   assert.equal(client.pending.length, 0, 'its output is dropped')
   assert.equal(warnings.length, 1, 'the stall is logged once')
@@ -142,7 +139,7 @@ await test('a client with no output leaves the stall timer clear', async () => {
   const client = client_of(5)
   client.stalledSince = 1
   const { log } = quiet_log()
-  await flush(client, sending_shim((count) => count), log)
+  await flush(client, sending_socket((count) => count), log)
   assert.equal(client.stalledSince, 0)
 })
 
@@ -153,7 +150,9 @@ await test('a stalled client closes its queued reply fds and claimed request fds
   client.stalledSince = Date.now() - 11000
   const closed = []
   const { log } = quiet_log()
-  await flush(client, sending_shim(() => 0, closed), log)
+  await flush(client, sending_socket(() => 0), log, Infinity, async (fd) => {
+    closed.push(fd)
+  })
   assert.equal(client.closed, true, 'the stalled client is reaped')
   assert.deepEqual(closed.sort((a, b) => a - b), [21, 22], 'both descriptor queues are closed')
   assert.equal(client.outFds.length, 0, 'the reply fd queue is cleared')
@@ -162,20 +161,15 @@ await test('a stalled client closes its queued reply fds and claimed request fds
 
 await test('reaping a closed client closes its socket and descriptor queues', async () => {
   const closed = []
-  const shim = {
-    close: async (fd) => {
-      closed.push(fd)
-      return 0
-    },
-  }
   const log = { debug: () => {}, warn: () => {} }
   const state = create_state({ width: 64, height: 64 })
   state.backend = { headless: true }
   const client = create_client(state, 9, 'test')
+  client.socket = { close: async () => closed.push(9) }
   client.closed = true
   client.outFds = [31]
   client.fds = [32]
-  await reap(state, shim, log)
+  await reap(state, log, { close_fd: async (fd) => closed.push(fd) })
   assert.deepEqual(closed.sort((a, b) => a - b), [9, 31, 32], 'socket, reply fds and claimed fds close')
   assert.equal(state.clients.includes(client), false, 'the client is removed')
 })
@@ -185,6 +179,7 @@ const pixmap_client = (state) => {
   const released = []
   state.backend = { headless: true, renderer: { free_image: (image) => freed.push(image) } }
   const client = create_client(state, 9, 'test')
+  client.socket = { close: async () => 0 }
   const id = client.base | 0x100
   const image = { width: 2, height: 2 }
   state.resources.set(id, {
@@ -206,7 +201,7 @@ await test('reaping a closed client frees its pixmap image and release hook', as
   const state = create_state({ width: 64, height: 64 })
   const { client, id, image, freed, released } = pixmap_client(state)
   client.closed = true
-  await reap(state, { close: async () => 0 }, { debug: () => {}, warn: () => {} })
+  await reap(state, { debug: () => {}, warn: () => {} })
   assert.deepEqual(freed, [image], 'the cached pixmap image is released to the renderer')
   assert.deepEqual(released, [id], 'the pixmap release hook still runs')
   assert.equal(state.resources.has(id), false, 'the pixmap resource is removed')

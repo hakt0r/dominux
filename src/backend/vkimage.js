@@ -1,3 +1,4 @@
+import { dupFd } from 'rt:io'
 import { load_shim, NULL, read_bytes } from './shim.js'
 import { as_minus_one, the_error, the_null } from '../async.js'
 import * as V from './vkstructs.js'
@@ -186,7 +187,7 @@ export const import_dmabuf = async (
   const explicitLayout = modifierTiling && (options.explicitLayout ?? modifierValue === 0n)
   const missing = external_memory_ready(ctx, modifierTiling)
   if (missing !== null) return missing
-  const shim = await load_shim(), source_fd = await Promise.resolve().then(() => shim.dup(fd)).catch(as_minus_one)
+  const shim = await load_shim(), source_fd = await Promise.resolve().then(() => dupFd(fd)).catch(as_minus_one)
   if (!(source_fd >= 0)) return new Error('dominux: cannot duplicate the dmabuf descriptor')
   const usage = options.usage ?? IMPORT_USAGE
   const tiling = modifierTiling ? IMAGE_TILING_DRM_MODIFIER : (options.tiling ?? IMAGE_TILING_LINEAR)

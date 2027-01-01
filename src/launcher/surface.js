@@ -1,5 +1,5 @@
-import { expect_block } from 'rt:os'
 import { connect } from 'rt:x11'
+import { FD, waitAny } from 'rt:os'
 import {
   change_window_attributes,
   concat,
@@ -25,14 +25,22 @@ import {
   unmap_window,
 } from 'rt:x11/wire.js'
 import { pixel_of, visual_for_depth } from '../bar/x11.js'
-import { load_shim } from '../backend/shim.js'
 import { create_frames } from '../x11p/frames.js'
 import { hotkey_requests, is_toggle_key, ungrab_key } from './hotkey.js'
 import { create_key_translator } from './keymap.js'
 import { as_false, as_true, the_error, the_null } from '../async.js'
 const FIRST_KEYCODE = 8, KEYCODE_COUNT = 248, FALLBACK_BACKGROUND = '#08080f', ARGB_DEPTH = 32, COLORMAP_ID = 2
 const BLANK_CURSOR_OFFSET = 0x0f0000, CREATE_PIXMAP = 53, CREATE_CURSOR = 93, FREE_CURSOR = 95, FREE_GC = 60
-const FREE_PIXMAP = 54
+const FREE_PIXMAP = 54, READ_EVENTS = FD.READABLE | FD.HANGUP | FD.ERROR
+const wait_events = async (connection, ms, options = {}) => {
+  const fd = Number(connection?.fd)
+  if (!Number.isInteger(fd) || fd < 0) return typeof connection?.wait === 'function' ? connection.wait(ms) : false
+  const settings = {}
+  if (ms !== undefined && ms !== null && Number.isFinite(Number(ms))) settings.timeout = Math.max(0, Math.ceil(Number(ms)))
+  if (options.signal !== undefined && options.signal !== null) settings.signal = options.signal
+  const ready = await waitAny([{ fd, events: READ_EVENTS }], settings).catch(the_error)
+  return Array.isArray(ready) && ready.length > 0
+}
 export const open_surface = async (
   {
     socket,
@@ -41,13 +49,11 @@ export const open_surface = async (
     title = 'dominux launcher',
     background = FALLBACK_BACKGROUND,
     visible = true,
-    shim = null,
     connect_of = connect,
     frames = null,
   },
 ) => {
-  const library = shim ?? await load_shim(),
-    connection = await connect_of({ socket, shim: library }),
+  const connection = await connect_of({ socket }),
     { screen } = connection
   const window = connection.id_base | 1, colormap = connection.id_base | COLORMAP_ID,
     x = Math.max(0, Math.floor((screen.width - width) / 2)),
@@ -115,20 +121,26 @@ export const open_surface = async (
       change_window_attributes(window, CW_OVERRIDE_REDIRECT, [1]),
       select_input(window, EVENT_MASK.KEY_PRESS | EVENT_MASK.EXPOSURE),
       ...(visible ? [map_window(window), configure_window(window, { stack_mode: 0 })] : []),
+      ...blank_cursor_packets(),
     ]),
   )
-  await canvas.warm().catch(the_error)
+  blank_cursor = blank.cursor
   let mapping = null, hotkey = null
   const translator = create_key_translator()
   const first_keycode = connection.min_keycode ?? FIRST_KEYCODE
   const last_keycode = connection.max_keycode ?? (FIRST_KEYCODE + KEYCODE_COUNT - 1)
   const keycode_count = Math.max(1, Math.min(KEYCODE_COUNT, last_keycode - first_keycode + 1))
-  const keymap = async () => {
-    if (mapping !== null) return mapping
-    const reply = await connection.roundtrip(get_keyboard_mapping(first_keycode, keycode_count))
+  const keymap_request = () => connection.roundtrip(get_keyboard_mapping(first_keycode, keycode_count))
+  const remember_keymap = (reply) => {
     mapping = { first: first_keycode, ...keyboard_mapping(reply) }
     return mapping
   }
+  const keymap = async () => {
+    if (mapping !== null) return mapping
+    return remember_keymap(await keymap_request())
+  }
+  const eager_keymap = keymap_request().then(remember_keymap, the_null)
+  await Promise.all([canvas.warm().catch(the_error), eager_keymap])
   const hotkey_packets_for = (bound, build) => {
     const packets = []
     for (const keycode of bound.keycodes) {
@@ -251,9 +263,7 @@ export const open_surface = async (
       return connection.close()
     },
     alive: () => connection.alive(),
-    wait: (ms) => {
-      expect_block(ms + 5)
-      return connection.wait(ms)
-    },
+    fd: connection.fd,
+    wait: (ms, options) => wait_events(connection, ms, options),
   }
 }

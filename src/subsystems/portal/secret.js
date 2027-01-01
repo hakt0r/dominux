@@ -1,7 +1,8 @@
 export const SECRET_SERVICE = 'org.freedesktop.secrets'
 export const SECRET_BACKEND_INTERFACE = 'org.freedesktop.impl.portal.Secret'
 export const SECRET_BACKEND_PATH = '/org/freedesktop/portal/desktop'
-export const SECRET_TIMEOUT_MS = 30_000
+// RetrieveSecret can sit behind gnome-keyring's unlock prompt, so the cap must cover a human typing a password.
+export const SECRET_TIMEOUT_MS = 120_000
 const body_of = (result) => {
   if (Array.isArray(result)) return result
   return Array.isArray(result?.body) ? result.body : null

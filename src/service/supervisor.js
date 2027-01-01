@@ -27,7 +27,7 @@ import { create_poll_runtime } from './supervisor-poll.js'
 import { create_control_runtime, create_manager_runtime } from './supervisor-endpoints.js'
 import { create_exit_handler } from './supervisor-exit.js'
 import { create_lifecycle } from './supervisor-lifecycle.js'
-const READY_POLL_MS = 100, KILL_SETTLE_MS = 2000, SERVICE_POLL_MS = 20
+const KILL_SETTLE_MS = 2000
 export { result_code }
 export const create_supervisor = (plan, options = {}) => {
   const clock = options.clock ?? real_clock,
@@ -61,19 +61,30 @@ export const create_supervisor = (plan, options = {}) => {
     connect: options.dbus_connect,
     env: options.dbus_env,
   })
+  const watch_probe = (entry, context) => {
+    if (typeof custom_probe.watch === 'function') return custom_probe.watch(entry, context)
+    const ready = entry.definition.ready
+    if (
+      dbus_probe !== null && typeof dbus_probe.watch_name === 'function' &&
+      (ready === 'dbus-name' || (typeof ready === 'string' && ready.startsWith('dbus-name:')))
+    ) {
+      return dbus_probe.watch_name(context.name, context.bus ?? 'session', context.onChange)
+    }
+    return default_probe.watch(entry, context)
+  }
   const probe = {
     ...default_probe,
     ...custom_probe,
     ...(dbus_probe === null ? {} : { dbus_name: dbus_probe.dbus_name }),
+    watch: watch_probe,
   }
-  const coordinator_log = options.coordinator_log ?? null, probe_interval = options.probe_interval_ms ?? READY_POLL_MS
-  const poll_interval = options.poll_interval_ms ?? SERVICE_POLL_MS
+  const coordinator_log = options.coordinator_log ?? null
   const resolve_env = options.resolve_env ??
     ((unit) => ({
       env: service_environment(unit.definition, roots, { session_id: session, base_env }),
       unset: options.base_unset ?? [],
     }))
-  const ready_context = { clock, probe, roots, probe_interval },
+  const ready_context = { clock, probe, roots },
     order = Array.isArray(plan?.order) ? [...plan.order] : [],
     plan_units = plan?.units ?? {}
   const required_names = required_names_of(plan_units),
@@ -239,10 +250,8 @@ export const create_supervisor = (plan, options = {}) => {
   }
   const notify = (name, text) => apply_notify(entries.get(name), text)
   const poll = create_poll_runtime({
-    clock,
     entries,
     options,
-    poll_interval,
     is_stopping: () => stopping,
     get_manager: () => manager_runtime.current(),
     apply_notify,
@@ -259,7 +268,7 @@ export const create_supervisor = (plan, options = {}) => {
     on_attached: () => schedule_poll(),
   })
   const stop_all = async () => {
-    stop_poll_loop()
+    await stop_poll_loop()
     await manager_runtime.stop()
     if (dbus_probe !== null) await Promise.resolve().then(() => dbus_probe.close()).catch(the_error)
     for (const name of [...order].reverse()) {

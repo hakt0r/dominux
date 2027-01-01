@@ -1,4 +1,5 @@
 import { DXBT, open_bt_backend } from '../backend/bt.js'
+import { FD, waitAny } from 'rt:os'
 import { attempt } from '../async.js'
 export { BT_ABI_VERSION, BT_LIBRARY, BT_SYMBOLS, candidate_libraries, DXBT, open_bt_backend } from '../backend/bt.js'
 const call = (fn) => (typeof fn === 'function' ? attempt(fn) : Promise.resolve(undefined))
@@ -17,9 +18,20 @@ export const open_mgmt_transport = async ({ open_backend = null, now = Date.now 
     return opened
   }
   const handlers = new Set()
+  const mgmt_fd = Number.isInteger(opened) && opened >= 0 ? opened : null
+  const READ_EVENTS = FD.READABLE | FD.ERROR | FD.HANGUP | FD.PEER_HANGUP
   const transport = {
     backend,
     now,
+    fd: mgmt_fd,
+    async wait(timeout_ms = null, signal = null) {
+      if (mgmt_fd === null) return false
+      const settings = {}
+      if (Number.isFinite(timeout_ms) && timeout_ms >= 0) settings.timeout = Math.max(0, Math.ceil(timeout_ms))
+      if (signal !== null && signal !== undefined) settings.signal = signal
+      const ready = await call(() => waitAny([{ fd: mgmt_fd, events: READ_EVENTS }], settings))
+      return Array.isArray(ready) && ready.length > 0
+    },
     async send(frame) {
       const reply = await call(() => backend.mgmt_send(frame))
       return reply instanceof Error ? reply : undefined

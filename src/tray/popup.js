@@ -1,8 +1,11 @@
+import { FD, waitFd } from 'rt:os'
 import { the_error } from '../async.js'
 import { load_shim } from '../backend/shim.js'
 import { create_frame_pipe } from './frames.js'
 import { mark, now } from './timing.js'
 const POLL_CAPACITY = 8192
+const NO_FD = -1
+const READ_EVENTS = FD.READABLE | FD.HANGUP | FD.ERROR
 const UNMATCHED_LIMIT = 3
 const decoder = new TextDecoder()
 const parse_json = (text) => {
@@ -29,6 +32,34 @@ let loading = null
 const open_shim = async () => {
   const shim = await load_shim()
   return { shim, buffer: await shim.alloc(POLL_CAPACITY) }
+}
+const fd_of = async (native) => {
+  const reader = native.event_fd ?? native.fd ?? native.popup_event_fd ?? native.popup_fd ?? null
+  if (reader === null || reader === undefined) return NO_FD
+  const value = typeof reader === 'function'
+    ? await Promise.resolve().then(() => reader()).catch(the_error)
+    : reader
+  if (value instanceof Error) return NO_FD
+  const fd = Number(value)
+  return Number.isInteger(fd) && fd >= 0 ? fd : NO_FD
+}
+const signal_scope = (base, extra) => {
+  const signals = [base, extra].filter((signal) => signal !== null && signal !== undefined)
+  if (signals.length === 0) return { signal: undefined, dispose: () => {} }
+  if (signals.length === 1) return { signal: signals[0], dispose: () => {} }
+  const controller = new AbortController()
+  const listeners = signals.map((signal) => {
+    const listener = () => controller.abort(signal.reason)
+    signal.addEventListener('abort', listener, { once: true })
+    return [signal, listener]
+  })
+  if (signals.some((signal) => signal.aborted)) controller.abort()
+  return {
+    signal: controller.signal,
+    dispose: () => {
+      for (const [signal, listener] of listeners) signal.removeEventListener('abort', listener)
+    },
+  }
 }
 const open_failed = (error) => {
   loading = null
@@ -59,6 +90,8 @@ const shim_native = {
   },
   frame: on_shim((shim, buffer, capacity, meta) => shim.popup_frame(buffer, capacity, meta)),
   alive: on_shim((shim) => shim.popup_alive()),
+  event_fd: on_shim((shim) => shim.popup_event_fd()),
+  fd: on_shim((shim) => shim.popup_event_fd()),
 }
 export const create_popup = ({ native = shim_native, device = null, frames = null } = {}) => {
   const pipe = frames ?? create_frame_pipe({ native, shim_of, device })
@@ -74,6 +107,7 @@ export const create_popup = ({ native = shim_native, device = null, frames = nul
   let opened_at = 0
   let open_seq = 0
   let chain = Promise.resolve()
+  const event_fd = () => fd_of(native)
   const serialize = (task) => {
     const run = chain.then(task, task)
     chain = run.catch(the_error)
@@ -136,6 +170,7 @@ export const create_popup = ({ native = shim_native, device = null, frames = nul
   }
   const make_handle = (seq) => {
     let closed = false
+    const closer = new AbortController()
     const ok = (code) => code !== null && Number(code) >= 0
     const handle = {
       get closed() {
@@ -183,9 +218,30 @@ export const create_popup = ({ native = shim_native, device = null, frames = nul
         const value = await settle(() => native.alive())
         return value !== null && Number(value) !== 0
       },
+      async fd() {
+        return closed ? NO_FD : event_fd()
+      },
+      async event_fd() {
+        return closed ? NO_FD : event_fd()
+      },
+      async wait(options = {}) {
+        if (closed) return false
+        const fd = await event_fd()
+        if (!(fd >= 0) || closed) return false
+        const scope = signal_scope(closer.signal, options.signal ?? null)
+        const settings = {}
+        if (options.timeout !== undefined && options.timeout !== null) {
+          settings.timeout = Math.max(0, Math.ceil(Number(options.timeout) || 0))
+        }
+        if (scope.signal !== undefined) settings.signal = scope.signal
+        const revents = await waitFd(fd, READ_EVENTS, settings).catch(the_error)
+        scope.dispose()
+        return !closed && !(revents instanceof Error) && Number(revents) >= 0
+      },
       _close_now: async () => {
         if (closed) return true
         closed = true
+        closer.abort()
         if (current === handle) {
           current = null
           expected = null
@@ -244,5 +300,15 @@ export const create_popup = ({ native = shim_native, device = null, frames = nul
     const code = await settle(() => native.prefetch(document, width, height))
     return code !== null && Number(code) >= 0
   }
-  return { open, prefetch }
+  const wait = (options = {}) => current === null ? Promise.resolve(false) : current.wait(options)
+  return {
+    open,
+    prefetch,
+    fd: event_fd,
+    event_fd: event_fd,
+    wait,
+    get active() {
+      return current !== null
+    },
+  }
 }

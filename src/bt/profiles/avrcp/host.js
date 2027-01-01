@@ -4,7 +4,7 @@ import { AVCTP_PSM, AVRCP_EVENT, AVRCP_PLAY_STATUS_NAME } from './constants.js'
 import { create_avrcp_controller } from './controller.js'
 import { attempt, noop } from '../../../async.js'
 import { normalize_address } from '../../address.js'
-import { sleep } from '../native.js'
+import { channel_wait } from '../native.js'
 const make_channel = async (
   { channel_factory, native, address, address_type, now, timeout_ms, wait, security_level },
 ) => {
@@ -24,13 +24,13 @@ export const create_avrcp_host = (
     media = null,
     now = Date.now,
     timeout_ms = 5000,
-    wait = () => sleep(1),
+    wait = null,
     security_level = DXBT.SECURITY_MEDIUM,
     channel_factory = null,
   } = {},
 ) => {
   const connections = new Map()
-  const await_result = async (promise, controller) => {
+  const await_result = async (promise, controller, pause) => {
     let settled = false
     let value = null
     promise.then((result) => {
@@ -43,7 +43,7 @@ export const create_avrcp_host = (
       if (settled) break
       await controller.tick(now())
       if (settled) break
-      await wait()
+      await pause(Math.max(1, deadline - Date.now()))
     }
     if (!settled) {
       await controller.tick(now() + timeout_ms)
@@ -67,6 +67,7 @@ export const create_avrcp_host = (
     })
     if (channel instanceof Error) return channel
     const player = media !== null && typeof media.player_for === 'function' ? media.player_for(address) : null
+    const pause = typeof wait === 'function' ? wait : channel_wait(channel)
     const controller = create_avrcp_controller({
       channel,
       now,
@@ -87,13 +88,13 @@ export const create_avrcp_host = (
         }
       },
     })
-    const unit = await await_result(controller.unit_info(), controller)
+    const unit = await await_result(controller.unit_info(), controller, pause)
     if (unit instanceof Error) {
       await attempt(() => controller.close()).catch(noop)
       return unit
     }
-    await await_result(controller.register_notification(AVRCP_EVENT.PLAYBACK_STATUS_CHANGED), controller)
-    await await_result(controller.register_notification(AVRCP_EVENT.VOLUME_CHANGED), controller)
+    await await_result(controller.register_notification(AVRCP_EVENT.PLAYBACK_STATUS_CHANGED), controller, pause)
+    await await_result(controller.register_notification(AVRCP_EVENT.VOLUME_CHANGED), controller, pause)
     const connection = {
       address,
       channel,

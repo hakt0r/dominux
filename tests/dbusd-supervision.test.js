@@ -1,12 +1,12 @@
 import { assert, test } from 'test:runner'
-import { mkdir, remove, stat, writeFile } from 'rt:io'
+import { dupFd, mkdir, remove, stat, writeFile } from 'rt:io'
+import { unix } from 'rt:net'
 import { run_dbus as run_bus } from '../src/subsystems/dbus/index.js'
 import { connect } from '../src/dbus/bus.js'
 import { create_activator } from '../src/dbusd/activator.js'
 import { create_loopback_transport } from '../src/dbusd/loopback.js'
 import { create_control_server } from '../src/service/control.js'
-import { load_shim } from '../src/backend/shim.js'
-import * as sock from '../src/backend/sock.js'
+
 import { DRIVER_INTERFACE, DRIVER_NAME, DRIVER_PATH, ERROR_NAMES } from '../src/dbusd/errors.js'
 
 const GUID = '0123456789abcdef0123456789abcdef'
@@ -19,13 +19,10 @@ const deferred = () => {
 }
 
 const make_listener = async (path) => {
-  const fd = await sock.socket_unix()
-  assert.ok(typeof fd === 'number', String(fd))
-  const bound = await sock.bind_unix(fd, path, 0o600)
-  assert.equal(bound, null, bound?.message)
-  const listening = await sock.listen_unix(fd, 16)
-  assert.equal(listening, null, listening?.message)
-  return fd
+  const listener = await unix.listen({ path }, { mode: 0o600, backlog: 16 }).catch((error) => error)
+  assert.ok(!(listener instanceof Error), listener?.message)
+  assert.ok(typeof listener.fd === 'number', String(listener.fd))
+  return listener
 }
 
 const start_worker = (options) => {
@@ -70,10 +67,9 @@ await test('an inherited bus fd is used without binding, survives worker restart
     await mkdir(root)
     const socket_path = `${root}/supervisor.sock`
     const declared_path = `${root}/bus`
-    const owner_fd = await make_listener(socket_path)
-    const shim = await load_shim()
+    const owner = await make_listener(socket_path)
     try {
-      const first_fd = await shim.dup(owner_fd)
+      const first_fd = await dupFd(owner.fd)
       const first = start_worker({
         env: env_for(root, { DOMINUX_DBUS_SOCKET: declared_path }),
         guid: GUID,
@@ -90,7 +86,7 @@ await test('an inherited bus fd is used without binding, survives worker restart
       await first.running
       assert.notEqual(await stat(socket_path).catch(() => null), null)
 
-      const second_fd = await shim.dup(owner_fd)
+      const second_fd = await dupFd(owner.fd)
       const second = start_worker({
         env: env_for(root, { DOMINUX_DBUS_SOCKET: declared_path }),
         guid: GUID,
@@ -106,7 +102,7 @@ await test('an inherited bus fd is used without binding, survives worker restart
       await second.running
       assert.equal(await stat(declared_path).catch(() => null), null)
     } finally {
-      await sock.close(owner_fd)
+      await owner.close()
       await remove(socket_path).catch(() => {})
     }
   } finally {
@@ -119,9 +115,8 @@ await test('system scope accepts the catalog socket name system when bus is abse
   try {
     await mkdir(root)
     const socket_path = `${root}/system.sock`
-    const owner_fd = await make_listener(socket_path)
-    const shim = await load_shim()
-    const worker_fd = await shim.dup(owner_fd)
+    const owner = await make_listener(socket_path)
+    const worker_fd = await dupFd(owner.fd)
     const started = start_worker({
       env: {
         DOMINUX_RUNTIME_DIR: root,
@@ -158,7 +153,7 @@ await test('system scope accepts the catalog socket name system when bus is abse
     } finally {
       started.controller.abort()
       await started.running
-      await sock.close(owner_fd)
+      await owner.close()
     }
   } finally {
     await remove(root, { recursive: true })
@@ -170,22 +165,22 @@ await test('standalone self-bind replaces a stale socket, refuses a live one and
   try {
     await mkdir(root)
     const socket_path = `${root}/bus`
-    const stale_fd = await make_listener(socket_path)
-    await sock.close(stale_fd)
+    const stale = await make_listener(socket_path)
+    await stale.close()
     assert.notEqual(await stat(socket_path).catch(() => null), null)
-    const stale = start_worker({
+    const restarted = start_worker({
       env: env_for(root, { DOMINUX_DBUS_SOCKET: socket_path }),
       guid: GUID,
       service_dirs: [],
     })
-    await stale.ready
+    await restarted.ready
     await get_id(socket_path)
-    stale.controller.abort()
-    await stale.running
+    restarted.controller.abort()
+    await restarted.running
     assert.equal(await stat(socket_path).catch(() => null), null)
 
     const live_path = `${root}/live`
-    const live_fd = await make_listener(live_path)
+    const live = await make_listener(live_path)
     try {
       const live = await run_bus({
         env: env_for(root, { DOMINUX_DBUS_SOCKET: live_path }),
@@ -197,7 +192,7 @@ await test('standalone self-bind replaces a stale socket, refuses a live one and
       assert.match(live.message, /owned by another process/)
       assert.notEqual(await stat(live_path).catch(() => null), null)
     } finally {
-      await sock.close(live_fd)
+      await live.close()
     }
     await remove(live_path).catch(() => {})
 

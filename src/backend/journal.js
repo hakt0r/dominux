@@ -1,5 +1,7 @@
 import { Command } from 'rt:process'
 import { stat } from 'rt:io'
+import { timeSignal } from 'rt:os'
+import { effect } from 'rt:signals'
 import { available as systemd_available, units as systemd_units } from 'rt:systemd'
 import { create_console_source } from './console.js'
 import { noop, the_error, the_null } from '../async.js'
@@ -87,6 +89,7 @@ export const create_journal = (
 ) => {
   const state = { stopped: false, child: null }
   let source = 'pending', reader = null, known = new Map(), last_units = -Infinity, last_poll = -Infinity
+  let timer = null, stop_timer = null
   const probe = (fn) =>
     Promise.resolve().then(fn).then((value) => (value instanceof Error ? null : value))
       .catch(the_null)
@@ -195,9 +198,28 @@ export const create_journal = (
     }
     return null
   }
+  if (poll_ms > 0) {
+    try {
+      timer = timeSignal(poll_ms)
+      stop_timer = effect(() => {
+        const ticks = timer.value
+        if (ticks <= 0 || state.stopped === true) return
+        const at = now()
+        poll_units(at)
+        poll_console(at)
+      })
+    } catch (error) {
+      timer = null
+      stop_timer = null
+    }
+  }
   const stop = () => {
     if (state.stopped === true) return true
     state.stopped = true
+    if (stop_timer !== null) stop_timer()
+    if (typeof timer?.dispose === 'function') timer.dispose()
+    stop_timer = null
+    timer = null
     stop_child(state.child)
     state.child = null
     reader = null

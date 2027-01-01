@@ -141,7 +141,14 @@ test('duplicate action ids are suppressed', async () => {
 
 test('scroll is retained for the next rendered document and stale sizes are dropped', async () => {
   const popup = fake_popup()
-  const host = host_of(popup)
+  let title = 'Network 1'
+  const registry = {
+    menu: () => menu({ title, sections: [section('', [item({ kind: 'toggle', action: 'toggle', label: 'Toggle' })])] }),
+    act: async () => {
+      title = 'Network 2'
+    },
+  }
+  const host = create_host({ registry, popup })
   await host.open('net', 40, 24)
   popup.inbox.push({ type: 'scroll', menu: 'net', top: 180, max: 600 })
   await host.poll()
@@ -152,6 +159,7 @@ test('scroll is retained for the next rendered document and stale sizes are drop
   const update = kind_calls(popup, 'update').at(-1)[1]
   assert.ok(update.includes('window.__dominux_scroll_top=180'))
   assert.ok(update.includes('window.__dominux_menu="net"'))
+  assert.ok(update.includes('Network 2'))
   const moves = kind_calls(popup, 'move').length
   popup.inbox.push({ type: 'size', seq: displayed_seq, width: 320, height: 100 })
   await host.poll()

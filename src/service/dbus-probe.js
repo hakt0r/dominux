@@ -88,6 +88,35 @@ export const create_dbus_probe = (options = {}) => {
     }
     return Array.isArray(reply) && reply[0] === true
   }
+  const watch_name = (name, bus = 'session', onChange) => {
+    if (!present(name) || typeof onChange !== 'function') return null
+    const kind = bus === 'system' ? 'system' : 'session'
+    let off = null
+    let cancelled = false
+    const start = async () => {
+      const connection = await bus_for(kind)
+      if (connection instanceof Error || cancelled || typeof connection.on !== 'function') return
+      off = connection.on(
+        {
+          type: 'signal',
+          sender: 'org.freedesktop.DBus',
+          path: '/org/freedesktop/DBus',
+          interface: 'org.freedesktop.DBus',
+          member: 'NameOwnerChanged',
+        },
+        (info) => {
+          const body = Array.isArray(info?.body) ? info.body : []
+          if (body[0] === name) onChange()
+        },
+      )
+    }
+    start().catch(noop)
+    return () => {
+      cancelled = true
+      if (typeof off === 'function') off()
+      off = null
+    }
+  }
   const close = async () => {
     closed = true
     const cached = [...links.values()]
@@ -98,5 +127,5 @@ export const create_dbus_probe = (options = {}) => {
     const opened = await Promise.all(in_flight.map((waiting) => Promise.resolve(waiting).catch(the_error)))
     for (const bus of opened) if (!(bus instanceof Error)) await close_bus(bus)
   }
-  return { dbus_name, close }
+  return { dbus_name, watch_name, close }
 }

@@ -3,6 +3,7 @@
 
 import { assert, test } from 'test:runner'
 import { mkdir, readFile, remove, stat, writeFile } from 'rt:io'
+import { unix } from 'rt:net'
 import { BY_NAME } from '../tools/service/catalog/index.js'
 import { render_definition } from '../tools/service/render.js'
 import { activation_files, install_units, render_activation, uninstall_units } from '../tools/service/install.js'
@@ -11,7 +12,6 @@ import { create_ipc_client, create_ipc_server } from '../src/tray/ipc/socket.js'
 import { create_watcher } from '../src/tray/sni/watcher.js'
 import { start_sni } from '../src/subsystems/sni/index.js'
 import { start_notify } from '../src/subsystems/notify/index.js'
-import * as sock from '../src/backend/sock.js'
 
 let serial = 0
 const temp_root = async () => {
@@ -224,11 +224,9 @@ await test('a second control socket server refuses to steal a live socket and re
     await client.close()
     await first.close()
 
-    const stale = await sock.socket_unix()
-    const bound = await sock.bind_unix(stale, path, 0o600)
-    assert.equal(bound, null, bound?.message)
-    await sock.listen_unix(stale, 4)
-    await sock.close(stale)
+    const stale = await unix.listen({ path }, { mode: 0o600, backlog: 4 }).catch((error) => error)
+    assert.ok(!(stale instanceof Error), stale?.message)
+    await stale.close()
     assert.ok(!((await stat(path)) instanceof Error), 'stale socket file remains')
     const rebound = await create_ipc_server({ path })
     assert.ok(!(rebound instanceof Error), rebound?.message)

@@ -10,7 +10,9 @@ export const secrets = Object.freeze({
   prefer: 'system',
   wants: ['dbus'],
   after: ['dbus'],
-  ready: 'immediate',
-  restart: 'on-failure',
+  ready: 'dbus-name',
+  readyName: 'org.freedesktop.secrets',
+  readyBus: 'session',
+  restart: 'always',
   enabledBy: ['dominux'],
 })

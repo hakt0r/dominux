@@ -299,7 +299,7 @@ export const create_watcher = ({
   return Object.freeze({
     start,
     stop,
-    pump: async () => bus.pump(),
+    pump: async () => 0,
     items: () => [...items.values()].map((entry) => entry.record()),
     record: record_for,
     menu_for: (key) => through(key, (entry) => entry.menu()),

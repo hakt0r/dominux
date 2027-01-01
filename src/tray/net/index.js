@@ -11,7 +11,6 @@ import { ACTIVATING } from './types.js'
 const INTERVAL = 30_000
 const DEBOUNCE_MS = 150
 const ACTIVATION_TIMEOUT_MS = 30_000
-const PUMP_MS = 250
 const RETRY_MS = 2000
 
 export const create_net = ({
@@ -20,7 +19,6 @@ export const create_net = ({
   interval = INTERVAL,
   debounce_ms = DEBOUNCE_MS,
   activation_timeout = ACTIVATION_TIMEOUT_MS,
-  pump = bus === null,
   now = Date.now,
 } = {}) => {
   let state = unavailable()
@@ -70,7 +68,6 @@ export const create_net = ({
       name_owner: on_name_owner,
       reconcile: request_reconcile,
     })
-    if (pump) pump_loop()
   }
   const ensure = async () => {
     if (link !== null && link.connected !== false) {
@@ -87,19 +84,7 @@ export const create_net = ({
     start()
     return link
   }
-  const pump_loop = () => {
-    const tick = async () => {
-      if (link === null) return
-      await link.pump({ timeout: PUMP_MS }).catch(noop)
-      if (link === null) return
-      if (link.connected === false && link.reconnecting !== true) {
-        drop_link()
-        return
-      }
-      Promise.resolve().then(tick).catch(noop)
-    }
-    Promise.resolve().then(tick).catch(noop)
-  }
+
   const request_reconcile = () => {
     needs_load = true
     mark_dirty()

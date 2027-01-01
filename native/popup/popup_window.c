@@ -380,6 +380,10 @@ void dx_destroy_all(void)
         gdk_window_remove_filter(dx_focus_watch, dx_focus_filter, NULL);
         dx_focus_watch = NULL;
     }
+    if (dx_job_source != 0) {
+        g_source_remove(dx_job_source);
+        dx_job_source = 0;
+    }
     if (dx_wheel_source != 0) {
         g_source_remove(dx_wheel_source);
         dx_wheel_source = 0;

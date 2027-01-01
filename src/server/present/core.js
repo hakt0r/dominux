@@ -5,7 +5,7 @@ import { current_msc, period_of, vblank_ust } from '../../backend/vblank.js'
 import { heads_flipping } from '../../backend/head-model.js'
 import { the_error } from '../../async.js'
 import { attach, can_sample, records_of } from '../present-source.js'
-import { fence_done, fence_trigger, pixmap_ready, wait_dmabuf_read } from '../present-fence.js'
+import { fence_done, fence_trigger, pixmap_ready } from '../present-fence.js'
 import { cached_image, copy_pixmap, presented_image, released, report } from './copy.js'
 import { notify_idle, notify_pixmap } from './events.js'
 import {
@@ -303,7 +303,6 @@ const drain_fences = async (state) => {
       waiting.push(entry)
       continue
     }
-    if (!ready) await wait_dmabuf_read(state, state.resources.get(entry.record.pixmap), 1000)
     ready_at(entry.record)
     await deliver(state, entry.record, paint_present(state, entry.record).catch(report), entry.target)
   }

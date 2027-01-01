@@ -1,15 +1,16 @@
 import { dri3, present as present_wire } from 'rt:x11'
 import { env } from 'rt:io'
+import { load_shim } from '../backend/shim.js'
 import { make_trace, tracing } from './trace.js'
 import { query_extension, query_extension_reply, request, u32 } from 'rt:x11/wire.js'
 import { create_putimage_presenter } from './present-putimage.js'
+import { assert_replies, request_batch } from './batch.js'
 import { the_error, the_null } from '../async.js'
 const DRI3_NAME = 'DRI3'
 export const PRESENT_NAME = 'Present'
 const PIXMAP_FIRST = 4, FREE_PIXMAP = 54, DESTROY_FENCE = 17, SYNC_NAME = 'SYNC', PAGE = 4096, PROT_RW = 3
-const MAP_SHARED = 1, FENCE_BYTES = 8, IDLE_POLL_MS = 4, IDLE_LIMIT_MS = 500, FENCE_ZERO = new Uint8Array(FENCE_BYTES)
+const MAP_SHARED = 1, FENCE_BYTES = 8, FENCE_ZERO = new Uint8Array(FENCE_BYTES)
 const trace = make_trace('dominux present:')
-const sleep_ms = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 let generations = 0
 export const RING_DEFAULT = 2
 const TRANSPORTS = new Set(['auto', 'dri3', 'putimage'])
@@ -20,31 +21,32 @@ export const present_transport = (read_env = env) => {
 export const present_options = (copy) =>
   copy ? present_wire.PRESENT_OPTION.Async | present_wire.PRESENT_OPTION.Copy : present_wire.PRESENT_OPTION.Async
 export const reusable = (slot, value) => slot.presented !== true || value === null || value > 0n
-const extension_major = async (connection, name) => {
-  const reply = await connection.roundtrip(query_extension(name))
-  const info = query_extension_reply(reply)
-  if (!info.present) throw new Error(`${name} is not advertised by the X server`)
-  return info.major
-}
-const extension_major_or_null = async (connection, name) => {
-  const reply = await connection.roundtrip(query_extension(name)).catch(the_null)
-  if (reply === null) return null
-  const info = query_extension_reply(reply)
-  return info.present ? info.major : null
+const shim_of = async (state) => {
+  if (state.shim !== undefined) return state.shim
+  if (state.shimLoading === undefined) state.shimLoading = Promise.resolve().then(load_shim).catch(the_null)
+  state.shim = await state.shimLoading
+  return state.shim
 }
 const negotiate = async (connection) => {
-  trace('negotiate dri3')
-  const dri3_major = await extension_major(connection, DRI3_NAME)
-  trace('negotiate present')
-  const present_major = await extension_major(connection, PRESENT_NAME)
-  trace('negotiate dri3 version')
-  await connection.roundtrip(dri3.query_version(dri3_major))
-  trace('negotiate dri3 open')
-  await connection.roundtrip(dri3.open(dri3_major, connection.root))
-  trace('negotiate present version')
-  await connection.roundtrip(present_wire.query_version(present_major))
-  const sync_major = await extension_major_or_null(connection, SYNC_NAME)
-  return { dri3: dri3_major, present: present_major, sync: sync_major }
+  trace('negotiate extensions')
+  const extensions = assert_replies(await request_batch(connection, [
+    query_extension(DRI3_NAME),
+    query_extension(PRESENT_NAME),
+    query_extension(SYNC_NAME),
+  ]))
+  const dri3_info = query_extension_reply(extensions[0])
+  if (!dri3_info.present) throw new Error(`${DRI3_NAME} is not advertised by the X server`)
+  const present_info = query_extension_reply(extensions[1])
+  if (!present_info.present) throw new Error(`${PRESENT_NAME} is not advertised by the X server`)
+  const sync_info = query_extension_reply(extensions[2])
+  const dri3_major = dri3_info.major, present_major = present_info.major
+  trace('negotiate versions')
+  assert_replies(await request_batch(connection, [
+    dri3.query_version(dri3_major),
+    dri3.open(dri3_major, connection.root),
+    present_wire.query_version(present_major),
+  ]))
+  return { dri3: dri3_major, present: present_major, sync: sync_info.present ? sync_info.major : null }
 }
 const slot_of = (state, index) => {
   if (state.slots[index] === undefined) {
@@ -53,8 +55,10 @@ const slot_of = (state, index) => {
   return state.slots[index]
 }
 const fence_value = async (state, slot) => {
-  if (slot.fence === null || state.shim === null) return null
-  const bytes = await state.shim.read_bytes(slot.fence.pointer, FENCE_BYTES).catch(the_error)
+  if (slot.fence === null) return null
+  const shim = await shim_of(state)
+  if (shim === null || typeof shim.read_bytes !== 'function') return null
+  const bytes = await Promise.resolve(shim.read_bytes(slot.fence.pointer, FENCE_BYTES)).catch(the_error)
   if (bytes instanceof Error || bytes.length < FENCE_BYTES) return null
   return new DataView(bytes.buffer, bytes.byteOffset, FENCE_BYTES).getBigUint64(0, true)
 }
@@ -67,52 +71,51 @@ const consumed = async (state, slot) => {
   }
   return reusable(slot, value)
 }
-const wait_idle = async (state, slot) => {
-  if (await consumed(state, slot)) return null
-  const started = Date.now(), deadline = started + IDLE_LIMIT_MS
-  while (Date.now() < deadline) {
-    await sleep_ms(IDLE_POLL_MS)
+const begin = async (state) => {
+  const start = state.next
+  let chosen = null
+  for (let offset = 0; offset < state.ring; offset++) {
+    const slot = slot_of(state, (start + offset) % state.ring)
     if (await consumed(state, slot)) {
-      if (tracing && Date.now() - started > 6) {
-        console.error(`dominux presenter: slot ${slot.index} waited ${Date.now() - started}ms`)
-      }
-      return null
+      chosen = slot
+      break
     }
   }
-  if (tracing) console.error(`dominux presenter: slot ${slot.index} idle fence timed out`)
-  return null
-}
-const begin = async (state) => {
-  const slot = slot_of(state, state.next)
-  state.next = (state.next + 1) % state.ring
-  await wait_idle(state, slot)
-  state.pending = slot.index
-  return slot.index
+  if (chosen === null) {
+    chosen = slot_of(state, start)
+    if (tracing) console.error(`dominux presenter: all ${state.ring} slots busy; reusing slot ${chosen.index}`)
+  }
+  state.next = (chosen.index + 1) % state.ring
+  state.pending = chosen.index
+  return chosen.index
 }
 const open_fence = async (state, slot) => {
   if (slot.fence !== null) return slot.fence
-  if (state.shim === null || typeof state.shim.memfd_create !== 'function') return null
-  const fd = await state.shim.memfd_create('dominux-present', PAGE).catch(the_error)
+  const shim = await shim_of(state)
+  if (shim === null || typeof shim.memfd_create !== 'function') return null
+  const fd = await Promise.resolve(shim.memfd_create('dominux-present', PAGE)).catch(the_error)
   if (fd instanceof Error || fd < 0) return null
-  const pointer = await state.shim.mmap(PAGE, PROT_RW, MAP_SHARED, fd, 0).catch(the_error)
+  const pointer = await Promise.resolve(shim.mmap(PAGE, PROT_RW, MAP_SHARED, fd, 0)).catch(the_error)
   if (pointer instanceof Error || pointer === null) {
-    await state.shim.close(fd).catch(the_error)
+    await Promise.resolve(shim.close(fd)).catch(the_error)
     return null
   }
   const fence = state.id_base | (state.fence_first + slot.index)
   const packet = dri3.fence_from_fd(state.dri3, { drawable: state.window, fence, triggered: false })
   const passed = await dri3.send_with_fds(state.connection, packet, [fd]).catch(the_error)
-  await state.shim.close(fd).catch(the_error)
+  await Promise.resolve(shim.close(fd)).catch(the_error)
   if (passed instanceof Error) {
-    await state.shim.munmap(pointer, PAGE).catch(the_error)
+    await Promise.resolve(shim.munmap(pointer, PAGE)).catch(the_error)
     return null
   }
   slot.fence = { id: fence, pointer }
   return slot.fence
 }
 const reset_fence = async (state, slot) => {
-  if (slot.fence === null || state.shim === null) return null
-  return state.shim.write_bytes(slot.fence.pointer, FENCE_ZERO).catch(the_error)
+  if (slot.fence === null) return null
+  const shim = await shim_of(state)
+  if (shim === null || typeof shim.write_bytes !== 'function') return null
+  return Promise.resolve(shim.write_bytes(slot.fence.pointer, FENCE_ZERO)).catch(the_error)
 }
 const release_slot = async (state, slot) => {
   if (slot.pixmap === null) return null
@@ -138,10 +141,16 @@ const import_buffer = async (state, slot, exported) => {
   slot.pixmap = pixmap
   return slot
 }
+const same_export = (left, right) =>
+  left !== null && right !== null && left.fd === right.fd &&
+  left.width === right.width && left.height === right.height && left.stride === right.stride
 const bind_slot = async (state, slot) => {
   const exported = await state.surface.export(slot.index)
   if (exported instanceof Error) return exported
-  if (slot.buffer === exported) return slot
+  if (same_export(slot.buffer, exported)) {
+    slot.buffer = exported
+    return slot
+  }
   if (slot.buffer !== null) await release_slot(state, slot)
   const bound = await import_buffer(state, slot, exported)
   if (bound instanceof Error) return bound
@@ -175,7 +184,10 @@ const destroy_fence = async (state, slot) => {
   if (slot.fence === null) return null
   const fence = slot.fence
   slot.fence = null
-  if (state.shim !== null) await state.shim.munmap(fence.pointer, PAGE).catch(the_error)
+  const shim = await shim_of(state)
+  if (shim !== null && typeof shim.munmap === 'function') {
+    await Promise.resolve(shim.munmap(fence.pointer, PAGE)).catch(the_error)
+  }
   if (state.sync != null) {
     await state.connection.send(request(state.sync, DESTROY_FENCE, u32(fence.id))).catch(the_error)
   }
@@ -184,7 +196,7 @@ const destroy_fence = async (state, slot) => {
 export const close_slots = async (state) => {
   for (const slot of state.slots) {
     if (slot === undefined) continue
-    await wait_idle(state, slot)
+    await consumed(state, slot)
     await release_slot(state, slot)
     await destroy_fence(state, slot)
   }
@@ -203,7 +215,7 @@ const create_dri3_presenter = async ({ connection, window, depth = 24, surface, 
     present: majors.present,
     sync: majors.sync ?? null,
     id_base: connection.id_base,
-    shim: connection.shim ?? null,
+    shim: Object.hasOwn(connection, 'shim') ? connection.shim : undefined,
     surface,
     ring: slots_count,
     slots: [],
@@ -219,10 +231,10 @@ const create_dri3_presenter = async ({ connection, window, depth = 24, surface, 
   if (surface.width > 0) {
     const bound = await bind_slot(state, slot_of(state, 0))
     if (bound instanceof Error) throw bound
+    trace('verify roundtrip')
+    await connection.roundtrip(query_extension(PRESENT_NAME))
+    trace('verified')
   }
-  trace('verify roundtrip')
-  await connection.roundtrip(query_extension(PRESENT_NAME))
-  trace('verified')
   const slots = {
     transport: 'dri3',
     begin: () => begin(state),

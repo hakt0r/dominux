@@ -9,7 +9,6 @@ const ENCODE_FIELDS = (message) => ({
   payload: message?.payload ?? new Uint8Array(0),
   encoding: message?.encoding ?? ENCODING_RAW,
 })
-const sleep_ms = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 const send_memory_frame = (endpoint, message) => {
   if (endpoint.state.closed) return new Error('mesh transport: connection is closed')
   const encoded = encode_frame(ENCODE_FIELDS(message))
@@ -76,6 +75,6 @@ export const create_memory_pair = (options = {}) => {
     await Promise.all([close_memory_end(pair, a, reason), close_memory_end(pair, b, reason)])
   }
   pair.disconnect = (side = 'b', reason = 'closed') => close_memory_end(pair, side === 'a' ? a : b, reason)
-  pair.flush = () => sleep_ms(5)
+  pair.flush = () => Promise.resolve()
   return pair
 }

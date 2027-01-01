@@ -2,7 +2,7 @@ import { open_native } from './native.js'
 import { the_error } from '../async.js'
 export const POPUP_LIBRARY = 'libdominux-popup.so.1', POPUP_ENV = 'DOMINUX_POPUP'
 export const POPUP_ALIASES = Object.freeze(['libdominux-popup.so']), POPUP_NO_LIB = -1
-export const POPUP_SYMBOLS = Object.freeze({
+const POPUP_SYMBOL_TABLE = {
   popup_open: ['dx_popup_open', 'i32(str, i32, i32, i32, i32)'],
   popup_update: ['dx_popup_update', 'i32(str)'],
   popup_move: ['dx_popup_move', 'i32(i32, i32, i32, i32)'],
@@ -14,7 +14,13 @@ export const POPUP_SYMBOLS = Object.freeze({
   popup_poll: ['dx_popup_poll', 'i32(ptr, i32)'],
   popup_frame: ['dx_popup_frame', 'i32(ptr, i32, ptr)'],
   popup_alive: ['dx_popup_alive', 'i32()'],
+  popup_event_fd: ['dx_popup_event_fd', 'i32()'],
+}
+Object.defineProperty(POPUP_SYMBOL_TABLE, 'popup_fd', {
+  value: Object.freeze(['dx_popup_fd', 'i32()']),
+  enumerable: false,
 })
+export const POPUP_SYMBOLS = Object.freeze(POPUP_SYMBOL_TABLE)
 
 const has_options = (options) => options !== null && typeof options === 'object' && Object.keys(options).length > 0
 const wrap = (call) => ({
@@ -29,6 +35,8 @@ const wrap = (call) => ({
   popup_poll: (buffer, capacity) => call.popup_poll(buffer, capacity),
   popup_frame: (buffer, capacity, meta) => call.popup_frame(buffer, capacity, meta),
   popup_alive: () => call.popup_alive(),
+  popup_event_fd: () => call.popup_event_fd(),
+  popup_fd: () => call.popup_event_fd(),
 })
 const open_popup = async (options) => {
   const opened = await open_native(POPUP_LIBRARY, {

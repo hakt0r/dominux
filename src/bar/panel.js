@@ -1,4 +1,4 @@
-import { exit, onSignal, SIG } from 'rt:os'
+import { exit, onSignal, SIG, FD, waitAny } from 'rt:os'
 import { env, readFile, stat } from 'rt:io'
 import { frame_interval_ms } from './config.js'
 import { create_bar } from './index.js'
@@ -23,7 +23,6 @@ import { self_pid } from '../inspect/pid.js'
 import { create_tooltip_window } from './tooltip-window.js'
 import { create_hover_warm } from './hover.js'
 import { create_host } from '../tray/host.js'
-import { sleep } from '../tray/sleep.js'
 import {
   bus_or_error,
   BUTTON_PRESS,
@@ -34,6 +33,7 @@ import {
   open_dock,
   pacing_ms,
   poll_providers,
+  PROVIDER_POLL_MS,
   providers_of,
   RECONNECT_MAX_MS,
   RECONNECT_MS,
@@ -44,6 +44,19 @@ import {
 } from './panel/support.js'
 import { the_error, the_null } from '../async.js'
 const as_closed = () => ({ closed: true })
+const READ_EVENTS = FD.READABLE | FD.HANGUP | FD.ERROR
+const wait_ready = async (surface, popup_fd, timeout_ms) => {
+  const entries = []
+  const surface_fd = Number(surface?.connection?.fd ?? surface?.fd)
+  if (Number.isInteger(surface_fd) && surface_fd >= 0) entries.push({ fd: surface_fd, events: READ_EVENTS })
+  if (Number.isInteger(popup_fd) && popup_fd >= 0 && popup_fd !== surface_fd) {
+    entries.push({ fd: popup_fd, events: READ_EVENTS })
+  }
+  if (entries.length === 0) return typeof surface?.wait === 'function' ? surface.wait(timeout_ms) : false
+  const settings = { timeout: Math.max(0, Math.ceil(Number(timeout_ms) || 0)) }
+  const ready = await waitAny(entries, settings).catch(the_error)
+  return Array.isArray(ready) && ready.length > 0
+}
 export const create_panel = async (
   { socket, config, output = null, primary = true, milli = 1000, applets = false, parent_pid = 0, dump_layout = false },
 ) => {
@@ -328,7 +341,6 @@ export const create_panel = async (
       const message = await host.poll()
       if (message !== null) trace('page', { ...message, host_seq: host.seq, handle: host.has_handle })
     }
-    if (online) await bus.pump().catch(the_error)
     if (now - last_sensors >= SENSOR_MS && !sensors_busy) {
       sensors_busy = true
       last_sensors = now - (now % SENSOR_MS)
@@ -356,9 +368,9 @@ export const create_panel = async (
         bar.set_status(status)
       }
     }
-    // The loop polls raw fds directly; a timer turn lets pending sensor reads complete.
-    if (sensors_busy) await sleep(1)
     const active = centres() ? 'notify' : host?.open_id ?? ''
+    // The loop polls raw fds directly; one readiness turn lets pending sensor reads complete.
+    if (sensors_busy) await wait_ready(surface, -1, 0)
     bar.set_active(active)
     if (dock !== null) {
       await dock.set_active(active !== '')
@@ -395,8 +407,19 @@ export const create_panel = async (
       last_present = Date.now()
     }
     metrics.frame({ at: Date.now(), drew, renderMs: render_ms, presentMs: present_ms })
-    const wait = pacing_ms(throttled, frame_ms, Date.now() - last_present)
-    if (wait > 0) await surface.wait(wait)
+    const wait_now = Date.now()
+    const deadlines = [pacing_ms(throttled, frame_ms, wait_now - last_present)]
+    deadlines.push(Math.max(1, last_sensors + SENSOR_MS - wait_now))
+    if (registry !== null && last_poll !== null) deadlines.push(Math.max(1, last_poll + PROVIDER_POLL_MS - wait_now))
+    if (parent_pid > 0) deadlines.push(Math.max(1, last_parent + 1000 - wait_now))
+    if (i3 === null) deadlines.push(Math.max(1, next_i3 - wait_now))
+    const wait = Math.max(1, Math.ceil(Math.min(...deadlines)))
+    let popup_fd = -1
+    if (popup.active === true || (host !== null && host.busy === true) || centres()) {
+      const fd = typeof popup.fd === 'function' ? await Promise.resolve().then(() => popup.fd()).catch(the_error) : -1
+      if (!(fd instanceof Error) && Number.isInteger(Number(fd)) && Number(fd) >= 0) popup_fd = Number(fd)
+    }
+    await wait_ready(surface, popup_fd, wait)
   }
   if (i3 !== null) i3.close()
   if (watcher !== null) await watcher.stop().catch(the_error)

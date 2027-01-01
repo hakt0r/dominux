@@ -1,8 +1,12 @@
 import { assert, test } from 'test:runner'
-import { mkdir, remove, stat, writeFile } from 'rt:io'
+import { mkdir, readFile, remove, stat, writeFile } from 'rt:io'
+import { unix } from 'rt:net'
 import { Command, execPath } from 'rt:process'
 import { BY_NAME } from '../tools/service/catalog/index.js'
 import { normalize } from '../src/service/definition.js'
+import { build_plan } from '../src/service/plan.js'
+import { create_supervisor } from '../src/service/supervisor.js'
+import { fake_child } from './fixtures/service/helpers.js'
 import { prepare_service_listeners } from '../src/service/supervisor-sockets.js'
 import {
   activation_environment,
@@ -107,7 +111,7 @@ await test('the stale-socket algorithm refuses non-sockets, marks live owners ex
     const stale = await create_listener(spec, roots)
     assert.equal(stale.ok, true, JSON.stringify(stale))
     assert.equal(stale.state, 'owned')
-    await sock.close(stale.listener.fd)
+    await close_listeners([stale.listener])
     const before = await stat(spec.path)
     assert.equal((before.mode & 0o170000) === 0o140000, true, 'socket file remains')
     const rebound = await create_listener(spec, roots)
@@ -224,6 +228,91 @@ await test('worker ctx.listen reports a missing activated socket as exit code 2'
     },
   })
   assert.equal(code, 2)
+})
+
+const source_of = (path) => readFile(new URL(path, import.meta.url).pathname, { encoding: 'utf8' })
+
+await test('an on-demand listener triggers start from readiness without a poll timer', async () => {
+  const root = temp_dir('ready')
+  const roots = {
+    scope: 'session',
+    session_id: 'ready',
+    runtime: `${root}/run`,
+    state: `${root}/state`,
+    log: `${root}/log`,
+  }
+  try {
+    await mkdir(root)
+    const definition = normalize({
+      name: 'lazy',
+      scope: 'session',
+      kind: 'daemon',
+      exec: { binary: '/bin/true' },
+      ready: 'immediate',
+      restart: 'no',
+      sockets: [{ name: 'echo', path: 'lazy.sock', mode: 0o600, activation: 'on-demand' }],
+    }).definition
+    const plan = build_plan([{ name: 'lazy', definition }], { known: [definition] })
+    assert.equal(plan.ok, true, JSON.stringify(plan.errors))
+    const spawned = []
+    const supervisor = create_supervisor(plan, {
+      roots,
+      session_id: 'ready',
+      sweep: false,
+      control: false,
+      bind_notify: false,
+      rotate_log: false,
+      write_state: async () => {},
+      spawn: async () => {
+        spawned.push('lazy')
+        return fake_child(900 + spawned.length)
+      },
+    })
+    try {
+      await supervisor.start()
+      assert.equal(supervisor.records().lazy.active, 'inactive')
+      assert.equal(spawned.length, 0)
+      const client = await unix.connect({ path: `${roots.runtime}/lazy.sock` })
+      const deadline = Date.now() + 1000
+      while (supervisor.records().lazy.active !== 'active' && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 5))
+      }
+      assert.equal(supervisor.records().lazy.active, 'active', 'the listener readiness wakes the loop')
+      assert.equal(spawned.length, 1)
+      await client.close()
+      await supervisor.stop()
+      assert.equal(await stat(`${roots.runtime}/lazy.sock`).catch(() => null), null)
+    } finally {
+      await supervisor.stop().catch(() => null)
+    }
+  } finally {
+    await remove(root, { recursive: true })
+  }
+})
+
+await test('service and seatd loops wait on readiness instead of polling timers or shims', async () => {
+  const files = {
+    activation: await source_of('../src/service/activation.js'),
+    control: await source_of('../src/service/control.js'),
+    notify: await source_of('../src/service/notify.js'),
+    process: await source_of('../src/service/process.js'),
+    poll: await source_of('../src/service/supervisor-poll.js'),
+    seatd: await source_of('../tools/dm/seatd.js'),
+    sock: await source_of('../src/backend/sock.js'),
+  }
+  for (const [name, text] of Object.entries(files)) {
+    assert.ok(!text.includes('shim.poll'), `${name} does not call shim.poll`)
+    assert.ok(!text.includes('wait_status'), `${name} does not poll a process exit status`)
+  }
+  for (const name of ['control', 'notify', 'poll', 'seatd']) {
+    assert.ok(files[name].includes('waitAny'), `${name} waits through rt:os.waitAny`)
+    assert.ok(!files[name].includes('setInterval'), `${name} has no polling interval`)
+  }
+  assert.ok(!files.poll.includes('poll_interval'), 'the supervisor loop has no fixed poll interval')
+  assert.ok(!files.notify.includes('setTimeout'), 'notify readiness has no timer fallback')
+  assert.ok(!files.process.includes('/bin/sh'), 'process management does not shell out')
+  assert.ok(files.sock.includes("from 'rt:net'") && files.sock.includes("from 'rt:os'"), 'sock uses runtime APIs')
+  assert.ok(files.sock.includes('Command'), 'sock spawns through rt:process.Command')
 })
 
 await test('a worker with activation env and a missing declared socket exits 2', async () => {

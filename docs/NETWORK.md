@@ -28,12 +28,10 @@ dominux --server -- -nolisten tcp :1                       # local only again
 | `-port N` | TCP port, default `6000 + display` |
 | `-listen-host ADDR` | bind address for TCP: IPv4, IPv6 or hostname (aliases `-bind-host`, `-tcp-host`) |
 
-The host bind goes through the shim's `dx_bind_tcp_host(fd, host, port)`
-(`libdominux.so.1`), which accepts numeric IPv4/IPv6 addresses plus
-`localhost` and returns negative errno-style values on failure. The legacy
-`dx_bind_tcp(fd, port)` wrapper is unchanged and still binds `INADDR_ANY`.
-The listener uses `SO_REUSEADDR`, accepted sockets get `TCP_NODELAY`, and both
-transports share one poll loop and one per-client output queue.
+The host bind goes through jsrex `rt:net` `tcp.listen({ host, port, backlog })`,
+which binds numeric IPv4/IPv6 addresses, uses `SO_REUSEADDR`, and reports bind
+failures as error values. Accepted sockets get `TCP_NODELAY`, and both
+transports share one reactor wait loop and one per-client output queue.
 
 ### Host bind default policy
 
@@ -128,9 +126,9 @@ clients that cannot reach a unix socket.
 - `-noauth` plus a non-loopback `-listen tcp` is an unauthenticated display
   server. Never do both on an untrusted network; prefer `-listen-host
   127.0.0.1` with a tunnel.
-- The server binds IPv4 and IPv6 through `dx_bind_tcp_host`; an IPv6 bind
-  needs an `AF_INET6` listener socket. The legacy IPv4 wildcard default is
-  retained for `dx_bind_tcp` compatibility.
+- The server binds IPv4 and IPv6 through `rt:net` `tcp.listen`; an IPv6 bind
+  needs an `AF_INET6` listener socket. The legacy IPv4 wildcard default
+  remains the `-listen tcp` default when no host flag is supplied.
 - Mesh peers authenticate with HMAC tokens but do not encrypt; require
   WireGuard/Tailscale or an explicit opt-in for raw LAN, and keep `mesh.json`
   at mode `0600` (tokens, peer list and config are redacted by `mesh service

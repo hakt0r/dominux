@@ -81,10 +81,31 @@ static int send_mute(dxpw_node *node, int mute)
     struct spa_pod *pod;
 
     spa_pod_builder_add_object(&builder, SPA_TYPE_OBJECT_Props, SPA_PARAM_Props, SPA_PROP_mute,
-                               SPA_POD_Bool(mute != 0));
+                               SPA_POD_Bool(mute != 0), SPA_PROP_softMute, SPA_POD_Bool(mute != 0));
     pod = spa_pod_builder_deref(&builder, 0);
     if (pod == NULL) return -1;
     return pw_node_set_param((struct pw_node *)node->proxy, SPA_PARAM_Props, 0, pod);
+}
+
+static void patch_profile(dxpw *self, dxpw_device *device, int profile)
+{
+    pthread_mutex_lock(&self->lock);
+    device->profile = profile;
+    dxpw_dirty(self);
+    pthread_mutex_unlock(&self->lock);
+}
+
+static void patch_port(dxpw *self, dxpw_device *device, int direction, int index)
+{
+    uint32_t slot;
+
+    pthread_mutex_lock(&self->lock);
+    for (slot = 0; slot < device->n_ports; slot++) {
+        dxpw_port *port = &device->ports[slot];
+        if (port->direction == direction) port->active = port->index == index;
+    }
+    dxpw_dirty(self);
+    pthread_mutex_unlock(&self->lock);
 }
 
 static void escape(char *dest, size_t size, const char *value)
@@ -129,6 +150,7 @@ static int run_action(struct spa_loop *loop, bool async, uint32_t seq, const voi
                                    SPA_POD_Int(action->arg), SPA_PARAM_PROFILE_save, SPA_POD_Bool(true));
         pod = spa_pod_builder_deref(&builder, 0);
         if (pod != NULL) result = pw_device_set_param((struct pw_device *)device->proxy, SPA_PARAM_Profile, 0, pod);
+        if (result >= 0) patch_profile(self, device, action->arg);
         return result;
     }
     case DXPW_ACTION_PORT: {
@@ -145,6 +167,7 @@ static int run_action(struct spa_loop *loop, bool async, uint32_t seq, const voi
                                    SPA_POD_Bool(true));
         pod = spa_pod_builder_deref(&builder, 0);
         if (pod != NULL) result = pw_device_set_param((struct pw_device *)device->proxy, SPA_PARAM_Route, 0, pod);
+        if (result >= 0) patch_port(self, device, action->direction, action->arg);
         return result;
     }
     case DXPW_ACTION_DEFAULT: {

@@ -5,7 +5,16 @@ import { assert, test } from 'test:runner'
 import { menu_document, menu_metrics, menu_window_width } from '../src/tray/kit.js'
 import { create_host, menu_height } from '../src/tray/host.js'
 import { item, menu, section } from '../src/tray/provider.js'
-import { fake_popup, fixture_model, host_of, host_on, kind_calls, net_model, without_seq } from './tray-host-helpers.js'
+import {
+  fake_popup,
+  fixture_model,
+  host_of,
+  host_on,
+  kind_calls,
+  net_model,
+  with_title,
+  without_seq,
+} from './tray-host-helpers.js'
 
 test('a menu anchors at the click and clamps to the output', async () => {
   const popup = fake_popup()
@@ -164,13 +173,22 @@ test('warming a menu renders the document the next open reuses', async () => {
 
 test('an action re-render updates in place without prefetching again', async () => {
   const popup = fake_popup()
-  const host = host_of(popup)
+  let title = 'Network 1'
+  const registry = {
+    menu: () => with_title(net_model(), title),
+    act: async () => {
+      title = 'Network 2'
+    },
+  }
+  const host = create_host({ registry, popup })
   await host.open('net', 40, 24)
   const before = kind_calls(popup, 'prefetch').length
   popup.inbox.push({ type: 'action', action: 'toggle' })
   await host.poll()
   for (let step = 0; step < 24; step += 1) await Promise.resolve()
-  assert.ok(kind_calls(popup, 'update').length >= 1)
+  const updates = kind_calls(popup, 'update')
+  assert.ok(updates.length >= 1)
+  assert.ok(updates.at(-1)[1].includes('Network 2'))
   assert.equal(kind_calls(popup, 'prefetch').length, before)
 })
 

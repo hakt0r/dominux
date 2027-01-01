@@ -6,6 +6,7 @@ import {
   console_lines,
   CONSOLE_ROWS,
   create_console_source,
+  load_ioctl,
   new_lines,
   parse_screen,
   read_console,
@@ -100,4 +101,21 @@ await test('the console source only reports a changed screen', async () => {
 await test('a read failure is a null poll, not a throw', async () => {
   const source = create_console_source({ read: () => Promise.reject(new Error('no vcs')), interval_ms: 0 })
   assert.equal(await source.poll(0), null)
+})
+
+await test('load_ioctl lazily binds scalar ioctls through the shim', async () => {
+  const calls = []
+  const loader = async () => ({
+    ioctl_val: (fd, request, value) => {
+      calls.push([fd, request, value])
+      return 0
+    },
+    ioctl: () => -1,
+  })
+  const ioctl = await load_ioctl(loader)
+  assert.equal(ioctl(5, 0x5606, 2), 0)
+  assert.deepEqual(calls, [[5, 0x5606, 2]])
+  assert.equal(await load_ioctl(loader), ioctl, 'the lazy loader is cached per loader')
+  const fallback = await load_ioctl(async () => ({ ioctl: () => 9 }))
+  assert.equal(fallback(1, 2, 3), 9)
 })

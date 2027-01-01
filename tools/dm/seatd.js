@@ -1,4 +1,6 @@
-import { mkdir } from 'rt:io'
+import { mkdir, remove } from 'rt:io'
+import { unix } from 'rt:net'
+import { waitAny } from 'rt:os'
 import { load_shim } from '../../src/backend/shim.js'
 import { create_lease, revoke_lease } from '../../src/backend/lease.js'
 import { set_master } from '../../src/backend/drm.js'
@@ -9,50 +11,18 @@ import {
   MAX_LEASE_LINE_BYTES,
   SEATD_SOCKET,
 } from '../../src/seat/leases.js'
-import { attempt, the_error } from '../../src/async.js'
+import { attempt, noop, the_error } from '../../src/async.js'
 import { create_lease_broker } from './seatd-broker.js'
 export { create_lease_broker }
-const POLLIN = 1
-const POLLERR = 8
-const POLLHUP = 16
+const READ_EVENTS = 1 | 8 | 16 | 0x2000
+const SEND_TIMEOUT_MS = 5
 const MAX_CLIENTS = 64
 const SOCKET_MODE = 0o600
-const fd_bytes = (fd) => {
-  const bytes = new Uint8Array(4)
-  new DataView(bytes.buffer).setInt32(0, fd, true)
-  return bytes
-}
-const encode_poll = (entries) => {
-  const bytes = new Uint8Array(entries.length * 8)
-  const view = new DataView(bytes.buffer)
-  entries.forEach((fd, index) => {
-    view.setInt32(index * 8, fd, true)
-    view.setInt16(index * 8 + 4, POLLIN, true)
-    view.setInt16(index * 8 + 6, 0, true)
-  })
-  return bytes
-}
-const ready_of = (bytes, index) =>
-  new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getInt16(index * 8 + 6, true)
-const grow_buffer = async (shim, buffers, size) => {
-  await shim.free(buffers.sendPtr).catch(the_error)
-  buffers.sendPtr = await shim.alloc(size)
-  buffers.sendSize = size
-}
-const send_frame = async (shim, clientFd, buffers, bytes, fds) => {
-  if (fds.length === 0) return shim.send(clientFd, buffers.sendPtr, bytes.length).catch(the_error)
-  await shim.write_bytes(buffers.fdPtr, fd_bytes(fds[0]))
-  return shim.send_fds(clientFd, buffers.sendPtr, bytes.length, buffers.fdPtr, 1).catch(the_error)
-}
-const send_reply = async (shim, clientFd, reply, fd, buffers) => {
-  const fds = Number.isInteger(fd) && fd >= 0 ? [fd] : []
-  const encoded = encode_lease_frame(reply, fds)
-  if (!encoded.ok) return new Error(encoded.errors[0])
-  if (encoded.bytes.length > buffers.sendSize) await grow_buffer(shim, buffers, encoded.bytes.length)
-  await shim.write_bytes(buffers.sendPtr, encoded.bytes)
-  const sent = await send_frame(shim, clientFd, buffers, encoded.bytes, fds)
-  if (sent instanceof Error) return sent
-  return sent === encoded.bytes.length ? null : new Error('seatd: short send')
+const is_ready_error = (error) =>
+  error?.name === 'TimeoutError' || error?.name === 'TimedOut' || error?.code === 'ETIMEDOUT' ||
+  error?.code === 'EAGAIN' || error?.code === 'WouldBlock'
+const close_master = async (shim, fd) => {
+  await attempt(() => shim.close(fd)).catch(noop)
 }
 const open_master_fd = async (options, shim, card) => {
   if (typeof options.open_master === 'function') {
@@ -62,11 +32,11 @@ const open_master_fd = async (options, shim, card) => {
     }
     return opened
   }
-  const fd = await shim.open_card(card).catch(the_error)
+  const fd = await attempt(() => shim.open_card(card)).catch(the_error)
   if (fd instanceof Error || !(fd >= 0)) return fd instanceof Error ? fd : new Error(`cannot open ${card}`)
   const owned = await attempt(() => set_master(fd))
   if (owned instanceof Error) {
-    await shim.close(fd).catch(the_error)
+    await close_master(shim, fd)
     return owned
   }
   return fd
@@ -87,129 +57,124 @@ const default_revoke = (master_fd, shim) => async (lease) => {
   const fd = await master_fd(lease.card)
   return fd instanceof Error ? fd : revoke_lease(fd, lease.leaseId, { shim })
 }
-const bind_listener = async (shim, socketPath) => {
-  const listener = await shim.socket_unix().catch(the_error)
-  if (listener instanceof Error || listener < 0) {
-    return listener instanceof Error ? listener : new Error('seatd: socket failed')
+const bind_listener = async (socketPath) => {
+  await attempt(() => remove(socketPath)).catch(noop)
+  const listener = await attempt(() =>
+    unix.listen({ path: socketPath }, { mode: SOCKET_MODE, backlog: 16 })
+  )
+  if (listener instanceof Error) {
+    return new Error(`seatd: bind ${socketPath} failed: ${listener.message}`)
   }
-  const close_with = async (error, message) => {
-    await shim.close(listener).catch(the_error)
-    return error instanceof Error ? error : new Error(message)
-  }
-  const bound = await shim.bind_unix(listener, socketPath, SOCKET_MODE).catch(the_error)
-  if (bound instanceof Error || bound < 0) return close_with(bound, `seatd: bind ${socketPath} failed`)
-  const listening = await shim.listen(listener, 16).catch(the_error)
-  if (listening instanceof Error || listening < 0) return close_with(listening, 'seatd: listen failed')
   return listener
 }
-const make_buffers = async (shim) => ({
-  pollPtr: await shim.alloc((MAX_CLIENTS + 1) * 8),
-  recvPtr: await shim.alloc(MAX_LEASE_LINE_BYTES),
-  sendPtr: await shim.alloc(1024),
-  sendSize: 1024,
-  fdPtr: await shim.alloc(4),
-})
-const handle_line = async ({ shim, broker, buffers }, clientFd, state, line) => {
+const send_frame = async (socket, bytes, fds) => {
+  const sent = await attempt(() => socket.sendmsg(bytes, fds, { timeout: SEND_TIMEOUT_MS }))
+  if (sent instanceof Error) return is_ready_error(sent) ? 0 : sent
+  return Number(sent)
+}
+const send_reply = async (context, socket, reply, fd) => {
+  const fds = Number.isInteger(fd) && fd >= 0 ? [fd] : []
+  const encoded = encode_lease_frame(reply, fds)
+  if (!encoded.ok) return new Error(encoded.errors[0])
+  const sent = await send_frame(socket, encoded.bytes, fds)
+  if (sent instanceof Error) return sent
+  return sent === encoded.bytes.length ? null : new Error('seatd: short send')
+}
+const handle_line = async (context, socket, state, line) => {
   const decoded = decode_lease_frame(line, [])
   if (!decoded.ok) {
-    await send_reply(shim, clientFd, error_reply(decoded.errors.join('; '), 'invalid'), null, buffers)
+    await send_reply(context, socket, error_reply(decoded.errors.join('; '), 'invalid'), null)
     return
   }
-  const result = await broker.handle(decoded.message)
+  const result = await context.broker.handle(decoded.message)
   if (result === null || result === undefined) return
-  const sent = await send_reply(shim, clientFd, result.reply, result.fd ?? null, buffers)
+  const sent = await send_reply(context, socket, result.reply, result.fd ?? null)
   if (result.ok === true && Number.isInteger(result.fd) && result.fd >= 0) {
-    await shim.close(result.fd).catch(the_error)
+    await close_master(context.shim, result.fd)
   }
   if (sent instanceof Error) state.error = sent.message
 }
-const close_client = async (shim, clients, fd) => {
-  clients.delete(fd)
-  await shim.close(fd).catch(the_error)
+const close_client = async (context, fd) => {
+  const client = context.clients.get(fd)
+  if (client === undefined) return
+  client.closed = true
+  context.clients.delete(fd)
+  if (!client.socket.closed) await attempt(() => client.socket.close()).catch(noop)
 }
-const drain_lines = async (context, clientFd, state) => {
-  const { shim, buffers } = context
+const drain_lines = async (context, socket, state) => {
   for (;;) {
     const end = state.buffer.indexOf(0x0a)
     if (end < 0) break
     const line = state.buffer.subarray(0, end + 1)
     state.buffer = state.buffer.subarray(end + 1)
-    await handle_line(context, clientFd, state, line)
+    await handle_line(context, socket, state, line)
   }
   if (state.buffer.length > MAX_LEASE_LINE_BYTES) {
     state.closed = true
-    await send_reply(shim, clientFd, error_reply('lease frame too large', 'invalid'), null, buffers)
-    await close_client(shim, context.clients, clientFd)
+    await send_reply(context, socket, error_reply('lease frame too large', 'invalid'), null)
+    await close_client(context, socket.fd)
   }
 }
-const drain_client = async (context, clientFd, state) => {
+const drain_client = async (context, socket, state, events) => {
   if (state.closed) return
-  const { shim, buffers, clients } = context
-  const got = await shim.recv(clientFd, buffers.recvPtr, MAX_LEASE_LINE_BYTES).catch(the_error)
-  if (got instanceof Error || got <= 0) {
+  const message = await attempt(() => socket.recvmsg({ timeout: 0 }))
+  if (message instanceof Error) {
+    if (is_ready_error(message)) return
     state.closed = true
-    await close_client(shim, clients, clientFd)
+    await close_client(context, socket.fd)
     return
   }
-  const chunk = await shim.read_bytes(buffers.recvPtr, got)
-  state.buffer = Uint8Array.from([...state.buffer, ...chunk])
-  await drain_lines(context, clientFd, state)
+  if (message === null || message === undefined) {
+    state.closed = true
+    await close_client(context, socket.fd)
+    return
+  }
+  const fds = Array.isArray(message.fds) ? message.fds : []
+  for (const fd of fds) await attempt(() => unix.closeFd(fd))
+  const bytes = typeof message.data?.retain === 'function'
+    ? message.data.retain()
+    : message.data instanceof Uint8Array
+    ? message.data.slice()
+    : new Uint8Array(message.data ?? 0)
+  if (bytes.length === 0) {
+    if (fds.length === 0 && (events & (8 | 16 | 0x2000)) !== 0) {
+      state.closed = true
+      await close_client(context, socket.fd)
+    }
+    return
+  }
+  const merged = new Uint8Array(state.buffer.length + bytes.length)
+  merged.set(state.buffer, 0)
+  merged.set(bytes, state.buffer.length)
+  state.buffer = merged
+  await drain_lines(context, socket, state)
 }
-const accept_clients = async (shim, listener, clients) => {
-  while (clients.size < MAX_CLIENTS) {
-    const fd = await shim.accept(listener).catch(the_error)
-    if (fd instanceof Error || fd < 0) break
-    clients.set(fd, { buffer: new Uint8Array(0), closed: false })
+const accept_clients = async (context, listener) => {
+  while (context.clients.size < MAX_CLIENTS) {
+    const socket = await attempt(() => listener.accept({ timeout: 0 }))
+    if (socket instanceof Error || socket === null || socket === undefined) return
+    context.clients.set(socket.fd, {
+      socket,
+      buffer: new Uint8Array(0),
+      closed: false,
+      error: null,
+    })
   }
 }
-const poll_ready = async (context, fds) => {
-  const { shim, buffers, pollMs } = context
-  const poll = encode_poll(fds)
-  await shim.write_bytes(buffers.pollPtr, poll)
-  const ready = await shim.poll(buffers.pollPtr, fds.length, pollMs).catch(the_error)
-  if (ready instanceof Error || ready <= 0) return null
-  return shim.read_bytes(buffers.pollPtr, poll.length)
-}
-const handle_poll_events = async (context, listener, fds, revents, is_running) => {
-  const { shim, clients } = context
-  for (let index = 0; index < fds.length; index += 1) {
-    if (!is_running()) break
-    const events = ready_of(revents, index)
-    if ((events & POLLIN) === 0) {
-      if (index > 0 && (events & (POLLERR | POLLHUP)) !== 0) await close_client(shim, clients, fds[index])
-      continue
-    }
-    if (index === 0) {
-      await accept_clients(shim, listener, clients)
-      continue
-    }
-    const state = clients.get(fds[index])
-    if (state !== undefined) await drain_client(context, fds[index], state)
+const close_resources = async (shim, clients, listener, openedMasters, masterFds) => {
+  for (const client of [...clients.values()]) {
+    client.closed = true
+    if (!client.socket.closed) await attempt(() => client.socket.close()).catch(noop)
   }
-}
-const tick = async (context, listener, is_running) => {
-  if (!is_running()) return false
-  const fds = [listener, ...context.clients.keys()]
-  const revents = await poll_ready(context, fds)
-  if (revents === null) return false
-  await handle_poll_events(context, listener, fds, revents, is_running)
-  return true
-}
-const close_resources = async (shim, clients, listener, buffers, openedMasters, masterFds) => {
-  for (const fd of [...clients.keys()]) await shim.close(fd).catch(the_error)
   clients.clear()
-  await shim.close(listener).catch(the_error)
-  for (const ptr of [buffers.pollPtr, buffers.recvPtr, buffers.sendPtr, buffers.fdPtr]) {
-    await shim.free(ptr).catch(the_error)
-  }
-  for (const fd of openedMasters) await shim.close(fd).catch(the_error)
+  await attempt(() => listener.close()).catch(noop)
+  for (const fd of openedMasters) await close_master(shim, fd)
   openedMasters.length = 0
   masterFds.clear()
 }
 export const start_lease_broker = async (options = {}) => {
   const shim = options.shim ?? await load_shim()
   const socketPath = options.socketPath ?? SEATD_SOCKET
-  const pollMs = options.pollMs ?? 50
   const masterFds = new Map()
   const openedMasters = []
   const master_fd = make_master_fd(options, shim, masterFds, openedMasters)
@@ -223,32 +188,41 @@ export const start_lease_broker = async (options = {}) => {
   })
   const directory = socketPath.slice(0, Math.max(0, socketPath.lastIndexOf('/')))
   if (directory !== '') await mkdir(directory).catch(the_error)
-  const listener = await bind_listener(shim, socketPath)
+  const listener = await bind_listener(socketPath)
   if (listener instanceof Error) return listener
   const clients = new Map()
-  const buffers = await make_buffers(shim)
   let running = true
   let loopError = null
-  const context = { shim, broker, buffers, clients, pollMs }
-  const is_running = () => running
+  const controller = new AbortController()
+  const context = { shim, broker, clients }
   const loop = async () => {
-    while (running) {
-      try {
-        await tick(context, listener, is_running)
-      } catch (error) {
-        loopError = error
-        await new Promise((resolve) => setTimeout(resolve, pollMs))
+    while (running && !controller.signal.aborted) {
+      const entries = [{ fd: listener.fd, events: READ_EVENTS }]
+      for (const [fd] of clients) entries.push({ fd, events: READ_EVENTS })
+      const waited = await attempt(() => waitAny(entries, { signal: controller.signal }))
+      if (!running || controller.signal.aborted) break
+      if (waited instanceof Error) {
+        if (waited.name === 'AbortError' || waited.code === 'ABORT_ERR') break
+        loopError = waited
+        break
       }
-      await new Promise((resolve) => setTimeout(resolve, 0))
+      const ready = new Map(waited.map((entry) => [entry.fd, entry.events]))
+      if (ready.has(listener.fd)) await accept_clients(context, listener)
+      for (const [fd, state] of [...clients]) {
+        if (!ready.has(fd)) continue
+        const client = clients.get(fd)
+        if (client === undefined) continue
+        await drain_client(context, client.socket, client, ready.get(fd))
+      }
     }
   }
-  const runningLoop = loop()
-  runningLoop.catch(the_error)
+  const runningLoop = loop().catch(the_error)
   const stop = async () => {
     if (!running) return null
     running = false
-    await runningLoop.catch(the_error)
-    await close_resources(shim, clients, listener, buffers, openedMasters, masterFds)
+    controller.abort()
+    await attempt(() => runningLoop).catch(noop)
+    await close_resources(shim, clients, listener, openedMasters, masterFds)
     return null
   }
   return {

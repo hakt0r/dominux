@@ -1,6 +1,7 @@
 import { assert, test } from 'test:runner'
 import { readFile, remove } from 'rt:io'
-import { Response, serve } from 'rt:net'
+import { Response, serve, unix } from 'rt:net'
+import { FD, waitAny } from 'rt:os'
 import { connect } from '../src/dbus/bus.js'
 import { build_message, parse_message } from '../src/dbus/message.js'
 import { open_socket } from '../src/dbus/socket.js'
@@ -111,6 +112,37 @@ const create_adapter = (make_pair = () => create_pair()) => {
   return { unix, connects, pairs, close_fds }
 }
 
+const temp_socket_path = (label) =>
+  `/tmp/dominus-dbus-${label}-${Date.now()}-${Math.floor(Math.random() * 1000)}.sock`
+const open_real_pair = async (label, options = {}) => {
+  const path = temp_socket_path(label)
+  const listener = await unix.listen({ path }, { backlog: 8 })
+  const link = await open_socket(`unix:path=${path}`, options)
+  assert.ok(!(link instanceof Error), link?.message)
+  const server = await listener.accept({ timeout: 1000 })
+  assert.ok(server !== null, 'accepted the unix stream')
+  return { link, server, listener, path }
+}
+const close_real_pair = async ({ link, server, listener, path }) => {
+  await link.close()
+  await server.close()
+  await listener.close()
+  await remove(path).catch(() => null)
+}
+const read_text = async (sock, length) => {
+  let text = ''
+  const deadline = Date.now() + 1000
+  while (text.length < length) {
+    const left = deadline - Date.now()
+    if (left <= 0) break
+    const ready = await waitAny([{ fd: sock.fd, events: FD.READABLE | FD.HANGUP | FD.ERROR }], { timeout: left })
+    if (!Array.isArray(ready) || ready.length === 0) break
+    const message = await sock.recvmsg({ timeout: 0 })
+    if (message === null || message === undefined) break
+    text += DECODER.decode(message.data)
+  }
+  return text
+}
 const with_link = async (options = {}, body) => {
   const adapter = create_adapter(options.make_pair)
   const link = await open_socket(`unix:path=${options.path ?? '/tmp/dominux-test-bus'}`, { unix: adapter.unix, ...options })
@@ -458,6 +490,136 @@ await test('open_socket talks to a real jsrex unix listener over rt:net', async 
   }
 })
 
+await test('the socket reader dispatches arriving messages with no pump call', async () => {
+  const adapter = serve_bus()
+  const bus = await connect({
+    address: 'unix:path=/tmp/dominus-reader-bus',
+    uid: 1000,
+    unix: adapter.unix,
+    reconnect: false,
+  })
+  assert.ok(!(bus instanceof Error), bus?.message)
+  try {
+    const hits = []
+    bus.on({ type: 'signal', interface: 'a.b', member: 'Live' }, (info) => hits.push(info))
+    adapter.pairs[0].push(
+      build_message({
+        type: 'signal',
+        serial: 901,
+        sender: ':1.9',
+        path: '/x',
+        interface: 'a.b',
+        member: 'Live',
+      }),
+      [],
+    )
+    const deadline = Date.now() + 300
+    while (Date.now() < deadline && hits.length === 0) await sleep(2)
+    assert.equal(hits.length, 1)
+    assert.equal(hits[0].member, 'Live')
+  } finally {
+    await bus.close()
+  }
+})
+
+await test('a real socket reader and send do not collide on the in-flight operation', async () => {
+  const pair = await open_real_pair('reader-send')
+  try {
+    const events = []
+    pair.link.start_reader((status, error) => events.push({ status, error }))
+    await sleep(5)
+    assert.equal(await pair.link.send(ENCODER.encode('alpha')), undefined)
+    assert.equal(await read_text(pair.server, 5), 'alpha')
+    await pair.server.sendmsg(ENCODER.encode('omega'))
+    const deadline = Date.now() + 1000
+    let text = ''
+    while (Date.now() < deadline && text.length < 5) {
+      if (await pair.link.wait_readable(20)) text += DECODER.decode(pair.link.take())
+    }
+    assert.equal(text, 'omega')
+    assert.equal(events.some((entry) => entry.status === 'error'), false, JSON.stringify(events))
+  } finally {
+    await close_real_pair(pair)
+  }
+})
+
+await test('queued sends during an active reader are serialized without errors', async () => {
+  const pair = await open_real_pair('queued-send')
+  try {
+    const events = []
+    pair.link.start_reader((status, error) => events.push({ status, error }))
+    await sleep(5)
+    const messages = ['one', 'two', 'three', 'four', 'five']
+    const results = await Promise.all(messages.map((text) => pair.link.send(ENCODER.encode(text))))
+    assert.deepEqual(results, messages.map(() => undefined))
+    assert.equal(await read_text(pair.server, messages.join('').length), messages.join(''))
+    assert.equal(events.some((entry) => entry.status === 'error'), false, JSON.stringify(events))
+  } finally {
+    await close_real_pair(pair)
+  }
+})
+
+await test('nonblocking reads distinguish no readiness from EOF and HUP', async () => {
+  const pair = await open_real_pair('readiness')
+  try {
+    assert.equal(await pair.link.pump_readable(), false)
+    assert.equal(await pair.link.wait_readable(20), false)
+    assert.equal(pair.link.closed, false)
+    await pair.server.sendmsg(ENCODER.encode('ready'))
+    assert.equal(await pair.link.wait_readable(500), true)
+    assert.equal(DECODER.decode(pair.link.take()), 'ready')
+    assert.equal(pair.link.closed, false)
+    await pair.server.close()
+    assert.equal(await pair.link.wait_readable(500), true)
+    assert.equal(pair.link.closed, true)
+    assert.equal(await pair.link.pump_readable(), false)
+  } finally {
+    await close_real_pair(pair)
+  }
+})
+
+await test('a live reader preserves passed fds and their ownership', async () => {
+  const pair = await open_real_pair('fds', { fds: true })
+  const extra_path = temp_socket_path('fds-extra')
+  const extra = await unix.listen({ path: extra_path }, { backlog: 4 })
+  try {
+    const events = []
+    pair.link.start_reader((status, error) => events.push({ status, error }))
+    await sleep(5)
+    assert.equal(await pair.link.send(ENCODER.encode('push'), [extra.fd]), undefined)
+    const inbound = await pair.server.recvmsg({ timeout: 1000 })
+    assert.ok(inbound !== null)
+    assert.equal(DECODER.decode(inbound.data), 'push')
+    assert.equal(inbound.fds.length, 1)
+    assert.ok(Number.isInteger(inbound.fds[0]) && inbound.fds[0] >= 0)
+    assert.notEqual(inbound.fds[0], extra.fd)
+    await Promise.resolve().then(() => unix.closeFd(inbound.fds[0])).catch(() => null)
+    await pair.server.sendmsg(ENCODER.encode('give'), [extra.fd])
+    const deadline = Date.now() + 1000
+    let text = ''
+    let fds = []
+    while (Date.now() < deadline && (text.length < 4 || fds.length === 0)) {
+      if (await pair.link.wait_readable(20)) {
+        text += DECODER.decode(pair.link.take())
+        fds = fds.concat(pair.link.take_fds())
+      }
+    }
+    assert.equal(text, 'give')
+    assert.equal(fds.length, 1)
+    assert.ok(Number.isInteger(fds[0]) && fds[0] >= 0)
+    assert.notEqual(fds[0], extra.fd)
+    await Promise.resolve().then(() => unix.closeFd(fds[0])).catch(() => null)
+    assert.equal(events.some((entry) => entry.status === 'error'), false, JSON.stringify(events))
+  } finally {
+    await pair.link.close()
+    await pair.server.close()
+    await pair.listener.close()
+    await extra.close()
+    await remove(pair.path).catch(() => null)
+    await remove(extra_path).catch(() => null)
+  }
+})
+
 await test('D-Bus wait, pump, auth and socket code carry no polling workaround', async () => {
   const files = [
     '../src/dbus/socket.js',
@@ -474,5 +636,6 @@ await test('D-Bus wait, pump, auth and socket code carry no polling workaround',
   }
   const socket_text = await readFile(new URL('../src/dbus/socket.js', import.meta.url).pathname, { encoding: 'utf8' })
   assert.ok(socket_text.includes("from 'rt:net'"), 'the transport imports rt:net')
+  assert.ok(socket_text.includes("from 'rt:os'") && socket_text.includes('waitAny'), 'the transport waits via waitAny')
   assert.ok(!socket_text.includes("from 'rt:ffi'"), 'the transport does not use rt:ffi')
 })

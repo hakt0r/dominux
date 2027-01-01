@@ -18,7 +18,9 @@ __attribute__((constructor)) static void dx_disable_a11y_bridge(void)
 pthread_mutex_t dx_lock = PTHREAD_MUTEX_INITIALIZER;
 struct dx_job *dx_jobs_head;
 struct dx_job *dx_jobs_tail;
-int dx_idle_posted;
+int dx_event_fd = -1;
+int dx_job_fd = -1;
+guint dx_job_source;
 int dx_started;
 int dx_open_flag;
 char dx_slots[DX_POPUP_SLOTS][DX_POPUP_SLOT_BYTES];
@@ -113,6 +115,58 @@ int dx_motion_x = -1;
 int dx_motion_y = -1;
 int dx_drag_active;
 
+void dx_fd_signal(int fd)
+{
+    uint64_t one = 1;
+    ssize_t written;
+
+    if (fd < 0) return;
+    do {
+        written = write(fd, &one, sizeof(one));
+    } while (written < 0 && errno == EINTR);
+}
+
+void dx_fd_clear(int fd)
+{
+    uint64_t value;
+    ssize_t got;
+
+    if (fd < 0) return;
+    do {
+        got = read(fd, &value, sizeof(value));
+    } while (got < 0 && errno == EINTR);
+}
+
+int dx_event_fd_locked(void)
+{
+    if (dx_event_fd < 0) dx_event_fd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+    return dx_event_fd;
+}
+
+int dx_job_fd_locked(void)
+{
+    if (dx_job_fd < 0) dx_job_fd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+    return dx_job_fd;
+}
+
+void dx_event_fd_signal(void)
+{
+    dx_fd_signal(dx_event_fd_locked());
+}
+
+void dx_event_fd_clear(void)
+{
+    dx_fd_clear(dx_event_fd);
+}
+
+__attribute__((destructor)) static void dx_popup_unload(void)
+{
+    if (dx_event_fd >= 0) close(dx_event_fd);
+    if (dx_job_fd >= 0) close(dx_job_fd);
+    dx_event_fd = -1;
+    dx_job_fd = -1;
+}
+
 int dx_ensure_thread(void)
 {
     pthread_t thread;
@@ -121,6 +175,10 @@ int dx_ensure_thread(void)
 
     pthread_mutex_lock(&dx_lock);
     if (!dx_started) {
+        if (dx_event_fd_locked() < 0 || dx_job_fd_locked() < 0) {
+            pthread_mutex_unlock(&dx_lock);
+            return -1;
+        }
         dx_started = 1;
         start = 1;
     }
@@ -148,6 +206,7 @@ int dx_popup_open(const char *html, int x, int y, int width, int height)
     dx_open_flag = 1;
     dx_slot_head = 0;
     dx_slot_count = 0;
+    dx_event_fd_clear();
     pthread_mutex_unlock(&dx_lock);
     if (dx_ensure_thread() < 0) {
         pthread_mutex_lock(&dx_lock);
@@ -216,6 +275,7 @@ int dx_popup_close(void)
     dx_open_flag = 0;
     dx_slot_head = 0;
     dx_slot_count = 0;
+    dx_event_fd_clear();
     pthread_mutex_unlock(&dx_lock);
     if (!started) return 0;
     return dx_push_job(DX_JOB_CLOSE, NULL, 0, 0, 0, 0) < 0 ? -1 : 0;
@@ -232,6 +292,7 @@ int dx_popup_poll(char *buffer, int capacity)
     }
     pthread_mutex_lock(&dx_lock);
     if (dx_slot_count == 0) {
+        dx_event_fd_clear();
         pthread_mutex_unlock(&dx_lock);
         return 0;
     }
@@ -240,6 +301,7 @@ int dx_popup_poll(char *buffer, int capacity)
     if (length >= (size_t)capacity) {
         dx_slot_head = (dx_slot_head + 1) % DX_POPUP_SLOTS;
         dx_slot_count -= 1;
+        if (dx_slot_count == 0) dx_event_fd_clear();
         pthread_mutex_unlock(&dx_lock);
         errno = EMSGSIZE;
         return -1;
@@ -247,6 +309,7 @@ int dx_popup_poll(char *buffer, int capacity)
     memcpy(buffer, dx_slots[index], length + 1);
     dx_slot_head = (dx_slot_head + 1) % DX_POPUP_SLOTS;
     dx_slot_count -= 1;
+    if (dx_slot_count == 0) dx_event_fd_clear();
     pthread_mutex_unlock(&dx_lock);
     return (int)length;
 }
@@ -259,6 +322,14 @@ int dx_popup_alive(void)
     open = dx_open_flag;
     pthread_mutex_unlock(&dx_lock);
     return open;
+}
+
+static gboolean dx_on_job_fd(gint fd, GIOCondition cond, gpointer data)
+{
+    (void)data;
+    dx_fd_clear(fd);
+    dx_drain_jobs();
+    return (cond & (G_IO_HUP | G_IO_ERR | G_IO_NVAL)) == 0 ? G_SOURCE_CONTINUE : G_SOURCE_REMOVE;
 }
 
 void *dx_popup_main(void *data)
@@ -283,6 +354,7 @@ void *dx_popup_main(void *data)
     }
     loop = g_main_loop_new(NULL, FALSE);
     if (loop == NULL) return NULL;
+    dx_job_source = g_unix_fd_add(dx_job_fd, G_IO_IN | G_IO_HUP | G_IO_ERR, dx_on_job_fd, NULL);
     g_main_loop_run(loop);
     g_main_loop_unref(loop);
     dx_destroy_all();
@@ -320,35 +392,19 @@ static struct dx_job *dx_job_make(enum dx_job_kind kind, const char *html, int x
     return job;
 }
 
-static int dx_job_post_locked(struct dx_job *job, int *wait)
+static void dx_job_post_locked(struct dx_job *job)
 {
-    int post;
-
     if (dx_jobs_tail == NULL)
         dx_jobs_head = job;
     else
         dx_jobs_tail->next = job;
     dx_jobs_tail = job;
-    post = !dx_idle_posted;
-    dx_idle_posted = 1;
-    *wait = post;
-    return 0;
-}
-
-static int dx_jobs_posted(int post)
-{
-    if (!post) return 0;
-    if (g_idle_add(dx_on_drain, NULL) != 0) return 0;
-    pthread_mutex_lock(&dx_lock);
-    dx_idle_posted = 0;
-    pthread_mutex_unlock(&dx_lock);
-    return -1;
 }
 
 int dx_push_job(enum dx_job_kind kind, const char *html, int x, int y, int width, int height)
 {
     struct dx_job *job;
-    int post;
+    int fd;
 
     if (kind != DX_JOB_CLOSE && kind != DX_JOB_PREFETCH && !dx_is_open()) {
         errno = EINVAL;
@@ -357,22 +413,23 @@ int dx_push_job(enum dx_job_kind kind, const char *html, int x, int y, int width
     job = dx_job_make(kind, html, x, y, width, height);
     if (job == NULL) return -1;
     pthread_mutex_lock(&dx_lock);
-    dx_job_post_locked(job, &post);
+    dx_job_post_locked(job);
+    fd = dx_job_fd_locked();
+    if (fd >= 0) dx_fd_signal(fd);
     pthread_mutex_unlock(&dx_lock);
-    return dx_jobs_posted(post);
+    if (fd < 0) return -1;
+    return 0;
 }
 
-gboolean dx_on_drain(gpointer data)
+void dx_drain_jobs(void)
 {
     struct dx_job *job;
     struct dx_job *next;
 
-    (void)data;
     pthread_mutex_lock(&dx_lock);
     job = dx_jobs_head;
     dx_jobs_head = NULL;
     dx_jobs_tail = NULL;
-    dx_idle_posted = 0;
     pthread_mutex_unlock(&dx_lock);
     while (job != NULL) {
         next = job->next;
@@ -381,7 +438,18 @@ gboolean dx_on_drain(gpointer data)
         free(job);
         job = next;
     }
-    return G_SOURCE_REMOVE;
 }
+
+int dx_popup_event_fd(void)
+{
+    int fd;
+
+    pthread_mutex_lock(&dx_lock);
+    fd = dx_event_fd_locked();
+    pthread_mutex_unlock(&dx_lock);
+    return fd;
+}
+
+int dx_popup_fd(void) { return dx_popup_event_fd(); }
 
 int dx_popup_abi(void) { return 1; }

@@ -1,5 +1,6 @@
 import { attempt } from '../async.js'
 import { create_loop } from './loop.js'
+import { wait_connections } from './readiness.js'
 const as_errors = (value) => (Array.isArray(value) ? value : [String(value ?? 'error')])
 const pump_events = async (connection, parse_options) => {
   if (connection === null || connection === undefined || typeof connection.pump !== 'function') {
@@ -66,12 +67,9 @@ export const create_x_runtime = ({ manager, connections = {}, options = {}, log 
       }
       return result
     })
-  const interval_ms = Number.isInteger(options.interval_ms)
-    ? options.interval_ms
-    : Math.max(1, Math.round(1000 / (manager?.config?.fps ?? 20)))
   const loop = create_loop({
-    interval_ms,
     task: pump,
+    wait: (signal) => wait_connections(connections, signal),
     on_error: (error) => {
       if (log !== null) log('pump_error', { error: error.message })
     },

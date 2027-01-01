@@ -1,6 +1,7 @@
 import { concat, create_gc, get_input_focus, i16, request, u16, u32 } from 'rt:x11/wire.js'
+import { load_shim } from '../backend/shim.js'
 import { the_error } from '../async.js'
-const PROT_READ = 1, MAP_SHARED = 1, GC_OFFSET = 0x0f0000, PUT_IMAGE = 72, FORMAT_ZPIXMAP = 2, FREE_GC = 60
+const PROT_READ = 1, MAP_SHARED = 1, GC_OFFSET = 0x0d0000, PUT_IMAGE = 72, FORMAT_ZPIXMAP = 2, FREE_GC = 60
 const DEFAULT_MAX_REQUEST = 65535, REQUEST_BYTES = 24, REQUEST_MARGIN = 64, MIN_ROOM = REQUEST_BYTES + 4
 const put_image_request = ({ drawable, gc, width, height, dst_x, dst_y, depth, bytes }) =>
   request(
@@ -105,8 +106,11 @@ const present_frame = async (state) => {
   if (bytes instanceof Error) return bytes
   const sent = await send_bands(state, bytes, geometry)
   if (sent instanceof Error) return sent
+  if (state.verified === true) return true
   const settled = await Promise.resolve().then(() => state.connection.roundtrip(get_input_focus())).catch(the_error)
-  return settled instanceof Error ? settled : true
+  if (settled instanceof Error) return settled
+  state.verified = true
+  return true
 }
 const begin = (state) => {
   const slot = state.next
@@ -129,8 +133,14 @@ const presenter_of = (state) => {
   if (typeof state.surface.bind_ring === 'function') state.surface.bind_ring({ begin: start })
   return { transport: 'putimage', begin: start, present: () => present_frame(state), close: () => close_slots(state) }
 }
+const resolve_shim = async (connection) => {
+  if (Object.hasOwn(connection, 'shim')) return connection.shim
+  return Promise.resolve().then(load_shim).catch(the_error)
+}
 export const create_putimage_presenter = async ({ connection, window, depth = 24, surface, ring = 2, gc }) => {
-  const shim = connection.shim ?? null
+  const resolved = await resolve_shim(connection)
+  if (resolved instanceof Error) return resolved
+  const shim = resolved ?? null
   if (shim === null) return new Error('the connection has no native shim')
   const state = {
     connection,
@@ -144,6 +154,7 @@ export const create_putimage_presenter = async ({ connection, window, depth = 24
     slots: [],
     next: 0,
     pending: 0,
+    verified: false,
   }
   const created = await connection.send(create_gc(state.gc, connection.root)).catch(the_error)
   if (created instanceof Error) return created

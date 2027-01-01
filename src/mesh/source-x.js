@@ -1,4 +1,5 @@
 import { attempt, attempt_or } from '../async.js'
+import { wait_connection } from './readiness.js'
 import { add_handler } from './handlers.js'
 import { fail } from './result.js'
 import { guard_direct_scanout } from './capture.js'
@@ -44,26 +45,53 @@ const source_state = (options, connection, reader, host, display) => ({
   tile_size: Number.isInteger(options.tile_size) && options.tile_size > 0 ? options.tile_size : 0,
   records: new Map(),
   handlers: new Map(),
-  timer: null,
+  pump_controller: null,
+  pump_task: null,
   pump_chain: Promise.resolve(),
 })
 const start_pump = (state, connection, pump, pump_options = {}) => {
-  if (state.timer !== null) return { ok: true }
+  if (state.pump_controller !== null) return { ok: true }
   if (typeof connection.pump !== 'function') return fail(['the X connection cannot pump events'])
-  const interval = Number.isInteger(pump_options.interval_ms) ? pump_options.interval_ms : 16
-  state.timer = setInterval(() => {
-    attempt(() => pump())
-  }, interval)
-  return { ok: true, interval_ms: interval }
+  const ready_source = Number.isInteger(connection.fd) || typeof connection.wait_event === 'function' ||
+    typeof connection.wait === 'function' || typeof pump_options.wait === 'function'
+  if (!ready_source) return fail(['the X connection has no readiness source'])
+  const wait = typeof pump_options.wait === 'function'
+    ? (signal) => pump_options.wait(connection, signal)
+    : (signal) => wait_connection(connection, signal)
+  const controller = new AbortController()
+  state.pump_controller = controller
+  const loop = async () => {
+    for (;;) {
+      await pump().catch(() => null)
+      if (controller.signal.aborted) return
+      const ready = await attempt(() => wait(controller.signal))
+      if (controller.signal.aborted) return
+      if (ready instanceof Error) {
+        if (ready.name === 'AbortError' || ready.code === 'ABORT_ERR') return
+        continue
+      }
+    }
+  }
+  state.pump_task = loop().catch(() => null).finally(() => {
+    if (state.pump_controller === controller) {
+      state.pump_controller = null
+      state.pump_task = null
+    }
+  })
+  return { ok: true }
 }
-const stop_pump = (state) => {
-  if (state.timer === null) return { ok: true }
-  clearInterval(state.timer)
-  state.timer = null
+const stop_pump = async (state) => {
+  const controller = state.pump_controller
+  if (controller === null) return { ok: true }
+  state.pump_controller = null
+  controller.abort()
+  const task = state.pump_task
+  state.pump_task = null
+  if (task !== null) await attempt(() => task).catch(() => null)
   return { ok: true }
 }
 const destroy_source = async (state) => {
-  stop_pump(state)
+  await stop_pump(state)
   for (const record of state.records.values()) await cleanup_record(state, record)
   state.records.clear()
   return { ok: true }

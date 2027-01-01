@@ -2,7 +2,7 @@ import { extents, intersect_rect, rect } from 'rt:x11/server/regions.js'
 import { absolute_position } from 'rt:x11/server/windows.js'
 import { take_pending } from 'rt:x11/server/damage.js'
 import { master_pairs } from './input/state.js'
-const MAX_COALESCE_INPUT = 512, MAX_COALESCE_RECTS = 256
+const MAX_COALESCE_INPUT = 512, MAX_COALESCE_RECTS = 16
 const screen_box = (state) => rect(0, 0, state.screen.width, state.screen.height)
 const window_box = (state, window) => {
   const origin = absolute_position(state, window)

@@ -255,11 +255,18 @@ const release_session_shm = async (service, session) => {
 const release_client_shm = async (service, session) => {
   if (session === null || session === undefined || session.client_shm === undefined) return
   const shim = service.transport?.shim ?? null
-  const close_fd = shim !== null && typeof shim === 'object' && typeof shim.close === 'function'
+  const close_fd = typeof service.transport?.closeFd === 'function'
+    ? (fd) => service.transport.closeFd(fd)
+    : shim !== null && typeof shim === 'object' && typeof shim.close === 'function'
+    ? (fd) => shim.close(fd)
+    : null
+  if (close_fd === null) {
+    session.client_shm.clear()
+    return
+  }
   for (const registration of session.client_shm.values()) {
-    if (!close_fd) continue
     for (const fd of registration.fds ?? []) {
-      if (Number.isInteger(fd) && fd >= 0) await attempt(() => shim.close(fd))
+      if (Number.isInteger(fd) && fd >= 0) await attempt(() => close_fd(fd))
     }
   }
   session.client_shm.clear()

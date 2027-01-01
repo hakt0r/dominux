@@ -1,30 +1,28 @@
-import { remove } from 'rt:io'
-import { expectBlock, onSignal, SIG } from 'rt:os'
+import { closeFd, remove } from 'rt:io'
+import { onSignal, SIG, waitAny } from 'rt:os'
+import { effect } from 'rt:signals'
 import { noop, the_null } from '../../async.js'
 import { open_log } from '../../log.js'
-import { load_shim } from '../../backend/shim.js'
 import { open_wayland } from '../../wayland/index.js'
 import { close_client } from '../connection.js'
 import { seat_discovery_wait, start_seat_discovery, stop_seat_discovery } from '../discovery.js'
 import { trace, trace_refresh } from '../trace.js'
 import { tick_error_reporter } from './errors.js'
-import { accept_all, flush_client, maybe_read } from './io.js'
+import { accept_all, check_stalled, flush_client, flush_due, has_output, maybe_read } from './io.js'
 import { prepare_listeners } from './listeners.js'
 import { build_phases, PHASE, PHASE_NAMES } from './phases.js'
 import {
   clear_entries,
   fill_entries,
-  POLL_INTERRUPTED,
   POLLERR,
   POLLHUP,
   POLLIN,
-  read_revents,
+  wait_entries,
   woken_of,
-  write_pollfds,
 } from './poll.js'
-import { destroy_window, reap } from './reap.js'
+import { close_transport, destroy_window, reap } from './reap.js'
 import { repeat_timeout } from './repeat.js'
-import { IDLE_WAIT_MS, MAX_FDS, READ_CHUNK, SCALE_WAIT_MS, SLOW_TICK_MS, TICK_FLUSH_MS, YIELD_MS } from './constants.js'
+import { IDLE_WAIT_MS, SLOW_TICK_MS, TICK_FLUSH_MS } from './constants.js'
 const format_timings = (times) => {
   const timings = []
   for (let slot = 0; slot < times.length; slot++) {
@@ -36,72 +34,77 @@ const poll_timeout_of = (display, state, now) => {
   const requested = display.poll_timeout?.(state, now)
   return Number.isFinite(requested) ? Math.max(0, Math.min(IDLE_WAIT_MS, Math.floor(requested))) : IDLE_WAIT_MS
 }
-const yield_engine = () => new Promise((resolve) => setTimeout(resolve, 0))
+const close_listener = async (listener) => {
+  if (listener.listener && typeof listener.listener.close === 'function') {
+    await Promise.resolve().then(() => listener.listener.close()).catch(noop)
+    return
+  }
+  if (listener.fd >= 0) await Promise.resolve().then(() => closeFd(listener.fd)).catch(noop)
+}
+const wake_watcher = (source, wake) => {
+  if (source === null || source === undefined || typeof source !== 'object') return noop
+  let first = true
+  return effect(() => {
+    source.value
+    if (first) {
+      first = false
+      return
+    }
+    wake()
+  })
+}
+const SPLASH_WAIT_MS = 250
 export const serve = async (state, display, config) => {
   const log = open_log(config.logLevel, config.logFile)
-  const report_tick_error = tick_error_reporter(log), shim = await load_shim()
+  const report_tick_error = tick_error_reporter(log)
   const wayland = await open_wayland(state, config).catch(the_null)
-  const { listeners, lock, unixPath } = await prepare_listeners(config, log, shim)
+  const { listeners, lock, unixPath } = await prepare_listeners(config, log)
   await start_seat_discovery(state, config, { log: (message) => log.debug('seat', message) }).catch(noop)
-  const buffer = await shim.alloc(READ_CHUNK), fd_block = await shim.alloc(MAX_FDS * 4)
-  let poll_block = await shim.alloc(64 * 8), poll_capacity = 64
   const stop = onSignal(SIG.SIGTERM), interrupt = onSignal(SIG.SIGINT)
-  state.running = true
-  let interrupted = false
-  const poll_entries = [], revents = [], ready = new Map(), phase_ms = new Float64Array(PHASE_NAMES.length)
-  let poll_bytes = new Uint8Array(poll_capacity * 8), poll_view = new DataView(poll_bytes.buffer)
-  const poll_once = async (entries, count, timeout) => {
-    if (count > poll_capacity) {
-      await shim.free(poll_block)
-      poll_capacity = Math.max(count * 2, 64)
-      poll_block = await shim.alloc(poll_capacity * 8)
-      poll_bytes = new Uint8Array(poll_capacity * 8)
-      poll_view = new DataView(poll_bytes.buffer)
-    }
-    await write_pollfds(shim, poll_block, poll_bytes, poll_view, entries, count)
-    expectBlock(timeout)
-    const signalled = await shim.poll(poll_block, count, timeout)
-    ready.clear()
-    if (signalled === POLL_INTERRUPTED) interrupted = true
-    if (signalled <= 0) return ready
-    if (revents.length < count) revents.length = count
-    await read_revents(shim, poll_block, count, revents)
-    for (let index = 0; index < count; index++) {
-      const entry = entries[index]
-      ready.set(entry.key ?? entry.fd, revents[index])
-    }
-    return ready
+  let wake_current = noop, pending_wake = false
+  const wake = () => {
+    pending_wake = true
+    wake_current()
   }
+  const stop_watch = effect(() => {
+    if (Number(stop.value ?? 0) + Number(interrupt.value ?? 0) > 0) wake()
+  })
+  const wake_watches = [
+    wake_watcher(state.scaleWake, wake),
+    wake_watcher(display?.vt?.wake_signal, wake),
+  ]
+  state.running = true
+  const poll_entries = [], ready = new Map(), phase_ms = new Float64Array(PHASE_NAMES.length)
   const phases = build_phases(state, display, wayland)
   try {
-    let lastYield = Date.now()
     while (state.running && stop.value === 0 && interrupt.value === 0) {
       trace_refresh()
       const tickStart = Date.now()
       phase_ms.fill(0)
       const count = fill_entries(poll_entries, listeners, state, display, wayland)
       clear_entries(poll_entries, count)
-      const scale_wait = state.scaleTick === undefined ? IDLE_WAIT_MS : SCALE_WAIT_MS
+      const splash_wait = state.splash?.active === true ? SPLASH_WAIT_MS : IDLE_WAIT_MS
       const discovery_wait = seat_discovery_wait(state, tickStart)
       const watch_wait = discovery_wait === null ? IDLE_WAIT_MS : Math.max(0, discovery_wait)
-      const timeout = Math.min(
+      const timeout = pending_wake ? 0 : Math.min(
         poll_timeout_of(display, state, tickStart),
         repeat_timeout(state, tickStart),
-        scale_wait,
+        splash_wait,
         watch_wait,
       )
+      pending_wake = false
+      const pending_before = new Set(state.clients.filter((client) => client.pending.length > 0))
+      const controller = new AbortController()
+      wake_current = () => controller.abort()
       const wait_started = Date.now()
-      interrupted = false
-      await poll_once(poll_entries, count, timeout)
+      await wait_entries(waitAny, poll_entries, count, timeout, controller.signal, ready)
+      wake_current = noop
+      pending_wake = false
       phase_ms[PHASE.poll] = Date.now() - wait_started
       const busy = ready.size > 0
-      if (interrupted === true) {
-        lastYield = Date.now()
-        await yield_engine()
-      }
       let started = Date.now()
       for (const listener of listeners) {
-        if (((ready.get(listener) ?? 0) & POLLIN) !== 0) await accept_all(state, shim, listener, log)
+        if (((ready.get(listener) ?? 0) & POLLIN) !== 0) await accept_all(state, listener, log)
       }
       phase_ms[PHASE.accept] = Date.now() - started
       started = Date.now()
@@ -109,7 +112,7 @@ export const serve = async (state, display, config) => {
         const events = ready.get(client) ?? 0
         if (events === 0) continue
         if ((events & POLLIN) !== 0) {
-          const drained = await maybe_read(state, shim, client, buffer, fd_block)
+          const drained = await maybe_read(state, client, events)
           if (drained === 0) client.closed = true
         }
         if ((events & (POLLERR | POLLHUP)) !== 0) client.closed = true
@@ -127,11 +130,16 @@ export const serve = async (state, display, config) => {
       started = Date.now()
       const flush_until = started + TICK_FLUSH_MS
       for (const client of state.clients) {
-        if (!client.closed) await flush_client(state, shim, client, buffer, log, flush_until)
+        const events = ready.get(client) ?? 0
+        if (flush_due(client, pending_before.has(client), events)) {
+          await flush_client(state, client, log, flush_until)
+        } else if (!client.closed && has_output(client)) {
+          await check_stalled(client, log)
+        }
       }
       phase_ms[PHASE.clients] = Date.now() - started
       started = Date.now()
-      await reap(state, shim, log)
+      await reap(state, log)
       phase_ms[PHASE.reap] = Date.now() - started
       const now_tick = Date.now(), waited = phase_ms[PHASE.poll], ms = now_tick - tickStart
       const work = ms - waited, slow_tick = work >= SLOW_TICK_MS || waited > timeout + SLOW_TICK_MS
@@ -159,21 +167,18 @@ export const serve = async (state, display, config) => {
           timings: format_timings(phase_ms),
         })
       }
-      if (Date.now() - lastYield >= YIELD_MS) {
-        lastYield = Date.now()
-        await yield_engine()
-      }
     }
   } finally {
+    stop_watch()
+    for (const stop_extra of wake_watches) stop_extra()
     stop.dispose?.()
     interrupt.dispose?.()
-    for (const client of [...state.clients]) close_client(state, client, destroy_window)
-    await reap(state, shim, log)
-    for (const listener of listeners) await shim.close(listener.fd).catch(noop)
-    await shim.free(buffer).catch(noop)
-    await shim.free(fd_block).catch(noop)
-    await shim.free(poll_block).catch(noop)
-    if (state.fdBlockCache?.block != null) await shim.free(state.fdBlockCache.block).catch(noop)
+    for (const client of [...state.clients]) {
+      close_client(state, client, destroy_window)
+      await close_transport(client)
+    }
+    await reap(state, log)
+    for (const listener of listeners) await close_listener(listener)
     if (wayland !== null) await wayland.stop().catch(noop)
     if (unixPath !== null) await remove(unixPath).catch(noop)
     if (lock !== null) await remove(lock).catch(noop)

@@ -3,9 +3,9 @@ import { HISTORY_ROWS } from './history.js'
 import { LEVEL_COLUMNS, LEVEL_ROWS } from './levels.js'
 import { ATLAS_CELL, ATLAS_COLUMNS, atlas_dimensions } from './atlas.js'
 import { shader_source } from './shader.js'
-import { load_shim } from '../backend/shim.js'
+import { closeFd } from 'rt:io'
 import { BAR_RING } from './present.js'
-import { the_error, the_null } from '../async.js'
+import { the_error } from '../async.js'
 const WORKGROUP = 64, GAUGE_SLOTS = 8, HISTORY_COLUMNS = 256, FLOATS = 20 + GAUGE_SLOTS * 4 + 12, BYTES = FLOATS * 4
 const COPY_SRC = 4, COPY_DST = 8, TEXTURE_STORAGE = 8, UNIFORM = 64, STORAGE = 128
 const GLYPH_CAPACITY = 1024, RECT_CAPACITY = 256, ICON_CAPACITY = 32, RING_CAPACITY = 16, IMAGE_CAPACITY = 262144
@@ -188,8 +188,8 @@ const build_surface = async ({ width, height, palette }) => {
   floats[10] = palette.panel[2] / 255
   floats[11] = 1
   let atlas_version = -1, uploaded_icons = EMPTY_LIST
-  const exported = new Array(BAR_RING).fill(null), shim = await load_shim().catch(the_null)
-  const close_fd = (fd) => (shim === null ? null : shim.close(fd).catch(the_error))
+  const exported = new Array(BAR_RING).fill(null)
+  const close_fd = (fd) => Promise.resolve().then(() => closeFd(fd)).catch(the_error)
   let controller = { begin: async () => 0 }
   const same_icon = (drawn, held) =>
     drawn.rgba === held.rgba && drawn.x === held.x && drawn.y === held.y && drawn.width === held.width &&

@@ -176,6 +176,10 @@ const destroy_renderer = async (renderer) => {
     await free_buffer(renderer, renderer.readbackStaging)
     renderer.readbackStaging = null
   }
+  if (renderer.uploadStaging != null) {
+    await free_buffer(renderer, renderer.uploadStaging)
+    renderer.uploadStaging = null
+  }
   renderer.pendingFrees.clear()
   for (const image of [...renderer.images]) await free_image(renderer, image)
   renderer.images.clear()

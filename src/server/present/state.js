@@ -1,3 +1,4 @@
+import { period_of } from '../../backend/vblank.js'
 export const now_us = () => Date.now() * 1000
 export const EXPIRY_MS = 250
 export const COMPOSED_EXPIRY_MS = 1000, FENCE_WAIT_MS = 250
@@ -64,8 +65,17 @@ const since_deadline = (
   now,
   span,
 ) => (Number.isFinite(entry.since) ? Math.max(0, entry.since + span - now) : Infinity)
+const pending_presents_deadline = (state, now) => {
+  const queue = state.presents
+  if (!Array.isArray(queue) || queue.length === 0) return Infinity
+  let earliest = Infinity
+  for (const entry of queue) if (Number.isFinite(entry.ust)) earliest = Math.min(earliest, entry.ust)
+  if (earliest === Infinity) return Infinity
+  const lead = present_lead(period_of(state))
+  return Math.max(0, Math.floor((earliest - lead - now * 1000) / 1000))
+}
 export const present_wakeup = (state, now) => {
-  let next = Infinity
+  let next = Math.min(Infinity, pending_presents_deadline(state, now))
   if ((state.presentFences?.length ?? 0) > 0) next = Math.min(next, FENCE_POLL_MS)
   for (const list of [state.presentHeld, state.presentRetired]) {
     for (const entry of list ?? []) next = Math.min(next, until_deadline(entry, now))

@@ -24,9 +24,8 @@ NEEDED entries and pinned sources.
 
 - memory: `dx_alloc`, `dx_free`, `dx_mmap`, `dx_munmap`, `dx_poke_ptr`, `dx_peek_ptr`
 - fds and io: `dx_open`, `dx_close`, `dx_read`, `dx_write`, `dx_ioctl`, `dx_ioctl_val`, `dx_open_card`
-- sockets: `dx_socket_unix`, `dx_bind_unix`, `dx_socket_dgram_unix`, `dx_bind_dgram_unix`, `dx_send_dgram_unix`, `dx_socket_tcp`, `dx_bind_tcp`, `dx_bind_tcp_host`, `dx_set_nodelay`, `dx_peer_addr`, `dx_peer_cred`, `dx_listen`, `dx_accept`, `dx_set_nonblock`, `dx_connect_unix`, `dx_set_timeout`, `dx_recv`, `dx_send`, `dx_recv_fds`, `dx_send_fds`
-- poll/shm/memfd: `dx_poll`, `dx_shmat`, `dx_shmat_flags`, `dx_shmdt`, `dx_shm_size`, `dx_shm_new`, `dx_shm_free`, `dx_ptr_offset`, `dx_fd_size`, `dx_memfd_create`, `dx_dup`, `dx_dup3`, `dx_shmfence_trigger`, `dx_shmfence_reset`, `dx_shmfence_query`
-- process: `dx_getpid`, `dx_getuid`, `dx_kill`, `dx_wait_status`, `dx_spawn_activated`
+- sockets: `dx_peer_cred`, `dx_set_nonblock` (raw `rt:net` streams own TCP/Unix I/O; `rt:io.dupFd` owns descriptor duplication)
+- shm/memfd: `dx_shmat`, `dx_shmat_flags`, `dx_shmdt`, `dx_shm_size`, `dx_shm_new`, `dx_shm_free`, `dx_ptr_offset`, `dx_fd_size`, `dx_memfd_create`, `dx_shmfence_trigger`, `dx_shmfence_reset`, `dx_shmfence_query`
 - misc: `dx_errno`, `dx_strerror`
 
 Load with `dlopen('libdominux.so.1')` through `rt:ffi`; `src/backend/shim.js` is

@@ -159,3 +159,105 @@ test('request_control opens, performs one request and closes', async () => {
   assert.equal(control_socket_path('/run/dominux/'), '/run/dominux/audio/control')
   assert.ok(control_socket_path('') instanceof Error)
 })
+
+const fake_unix_socket = (responses = [], options = {}) => {
+  const sent = []
+  const recv_settings = []
+  const queue = [...responses]
+  let closes = 0
+  const sock = {
+    fd: 12,
+    sendmsg: async (bytes, fds, settings) => {
+      if (typeof options.send === 'function') return options.send(bytes, fds, settings)
+      sent.push(decoder.decode(bytes))
+      return bytes.length
+    },
+    recvmsg: async (settings) => {
+      recv_settings.push(settings)
+      if (typeof options.recv === 'function') return options.recv(settings)
+      if (queue.length === 0) return null
+      const next = queue.shift()
+      if (next instanceof Error) throw next
+      if (next === null) return null
+      return { data: typeof next === 'string' ? encoder.encode(next) : next, fds: [] }
+    },
+    closeFd: () => {},
+    close: async () => {
+      closes += 1
+    },
+  }
+  return {
+    sock,
+    sent,
+    recv_settings,
+    get closes() {
+      return closes
+    },
+  }
+}
+
+test('control client uses rt:net unix sockets with path targets and streamed replies', async () => {
+  const fake = fake_unix_socket(['{"ok":true,"state":', '{"sink":"a"}}\n', '{"ok":true}\n'])
+  const targets = []
+  const client = await create_control_client({
+    path: '/run/dominux/audio/control',
+    unix: {
+      async connect(target) {
+        targets.push(target)
+        return fake.sock
+      },
+    },
+  })
+  assert.ok(!(client instanceof Error), client?.message)
+  assert.deepEqual(targets, [{ path: '/run/dominux/audio/control' }])
+  assert.equal(client.fd, 12)
+  assert.deepEqual(await client.snapshot(), { ok: true, state: { sink: 'a' } })
+  assert.deepEqual(await client.levels(), { ok: true })
+  assert.deepEqual(fake.sent, ['{"op":"snapshot"}\n', '{"op":"levels"}\n'])
+  assert.equal(fake.recv_settings.every((settings) => settings.timeout >= 1), true)
+  assert.equal(await client.close(), null)
+  assert.equal(await client.close(), null)
+  assert.equal(fake.closes, 1)
+})
+
+test('control client maps rt:net timeouts, aborts, EOF and connect codes to Errors', async () => {
+  const timeout_error = () =>
+    Object.assign(new Error('rt:net unix: operation timed out'), { name: 'TimeoutError', code: 'ETIMEDOUT' })
+  const abort_error = () => Object.assign(new Error('aborted'), { name: 'AbortError' })
+  const refused = Object.assign(new Error('No such file or directory (os error 2)'), {
+    name: 'NotFound',
+    code: 'ENOENT',
+  })
+  const failed = await create_control_client({
+    path: '/missing',
+    unix: { connect: async () => { throw refused } },
+  })
+  assert.ok(failed instanceof Error)
+  assert.match(failed.message, /ENOENT/)
+  assert.equal(failed.code, 'ENOENT')
+
+  const aborted_connect = await create_control_client({
+    path: '/x',
+    unix: { connect: async () => { throw abort_error() } },
+  })
+  assert.ok(aborted_connect instanceof Error)
+  assert.match(aborted_connect.message, /connection closed/)
+
+  for (const [name, handler, pattern] of [
+    ['recv timeout', { recv: async () => { throw timeout_error() } }, /timed out/],
+    ['recv abort', { recv: async () => { throw abort_error() } }, /connection closed/],
+    ['recv eof', { recv: async () => null }, /connection closed/],
+    ['send timeout', { send: async () => { throw timeout_error() } }, /timed out/],
+    ['send closed', { send: async () => 0 }, /connection closed/],
+  ]) {
+    const fake = fake_unix_socket([], handler)
+    const client = await create_control_client({
+      path: '/x/audio/control',
+      unix: { connect: async () => fake.sock },
+    })
+    const result = await client.snapshot()
+    assert.ok(result instanceof Error, name)
+    assert.match(result.message, pattern, name)
+    await client.close()
+  }
+})

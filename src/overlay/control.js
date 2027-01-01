@@ -1,5 +1,7 @@
 import { Command } from 'rt:process'
-import { env, readFile } from 'rt:io'
+import { fileSignal, env, readFile } from 'rt:io'
+import { procSignal } from 'rt:os'
+import { effect } from 'rt:signals'
 import { inspect_base, inspect_name } from '../inspect/paths.js'
 import { pid_alive } from '../inspect/pid.js'
 import { read_snapshots, remove_snapshot } from '../inspect/snapshot.js'
@@ -8,7 +10,28 @@ import { the_error, the_null } from '../async.js'
 const SPAWN_SCRIPT = 'if command -v setsid >/dev/null 2>&1; then setsid "$@" >/dev/null 2>&1 </dev/null & else "$@" >/dev/null 2>&1 </dev/null & fi'
 const KILL_SCRIPT = 'kill -TERM "$1" 2>/dev/null || true'
 const WAIT_MS = 1500
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+const wait_change = (signal, previous, timeout) => {
+  if (signal.value !== previous) return Promise.resolve(true)
+  const { promise, resolve } = Promise.withResolvers()
+  let first = true, stop = null, timer = 0, settled = false
+  const finish = (value) => {
+    if (settled) return
+    settled = true
+    if (timer !== 0) clearTimeout(timer)
+    if (stop !== null) stop()
+    resolve(value)
+  }
+  stop = effect(() => {
+    const value = signal.value
+    if (first) {
+      first = false
+      return
+    }
+    if (value !== previous) finish(true)
+  })
+  timer = setTimeout(() => finish(false), Math.max(1, timeout))
+  return promise
+}
 const overlay_of = async (base) => {
   const records = await read_snapshots(base).catch(() => [])
   const record = records.find((entry) => entry.kind === 'overlay') ?? null
@@ -24,22 +47,44 @@ const is_overlay_process = async (pid) => {
   const command = await command_pid_of(pid)
   return command.includes('overlay') && command.includes('--run')
 }
-const wait_running = async (base, timeout = WAIT_MS) => {
-  const until = Date.now() + timeout
-  while (Date.now() < until) {
-    const current = await overlay_of(base)
-    if (current !== null && current.alive) return current
-    await sleep(50)
+const open_watch = (path) => {
+  try {
+    return fileSignal(path, { encoding: 'utf8' })
+  } catch (error) {
+    return null
   }
-  return null
+}
+const wait_running = async (base, timeout = WAIT_MS) => {
+  const current = await overlay_of(base)
+  if (current !== null && current.alive) return current
+  const until = Date.now() + timeout
+  const watch = open_watch(`${base}/${inspect_name('overlay')}`)
+  if (watch === null) return null
+  let previous = watch.value
+  try {
+    while (Date.now() < until) {
+      const changed = await wait_change(watch, previous, until - Date.now())
+      previous = watch.value
+      if (!changed) return null
+      const next = await overlay_of(base)
+      if (next !== null && next.alive) return next
+    }
+    return null
+  } finally {
+    if (typeof watch.dispose === 'function') watch.dispose()
+  }
 }
 const wait_stopped = async (pid, timeout = WAIT_MS) => {
-  const until = Date.now() + timeout
-  while (Date.now() < until) {
-    if (!await pid_alive(pid)) return true
-    await sleep(50)
+  if (!await pid_alive(pid)) return true
+  const watch = await Promise.resolve().then(() => procSignal(pid)).catch(the_error)
+  if (watch instanceof Error) return false
+  try {
+    if (watch.value != null) return true
+    const changed = await wait_change(watch, null, timeout)
+    return changed && watch.value != null
+  } finally {
+    if (typeof watch.dispose === 'function') watch.dispose()
   }
-  return false
 }
 export const overlay_status = async ({ base = inspect_base() } = {}) => {
   const current = await overlay_of(base)

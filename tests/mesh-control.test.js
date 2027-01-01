@@ -261,3 +261,61 @@ await test('an inherited control fd serves requests without owning the socket pa
   assert.ok(!(still_there instanceof Error))
   await cleanup_roots()
 })
+
+const stream_socket = (options = {}) => {
+  const sent = []
+  const chunks = [...(options.chunks ?? [])]
+  let closed = false
+  return {
+    fd: 9,
+    needs_mux: false,
+    sent,
+    get closed() {
+      return closed
+    },
+    sendmsg: async (bytes) => {
+      const limit = options.send_chunk ?? bytes.length
+      const part = bytes.slice(0, limit)
+      sent.push(part)
+      return part.length
+    },
+    recvmsg: async (settings = {}) => {
+      if (chunks.length > 0) return { data: chunks.shift(), fds: [] }
+      if (options.timeout) {
+        return Object.assign(new Error('timed out'), { name: 'TimeoutError', code: 'ETIMEDOUT' })
+      }
+      return null
+    },
+    close: async () => {
+      closed = true
+    },
+  }
+}
+
+await test('control request retries partial writes and reads, and maps stream timeouts to Errors', async () => {
+  const socket = stream_socket({
+    send_chunk: 3,
+    chunks: [new TextEncoder().encode('{"id":7,'), new TextEncoder().encode('"ok":true}\n')],
+  })
+  const ops = {
+    unix_connect: async () => socket,
+  }
+  const response = await control_request({ ops, path: '/tmp/fake-control', request: { id: 7, op: 'ping' } })
+  assert.equal(response.ok, true)
+  assert.equal(response.id, 7)
+  assert.ok(socket.sent.length > 1)
+  assert.equal(socket.closed, true)
+  const written = socket.sent.map((part) => new TextDecoder().decode(part)).join('')
+  assert.equal(written, '{"id":7,"op":"ping"}\n')
+
+  const silent = stream_socket({ timeout: true })
+  const timed = await control_request({
+    ops: { unix_connect: async () => silent },
+    path: '/tmp/fake-control',
+    timeout_ms: 25,
+    request: { id: 8, op: 'ping' },
+  })
+  assert.ok(timed instanceof Error)
+  assert.ok(timed.message.includes('timed out'))
+  assert.equal(silent.closed, true)
+})

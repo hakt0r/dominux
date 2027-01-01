@@ -30,10 +30,9 @@ selection events and inject connection on one serialized loop (`loop.js`,
 
 - `listen` defaults to loopback `127.0.0.1:7444`. An explicit non-loopback
   `listen` (or `bind_host` override) is accepted with a policy warning; prefer
-  the WireGuard/Tailscale address over `0.0.0.0`. The native
-  `dx_bind_tcp_host(fd, host, port)` wrapper supports IPv4/IPv6 numeric hosts
-  and returns negative errno-style errors; legacy `dx_bind_tcp` still binds
-  `INADDR_ANY`.
+  the WireGuard/Tailscale address over `0.0.0.0`. Listeners bind through
+  jsrex `rt:net` `tcp.listen({ host, port, backlog })`, which supports IPv4/IPv6
+  and returns bind failures as error values.
 - `auth` (alias `x11_auth`) selects the MIT-MAGIC-COOKIE-1 policy for local X
   connections: `cookie` (default) requires the matching `XAUTHORITY` entry,
   `none` disables cookie auth for test/no-auth displays. Explicit auth errors

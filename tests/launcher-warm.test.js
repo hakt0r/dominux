@@ -461,7 +461,7 @@ test('a visible loop waits on the X descriptor instead of sleeping', async () =>
   })
   await promise
   assert.equal(waits.length, 1)
-  assert.ok(waits[0] > 0 && waits[0] <= 16)
+  assert.equal(waits[0], undefined, 'a visible launcher waits indefinitely for input')
   assert.equal(sleeps, 0)
 })
 
@@ -622,7 +622,7 @@ test('a one-shot toggle launcher exits once hidden instead of staying resident',
   assert.equal(fake.calls.closed, 1)
 })
 
-test('a hidden hotkey daemon blocks on the X descriptor with the short control interval', async () => {
+test('a hidden hotkey daemon blocks on the X descriptor until the true rescan deadline', async () => {
   const command = create_command({ objects: app, actions: verbs })
   const fake = fake_surface()
   const waits = []
@@ -646,10 +646,10 @@ test('a hidden hotkey daemon blocks on the X descriptor with the short control i
     should_stop: () => waits.length > 0,
     now: () => 0,
   })
-  assert.deepEqual(waits, [16])
+  assert.deepEqual(waits, [5 * 60 * 1000])
 })
 
-test('a hidden loop blocks on the X descriptor instead of a JS timer or control wait', async () => {
+test('a hidden loop waits on the X descriptor and control file without a fixed poll interval', async () => {
   const command = create_command({ objects: app, actions: verbs })
   const fake = fake_surface()
   const surface_waits = []
@@ -682,7 +682,8 @@ test('a hidden loop blocks on the X descriptor instead of a JS timer or control 
   })
   await promise
   assert.equal(surface_waits.length, 1)
-  assert.equal(surface_waits[0], 16)
-  assert.equal(control_waits.length, 0)
+  assert.equal(surface_waits[0], 5 * 60 * 1000)
+  assert.equal(control_waits.length, 1, 'control changes wake the same wait')
+  assert.equal(control_waits[0], 5 * 60 * 1000)
   assert.equal(sleeps, 0)
 })

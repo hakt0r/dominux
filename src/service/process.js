@@ -1,8 +1,8 @@
 import { Command } from 'rt:process'
+import { kill } from 'rt:os'
 import { env, readDir, readFile } from 'rt:io'
 import { pump } from './log.js'
-import { spawn_activated } from '../backend/sock.js'
-import { as_empty_array, as_zero, the_error, the_null } from '../async.js'
+import { as_empty_array, as_zero, attempt, the_error, the_null } from '../async.js'
 export const real_clock = Object.freeze({
   now: () => Date.now(),
   setTimeout: (callback, ms) => setTimeout(callback, ms),
@@ -44,22 +44,17 @@ const argv_of = (unit) => {
 export const spawn_process = async (unit, context = {}) => {
   const argv = argv_of(unit)
   if (argv === null) return new Error('service has no executable argv')
-  const child = Array.isArray(context.fds) && context.fds.length > 0
-    ? await spawn_activated(
-      { argv, env: context.env ?? {}, cwd: context.cwd ?? '', fds: context.fds },
-      context.sock_options,
-    )
-    : await Promise.resolve().then(() =>
-      new Command(argv[0], {
-        args: argv.slice(1),
-        cwd: context.cwd ?? null,
-        env: context.env ?? {},
-        clearEnv: false,
-        stdin: 'null',
-        stdout: 'piped',
-        stderr: 'piped',
-      }).spawn()
-    ).catch(the_error)
+  const command_options = {
+    args: argv.slice(1),
+    cwd: typeof context.cwd === 'string' && context.cwd !== '' ? context.cwd : null,
+    env: context.env ?? {},
+    clearEnv: false,
+    stdin: 'null',
+    stdout: 'piped',
+    stderr: 'piped',
+  }
+  if (Array.isArray(context.fds) && context.fds.length > 0) command_options.fds = context.fds
+  const child = await attempt(() => new Command(argv[0], command_options).spawn())
   if (child instanceof Error) return child
   if (context.log_file !== undefined && context.log_file !== null) {
     pump(child.stdout, context.log_file).catch(the_error)
@@ -72,21 +67,27 @@ const cgroup_paths = (text) =>
 const cgroup_of = (pid) => readFile(`/proc/${pid}/cgroup`, { encoding: 'utf8' }).then(cgroup_paths, as_empty_array)
 const SWEEP_PATH = /\/dominux\.service$/,
   read_self_pid = () =>
-    new Command('/bin/sh', { args: ['-c', 'echo $PPID'], stdout: { encoding: 'utf8' } }).output()
-      .then((result) => Number.parseInt(String(result.stdout ?? '').trim(), 10), as_zero)
+    readFile('/proc/self/stat', { encoding: 'utf8' }).then(
+      (text) => Number.parseInt(String(text).split(' ')[0], 10),
+      as_zero,
+    )
 const member_pids = async (paths) => {
   const own = new Set(paths), entries = await readDir('/proc').catch(as_empty_array)
   const pids = entries.map((entry) => Number(entry.name)).filter((pid) => Number.isInteger(pid) && pid > 0)
   const rows = await Promise.all(pids.map(async (pid) => [pid, await cgroup_of(pid)]))
   return rows.filter(([, group]) => group.some((path) => own.has(path))).map(([pid]) => pid)
 }
+const signal_cgroup_pids = async (targets, signal) => {
+  for (const pid of targets) await attempt(() => kill(pid, signal))
+  return null
+}
 export const sweep_cgroup = async (signal = 'SIGKILL') => {
   if (!env('INVOCATION_ID')) return null
   const paths = (await cgroup_of('self')).filter((path) => SWEEP_PATH.test(path))
   if (paths.length === 0) return null
   const self = await read_self_pid()
-  if (self <= 0) return null
+  if (!(self > 0)) return null
   const targets = (await member_pids(paths)).filter((pid) => pid !== self)
   if (targets.length === 0) return null
-  return new Command('/bin/sh', { args: ['-c', `kill -${signal} ${targets.join(' ')}`] }).status().catch(the_null)
+  return signal_cgroup_pids(targets, signal)
 }

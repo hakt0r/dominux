@@ -1,3 +1,4 @@
+import { waitAny } from 'rt:os'
 import { concat_bytes } from './util.js'
 const EMPTY = new Uint8Array(0)
 const resolve_peer = (options) => {
@@ -9,6 +10,7 @@ const resolve_peer = (options) => {
 }
 const write_limit_of = (value) => (Number.isFinite(value) ? Math.max(0, Math.floor(value)) : Infinity)
 export const create_link = (options = {}) => {
+  const activity = typeof options.on_activity === 'function' ? options.on_activity : () => {}
   const state = {
     input: [],
     output: [],
@@ -50,6 +52,7 @@ export const create_link = (options = {}) => {
     close_fd: record_close_fd,
     close: () => {
       state.server_closed = true
+      activity()
       return undefined
     },
   }
@@ -66,6 +69,7 @@ export const create_link = (options = {}) => {
     send: (bytes, fds = []) => {
       if (state.server_closed || state.client_closed || state.eof) return false
       state.input.push({ bytes: bytes.slice(), fds: [...fds] })
+      activity()
       return true
     },
     push: (bytes, fds = []) => client.send(bytes, fds),
@@ -84,6 +88,7 @@ export const create_link = (options = {}) => {
       state.client_closed = true
       state.eof = true
       state.output = []
+      activity()
       return undefined
     },
     set_writable: (value) => {
@@ -98,18 +103,54 @@ export const create_link = (options = {}) => {
 export const create_loopback_transport = (options = {}) => {
   const accepts = []
   const closed_fds = []
+  const waiters = new Set()
   let closed = false
+  const notify = () => {
+    for (const finish of [...waiters]) finish('activity')
+  }
+  const wait_activity = async (timeout_ms, signal = null) => {
+    if (signal?.aborted === true) return 'aborted'
+    const bounded = timeout_ms !== undefined && timeout_ms !== null && Number.isFinite(timeout_ms)
+    const controller = new AbortController()
+    const on_abort = () => controller.abort()
+    signal?.addEventListener?.('abort', on_abort, { once: true })
+    let waiter = null
+    const activity = new Promise((resolve) => {
+      waiter = () => {
+        controller.abort()
+        resolve('activity')
+      }
+      waiters.add(waiter)
+    })
+    const paused = bounded
+      ? waitAny([], { signal: controller.signal, timeout: Math.max(0, Math.ceil(timeout_ms)) }).then(
+        () => (signal?.aborted === true ? 'aborted' : 'timeout'),
+        () => (signal?.aborted === true ? 'aborted' : 'timeout'),
+      )
+      : new Promise((resolve) => {
+        if (signal?.aborted === true) {
+          resolve('aborted')
+          return
+        }
+        signal?.addEventListener?.('abort', () => resolve('aborted'), { once: true })
+      })
+    const outcome = await Promise.race([activity, paused])
+    waiters.delete(waiter)
+    signal?.removeEventListener?.('abort', on_abort)
+    return outcome
+  }
   const close_fd = (fd) => {
     closed_fds.push(fd)
     if (typeof options.on_close_fd === 'function') options.on_close_fd(fd)
   }
   const connect = (connect_options = {}) => {
-    const link = create_link({ ...options, ...connect_options, on_close_fd: close_fd })
+    const link = create_link({ ...options, ...connect_options, on_close_fd: close_fd, on_activity: notify })
     if (closed) {
       link.client.close()
       return link.client
     }
     accepts.push(link.server)
+    notify()
     return link.client
   }
   return {
@@ -126,9 +167,11 @@ export const create_loopback_transport = (options = {}) => {
     accept: () => accepts.shift() ?? null,
     connect,
     close_fd,
+    wait_activity,
     close: () => {
       closed = true
       accepts.length = 0
+      notify()
       return undefined
     },
   }

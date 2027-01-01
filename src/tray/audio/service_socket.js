@@ -1,30 +1,98 @@
+import { unix } from 'rt:net'
 import { noop, the_error } from '../../async.js'
-import * as sock from '../../backend/sock.js'
 import { text_of } from '../value.js'
-import { sleep } from '../sleep.js'
 const CHUNK_BYTES = 8192
-const POLL_STEP_MS = 10
+const SOCK_POLL_MS = 10
 const SEND_TIMEOUT_MS = 5000
 const DEFAULT_TIMEOUT_MS = 5000
-const WAIT_MS = 1
 const encoder = new TextEncoder()
+const is_timeout = (error) =>
+  error?.name === 'TimeoutError' || error?.name === 'TimedOut' || error?.code === 'ETIMEDOUT'
+const is_abort = (error) => error?.name === 'AbortError' || error?.code === 'ABORT_ERR'
+const timeout_error = () => {
+  const error = new Error('audio: control request timed out')
+  error.name = 'TimeoutError'
+  error.code = 'ETIMEDOUT'
+  return error
+}
+const normalize_error = (error) => {
+  if (error instanceof Error) {
+    const code = typeof error.code === 'string' ? error.code : ''
+    if (code === '' || error.message.includes(code)) return error
+    const wrapped = new Error(`${error.message} (${code})`)
+    wrapped.name = error.name
+    wrapped.code = error.code
+    return wrapped
+  }
+  const message = typeof error?.message === 'string' ? error.message : String(error ?? 'unknown error')
+  const wrapped = new Error(message)
+  if (typeof error?.name === 'string') wrapped.name = error.name
+  if (error?.code !== undefined) wrapped.code = error.code
+  return wrapped
+}
 const transport_error = (message) => Object.assign(new Error(message), { transport: true })
 const control_error = (text) =>
   Object.assign(new Error(text_of(text) || 'audio: control request failed'), { transport: false })
-const open_control_connection = async (path, options = {}) => {
-  const fd = await sock.connect_unix(path).catch(the_error)
-  if (fd instanceof Error) return fd
-  const nonblock = await sock.set_nonblock(fd).catch(the_error)
-  if (nonblock instanceof Error) {
-    await sock.close(fd).catch(noop)
-    return nonblock
+const transport_text = (error) => {
+  if (is_timeout(error)) return 'audio: control request timed out'
+  if (is_abort(error)) return 'audio: control connection closed'
+  return normalize_error(error).message || 'audio: control connection failed'
+}
+const bytes_of = (data) => {
+  if (data === null || data === undefined) return new Uint8Array(0)
+  if (typeof data.retain === 'function') return data.retain()
+  if (data instanceof Uint8Array) return data.slice()
+  return new Uint8Array(data)
+}
+const close_fds = (connection, fds) => {
+  if (typeof connection.closeFd !== 'function') return
+  for (const fd of Array.isArray(fds) ? fds : []) {
+    if (!Number.isInteger(fd) || fd < 0) continue
+    Promise.resolve().then(() => connection.closeFd(fd)).catch(noop)
   }
+}
+const legacy_connection = (made) => ({
+  send: (bytes) => Promise.resolve().then(() => made.send(bytes)),
+  recv: async (timeout) => {
+    if (typeof made.poll === 'function') {
+      const ready = await Promise.resolve().then(() =>
+        made.poll(Math.max(0, Math.min(timeout, SOCK_POLL_MS)))
+      ).catch(the_error)
+      if (ready instanceof Error) throw ready
+      if (ready !== true) throw timeout_error()
+    }
+    const chunk = await Promise.resolve().then(() => made.recv(CHUNK_BYTES)).catch(the_error)
+    if (chunk instanceof Error) throw chunk
+    if (chunk === null || chunk === undefined) throw timeout_error()
+    if (chunk.eof === true) return null
+    return { data: chunk.bytes ?? new Uint8Array(0), fds: [] }
+  },
+  close: () => Promise.resolve().then(() => made.close()),
+  closeFd: null,
+})
+const socket_connection = (sock, options) => {
+  const send_timeout_ms = options.send_timeout_ms ?? SEND_TIMEOUT_MS
   return {
-    send: (bytes) => sock.send_all(fd, bytes, { timeout_ms: options.send_timeout_ms ?? SEND_TIMEOUT_MS }),
-    recv: (max) => sock.recv_chunk(fd, max),
-    poll: (timeout_ms) => sock.poll_ready(fd, sock.POLLIN, timeout_ms),
-    close: () => sock.close(fd),
+    send: (bytes) => Promise.resolve().then(() => sock.sendmsg(bytes, [], { timeout: send_timeout_ms })),
+    recv: (timeout) => Promise.resolve().then(() => sock.recvmsg({ timeout })),
+    close: () => Promise.resolve().then(() => sock.close()),
+    closeFd: typeof sock.closeFd === 'function' ? (fd) => sock.closeFd(fd) : null,
   }
+}
+const to_connection = (made, options) => {
+  if (made instanceof Error) return made
+  if (made === null || made === undefined) return transport_error('audio: control connection failed')
+  if (typeof made.sendmsg === 'function' && typeof made.recvmsg === 'function') {
+    return socket_connection(made, options)
+  }
+  if (typeof made.send === 'function' && typeof made.recv === 'function') return legacy_connection(made)
+  return transport_error('audio: control connection failed')
+}
+const open_control_connection = async (path, options = {}) => {
+  const adapter = options.unix ?? unix
+  const connect = typeof options.connect_socket === 'function' ? options.connect_socket : adapter.connect.bind(adapter)
+  const sock = await Promise.resolve().then(() => connect({ path })).catch(the_error)
+  return sock instanceof Error ? sock : sock ?? transport_error('audio: control connection failed')
 }
 const parse_line = (line) => {
   try {
@@ -73,9 +141,12 @@ export const create_control_client = (options = {}) => {
     if (lane.opening !== null) return lane.opening
     if (path === '') return transport_error('audio: control socket path is not configured')
     const task = Promise.resolve().then(() => connect(path)).catch(the_error).then((made) => {
-      if (made instanceof Error) return made.transport === true ? made : transport_error(made.message)
-      if (made === null || made === undefined) return transport_error('audio: control connection failed')
-      lane.connection = made
+      if (made instanceof Error) return made.transport === true ? made : transport_error(transport_text(made))
+      const connection = to_connection(made, options)
+      if (connection instanceof Error) {
+        return connection.transport === true ? connection : transport_error(connection.message)
+      }
+      lane.connection = connection
       lane.buffer = ''
       lane.decoder = new TextDecoder()
       return null
@@ -114,18 +185,26 @@ export const create_control_client = (options = {}) => {
       if (lane.connection === null) return transport_error('audio: control connection closed')
       const left = deadline - Date.now()
       if (left <= 0) return transport_error('audio: control request timed out')
-      const ready = await Promise.resolve().then(() => lane.connection.poll(Math.min(left, POLL_STEP_MS)))
-        .catch(the_error)
-      if (ready instanceof Error) return transport_error(ready.message)
-      if (ready !== true) {
-        await sleep(WAIT_MS)
+      const chunk = await Promise.resolve().then(() =>
+        lane.connection.recv(Math.max(1, Math.ceil(left)))
+      ).catch(the_error)
+      if (chunk instanceof Error) {
+        if (is_timeout(chunk)) return transport_error('audio: control request timed out')
+        if (is_abort(chunk)) return transport_error('audio: control connection closed')
+        return transport_error(transport_text(chunk))
+      }
+      if (chunk === null || chunk === undefined || chunk.eof === true) {
+        return transport_error('audio: control connection closed')
+      }
+      close_fds(lane.connection, chunk.fds)
+      const bytes = bytes_of(chunk.data ?? chunk.bytes ?? chunk)
+      if (bytes.length === 0) {
+        if (!Array.isArray(chunk.fds) || chunk.fds.length === 0) {
+          return transport_error('audio: control connection closed')
+        }
         continue
       }
-      const chunk = await Promise.resolve().then(() => lane.connection.recv(CHUNK_BYTES)).catch(the_error)
-      if (chunk instanceof Error) return transport_error(chunk.message)
-      if (chunk === null) continue
-      if (chunk.eof === true) return transport_error('audio: control connection closed')
-      lane.buffer += lane.decoder.decode(chunk.bytes, { stream: true })
+      lane.buffer += lane.decoder.decode(bytes, { stream: true })
     }
   }
   const read_message = async (lane, deadline) => {
@@ -147,7 +226,11 @@ export const create_control_client = (options = {}) => {
     while (offset < bytes.length) {
       const sent = await Promise.resolve().then(() => lane.connection.send(bytes.subarray(offset)))
         .catch(the_error)
-      if (sent instanceof Error) return transport_error(sent.message)
+      if (sent instanceof Error) {
+        if (is_timeout(sent)) return transport_error('audio: control request timed out')
+        if (is_abort(sent)) return transport_error('audio: control connection closed')
+        return transport_error(transport_text(sent))
+      }
       if (!(Number(sent) > 0)) return transport_error('audio: control connection closed')
       offset += Number(sent)
     }

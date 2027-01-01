@@ -43,9 +43,9 @@ const quiet = async (task) => {
   }
 }
 
-const fake_shim = ({ poll_result = 1, ioctl_result = 0, exported = 77 } = {}) => {
+const fake_shim = ({ ioctl_result = 0, exported = 77 } = {}) => {
   const memory = new Map()
-  const calls = { ioctl: [], poll: [], close: [], writes: [] }
+  const calls = { ioctl: [], close: [], writes: [] }
   let next = 0
   const alloc = () => {
     const block = { id: next++ }
@@ -64,16 +64,21 @@ const fake_shim = ({ poll_result = 1, ioctl_result = 0, exported = 77 } = {}) =>
     new DataView(memory.get(block).buffer).setInt32(4, exported, true)
     return 0
   }
-  const poll = async (block, count, timeout) => {
-    calls.poll.push({ count, timeout })
-    return poll_result
-  }
   const free = () => 0
   const close = async (fd) => {
     calls.close.push(fd)
     return 0
   }
-  return { alloc, write_bytes, read_bytes, ioctl, poll, free, close, calls }
+  return { alloc, write_bytes, read_bytes, ioctl, free, close, calls }
+}
+
+const fake_wait = (result) => {
+  const calls = []
+  const wait = async (fd, ms) => {
+    calls.push({ fd, ms })
+    return result
+  }
+  return { calls, wait }
 }
 
 await test('read_fence_value reads the little-endian page value', async () => {
@@ -97,25 +102,29 @@ await test('fence_done compares the page with the value read at import', async (
   assert.equal(await fence_done({ ...fence, triggered: true }), true, 'an explicitly triggered fence is done')
 })
 
-await test('wait_sync_file exports a read fence, polls it and closes it', async () => {
+await test('wait_sync_file exports a read fence, waits on it and closes it', async () => {
   const shim = fake_shim()
-  assert.equal(await wait_sync_file(shim, 9, 4000), true)
+  const waiter = fake_wait(true)
+  assert.equal(await wait_sync_file(shim, 9, 4000, waiter.wait), true)
   assert.deepEqual(shim.calls.ioctl, [{ fd: 9, request: EXPORT_SYNC_FILE }])
   assert.deepEqual([...shim.calls.writes[0]], [1, 0, 0, 0, 0, 0, 0, 0], 'flags = DMA_BUF_SYNC_READ')
-  assert.deepEqual(shim.calls.poll, [{ count: 1, timeout: 4 }])
+  assert.deepEqual(waiter.calls, [{ fd: 77, ms: 4 }])
   assert.deepEqual(shim.calls.close, [77], 'the sync file is closed')
 })
 
 await test('a timed-out dma-buf wait still closes the sync file', async () => {
-  const shim = fake_shim({ poll_result: 0 })
-  assert.equal(await wait_sync_file(shim, 9, 2000), false)
+  const shim = fake_shim()
+  const waiter = fake_wait(false)
+  assert.equal(await wait_sync_file(shim, 9, 2000, waiter.wait), false)
+  assert.deepEqual(waiter.calls, [{ fd: 77, ms: 2 }])
   assert.deepEqual(shim.calls.close, [77])
 })
 
-await test('an export failure skips the poll and the close', async () => {
+await test('an export failure skips the wait and the close', async () => {
   const shim = fake_shim({ ioctl_result: -1 })
-  assert.equal(await wait_sync_file(shim, 9, 1000), false)
-  assert.equal(shim.calls.poll.length, 0)
+  const waiter = fake_wait(true)
+  assert.equal(await wait_sync_file(shim, 9, 1000, waiter.wait), false)
+  assert.equal(waiter.calls.length, 0)
   assert.equal(shim.calls.close.length, 0)
 })
 
@@ -123,24 +132,27 @@ await test('wait_dmabuf_read skips a pixmap without a dma-buf descriptor', async
   assert.equal(await wait_dmabuf_read({}, { width: 4 }, 4000), false)
 })
 
-await test('wait_dmabuf_read waits through the state shim', async () => {
+await test('wait_dmabuf_read waits through the state shim and injected waiter', async () => {
   const shim = fake_shim()
-  const state = { presentShim: Promise.resolve(shim) }
+  const waiter = fake_wait(true)
+  const state = { presentShim: Promise.resolve(shim), presentWait: waiter.wait }
   assert.equal(await wait_dmabuf_read(state, { fd: 4 }, 4000), true)
   assert.deepEqual(shim.calls.ioctl, [{ fd: 4, request: EXPORT_SYNC_FILE }])
+  assert.deepEqual(waiter.calls, [{ fd: 77, ms: 4 }])
 })
 
 await test('pixmap_ready asks the sync file without sleeping', async () => {
-  const ready = { presentShim: Promise.resolve(fake_shim({ poll_result: 1 })) }
-  const waiting = { presentShim: Promise.resolve(fake_shim({ poll_result: 0 })) }
+  const ready = { presentShim: Promise.resolve(fake_shim()), presentWait: fake_wait(true).wait }
+  const waiting = { presentShim: Promise.resolve(fake_shim()), presentWait: fake_wait(false).wait }
   assert.equal(await pixmap_ready(ready, { fd: 4 }), true)
   assert.equal(await pixmap_ready(waiting, { fd: 4 }), false)
 })
 
-await test('the implicit fence poll has a zero timeout', async () => {
+await test('the implicit fence wait has a zero timeout', async () => {
   const shim = fake_shim()
-  await pixmap_ready({ presentShim: Promise.resolve(shim) }, { fd: 4 })
-  assert.deepEqual(shim.calls.poll, [{ count: 1, timeout: 0 }], 'the isolate never sleeps on the GPU fence')
+  const waiter = fake_wait(false)
+  await pixmap_ready({ presentShim: Promise.resolve(shim), presentWait: waiter.wait }, { fd: 4 })
+  assert.deepEqual(waiter.calls, [{ fd: 77, ms: 0 }], 'the isolate never sleeps on the GPU fence')
   assert.deepEqual(shim.calls.close, [77])
 })
 

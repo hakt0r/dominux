@@ -1,11 +1,8 @@
 import { connect } from 'rt:x11'
-import { load_shim } from '../backend/shim.js'
 import { collect_outputs } from './outputs.js'
 import { the_error, the_null } from '../async.js'
 export const open_randr = async (socket) => {
-  const shim = await Promise.resolve().then(() => load_shim()).catch(the_error)
-  if (shim instanceof Error) return shim
-  const connection = await connect({ socket, shim }).catch(the_error)
+  const connection = await connect({ socket }).catch(the_error)
   if (connection instanceof Error) return connection
   return {
     root: connection.root,

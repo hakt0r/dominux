@@ -128,9 +128,9 @@ export const read_raw = async (state, predicate, timeout = 2000) => {
       }
       continue
     }
-    if (Date.now() >= deadline) return null
-    await state.link.pump_readable()
-    await sleep(2)
+    const left = deadline - Date.now()
+    if (left <= 0) return null
+    await state.link.wait_readable(Math.max(1, Math.ceil(left)))
   }
 }
 

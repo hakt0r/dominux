@@ -104,3 +104,21 @@ test('load_font rejects a bogus buffer with an Error', () => {
   assert.ok(load_font(new Uint8Array(8)) instanceof Error)
   assert.ok(load_font(new Uint8Array(64)) instanceof Error)
 })
+
+test('load_font copies an owned view out before its source can be released', async () => {
+  const handle = await readFile(FONT_URL.pathname)
+  const bytes = handle.slice()
+  if (typeof handle.release === 'function') handle.release()
+  let retained = 0
+  bytes.retain = () => {
+    retained += 1
+    return bytes.slice()
+  }
+  const face = load_font(bytes)
+  assert.ok(!(face instanceof Error), `load_font failed: ${face.message}`)
+  assert.equal(retained, 1, 'load_font detaches an owned view')
+  bytes.fill(0)
+  assert.ok(face.measure('W', 28).width > 0, 'the detached face survives its source being overwritten')
+  const ink = face.glyph('W'.codePointAt(0), 28)
+  assert.ok(ink !== null && ink.width > 0 && ink.height > 0, 'a late glyph lookup still has an outline')
+})

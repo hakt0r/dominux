@@ -245,7 +245,7 @@ await test('Secret.RetrieveSecret forwards the fd to the keyring backend with th
     options,
   ])
   assert.deepEqual(seen[0].fds, [42])
-  assert.equal(seen[0].timeout, 30000)
+  assert.equal(seen[0].timeout, 120000)
   assert.equal(responses(bus).at(-1).body[0], 0)
   assert.deepEqual(bus.calls.closed_fds, [42])
 })

@@ -1,5 +1,5 @@
 // server scale — the live display record: it is published at start-up, only
-// republished when the file actually changes, and never throws into the loop.
+// republished when the watched display file changes, and never throws into the loop.
 
 import { assert, test } from 'test:runner'
 import { create_scale_control, current_scale } from '../src/server/scale.js'
@@ -9,7 +9,15 @@ const scale = (milli) => ({ milli, dpi: Math.round((milli * 96) / 1000), at: 1 }
 const harness = ({ milli = 1000, wayland_error = false } = {}) => {
   const calls = { xsettings: [], wayland: [] }
   let file = scale(milli)
-  let clock = 0
+  const listeners = new Set()
+  const source = {
+    value: '',
+    subscribe(fn) {
+      listeners.add(fn)
+      fn(source.value)
+      return () => listeners.delete(fn)
+    },
+  }
   const state = {
     xsettings: {
       apply(value) {
@@ -21,8 +29,8 @@ const harness = ({ milli = 1000, wayland_error = false } = {}) => {
   const control = create_scale_control({
     state,
     path: '/run/x/display.json',
-    now: () => clock,
     read: async () => file,
+    watch: () => source,
     wayland: async (target) => {
       calls.wayland.push(target.scale.milli)
       if (wayland_error) throw new Error('no host')
@@ -33,11 +41,11 @@ const harness = ({ milli = 1000, wayland_error = false } = {}) => {
     control,
     state,
     calls,
-    advance: (ms) => {
-      clock += ms
-    },
+    source,
     change: (next) => {
       file = typeof next === 'number' ? scale(next) : next
+      source.value = `${typeof next === 'number' ? next : next.milli}`
+      for (const fn of [...listeners]) fn(source.value)
     },
   }
 }
@@ -53,17 +61,18 @@ test('start-up publishes the recorded scale to both worlds', async () => {
   assert.equal(h.state.scale.milli, 1500)
 })
 
-test('a tick inside the window does nothing and the clock is not advanced', async () => {
+test('the watch signal wakes the server loop on a display-file change', async () => {
   const h = harness()
   await h.control.start()
-  assert.equal(await h.control.tick(), null)
+  assert.equal(h.state.scaleWake, h.source, 'the watched file signal is exposed for the loop wake')
+  assert.equal(await h.control.tick(), null, 'no change notification means no read')
   assert.deepEqual(h.calls.xsettings, [1000])
 })
 
-test('an unchanged file is not republished after the window passes', async () => {
+test('an unchanged file notification does not republish', async () => {
   const h = harness()
   await h.control.start()
-  h.advance(5000)
+  h.change(1000)
   assert.equal(await h.control.tick(), null)
   assert.deepEqual(h.calls.xsettings, [1000])
 })
@@ -72,12 +81,10 @@ test('a changed file is published once and then settles', async () => {
   const h = harness()
   await h.control.start()
   h.change(1800)
-  h.advance(5000)
   const outcome = await h.control.tick()
   assert.equal(outcome.scale.milli, 1800)
   assert.deepEqual(h.calls.xsettings, [1000, 1800])
   assert.deepEqual(h.calls.wayland, [1000, 1800])
-  h.advance(5000)
   assert.equal(await h.control.tick(), null)
 })
 
@@ -106,13 +113,11 @@ test('a per-output scale change republishes even when the global milli is unchan
   const h = harness()
   await h.control.start()
   h.change({ ...scale(1000), outputs: { 'DP-1': 1500 }, fallback: 1000 })
-  h.advance(5000)
   const outcome = await h.control.tick()
   assert.ok(outcome !== null, 'the file content changed')
   assert.deepEqual(h.state.scale.outputs, { 'DP-1': 1500 })
   assert.equal(h.state.scale.fallback, 1000)
   assert.deepEqual(h.calls.wayland, [1000, 1000])
-  h.advance(5000)
   assert.equal(await h.control.tick(), null, 'the same output map settles')
 })
 

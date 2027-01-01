@@ -34,7 +34,7 @@ import { cursor_from_pixmaps, hide_cursor, set_cursor, show_cursor } from '../ba
 import { randr_configure, randr_primary, randr_rescan, randr_resize } from '../backend/modeset.js'
 import { sync_pointer_focus } from 'rt:x11/server/core/pointer-focus.js'
 import { own_compositor_selection } from './compositor-selection.js'
-import { ensure_atlas, glyph_rect, release_glyph, upload_glyph } from '../backend/glyphs.js'
+import { ensure_atlas, glyph_rect, mask_image, release_glyph, upload_glyph } from '../backend/glyphs.js'
 import { load_shim } from '../backend/shim.js'
 import { DRM_FORMAT_MOD_LINEAR } from '../backend/drm_common.js'
 import { free_gpu_image, read_gpu } from '../backend/dri3-gpu.js'
@@ -120,7 +120,7 @@ export const create_hooks = (overrides = {}) => ({
   cursor: { cursor_from_pixmaps, hide_cursor, set_cursor, show_cursor },
   ext: {
     dri3: { free_gpu: free_gpu_image, load_shim, modifiers: dri3_modifiers, read_gpu },
-    glyphs: { ensure_atlas, glyph_rect, release_glyph, upload_glyph },
+    glyphs: { ensure_atlas, glyph_rect, mask_image, release_glyph, upload_glyph },
     input: {
       add_master,
       allow_events,

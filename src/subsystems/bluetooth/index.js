@@ -1,6 +1,6 @@
 import { env } from 'rt:io'
 import { attempt, noop } from '../../async.js'
-import { wait_signal } from '../worker.js'
+import { wait_signal, wait_tick } from '../worker.js'
 const ENV_KEYS = Object.freeze([
   'DOMINUX_SCOPE',
   'DOMINUX_RUNTIME_DIR',
@@ -31,23 +31,7 @@ const env_map = (ctx) => {
   if (ctx.env !== null && typeof ctx.env === 'object') return ctx.env
   return Object.fromEntries(ENV_KEYS.map((key) => [key, env(key)]).filter(([, value]) => typeof value === 'string'))
 }
-const wait_tick = (signal, ms) =>
-  new Promise((resolve) => {
-    if (signal?.aborted === true) {
-      resolve()
-      return
-    }
-    let settled = false
-    const finish = () => {
-      if (settled) return
-      settled = true
-      clearTimeout(timer)
-      signal?.removeEventListener?.('abort', finish)
-      resolve()
-    }
-    const timer = setTimeout(finish, ms)
-    signal?.addEventListener?.('abort', finish, { once: true })
-  })
+
 const log_error = (ctx, error) => {
   if (error === null || error === undefined) return
   if (typeof ctx.log === 'function') ctx.log(String(error?.message ?? error))
@@ -120,12 +104,9 @@ export const run_bluetooth = async (ctx = {}) => {
   await attempt(() => ctx.ready?.())
   const tick_ms = Number.isInteger(ctx.tick_ms) && ctx.tick_ms > 0 ? ctx.tick_ms : 100
   while (ctx.signal?.aborted !== true) {
-    if (typeof bus.pump === 'function') {
-      const pumped = await attempt(() => bus.pump())
-      if (pumped instanceof Error) log_error(ctx, pumped)
-    }
     const ticked = await attempt(() => service.tick())
     if (ticked instanceof Error) log_error(ctx, ticked)
+    if (ctx.signal?.aborted === true) break
     await wait_tick(ctx.signal, tick_ms)
   }
   await attempt(() => service.stop()).catch(noop)

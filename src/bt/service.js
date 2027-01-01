@@ -58,6 +58,7 @@ export const create_service = (
     native = null,
     sound = null,
     client = null,
+    wait = null,
     on_error = noop,
   } = {},
 ) => {
@@ -184,17 +185,24 @@ export const create_service = (
       if (host instanceof Error) report(host)
     }
   }
+  const pump_wait = async (signal) => {
+    if (typeof wait === 'function') return wait()
+    if (typeof transport?.wait === 'function') return attempt(() => transport.wait(null, signal)).catch(noop)
+    await Promise.resolve()
+  }
   const pumped_query = async () => {
     if (mgmt === null) return null
     if (transport === null || typeof transport.pump !== 'function') return query_mgmt()
     let done = false
+    const abort = new AbortController()
     const running = query_mgmt().catch(the_error).finally(() => {
       done = true
+      abort.abort()
     })
     while (!done) {
       const pumped = await call(() => transport.pump())
       if (pumped instanceof Error) report(pumped)
-      if (!done) await new Promise((resolve) => setTimeout(resolve, 2))
+      if (!done) await pump_wait(abort.signal)
     }
     const failure = await running
     if (failure instanceof Error) report(failure)

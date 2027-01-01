@@ -1,7 +1,6 @@
 import { readFile } from 'rt:io'
 import { SIG } from 'rt:os'
-import { dlopen } from 'rt:ffi'
-import { read_bytes, write_bytes } from './shim.js'
+import { load_shim, read_bytes, write_bytes } from './shim.js'
 import { noop, the_error, the_null } from '../async.js'
 export const CONSOLE_ROWS = 25, CONSOLE_COLS = 80, DEFAULT_PATH = '/dev/vcs1', CONSOLE_PATH = '/dev/console'
 export const ACTIVE_PATH = '/sys/class/tty/tty0/active', POLL_MS = 1000, VCS_PREFIX = '/dev/vcs', ACTIVE_VT = /tty(\d+)/
@@ -97,10 +96,10 @@ export const IOCTL = Object.freeze({
 export const KD = Object.freeze({ TEXT: 0x00, GRAPHICS: 0x01 }), VT = Object.freeze({ AUTO: 0, PROCESS: 1, ACKACQ: 2 })
 export const RELEASE_SWITCH = 1, VT_MODE_SIZE = 8, VT_STAT_SIZE = 6, RELEASE_SIGNAL = SIG.SIGRTMIN,
   ACQUIRE_SIGNAL = RELEASE_SIGNAL + 1
-const O_RDWR = 2, O_NOCTTY = 0x100, INT_SIZE = 4, LIBC_CANDIDATES = ['libc.so.6', 'libc.so']
+const O_RDWR = 2, O_NOCTTY = 0x100, INT_SIZE = 4
 const probe = new Uint16Array([1])
 export const NATIVE_LITTLE_ENDIAN = new Uint8Array(probe.buffer)[0] === 1
-let ioctl_loading = null
+const ioctl_loaders = new WeakMap()
 export const encode_vt_mode = ({ mode = VT.AUTO, waitv = 0, relsig = 0, acqsig = 0, frsig = 0 } = {}) => {
   const bytes = new Uint8Array(VT_MODE_SIZE), view = new DataView(bytes.buffer)
   view.setUint8(0, mode)
@@ -146,26 +145,21 @@ export const open_tty = async (paths, shim, probe_console = probe_vt) => {
   }
   return null
 }
-export const load_ioctl = () => {
-  if (ioctl_loading === null) {
-    ioctl_loading = open_ioctl().catch((error) => {
-      ioctl_loading = null
-      throw error
-    })
-  }
-  return ioctl_loading
-}
-const open_ioctl = async () => {
-  let failure = null
-  const remember = (error) => (failure = error, null)
-  for (const candidate of LIBC_CANDIDATES) {
-    const lib = await dlopen(candidate).catch(remember)
-    if (lib === null) continue
-    const symbol = await lib.symbol('ioctl', 'i32(i32, i64, i64)').catch(remember)
-    if (symbol === null) continue
-    return (fd, request, value) => symbol.call(fd, request, value)
-  }
-  throw failure ?? new Error('libc ioctl is unavailable')
+const make_ioctl = (shim) =>
+  typeof shim.ioctl_val === 'function'
+    ? (fd, request, value) => shim.ioctl_val(fd, request, value)
+    : (fd, request, value) => shim.ioctl(fd, request, value)
+const resolve_loader = (loader) =>
+  typeof loader === 'function' ? Promise.resolve().then(() => loader()) : Promise.resolve(loader)
+export const load_ioctl = (loader = load_shim) => {
+  const cached = ioctl_loaders.get(loader)
+  if (cached !== undefined) return cached
+  const loading = resolve_loader(loader).then(make_ioctl).catch((error) => {
+    ioctl_loaders.delete(loader)
+    throw error
+  })
+  ioctl_loaders.set(loader, loading)
+  return loading
 }
 const error_for = async (shim, request) =>
   new Error(`VT ioctl 0x${request.toString(16)}: ${await shim.strerror(await shim.errno())}`)

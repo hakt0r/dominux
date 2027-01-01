@@ -90,8 +90,6 @@ export const prepare_x_adapters = async ({ ctx, options = {}, config, manager_op
     connection: options.x_connection ?? manager_options.connection ?? null,
     xauthority: options.xauthority,
     ...auth_options(options, config),
-    shim: options.shim,
-    load_shim: options.load_shim,
     read_file: options.read_file,
     connect_options: options.connect_options,
     per_role_options: options.per_role_options,

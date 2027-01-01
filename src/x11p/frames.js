@@ -1,3 +1,4 @@
+import { closeFd } from 'rt:io'
 import { open_connection } from './connection.js'
 import { create_presenter } from './presenter.js'
 import { the_error } from '../async.js'
@@ -14,8 +15,8 @@ const request_device = async () => {
   return adapter.requestDevice().catch(the_error)
 }
 const close_fd = (connection, fd) => {
-  if (connection === null || connection.shim === undefined) return null
-  return connection.shim.close(fd).catch(the_error)
+  if (connection === null) return null
+  return Promise.resolve().then(() => closeFd(fd)).catch(the_error)
 }
 export const create_frames = (
   { connection_of = open_connection, device = null, owns_connection = connection_of === open_connection } = {},
@@ -129,6 +130,7 @@ export const create_frames = (
     const texture = await texture_of(width, height, slot)
     if (texture instanceof Error) return texture
     state.tops[slot] = top
+    if (state.exported[slot] !== null) state.exported[slot].top = top
     state.device.queue.writeTexture({ texture }, bytes, { bytesPerRow: stride, rowsPerImage: height }, {
       width,
       height,
@@ -136,7 +138,7 @@ export const create_frames = (
     const done = await state.device.queue.onSubmittedWorkDone().catch(the_error)
     return done instanceof Error ? done : null
   }
-  const present = async (frame, before = null) => {
+  const present_frame = async (frame, before) => {
     trace('presenter')
     const presenter = await presenter_of(frame.window, frame.depth)
     if (presenter instanceof Error) return presenter
@@ -149,7 +151,14 @@ export const create_frames = (
     trace('presented')
     return shown
   }
+  let pending_present = Promise.resolve()
+  const present = (frame, before = null) => {
+    const run = pending_present.then(() => present_frame(frame, before))
+    pending_present = run.then(() => null, () => null)
+    return run
+  }
   const close = async () => {
+    await pending_present
     if (state.presenter !== null) await state.presenter.close().catch(the_error)
     state.presenter = null
     for (let slot = 0; slot < SLOTS; slot += 1) {

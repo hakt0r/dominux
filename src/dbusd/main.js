@@ -1,6 +1,6 @@
 import { env as process_env, readFile, stat } from 'rt:io'
+import { uid as runtime_uid } from 'rt:os'
 import { open_bus_transport } from '../backend/dbusd.js'
-import { getuid } from '../backend/sock.js'
 import { create_service_registry } from './services.js'
 import { create_policy, DEFAULT_POLICY_DIR } from './policy.js'
 import { create_server } from './server.js'
@@ -30,7 +30,6 @@ const CONFIG_KEYS = Object.freeze([
   'DOMINUX_RUNTIME_DIR',
   'DOMINUX_SERVICE_STATE_DIR',
   'DOMINUX_DBUS_SOCKET',
-  'DOMINUX_DBUS_POLL_MS',
   'DOMINUX_DBUS_ALLOW_ANONYMOUS',
   'DOMINUX_DBUS_ALLOW_UNIX_FD',
   'DOMINUX_DBUS_POLICY_DIR',
@@ -106,7 +105,6 @@ const read_config = (ctx) => {
   if (runtime === '') return config_error('DOMINUX_RUNTIME_DIR is not set')
   const limits = parse_limits(env)
   if (limits instanceof Error) return limits
-  const interval = Number(env.DOMINUX_DBUS_POLL_MS)
   const max_unix_fds = limits.max_unix_fds ?? MAX_UNIX_FDS
   const requested_fd = parse_bool(env.DOMINUX_DBUS_ALLOW_UNIX_FD, true)
   return {
@@ -117,7 +115,6 @@ const read_config = (ctx) => {
     socket_mode: scope === 'system' ? 0o666 : 0o600,
     allow_anonymous: parse_bool(env.DOMINUX_DBUS_ALLOW_ANONYMOUS, false),
     allow_unix_fd: requested_fd && max_unix_fds > 0,
-    interval_ms: Number.isFinite(interval) && interval >= 0 ? Math.floor(interval) : 25,
     machine_id: typeof ctx?.machine_id === 'string' && ctx.machine_id !== ''
       ? ctx.machine_id
       : (env.DOMINUX_MACHINE_ID ?? undefined),
@@ -196,8 +193,8 @@ const load_registry = async (ctx, config) => {
 }
 const self_uid_of = async (ctx) => {
   if (Number.isInteger(ctx.uid)) return ctx.uid
-  const uid = await attempt(() => getuid())
-  return typeof uid === 'number' ? uid : null
+  const value = await attempt(() => runtime_uid())
+  return typeof value === 'number' ? value : null
 }
 const self_pid_of = async (ctx) => {
   if (Number.isInteger(ctx.pid)) return ctx.pid
@@ -255,5 +252,5 @@ export const run_bus = async (ctx = {}) => {
   }
   await ctx.ready?.()
   ctx.status?.(`${config.scope} bus ready`)
-  await run_loop(server, { signal: ctx.signal, interval_ms: config.interval_ms, sleep: ctx.sleep })
+  await run_loop(server, { signal: ctx.signal })
 }

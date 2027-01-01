@@ -65,6 +65,7 @@ typedef struct dxpw_node {
     float volume;
     uint32_t channels;
     int mute;
+    int soft_mute;
     int state;
     uint32_t device;
 } dxpw_node;

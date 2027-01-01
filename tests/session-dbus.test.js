@@ -8,6 +8,7 @@ import { component_env, COMPONENTS, MODES, resolve } from '../tools/session/comp
 import { build_session_services, load_session_overrides } from '../tools/session/services.js'
 import { flag_service_choices, preference } from '../tools/session/config.js'
 import { session_env } from '../tools/session/plan.js'
+import { service_environment } from '../src/service/settings.js'
 import { session_runtime, session_runtime_root } from '../tools/session/runtime.js'
 import { fake_child, flush_microtasks } from './fixtures/service/helpers.js'
 
@@ -89,6 +90,42 @@ await test('builtin dbus stays in the private session runtime while host dbus is
   assert.equal(nested.ok, true, JSON.stringify(nested.errors))
   assert.equal(dbus_row(nested.rows).mode, 'inherit')
   assert.equal(session_env(nested.rows, runtime, BUILTIN.dominux).DBUS_SESSION_BUS_ADDRESS, undefined)
+})
+
+await test('a session-managed secret service gets its own keyring control directory', async () => {
+  const runtime = session_runtime(session_runtime_root('/run/user/1000'), 'dominux', 1, 'seat0')
+  const res = await build_session_services(prepared_of({ secrets: 'system' }, {
+    runtime,
+    context: { binaries: new Set(['gnome-keyring-daemon']) },
+  }))
+  assert.equal(res.ok, true, JSON.stringify(res.errors))
+  const secrets = res.rows.find((row) => row.name === 'secrets')
+  assert.equal(secrets.mode, 'system')
+  assert.equal(secrets.manager, 'session')
+  assert.equal(secrets.definition.exec.binary, 'gnome-keyring-daemon')
+  const env = session_env(res.rows, runtime, BUILTIN.dominux)
+  assert.equal(env.GNOME_KEYRING_CONTROL, `${runtime}/keyring`)
+  const unit_env = service_environment(secrets.definition, ROOTS, { session_id: 'test', base_env: env })
+  assert.equal(unit_env.GNOME_KEYRING_CONTROL, `${runtime}/keyring`)
+  const off = await build_session_services(prepared_of({ secrets: 'off' }, { runtime }))
+  assert.equal(off.ok, true, JSON.stringify(off.errors))
+  assert.equal(off.rows.find((row) => row.name === 'secrets'), undefined)
+  assert.equal(session_env(off.rows, runtime, BUILTIN.dominux).GNOME_KEYRING_CONTROL, undefined)
+  const missing = await build_session_services(prepared_of({}, { runtime }))
+  assert.equal(missing.ok, true, JSON.stringify(missing.errors))
+  assert.equal(session_env(missing.rows, runtime, BUILTIN.dominux).GNOME_KEYRING_CONTROL, undefined)
+  const nested_context = {
+    ...CONTEXT,
+    nested: true,
+    inheritedBus: true,
+    env: { DBUS_SESSION_BUS_ADDRESS: 'unix:path=/host/bus' },
+  }
+  const inherited = await build_session_services(prepared_of({}, {
+    runtime,
+    context: { ...nested_context, binaries: new Set(['gnome-keyring-daemon']) },
+  }))
+  assert.equal(inherited.ok, true, JSON.stringify(inherited.errors))
+  assert.equal(session_env(inherited.rows, runtime, BUILTIN.dominux).GNOME_KEYRING_CONTROL, undefined)
 })
 
 await test('the default full session selects the builtin portal and nested sessions inherit', async () => {

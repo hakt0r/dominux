@@ -108,7 +108,7 @@ test('closing closes the canvas before the X connection', async () => {
   const { surface, order } = await open()
   order.length = 0
   await surface.close()
-  assert.deepEqual(order, ['canvas-close', 'close'])
+  assert.deepEqual(order, ['x11', 'canvas-close', 'close'], 'the open-time cursor is freed before teardown')
 })
 
 const ARGB_DEPTHS = [
@@ -334,6 +334,22 @@ test('ungrab releases both the keyboard and the pointer', async () => {
   assert.equal(sent[0][0], 32, 'UngrabKeyboard comes first')
   assert.equal(sent[0].length, 16)
   assert.equal(sent[0][8], 27, 'UngrabPointer follows it')
+})
+
+test('the keyboard map is fetched during open so grab and first key need no extra roundtrip', async () => {
+  const { surface, requests } = await grab_open()
+  assert.equal(requests.filter((packet) => packet[0] === 101).length, 1, 'one mapping request during open')
+  requests.length = 0
+  assert.equal(await surface.grab(), true)
+  assert.equal(requests.some((packet) => packet[0] === 101), false, 'grab reuses the cached map')
+  assert.deepEqual(grab_requests(requests).map((packet) => packet[0]), [31, 26])
+})
+
+test('the blank grab cursor is created with the window, not on show', async () => {
+  const { surface, sent } = await grab_open()
+  assert.ok(sent_packets(sent).some((packet) => packet[0] === 93), 'CreateCursor is sent during open')
+  assert.equal(await surface.grab(), true)
+  assert.equal(sent_packets(sent).filter((packet) => packet[0] === 93).length, 1, 'grab reuses it')
 })
 
 test('grab creates and installs a blank cursor for the pointer grab', async () => {

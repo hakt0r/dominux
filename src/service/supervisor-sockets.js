@@ -43,15 +43,14 @@ export const prepare_service_notify = async (entry, roots, options = {}) => {
 export const drain_entry_notify = async (entry, options = {}) => {
   if (entry.notify_socket === null) return []
   const notify_options = options.notify_options ?? options
-  const ready = await attempt(() => notify.poll_notify(entry.notify_socket, notify_options)).catch(the_error)
-  if (ready !== true) return []
   const messages = await attempt(() => notify.drain_notify(entry.notify_socket, notify_options)).catch(the_error)
   return Array.isArray(messages) ? messages : []
 }
-export const entry_triggered = async (entry, options = {}) => {
+export const entry_triggered = async (entry, options = {}, ready = null) => {
   if (entry.listeners.length === 0) return false
-  const listener = await attempt(() => activation.poll_listeners(entry.listeners, options.listener_options ?? options))
-    .catch(the_error)
+  const listener = await attempt(() =>
+    activation.poll_listeners(entry.listeners, { ...(options.listener_options ?? options), ready })
+  ).catch(the_error)
   return listener !== null && !(listener instanceof Error)
 }
 export const close_service_links = async (entry, options = {}) => {

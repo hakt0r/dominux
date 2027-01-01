@@ -1,61 +1,111 @@
-import { noop } from '../../async.js'
+import { closeFd } from 'rt:io'
+import { noop, the_error } from '../../async.js'
 import { create_client, keep_remainder, receive, take_output } from '../connection.js'
+import { tcp_peer_address } from '../peer.js'
 import {
   CLIENT_OUTPUT_LIMIT,
   CLIENT_STALL_MS,
   FLUSH_BUDGET_BYTES,
   FLUSH_BUDGET_MS,
-  MAX_FDS,
-  PEER_BYTES,
   READ_BUDGET,
   READ_CHUNK,
 } from './constants.js'
-const peer_address = async (shim, fd) => {
-  const block = await shim.alloc(PEER_BYTES)
-  const kind = await shim.peer_addr(fd, block, PEER_BYTES), text = kind > 0 ? await shim.cstring(block) : ''
-  await shim.free(block)
-  return text
+import { POLLERR, POLLHUP, POLLOUT } from './poll.js'
+const SEND_TIMEOUT_MS = 100
+const close_fd_default = (fd) => Promise.resolve().then(() => closeFd(fd)).catch(the_error)
+const is_timeout = (error) =>
+  error instanceof Error && (error.name === 'TimeoutError' || error.name === 'TimedOut' || error.code === 'ETIMEDOUT')
+const release_data = (data) => {
+  if (data && typeof data.release === 'function') data.release()
 }
-export const accept_all = async (state, shim, listener, log) => {
+export const has_output = (client) =>
+  client.pending.length > 0 || client.out.length > 0 || client.outFds.length > 0
+export const flush_due = (client, was_pending, events) => {
+  if (!has_output(client)) return false
+  if (client.closed) return true
+  return !was_pending || (events & POLLOUT) !== 0
+}
+export const close_fds = async (fds, closer = close_fd_default) => {
+  for (const fd of fds ?? []) {
+    if (fd >= 0) await Promise.resolve().then(() => closer(fd)).catch(noop)
+  }
+  return null
+}
+export const accept_all = async (state, listener, log, options = {}) => {
+  const stream = listener.listener ?? null
+  if (stream === null || typeof stream.accept !== 'function') return 0
+  const peer_address = options.peer_address ?? tcp_peer_address
+  let accepted = 0
   for (;;) {
-    const fd = await shim.accept(listener.fd)
-    if (fd < 0) break
-    const address = listener.transport === 'tcp' ? await peer_address(shim, fd) : ''
-    if (listener.transport === 'tcp') await shim.set_nodelay(fd)
-    const client = create_client(state, fd, address, listener.transport)
+    const socket = await Promise.resolve().then(() => stream.accept({ timeout: 0 })).catch(the_error)
+    if (socket instanceof Error) {
+      log?.warn?.('server', 'accept failed', { error: socket.message })
+      break
+    }
+    if (socket === null || socket === undefined) break
+    let address = ''
+    if (listener.transport === 'tcp') {
+      const found = await Promise.resolve().then(() => peer_address(socket.fd, socket)).catch(the_error)
+      address = found instanceof Error ? '' : found
+      try {
+        socket.setNoDelay(true)
+      } catch (error) {
+        noop()
+      }
+    }
+    const client = create_client(state, socket.fd, address, listener.transport)
     if (client === null) {
-      await shim.close(fd)
+      await Promise.resolve().then(() => socket.close()).catch(noop)
       continue
     }
-    log.debug('client', 'accepted', { id: client.id, fd, transport: listener.transport, address })
+    client.socket = socket
+    accepted += 1
+    log.debug('client', 'accepted', { id: client.id, fd: socket.fd, transport: listener.transport, address })
   }
+  return accepted
 }
-const take_fds = async (shim, fd_block) => {
-  const bytes = await shim.read_bytes(fd_block, MAX_FDS * 4)
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength), fds = []
-  for (let index = 0; index < MAX_FDS; index++) {
-    const fd = view.getInt32(index * 4, true)
-    if (fd >= 0) fds.push(fd)
-  }
-  return fds
-}
-export const maybe_read = async (state, shim, client, buffer, fd_block) => {
+export const maybe_read = async (state, client, events = 0) => {
+  const socket = client?.socket ?? null
+  if (socket === null || typeof socket.recvmsg !== 'function') return -1
   let drained = 0
   for (let reads = 0; reads < READ_BUDGET; reads++) {
-    const got = await shim.recv_fds(client.fd, buffer, READ_CHUNK, fd_block, MAX_FDS)
-    if (got < 0) return drained > 0 ? drained : -1
-    if (got === 0) return drained > 0 ? drained : 0
-    receive(state, client, await shim.read_bytes(buffer, got), await take_fds(shim, fd_block))
-    drained += got
+    if (client.closed) return drained
+    const message = await Promise.resolve().then(() => socket.recvmsg({ timeout: 0 })).catch(the_error)
+    if (message instanceof Error) return drained > 0 ? drained : is_timeout(message) ? -1 : 0
+    if (message === null || message === undefined) {
+      if (drained > 0) return drained
+      return (events & (POLLHUP | POLLERR)) !== 0 ? 0 : -1
+    }
+    const data = message.data instanceof Uint8Array ? message.data : new Uint8Array(0)
+    const fds = Array.isArray(message.fds) ? message.fds : []
+    if (data.length === 0 && fds.length === 0) {
+      release_data(message.data)
+      return drained > 0 ? drained : 0
+    }
+    receive(state, client, data, fds)
+    release_data(message.data)
+    drained += data.length
   }
   return drained
 }
-export const close_fds = async (shim, fds) => {
-  for (const fd of fds ?? []) {
-    if (fd >= 0) await Promise.resolve().then(() => shim.close(fd)).catch(noop)
-  }
+const drop_stalled = async (client, pending_bytes, waited, log, closer) => {
+  await close_fds(client.outFds, closer)
+  await close_fds(client.fds, closer)
+  client.outFds = []
+  client.fds = []
+  client.pending = new Uint8Array(0)
+  client.closed = true
+  log.warn('client', 'output stalled, closing', { id: client.id, pending: pending_bytes, ms: waited })
 }
-const stall_check = async (client, output, sent, shim, log) => {
+export const check_stalled = async (client, log, closer = close_fd_default) => {
+  if (client.closed || !has_output(client)) return false
+  if (!(client.stalledSince > 0)) client.stalledSince = Date.now()
+  const waited = Date.now() - client.stalledSince
+  if (client.pending.length <= CLIENT_OUTPUT_LIMIT && waited < CLIENT_STALL_MS) return false
+  await drop_stalled(client, client.pending.length, waited, log, closer)
+  return true
+}
+const stall_check = async (client, output, sent, log, closer) => {
   if (sent === output.bytes.length) {
     client.stalledSince = 0
     return
@@ -67,63 +117,63 @@ const stall_check = async (client, output, sent, shim, log) => {
   if (!(client.stalledSince > 0)) client.stalledSince = Date.now()
   const waited = Date.now() - client.stalledSince
   if (client.pending.length <= CLIENT_OUTPUT_LIMIT && waited < CLIENT_STALL_MS) return
-  await close_fds(shim, client.outFds)
-  await close_fds(shim, client.fds)
-  client.outFds = []
-  client.fds = []
-  client.pending = new Uint8Array(0)
-  client.closed = true
-  log.warn('client', 'output stalled, closing', { id: client.id, pending: output.bytes.length, ms: waited })
+  await drop_stalled(client, output.bytes.length, waited, log, closer)
 }
 const take_ready = (client) => {
-  if (client.pending.length > 0 && client.out.length === 0 && client.outFds.length === 0) {
+  if (client.pending.length > 0 && client.outFds.length === 0) {
     return { bytes: client.pending, fds: [] }
+  }
+  if (client.pending.length > 0 && client.out.length === 0) {
+    const fds = client.outFds
+    client.outFds = []
+    return { bytes: client.pending, fds }
   }
   return take_output(client)
 }
 const over_budget = (deadline, sent) => sent >= FLUSH_BUDGET_BYTES || Date.now() >= deadline
 const slice_budget = (until) => Math.min(Date.now() + FLUSH_BUDGET_MS, until)
-const fd_block_of = async (state, shim, fds) => {
-  const cache = state.fdBlockCache ?? (state.fdBlockCache = { block: null })
-  if (cache.block === null) cache.block = await shim.alloc(64 * 4)
-  const bytes = new Uint8Array(fds.length * 4), view = new DataView(bytes.buffer)
-  fds.forEach((fd, index) => view.setInt32(index * 4, fd, true))
-  await shim.write_bytes(cache.block, bytes)
-  return cache.block
-}
-const send_output = async (state, shim, client, buffer, output, sent) => {
+const slice_timeout = (until) =>
+  Math.max(1, Math.min(SEND_TIMEOUT_MS, Number.isFinite(until) ? until - Date.now() : SEND_TIMEOUT_MS))
+const send_output = async (client, output, sent, until) => {
+  const socket = client.socket ?? null
+  if (socket === null || typeof socket.sendmsg !== 'function') return 0
   const slice = output.bytes.subarray(sent, sent + READ_CHUNK)
-  await shim.write_bytes(buffer, slice)
-  if (output.fds.length > 0 && sent === 0) {
-    return shim.send_fds(client.fd, buffer, slice.length, await fd_block_of(state, shim, output.fds), output.fds.length)
-  }
-  return shim.send(client.fd, buffer, slice.length)
+  const fds = output.fds.length > 0 && sent === 0 ? output.fds : []
+  const written = await Promise.resolve()
+    .then(() => socket.sendmsg(slice, fds, { timeout: slice_timeout(until) }))
+    .catch(the_error)
+  if (written instanceof Error) return is_timeout(written) ? 0 : -1
+  return Number.isFinite(written) && written > 0 ? written : 0
 }
-const write_output = async (state, shim, client, buffer, output, until = Infinity) => {
+const write_output = async (client, output, until = Infinity) => {
   if (output.bytes.length === 0) return 0
   const deadline = slice_budget(until)
   let sent = 0
   do {
-    const written = await send_output(state, shim, client, buffer, output, sent)
+    const written = await send_output(client, output, sent, until)
+    if (written < 0) {
+      client.closed = true
+      break
+    }
     if (written <= 0) break
     sent += written
   } while (sent < output.bytes.length && !over_budget(deadline, sent))
   return sent
 }
-const settle_output = async (client, output, sent, shim, log) => {
+const settle_output = async (client, output, sent, log, closer) => {
   if (sent > 0) {
-    await close_fds(shim, output.fds)
+    await close_fds(output.fds, closer)
     client.outFds = []
   } else client.outFds = output.fds
   keep_remainder(client, output.bytes, sent)
-  await stall_check(client, output, sent, shim, log)
+  await stall_check(client, output, sent, log, closer)
 }
-export const flush_client = async (state, shim, client, buffer, log, until = Infinity) => {
+export const flush_client = async (state, client, log, until = Infinity, closer = close_fd_default) => {
   const output = take_ready(client)
   if (output === null) {
     client.stalledSince = 0
     return
   }
-  const sent = await write_output(state, shim, client, buffer, output, until)
-  await settle_output(client, output, sent, shim, log)
+  const sent = await write_output(client, output, until)
+  await settle_output(client, output, sent, log, closer)
 }

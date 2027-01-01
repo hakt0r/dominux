@@ -6,7 +6,8 @@ import { create_theme_resolver } from '../../icon/theme.js'
 import { create_ipc_server, send_to_client } from '../../tray/ipc/socket.js'
 import { control_path } from '../../tray/ipc/paths.js'
 import { attempt, noop, the_error } from '../../async.js'
-import { read_var, retry_delay, sleep, text_of, WAIT_MS, wait_signal } from '../worker.js'
+import { read_var, retry_delay, run_ticks, text_of } from '../worker.js'
+const NOTIFY_TICK_MS = 100
 const output_of = (value) => {
   if (value === null || value === undefined || typeof value !== 'object') return null
   const width = Number(value.width)
@@ -289,11 +290,17 @@ export const start_notify = async (ctx = {}, raw_options = {}) => {
       broadcast_state(true)
     }
     if (service === null) await ensure_bus()
-    if (bus !== null && typeof bus.pump === 'function') await attempt(() => bus.pump()).catch(noop)
     if (service !== null) {
       await attempt(() => service.pump(now())).catch(noop)
       broadcast_state(false)
     }
+  }
+  const next_wait = (reason = null) => {
+    if (service === null) {
+      const left = next_bus_attempt - now()
+      return left > 0 ? left : 0
+    }
+    return service.summary().count > 0 || reason === 'message' ? NOTIFY_TICK_MS : null
   }
   const status = () => {
     const state = state_of()
@@ -327,6 +334,7 @@ export const start_notify = async (ctx = {}, raw_options = {}) => {
     },
     status,
     tick,
+    next_wait,
     broadcast_state: (force = false) => broadcast_state(force),
     close: async () => {
       if (closed) return true
@@ -357,17 +365,13 @@ export const run_notify = async (ctx = {}, options = {}) => {
   const handle = await start_notify(ctx, options_map)
   if (handle instanceof Error) throw handle
   try {
-    const live = { value: true }
-    const loop = (async () => {
-      while (live.value && !handle.closed) {
-        await handle.tick().catch(noop)
-        if (!live.value || handle.closed) break
-        await sleep(WAIT_MS)
-      }
-    })()
-    await wait_signal(ctx.signal)
-    live.value = false
-    await loop.catch(noop)
+    await run_ticks({
+      signal: ctx.signal ?? null,
+      bus: () => handle.bus,
+      tick: handle.tick,
+      next_wait: handle.next_wait,
+      closed: () => handle.closed,
+    })
     return 0
   } finally {
     await handle.close()

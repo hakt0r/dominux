@@ -74,6 +74,55 @@ test('repeated identical size reports do not move the popup again', async () => 
   assert.equal(moves(), before + 1, 'a later identical report stays a no-op')
 })
 
+test('an action whose settlement leaves the model unchanged does not reload the document', async () => {
+  const registry = { menu: () => net_model(), act: async () => true }
+  const popup = fake_popup()
+  const host = create_host({ registry, popup })
+  await host.open('net', 40, 24)
+  popup.inbox.push({ type: 'action', action: 'refresh', menu: 'net', action_id: 'noop' })
+  await host.poll()
+  await flush()
+  assert.equal(kind_calls(popup, 'update').length, 0, 'the unchanged settlement skipped the reload')
+  assert.equal(host.open_id, 'net')
+})
+
+test('a dismiss poll does not start a live refresh for the closing menu', async () => {
+  let refreshes = 0
+  const registry = {
+    menu: () => net_model(),
+    act: async () => true,
+    needs_refresh: () => true,
+    refresh_one: async () => {
+      refreshes += 1
+      return true
+    },
+  }
+  const popup = fake_popup()
+  const host = create_host({ registry, popup })
+  await host.open('net', 40, 24)
+  await flush()
+  const settled = refreshes
+  popup.inbox.push({ type: 'dismiss', menu: 'net' })
+  await host.poll()
+  await flush()
+  assert.equal(host.open_id, null)
+  assert.equal(refreshes, settled, 'the dismiss skipped the open-menu refresh')
+})
+
+test('host.busy covers the whole open and close lifecycle', async () => {
+  const popup = fake_popup()
+  const host = create_host({ registry: { menu: () => net_model(), act: async () => true }, popup })
+  assert.equal(host.busy, false)
+  const opening = host.open('net', 40, 24)
+  assert.equal(host.busy, true, 'busy starts as soon as the open is queued')
+  await opening
+  assert.equal(host.busy, true)
+  const closing = host.close()
+  assert.equal(host.busy, true, 'the handle is still live until the close settles')
+  await closing
+  assert.equal(host.busy, false)
+})
+
 test('an action whose settlement matches the accepted model renders once', async () => {
   const gate = deferred()
   let title = 'Network 1'

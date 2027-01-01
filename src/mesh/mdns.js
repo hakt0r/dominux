@@ -1,3 +1,5 @@
+import { timeSignal } from 'rt:os'
+import { effect } from 'rt:signals'
 import { attempt, noop, the_error } from '../async.js'
 import { fail } from './result.js'
 import { PROTOCOL_VERSION } from './protocol.js'
@@ -137,7 +139,7 @@ export const create_mdns = (options = {}) => {
     last_error: null,
     errors: [],
     discovered: new Map(),
-    timers: [],
+    timer_stops: [],
     receive_loop: null,
     emitter: create_emitter(),
     txt: txt_entries_for({ id, displays: options.displays ?? [], proto: options.proto ?? PROTOCOL_VERSION }),
@@ -316,8 +318,23 @@ export const create_mdns = (options = {}) => {
     last_error: state.last_error,
   })
   const clear_timers = () => {
-    for (const timer of state.timers) clearInterval(timer)
-    state.timers.length = 0
+    for (const stop of state.timer_stops.splice(0)) stop()
+  }
+  const arm_timer = (ms, task) => {
+    try {
+      const timer = timeSignal(ms)
+      const stop = effect(() => {
+        const ticks = timer.value
+        if (ticks <= 0) return
+        task()
+      })
+      state.timer_stops.push(() => {
+        if (typeof stop === 'function') stop()
+        if (typeof timer.dispose === 'function') timer.dispose()
+      })
+    } catch {
+      noop()
+    }
   }
   const start = async () => {
     if (state.running) return { ok: true, port: state.port }
@@ -337,14 +354,14 @@ export const create_mdns = (options = {}) => {
     const first_announce = await announce()
     if (!first_query.ok && !first_announce.ok) return fail(first_query.errors ?? first_announce.errors)
     if (Number.isInteger(options.announce_ms) && options.announce_ms > 0) {
-      state.timers.push(setInterval(() => {
+      arm_timer(options.announce_ms, () => {
         announce()
-      }, options.announce_ms))
+      })
     }
     if (Number.isInteger(options.query_ms) && options.query_ms > 0) {
-      state.timers.push(setInterval(() => {
+      arm_timer(options.query_ms, () => {
         query().catch(the_error)
-      }, options.query_ms))
+      })
     }
     return { ok: true, port: state.port, service: service_type, instance: state.instance }
   }
@@ -358,7 +375,7 @@ export const create_mdns = (options = {}) => {
       await attempt(() => socket.close())
     }
     if (state.receive_loop !== null) {
-      await Promise.race([state.receive_loop, new Promise((resolve) => setTimeout(resolve, 20))]).catch(noop)
+      await attempt(() => state.receive_loop).catch(noop)
       state.receive_loop = null
     }
     return { ok: true }

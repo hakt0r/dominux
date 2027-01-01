@@ -11,6 +11,13 @@ const TRANSIENT = Object.freeze([
 const upstream = (name, detail) => Object.assign(new Error(detail || name), { name })
 const timed_out = () => upstream('timeout', 'pairing timed out')
 const is_transient = (name) => TRANSIENT.includes(name)
+const detail_of = (error) => {
+  const text = String(error?.message ?? '')
+  const colon = text.indexOf(':')
+  return (colon < 0 ? text : text.slice(colon + 1)).trim()
+}
+const terminal_connect_error = (error) =>
+  error?.name === 'org.bluez.Error.Failed' && /^(?:br|le)-connection-/.test(detail_of(error))
 const upper = (address) => String(address ?? '').toUpperCase()
 export const create_pairer = ({ backend, now = Date.now, timeout = PAIR_TIMEOUT_MS, on_change = noop } = {}) => {
   const jobs = new Map()
@@ -22,7 +29,8 @@ export const create_pairer = ({ backend, now = Date.now, timeout = PAIR_TIMEOUT_
     job.finished_at = now()
     on_change()
   }
-  const fail = (job, error) => finish(job, 'failed', error?.name ?? 'org.bluez.Error.Failed')
+  const fail = (job, error) =>
+    finish(job, 'failed', error instanceof Error ? error : error?.name ?? 'org.bluez.Error.Failed')
   const expired = (job) => now() >= job.deadline
   const pair_phase = async (job) => {
     if (job.done) return true
@@ -32,6 +40,7 @@ export const create_pairer = ({ backend, now = Date.now, timeout = PAIR_TIMEOUT_
     if (job.done) return true
     if (!(result instanceof Error)) return true
     if (result.name === ALREADY_EXISTS || backend.device(job.address)?.paired === true) return true
+    if (terminal_connect_error(result)) return result
     if (is_transient(result.name) && job.pair_retried === false) {
       job.pair_retried = true
       return pair_phase(job)
@@ -49,6 +58,7 @@ export const create_pairer = ({ backend, now = Date.now, timeout = PAIR_TIMEOUT_
     if (result.name === ALREADY_EXISTS || (result.name === IN_PROGRESS && backend.device(job.address)?.connected === true)) {
       return finish(job, 'connected')
     }
+    if (terminal_connect_error(result)) return fail(job, result)
     if (is_transient(result.name) === false || job.retried) return fail(job, result)
     if (backend.device(job.address)?.services_resolved === true) {
       job.retried = true

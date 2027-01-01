@@ -185,3 +185,68 @@ await test('FD mismatches, out-of-range h indices, and excess FDs close the offe
   const reply = await driver_call(server, good.client, 'ListNames')
   assert.ok(reply.reply !== null)
 })
+await test('a plain frame coalesced before an FD frame keeps the FD with the later message', async () => {
+  const { transport, server } = make_bus()
+  const a = await connect_hello(server, transport)
+  const b = await connect_hello(server, transport)
+  const plain = build_message({
+    type: 'method_call',
+    serial: next_serial(a.client),
+    destination: b.unique,
+    path: '/plain',
+    interface: 'org.example.Fds',
+    member: 'Plain',
+  })
+  const with_fd = fd_message(b.unique, next_serial(a.client))
+  a.client.raw.send(concat([plain, with_fd]), [91])
+  await server.tick()
+  assert.equal(a.client.raw.closed, false)
+  const received = take_messages(b.client)
+  assert.equal(received.length, 2)
+  assert.equal(received[0].fields.member, 'Plain')
+  assert.equal(received[0].fields.unixFds, undefined)
+  assert.equal(received[1].fields.member, 'Pass')
+  assert.equal(received[1].fields.unixFds, 1)
+  assert.deepEqual(b.client.raw.take_fds(), [91])
+  assert.deepEqual(transport.closed_fds, [91])
+})
+await test('coalesced FD frames receive their descriptors in message order', async () => {
+  const { transport, server } = make_bus()
+  const a = await connect_hello(server, transport)
+  const b = await connect_hello(server, transport)
+  const first = fd_message(b.unique, next_serial(a.client))
+  const second = fd_message(b.unique, next_serial(a.client))
+  a.client.raw.send(concat([first, second]), [92, 93])
+  await server.tick()
+  assert.equal(a.client.raw.closed, false)
+  const received = take_messages(b.client)
+  assert.equal(received.length, 2)
+  assert.deepEqual(received.map((message) => message.fields.unixFds), [1, 1])
+  assert.deepEqual(b.client.raw.take_fds(), [92, 93])
+  assert.deepEqual(transport.closed_fds, [92, 93])
+})
+await test('a plain frame plus the start of an FD frame holds the FD until the frame completes', async () => {
+  const { transport, server } = make_bus()
+  const a = await connect_hello(server, transport)
+  const b = await connect_hello(server, transport)
+  const plain = build_message({
+    type: 'method_call',
+    serial: next_serial(a.client),
+    destination: b.unique,
+    path: '/plain',
+    interface: 'org.example.Fds',
+    member: 'Plain',
+  })
+  const with_fd = fd_message(b.unique, next_serial(a.client))
+  a.client.raw.send(concat([plain, with_fd.subarray(0, 12)]), [94])
+  await server.tick()
+  assert.equal(a.client.raw.closed, false)
+  assert.deepEqual(take_messages(b.client).map((message) => message.fields.member), ['Plain'])
+  assert.deepEqual(transport.closed_fds, [])
+  a.client.raw.send(with_fd.subarray(12))
+  await server.tick()
+  assert.equal(a.client.raw.closed, false)
+  assert.deepEqual(take_messages(b.client).map((message) => message.fields.member), ['Pass'])
+  assert.deepEqual(b.client.raw.take_fds(), [94])
+  assert.deepEqual(transport.closed_fds, [94])
+})

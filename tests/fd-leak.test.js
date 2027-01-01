@@ -1,6 +1,7 @@
 // fd-leak — descriptor ownership across DRI3, MIT-SHM, teardown and async replies.
 
 import { assert, test } from 'test:runner'
+import { closeFd } from 'rt:io'
 import { DRI3 } from 'rt:x11/server/protocol/dri3.js'
 import { MIT_SHM } from 'rt:x11/server/protocol/mitshm.js'
 import { ERROR } from 'rt:x11/server/protocol/opcodes.js'
@@ -161,28 +162,22 @@ await test('DRI3 Open closes the render-node fd when the client disconnects befo
 })
 
 await test('DRI3 BufferFromPixmap closes the reopened fd when the client disconnects before the reply', async () => {
-  const gate = Promise.withResolvers()
-  let called = false
-  const shim = fake_shim({
-    dup: (fd) => {
-      called = true
-      return gate.promise
-    },
-  })
+  const shim = fake_shim()
   const { state, client } = open({
     dri3_load: () => Promise.resolve(shim),
     shm_load: () => Promise.resolve(shim),
   })
   const id = client.base | 0x100
-  state.resources.set(id, { type: 'pixmap', id, owner: client.id, width: 2, height: 2, depth: 24, fd: 300, stride: 8 })
+  state.resources.set(id, { type: 'pixmap', id, owner: client.id, width: 2, height: 2, depth: 24, fd: 0, stride: 8 })
   receive(state, client, packet(state, 'DRI3', DRI3.BufferFromPixmap, u32(id)))
+  queueMicrotask(() => {
+    client.closed = true
+  })
   await tick()
-  assert.equal(called, true, 'the duplicate request is in flight')
-  client.closed = true
-  gate.resolve(301)
-  await tick()
-  assert.deepEqual(shim.closed, [301], 'the late duplicate fd is closed')
+  assert.equal(shim.closed.length, 1, 'the late duplicate fd is closed')
+  assert.notEqual(shim.closed[0], 0, 'the duplicate is a new descriptor')
   assert.equal(client.outFds.length, 0, 'nothing is queued on a closed client')
+  await Promise.resolve().then(() => closeFd(shim.closed[0])).catch(() => null)
 })
 
 await test('DRI3 releases an imported pixmap fd when fd_size disagrees with the requested size', async () => {
@@ -281,14 +276,7 @@ await test('FenceFromFD queues the fd when no shim is available and closes it on
 })
 
 await test('FDFromFence closes the exported fd when the client disconnects before the reply', async () => {
-  const gate = Promise.withResolvers()
-  let called = false
-  const shim = fake_shim({
-    dup: () => {
-      called = true
-      return gate.promise
-    },
-  })
+  const shim = fake_shim()
   const { state, client } = open({
     dri3_load: () => Promise.resolve(shim),
     shm_load: () => Promise.resolve(shim),
@@ -302,17 +290,18 @@ await test('FDFromFence closes the exported fd when the client disconnects befor
     drawable,
     triggered: true,
     shim,
-    fd: 400,
+    fd: 0,
     pointer: 0x8000,
   })
   receive(state, client, packet(state, 'DRI3', DRI3.FDFromFence, [...u32(drawable), ...u32(fence)]))
+  queueMicrotask(() => {
+    client.closed = true
+  })
   await tick()
-  assert.equal(called, true, 'the fence dup is in flight')
-  client.closed = true
-  gate.resolve(401)
-  await tick()
-  assert.deepEqual(shim.closed, [401], 'the late exported fd is closed')
+  assert.equal(shim.closed.length, 1, 'the late exported fd is closed')
+  assert.notEqual(shim.closed[0], 0, 'the duplicate is a new descriptor')
   assert.equal(client.outFds.length, 0, 'nothing is queued on a closed client')
+  await Promise.resolve().then(() => closeFd(shim.closed[0])).catch(() => null)
 })
 
 await test('AttachFd closes the claimed fd on a foreign shmseg id', async () => {

@@ -28,7 +28,7 @@ import {
   USAGE_TRANSFER_SRC,
 } from './consts.js'
 import { ensure_framebuffer, ensure_view } from './images.js'
-import { create_buffer, write_buffer } from './buffer.js'
+import { create_buffer, free_buffer, write_buffer } from './buffer.js'
 import { record_draw } from './record.js'
 import { set_scissor, set_viewport } from './bind.js'
 const source_layout = (layout) => {
@@ -83,14 +83,39 @@ export const crop_upload = (op, image, bpp) => {
   }
   return { x, y, width, height, stride: rowBytes, bytes: out }
 }
-export const record_upload = async (renderer, cmd, op, cleanup) => {
-  const ctx = renderer.ctx
-  const image = op.image, bpp = bytes_per_pixel(image.format), upload = crop_upload(op, image, bpp)
-  if (upload === null) return
-  const buffer = await create_buffer(renderer, upload.bytes.length, USAGE_TRANSFER_SRC)
-  await write_buffer(buffer, upload.bytes)
+const UPLOAD_ALIGN = 16, UPLOAD_MIN_BYTES = 64 * 1024
+const upload_buffer = async (renderer, size) => {
+  const cached = renderer.uploadStaging
+  if (cached != null && cached.size >= size) return cached
+  if (cached != null) await free_buffer(renderer, cached)
+  const buffer = await create_buffer(renderer, Math.max(size, UPLOAD_MIN_BYTES), USAGE_TRANSFER_SRC)
+  renderer.uploadStaging = buffer
+  return buffer
+}
+export const prepare_uploads = async (renderer, ops) => {
+  const prepared = new Map()
+  let size = 0
+  for (const op of ops) {
+    if (op.kind !== 'upload') continue
+    const image = op.image, bpp = bytes_per_pixel(image.format), upload = crop_upload(op, image, bpp)
+    if (upload === null) continue
+    const offset = (size + UPLOAD_ALIGN - 1) & ~(UPLOAD_ALIGN - 1)
+    prepared.set(op, { image, bpp, upload, offset })
+    size = offset + upload.bytes.length
+  }
+  if (prepared.size === 0) return prepared
+  const bytes = new Uint8Array(size)
+  for (const entry of prepared.values()) bytes.set(entry.upload.bytes, entry.offset)
+  const buffer = await upload_buffer(renderer, size)
+  await write_buffer(buffer, bytes)
+  for (const entry of prepared.values()) entry.buffer = buffer
+  return prepared
+}
+export const record_upload = async (renderer, cmd, prepared) => {
+  const ctx = renderer.ctx, { image, bpp, upload, buffer, offset } = prepared
   await transition(renderer, cmd, image, LAYOUT_TRANSFER_DST_OPTIMAL)
   await write_buffer_image_copy(renderer.scratch.region, {
+    offset,
     rowLength: upload.stride === upload.width * bpp ? 0 : upload.stride / bpp,
     x: upload.x,
     y: upload.y,
@@ -99,7 +124,6 @@ export const record_upload = async (renderer, cmd, op, cleanup) => {
   })
   const copy = await entry(ctx, 'vkCmdCopyBufferToImage', 'void(i64, i64, i64, i32, i32, ptr)')
   await copy(cmd, buffer.handle, image.handle, LAYOUT_TRANSFER_DST_OPTIMAL, 1, renderer.scratch.region)
-  cleanup.push(buffer)
 }
 const add_source = (sources, image, target) => {
   if (image == null) return

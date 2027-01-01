@@ -11,7 +11,7 @@ import {
 } from './consts.js'
 import { write_buffer_image_copy, write_image_copy } from './transfer.js'
 import { create_buffer, free_buffer, invalidate_buffer, read_buffer } from './buffer.js'
-import { record_group, record_upload, transition } from './frame.js'
+import { prepare_uploads, record_group, record_upload, transition } from './frame.js'
 import { ensure_pipeline } from './record.js'
 import { create_descriptor_pool } from './pipeline.js'
 import { free_image, settle_images } from './images.js'
@@ -153,19 +153,19 @@ const grow_pool = async (renderer) => {
   renderer.setCache.clear()
   return renderer.poolSets
 }
-const record_once = async (renderer, ops, cleanup) => {
+const record_once = async (renderer, ops, cleanup, uploads) => {
   await reset_pool(renderer)
   for (const op of ops) {
     if (op.kind === 'upload' || op.kind === 'transfer') continue
     await ensure_pipeline(renderer, op)
   }
   await begin(renderer)
-  await record_runs(renderer, renderer.commandBuffer, ops, cleanup)
+  await record_runs(renderer, renderer.commandBuffer, ops, cleanup, uploads)
   await end(renderer)
 }
-const record_frame = async (renderer, ops, cleanup) => {
+const record_frame = async (renderer, ops, cleanup, uploads) => {
   for (let attempt = 0;; attempt++) {
-    const recorded = await record_once(renderer, ops, cleanup).then(() => true, the_error)
+    const recorded = await record_once(renderer, ops, cleanup, uploads).then(() => true, the_error)
     if (recorded === true) return
     if (!pool_exhausted(recorded) || attempt >= 2) throw recorded
     await begin(renderer)
@@ -188,7 +188,8 @@ export const flush_renderer = async (renderer, { wait = true } = {}) => {
   renderer.ops = []
   if (ops.length === 0) return
   const cleanup = []
-  await record_frame(renderer, ops, cleanup)
+  const uploads = await prepare_uploads(renderer, ops)
+  await record_frame(renderer, ops, cleanup, uploads)
   await submit(renderer, wait)
   if (wait) {
     for (const buffer of cleanup) await free_buffer(renderer, buffer)
@@ -198,12 +199,13 @@ export const flush_renderer = async (renderer, { wait = true } = {}) => {
   renderer.pending = true
   renderer.pendingBuffers = cleanup
 }
-const record_runs = async (renderer, cmd, ops, cleanup) => {
+const record_runs = async (renderer, cmd, ops, cleanup, uploads) => {
   let index = 0
   while (index < ops.length) {
     const op = ops[index]
     if (op.kind === 'upload') {
-      await record_upload(renderer, cmd, op, cleanup)
+      const prepared = uploads.get(op)
+      if (prepared !== undefined) await record_upload(renderer, cmd, prepared)
       index += 1
       continue
     }

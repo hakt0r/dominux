@@ -17,7 +17,6 @@ import { create_pw_server } from './pw/server.js'
 import { connect_bluez_bus, create_bt_a2dp } from './bt_a2dp.js'
 export { connect_bluez_bus }
 const DEFAULT_UID = 1000
-const DEFAULT_POLL_MS = 20
 const DEFAULT_SHM_SIZE = 65536
 const DEFAULT_LIMITS = Object.freeze({
   accept_per_tick: 8,
@@ -133,7 +132,6 @@ const create_service_record = (options, config, cookie, engine, state, transport
     limits: { ...DEFAULT_LIMITS, ...(options.limits ?? {}) },
     log: logger,
     now: typeof options.now === 'function' ? options.now : () => Date.now(),
-    poll_ms: Number.isInteger(options.poll_ms) ? options.poll_ms : DEFAULT_POLL_MS,
     auth_cookie: cookie,
     uid: Number.isInteger(options.uid) ? options.uid : DEFAULT_UID,
     anonymous: options.anonymous === true,

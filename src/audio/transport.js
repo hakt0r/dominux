@@ -11,10 +11,7 @@ export const create_memory_transport = (options = {}) => {
     signalled = true
     const pending = waiters
     waiters = []
-    for (const waiter of pending) {
-      if (waiter.timer !== null) clearTimeout(waiter.timer)
-      waiter.resolve(true)
-    }
+    for (const waiter of pending) waiter.finish(true)
   }
   const listen = (name, listen_options = {}) => {
     if (listeners.has(name) && listeners.get(name).closed !== true) return name
@@ -88,19 +85,31 @@ export const create_memory_transport = (options = {}) => {
     return null
   }
   const peer_uid = (handle) => (states.get(handle) === undefined ? null : handle.peer_uid)
-  const poll = (timeout_ms) => {
+  const poll = (timeout_ms, signal = null) => {
     if (signalled) {
       signalled = false
       return Promise.resolve(true)
     }
-    if (!Number.isFinite(timeout_ms) || timeout_ms <= 0) return Promise.resolve(false)
+    if (signal?.aborted === true) return Promise.resolve(false)
+    const bounded = timeout_ms !== undefined && timeout_ms !== null
+    if (bounded && (!Number.isFinite(timeout_ms) || timeout_ms <= 0)) return Promise.resolve(false)
     const { promise, resolve } = Promise.withResolvers()
-    const waiter = { resolve, timer: null }
-    waiter.timer = setTimeout(() => {
+    let timer = null
+    let settled = false
+    const finish = (value) => {
+      if (settled) return
+      settled = true
+      if (timer !== null) clearTimeout(timer)
       waiters = waiters.filter((entry) => entry !== waiter)
-      resolve(false)
-    }, timeout_ms)
+      signal?.removeEventListener?.('abort', on_abort)
+      resolve(value)
+    }
+    const on_abort = () => finish(false)
+    const waiter = { finish, timer: null }
+    if (bounded) timer = setTimeout(() => finish(false), Math.max(0, timeout_ms))
+    waiter.timer = timer
     waiters.push(waiter)
+    signal?.addEventListener?.('abort', on_abort, { once: true })
     return promise
   }
   const client_write = (handle, bytes, fds = []) => {
@@ -159,6 +168,9 @@ export const create_memory_transport = (options = {}) => {
     read,
     write,
     poll,
+    clear_events: () => {
+      signalled = false
+    },
     close,
     close_listener,
     peer_uid,

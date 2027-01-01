@@ -1,10 +1,80 @@
-import { attempt, noop } from '../async.js'
+import { unix } from 'rt:net'
+import { attempt, noop, the_error } from '../async.js'
 import { failure, handle_control_op } from './control_ops.js'
 import { parse_json } from './errors.js'
-import { delay } from './time.js'
 const encoder = new TextEncoder()
-const decoder = new TextDecoder()
-const SOCK_POLL_MS = 10
+const CHUNK_BYTES = 8192
+const is_timeout = (error) => error?.name === 'TimeoutError' || error?.code === 'ETIMEDOUT'
+const is_abort = (error) => error?.name === 'AbortError' || error?.code === 'ABORT_ERR'
+const timeout_error = () => {
+  const error = new Error('audio: control request timed out')
+  error.name = 'TimeoutError'
+  error.code = 'ETIMEDOUT'
+  return error
+}
+const normalize_error = (error) => {
+  if (error instanceof Error) {
+    const code = typeof error.code === 'string' ? error.code : ''
+    if (code === '' || error.message.includes(code)) return error
+    const wrapped = new Error(`${error.message} (${code})`)
+    wrapped.name = error.name
+    wrapped.code = error.code
+    return wrapped
+  }
+  const message = typeof error?.message === 'string' ? error.message : String(error ?? 'unknown error')
+  const wrapped = new Error(message)
+  if (typeof error?.name === 'string') wrapped.name = error.name
+  if (error?.code !== undefined) wrapped.code = error.code
+  return wrapped
+}
+const connect_error = (error) => {
+  if (is_timeout(error)) return new Error('audio: control request timed out')
+  if (is_abort(error)) return new Error('audio: control connection closed')
+  return normalize_error(error)
+}
+const bytes_of = (data) => {
+  if (data === null || data === undefined) return new Uint8Array(0)
+  if (typeof data.retain === 'function') return data.retain()
+  if (data instanceof Uint8Array) return data.slice()
+  return new Uint8Array(data)
+}
+const close_received_fds = (connection, fds) => {
+  if (typeof connection.closeFd !== 'function') return
+  for (const fd of Array.isArray(fds) ? fds : []) {
+    if (!Number.isInteger(fd) || fd < 0) continue
+    Promise.resolve().then(() => connection.closeFd(fd)).catch(noop)
+  }
+}
+const legacy_connection = (fd, options) => ({
+  fd,
+  sendmsg: (bytes) => {
+    if (typeof options.send !== 'function') return Promise.resolve(new Error('audio: control connection closed'))
+    return Promise.resolve().then(() => options.send(fd, bytes))
+  },
+  recvmsg: async ({ timeout } = {}) => {
+    if (typeof options.poll === 'function') {
+      const wait_ms = Number.isFinite(timeout) ? Math.max(0, Math.ceil(Number(timeout))) : undefined
+      const ready = await Promise.resolve().then(() => options.poll(fd, wait_ms)).catch(the_error)
+      if (ready instanceof Error) throw ready
+      if (ready !== true) throw timeout_error()
+    }
+    if (typeof options.recv !== 'function') throw new Error('audio: control connection closed')
+    const chunk = await Promise.resolve().then(() => options.recv(fd, CHUNK_BYTES)).catch(the_error)
+    if (chunk instanceof Error) throw chunk
+    if (chunk === null || chunk === undefined) throw timeout_error()
+    if (chunk.eof === true) return null
+    return { data: chunk.bytes ?? new Uint8Array(0), fds: [] }
+  },
+  close: () => Promise.resolve().then(() => (typeof options.close === 'function' ? options.close(fd) : null)),
+  closeFd: null,
+})
+const socket_connection = (fd, sock) => ({
+  fd,
+  sendmsg: (bytes, fds, settings) => Promise.resolve().then(() => sock.sendmsg(bytes, fds, settings)),
+  recvmsg: (settings) => Promise.resolve().then(() => sock.recvmsg(settings)),
+  close: () => Promise.resolve().then(() => sock.close()),
+  closeFd: typeof sock.closeFd === 'function' ? (fd) => sock.closeFd(fd) : null,
+})
 export const handle_control = async (service, request) => {
   if (request === null || typeof request !== 'object' || Array.isArray(request)) {
     return failure('audio: control request must be an object')
@@ -35,7 +105,7 @@ const parse_response_line = (line) => {
   const parsed = parse_json(line)
   return parsed instanceof Error ? new Error(`audio: invalid control response JSON: ${parsed.message}`) : parsed
 }
-const read_response_line = async (buffer, fd, poll_ready, recv_chunk, remaining_ms) => {
+const read_response_line = async (buffer, connection, decoder, remaining_ms) => {
   const deadline = Date.now() + remaining_ms
   for (;;) {
     const cut = buffer.text.indexOf('\n')
@@ -46,42 +116,84 @@ const read_response_line = async (buffer, fd, poll_ready, recv_chunk, remaining_
     }
     const left = deadline - Date.now()
     if (left <= 0) return new Error('audio: control request timed out')
-    const ready = await attempt(() => poll_ready(fd, Math.min(left, SOCK_POLL_MS)))
-    if (ready instanceof Error) return ready
-    if (ready !== true) {
-      await delay(1)
+    const message = await attempt(() =>
+      connection.recvmsg({ timeout: Math.max(1, Math.ceil(left)) })
+    )
+    if (message instanceof Error) {
+      if (is_timeout(message)) return new Error('audio: control request timed out')
+      if (is_abort(message)) return new Error('audio: control connection closed')
+      return normalize_error(message)
+    }
+    if (message === null || message === undefined) return new Error('audio: control connection closed')
+    close_received_fds(connection, message.fds)
+    const bytes = bytes_of(message.data)
+    if (bytes.length === 0) {
+      if (!Array.isArray(message.fds) || message.fds.length === 0) {
+        return new Error('audio: control connection closed')
+      }
       continue
     }
-    const chunk = await attempt(() => recv_chunk(fd, 8192))
-    if (chunk instanceof Error) return chunk
-    if (chunk === null) continue
-    if (chunk.eof) return new Error('audio: control connection closed')
-    buffer.text += decoder.decode(chunk.bytes, { stream: true })
+    buffer.text += decoder.decode(bytes, { stream: true })
   }
+}
+const write_all = async (connection, bytes, timeout_ms) => {
+  let offset = 0
+  const deadline = Date.now() + timeout_ms
+  while (offset < bytes.length) {
+    const left = deadline - Date.now()
+    const settings = { timeout: left > 0 ? Math.max(1, Math.ceil(left)) : 1 }
+    const sent = await attempt(() => connection.sendmsg(bytes.subarray(offset), [], settings))
+    if (sent instanceof Error) {
+      if (is_timeout(sent)) return new Error('audio: control request timed out')
+      if (is_abort(sent)) return new Error('audio: control connection closed')
+      return normalize_error(sent)
+    }
+    const count = Number(sent)
+    if (!(count > 0)) return new Error('audio: control connection closed')
+    offset += count
+    if (offset < bytes.length && left <= 0) return new Error('audio: control request timed out')
+  }
+  return null
+}
+const open_connection = async (path, options) => {
+  if (typeof options.connect_unix === 'function') {
+    const made = await attempt(() => options.connect_unix(path))
+    if (made instanceof Error) return connect_error(made)
+    if (made === null || made === undefined) return new Error('audio: control connection failed')
+    if (typeof made === 'object' && typeof made.sendmsg === 'function' &&
+      typeof made.recvmsg === 'function') {
+      const fd = Number.isInteger(made.fd) ? made.fd : null
+      return socket_connection(fd, made)
+    }
+    return legacy_connection(made, options)
+  }
+  const adapter = options.unix ?? unix
+  const connect = typeof options.connect === 'function' ? options.connect : adapter.connect.bind(adapter)
+  const made = await attempt(() => connect({ path }))
+  if (made instanceof Error) return connect_error(made)
+  if (made === null || made === undefined) return new Error('audio: control connection failed')
+  if (typeof made.sendmsg !== 'function' || typeof made.recvmsg !== 'function') {
+    return new Error('audio: control connection failed')
+  }
+  const fd = Number.isInteger(made.fd) ? made.fd : null
+  return socket_connection(fd, made)
 }
 export const create_control_client = async (options = {}) => {
   const path = options.path
   if (typeof path !== 'string' || path === '') return new Error('audio: control socket path is required')
-  const sock = options.sock ?? await attempt(() => import('../backend/sock.js'))
-  if (sock instanceof Error) return sock
-  const sock_options = options.sock_options ?? {}
   const timeout_ms = Number.isInteger(options.timeout_ms) ? options.timeout_ms : 30000
-  const connect = options.connect_unix ?? ((target) => sock.connect_unix(target, sock_options))
-  const fd = await attempt(() => connect(path))
-  if (fd instanceof Error) return fd
-  const close_fd = options.close ?? ((value) => sock.close(value, sock_options))
-  const send_bytes = options.send ?? ((value, bytes) => sock.send_all(value, bytes, { ...sock_options, timeout_ms }))
-  const recv_chunk = options.recv ?? ((value, max) => sock.recv_chunk(value, max, sock_options))
-  const poll_ready = options.poll ?? ((value, ms) => sock.poll_ready(value, sock.POLLIN, ms, sock_options))
+  const connection = await open_connection(path, options)
+  if (connection instanceof Error) return connection
   const buffer = { text: '' }
+  const decoder = new TextDecoder()
   let closed = false
   let chain = Promise.resolve()
   const send_request = async (input, request_options = {}) => {
     if (closed) return new Error('audio: control client is closed')
     const request = typeof input === 'string' ? { op: input } : (input ?? {})
-    const sent = await attempt(() => send_bytes(fd, encoder.encode(`${JSON.stringify(request)}\n`)))
+    const sent = await write_all(connection, encoder.encode(`${JSON.stringify(request)}\n`), timeout_ms)
     if (sent instanceof Error) return sent
-    return read_response_line(buffer, fd, poll_ready, recv_chunk, request_options.timeout_ms ?? timeout_ms)
+    return read_response_line(buffer, connection, decoder, request_options.timeout_ms ?? timeout_ms)
   }
   const request = (input, request_options = {}) => {
     const task = chain.then(() => send_request(input, request_options))
@@ -92,13 +204,13 @@ export const create_control_client = async (options = {}) => {
     if (closed) return null
     closed = true
     await chain
-    await attempt(() => close_fd(fd))
+    await attempt(() => connection.close())
     return null
   }
   const op = (name, request_options) => request({ op: name }, request_options)
   return {
     path,
-    fd,
+    fd: connection.fd,
     request,
     close,
     snapshot: (o) => op('snapshot', o),

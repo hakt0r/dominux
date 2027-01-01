@@ -1,4 +1,5 @@
 import { attempt } from '../async.js'
+import { load_shim } from '../backend/shim.js'
 import { create_presenter } from '../x11p/presenter.js'
 import { create_surface_bytes } from '../x11p/surface-bytes.js'
 const frame_meta = (frame = {}) => (frame.metadata !== undefined ? frame.metadata : frame)
@@ -58,7 +59,12 @@ export const create_frame_presenter = async (options = {}) => {
   }
   if (state.presenter === null) {
     if (state.connection === null) return new Error('mesh presenter needs a connection or presenter')
-    const shim = options.shim ?? state.connection.shim ?? null
+    const resolved = options.shim !== undefined
+      ? options.shim
+      : Object.hasOwn(state.connection, 'shim')
+      ? state.connection.shim
+      : await attempt(load_shim)
+    const shim = resolved instanceof Error ? null : resolved ?? null
     if (state.surface === null) {
       state.surface = create_surface_bytes({
         shim,

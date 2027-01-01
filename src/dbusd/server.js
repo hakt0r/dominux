@@ -27,6 +27,8 @@ import { attempt, noop } from '../async.js'
 import { non_negative_int, positive_int } from './util.js'
 const NO_REPLY_EXPECTED = 1
 const NO_AUTO_START = 2
+const READ_EVENTS = 1 | 8 | 16 | 0x2000
+const WRITE_EVENTS = 4 | 8 | 16 | 0x2000
 const DEFAULT_MACHINE_ID = '00000000000000000000000000000000'
 const resolve_guid = (options) => {
   if (options.guid === undefined) return new_guid({ crypto: options.crypto })
@@ -58,6 +60,7 @@ export const create_server = (options = {}) => {
   const allow_unix_fd = options.allow_unix_fd !== false
   const log = typeof options.log === 'function' ? options.log : noop
   const policy = options.policy ?? create_policy({ scope: options.scope, log })
+  let wake_fn = noop
   const state = {
     transport,
     guid,
@@ -108,6 +111,41 @@ export const create_server = (options = {}) => {
     if (call.flags & NO_REPLY_EXPECTED) return
     const bytes = build_message({ type, serial: next_serial(), ...fields, signature, body })
     send_driver_reply(server, conn, bytes, { type, fields, signature, body })
+  }
+  const call_slot = (caller, message) => `${caller.unique_name}:${message.serial}`
+  const track_call = (caller, target, message) => {
+    if ((message.flags & NO_REPLY_EXPECTED) !== 0) return
+    if (caller === null || caller.closed || target === null || target.closed) return
+    const entry = { caller, target, message, serial: message.serial }
+    target.pending_calls.set(call_slot(caller, message), entry)
+    caller.outgoing_calls.add(entry)
+  }
+  const settle_call = (target, caller, serial) => {
+    const key = `${caller.unique_name}:${serial}`
+    const entry = target.pending_calls.get(key)
+    if (entry === undefined) return
+    target.pending_calls.delete(key)
+    entry.caller.outgoing_calls.delete(entry)
+  }
+  const forget_caller = (caller) => {
+    for (const entry of [...caller.outgoing_calls]) {
+      entry.target.pending_calls.delete(call_slot(caller, entry.message))
+      caller.outgoing_calls.delete(entry)
+    }
+  }
+  const fail_target_calls = (target) => {
+    const entries = [...target.pending_calls.values()]
+    target.pending_calls.clear()
+    for (const entry of entries) {
+      entry.caller.outgoing_calls.delete(entry)
+      if (entry.caller.closed || entry.caller.closing) continue
+      server.error(
+        entry.caller,
+        entry.message,
+        ERROR_NAMES.NoReply,
+        'Message recipient disconnected from message bus without replying',
+      )
+    }
   }
   const server = {
     guid: state.guid,
@@ -173,6 +211,8 @@ export const create_server = (options = {}) => {
     disconnect: null,
     defer_close: null,
     drain_connections: (ready) => drain_connections(server, ready),
+    track_call,
+    settle_call,
     poll_fds: () => {
       const fds = [], listener = state.transport?.fd
       if (!state.closed && Number.isInteger(listener) && listener >= 0) fds.push(listener)
@@ -182,7 +222,36 @@ export const create_server = (options = {}) => {
       }
       return fds
     },
-    flush_connections: () => flush_connections(server),
+    poll_wait_entries: () => {
+      const entries = [], listener = state.transport?.fd
+      if (!state.closed && Number.isInteger(listener) && listener >= 0) {
+        entries.push({ fd: listener, events: READ_EVENTS })
+      }
+      for (const conn of state.connections.values()) {
+        const fd = conn.transport?.fd
+        if (conn.closed || !Number.isInteger(fd) || fd < 0) continue
+        entries.push({ fd, events: READ_EVENTS | (conn.pending_bytes > 0 ? WRITE_EVENTS : 0) })
+      }
+      return entries
+    },
+    flush_connections: (ready = null) => flush_connections(server, ready),
+    set_wake: (fn) => {
+      wake_fn = typeof fn === 'function' ? fn : noop
+    },
+    wake: () => wake_fn(),
+    next_deadline: () => {
+      if (state.closed) return Infinity
+      let next = Infinity
+      for (const conn of state.connections.values()) {
+        if (conn.closed || conn.closing || conn.authenticated) continue
+        if (conn.auth_deadline < next) next = conn.auth_deadline
+      }
+      return next
+    },
+    wait_activity: (timeout, signal) =>
+      typeof state.transport?.wait_activity === 'function'
+        ? state.transport.wait_activity(timeout, signal)
+        : null,
     wait_for_name: (name, timeout_ms) => state.waiters.wait(name, timeout_ms),
     flush_pending_calls: (name) => state.pending_calls.flush(name),
     activator_names:
@@ -252,6 +321,7 @@ export const create_server = (options = {}) => {
         server.error(entry.conn, entry.message, ERROR_NAMES.AccessDenied, `Rejected receive by ${name}`)
         return
       }
+      track_call(entry.conn, target, entry.message)
       deliver(server, target, entry.wire, entry.batch)
     } finally {
       release_entry_batch(entry)
@@ -306,6 +376,7 @@ export const create_server = (options = {}) => {
       max_queue_fds: state.max_queue_fds,
       max_match_rules: state.max_match_rules,
       now: state.now,
+      on_enqueue: () => wake_fn(),
     })
     if (conn instanceof Error) {
       close_endpoint(endpoint)
@@ -337,11 +408,13 @@ export const create_server = (options = {}) => {
   }
   const disconnect = (conn, reason) => {
     if (conn.closed) return
+    fail_target_calls(conn)
+    forget_caller(conn)
     if (!conn.closing) conn.closing = true
     conn.close_reason = conn.close_reason ?? reason
-    if (Array.isArray(conn.pending_frame_fds) && conn.pending_frame_fds.length > 0) {
-      close_fd_list(conn.pending_frame_fds, close_fd)
-      conn.pending_frame_fds = []
+    if (Array.isArray(conn.received_fds) && conn.received_fds.length > 0) {
+      close_fd_list(conn.received_fds, close_fd)
+      conn.received_fds = []
     }
     state.names.release_connection(conn)
     conn.close()

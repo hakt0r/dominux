@@ -11,6 +11,8 @@ import { BY_NAME } from '../tools/service/catalog/index.js'
 
 const CLI_ENTRY = new URL('../tools/dominux.js', import.meta.url).pathname
 const SHIM = new URL('../native/libdominux.so', import.meta.url).pathname
+const EXE_MODULES = `${execPath().replace(/\/[^/]*$/, '')}/modules`
+const FULL_MODULES = await stat(EXE_MODULES).catch(() => null) === null ? {} : { JSREX_MODULES: EXE_MODULES }
 const temp_dir = (label) => `/tmp/dom-session-bus-${label}-${Date.now()}-${Math.floor(Math.random() * 1000)}`
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
@@ -79,7 +81,7 @@ await test('killing the dbus worker keeps the supervisor listener, the session s
     const supervisor = create_supervisor(plan, {
       roots,
       session_id: 'recovery',
-      base_env: { DOMINUX_SHIM: SHIM },
+      base_env: { DOMINUX_SHIM: SHIM, ...FULL_MODULES },
       sweep: false,
       control: false,
       poll_interval_ms: 10,

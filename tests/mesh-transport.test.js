@@ -1,4 +1,5 @@
 import { assert, test } from 'test:runner'
+import { readFile } from 'rt:io'
 import { connect_to, create_listener, create_memory_pair } from '../src/mesh/transport.js'
 import { encode_frame, HEADER_BYTES, MAGIC, MAX_METADATA_BYTES } from '../src/mesh/wire.js'
 
@@ -122,6 +123,53 @@ await test('real loopback TCP listener and connector exchange DMSH frames', asyn
   assert.equal(listener.closed, true)
 })
 
+await test('real loopback streams deliver concurrent bursts without loss', async () => {
+  const count = 24
+  let server = null
+  const listener = await create_listener({
+    host: '127.0.0.1',
+    port: 0,
+    on_connection: (connection) => {
+      server = connection
+    },
+  })
+  assert.ok(!(listener instanceof Error), listener?.message)
+  const client = await connect_to({ host: '127.0.0.1', port: listener.port, timeout_ms: 1000 })
+  assert.ok(!(client instanceof Error), client?.message)
+  const deadline = Date.now() + 1000
+  while (server === null && Date.now() < deadline) await sleep(1)
+  assert.ok(server !== null)
+  const server_seen = []
+  const client_seen = []
+  const all_seen = () => server_seen.length === count && client_seen.length === count
+  let done = null
+  const finished = new Promise((resolve) => {
+    done = resolve
+  })
+  const check = () => {
+    if (all_seen() && done !== null) done(true)
+  }
+  server.on_message((frame) => {
+    server_seen.push(frame.sequence)
+    check()
+  })
+  client.on_message((frame) => {
+    client_seen.push(frame.sequence)
+    check()
+  })
+  for (let sequence = 0; sequence < count; sequence++) {
+    assert.equal(client.send({ type: 1, sequence, metadata: { from: 'client', sequence } }), null)
+    assert.equal(server.send({ type: 2, sequence, metadata: { from: 'server', sequence } }), null)
+  }
+  const timed_out = new Promise((resolve) => setTimeout(() => resolve(false), 2000))
+  assert.equal(await Promise.race([finished, timed_out]), true)
+  assert.deepEqual(server_seen, Array.from({ length: count }, (_, index) => index))
+  assert.deepEqual(client_seen, Array.from({ length: count }, (_, index) => index))
+  await server.close({ drain: false })
+  await client.close({ drain: false })
+  await listener.close()
+})
+
 await test('host-bound listen accepts IPv4, wildcard and IPv6 hosts and rejects invalid ones', async () => {
   const calls = []
   const ops = {
@@ -227,4 +275,163 @@ await test('connect timeout is enforced with an error value', async () => {
   assert.ok(result instanceof Error)
   assert.ok(result.message.includes('timed out'))
   assert.ok(Date.now() - started < 500)
+})
+
+const abort_error = () => Object.assign(new Error('aborted'), { name: 'AbortError', code: 'ABORT_ERR' })
+const deferred_socket = (fd, remote) => {
+  const queue = []
+  const waiters = []
+  const sent = []
+  let closed = false
+  const settle = (waiter, value) => {
+    queueMicrotask(() => waiter.resolve(value))
+  }
+  const flush = () => {
+    while (waiters.length > 0 && queue.length > 0) settle(waiters.shift(), { data: queue.shift(), fds: [] })
+  }
+  return {
+    fd,
+    remote,
+    needs_mux: false,
+    sent,
+    get closed() {
+      return closed
+    },
+    sendmsg: async (bytes) => {
+      const copy = new Uint8Array(bytes)
+      sent.push(copy)
+      return 1
+    },
+    recvmsg: (settings = {}) => {
+      if (queue.length > 0) return Promise.resolve({ data: queue.shift(), fds: [] })
+      if (closed) return Promise.resolve(null)
+      if (settings.signal?.aborted) return Promise.reject(abort_error())
+      return new Promise((resolve, reject) => {
+        const waiter = { resolve }
+        const on_abort = () => {
+          const index = waiters.indexOf(waiter)
+          if (index >= 0) waiters.splice(index, 1)
+          reject(abort_error())
+        }
+        settings.signal?.addEventListener('abort', on_abort, { once: true })
+        waiters.push(waiter)
+      })
+    },
+    push: (chunk) => {
+      queue.push(chunk)
+      flush()
+    },
+    close: async () => {
+      closed = true
+      while (waiters.length > 0) settle(waiters.shift(), null)
+    },
+  }
+}
+
+await test('stream ops exchange fragmented frames and partial writes without polling', async () => {
+  const server_socket = deferred_socket(40, '127.0.0.1:7444')
+  const client_socket = deferred_socket(41, '127.0.0.1:7444')
+  let accept_pending = true
+  const listener = {
+    fd: 39,
+    host: '127.0.0.1',
+    port: 7444,
+    accept: async (settings = {}) => {
+      if (!accept_pending) {
+        if (settings.signal?.aborted) throw abort_error()
+        await new Promise((resolve, reject) => {
+          const on_abort = () => reject(abort_error())
+          settings.signal?.addEventListener('abort', on_abort, { once: true })
+        })
+      }
+      accept_pending = false
+      return server_socket
+    },
+    close: async () => {},
+  }
+  let delivered = null
+  const ops = {
+    tcp_listen: async () => listener,
+    tcp_connect: async () => client_socket,
+    unix_listen: async () => new Error('unused'),
+    unix_connect: async () => new Error('unused'),
+  }
+  const bound = await create_listener({
+    ops,
+    host: '127.0.0.1',
+    port: 7444,
+    on_connection: (connection) => {
+      delivered = connection
+    },
+  })
+  assert.ok(!(bound instanceof Error), bound?.message)
+  assert.equal(bound.port, 7444)
+  const client = await connect_to({ ops, host: '127.0.0.1', port: 7444 })
+  assert.ok(!(client instanceof Error), client?.message)
+  const deadline = Date.now() + 500
+  while (delivered === null && Date.now() < deadline) await sleep(1)
+  assert.ok(delivered !== null)
+  const received = once(delivered, 'message')
+  const frame = { type: 1, sequence: 9, metadata: { a: 1 }, payload: Uint8Array.of(7) }
+  const encoded = encode_frame(frame).bytes
+  assert.equal(client.send(frame), null)
+  const write_deadline = Date.now() + 500
+  while (
+    client_socket.sent.reduce((sum, part) => sum + part.length, 0) < encoded.length && Date.now() < write_deadline
+  ) {
+    await sleep(1)
+  }
+  const written = new Uint8Array(client_socket.sent.reduce((sum, part) => sum + part.length, 0))
+  let offset = 0
+  for (const part of client_socket.sent) {
+    written.set(part, offset)
+    offset += part.length
+  }
+  assert.deepEqual([...written.slice(0, encoded.length)], [...encoded])
+  assert.equal(client.queued_bytes, 0)
+  server_socket.push(encoded.slice(0, 5))
+  server_socket.push(encoded.slice(5, 20))
+  server_socket.push(encoded.slice(20))
+  const message = await received
+  assert.equal(message.sequence, 9)
+  assert.deepEqual(message.metadata, { a: 1 })
+  assert.deepEqual([...message.payload], [7])
+  await client.close({ drain: false })
+  await bound.close()
+})
+
+await test('mesh transport and control use rt:net streams with no FFI or polling sleeps', async () => {
+  const sources = [
+    ['src/backend/mesh-libc.js', await readFile(new URL('../src/backend/mesh-libc.js', import.meta.url).pathname, {
+      encoding: 'utf8',
+    })],
+    ['src/mesh/transport.js', await readFile(new URL('../src/mesh/transport.js', import.meta.url).pathname, {
+      encoding: 'utf8',
+    })],
+    ['src/mesh/control.js', await readFile(new URL('../src/mesh/control.js', import.meta.url).pathname, {
+      encoding: 'utf8',
+    })],
+  ]
+  for (const [name, text] of sources) {
+    assert.ok(!text.includes("from 'rt:ffi'"), `${name} still imports rt:ffi`)
+    assert.ok(!text.includes('dlopen'), `${name} still opens libc`)
+    assert.ok(!text.includes('sleep_ms'), `${name} still has a sleep loop`)
+    assert.ok(!text.includes('revents === 0'), `${name} still sleeps on revents`)
+    assert.ok(!text.includes('shim'), `${name} still uses the shim`)
+    assert.ok(!text.includes('poll('), `${name} still polls a socket`)
+  }
+  const mesh_libc = sources[0][1]
+  assert.ok(mesh_libc.includes("from 'rt:net'"))
+  assert.ok(mesh_libc.includes('tcp.listen'))
+  assert.ok(mesh_libc.includes('tcp.connect'))
+  assert.ok(!/\bnc\b/.test(mesh_libc), 'src/backend/mesh-libc.js still mentions nc')
+  assert.ok(!mesh_libc.includes('busybox'), 'src/backend/mesh-libc.js still mentions busybox')
+  assert.ok(!mesh_libc.includes('Command'), 'src/backend/mesh-libc.js still uses rt:process Command')
+  assert.ok(!mesh_libc.includes("from 'rt:process'"), 'src/backend/mesh-libc.js still imports rt:process')
+  assert.ok(!mesh_libc.includes('spawn'), 'src/backend/mesh-libc.js still spawns a subprocess')
+  assert.ok(!mesh_libc.includes('which('), 'src/backend/mesh-libc.js still probes PATH')
+  assert.ok(!/\b(sh|bash|env)\b/.test(mesh_libc), 'src/backend/mesh-libc.js still bridges through a shell')
+  assert.ok(sources[1][1].includes('recvmsg'))
+  assert.ok(sources[1][1].includes('sendmsg'))
+  assert.ok(sources[2][1].includes('recvmsg'))
 })

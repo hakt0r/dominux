@@ -1,10 +1,12 @@
+import { FD } from 'rt:os'
 import { as_bytes, concat_pair as concat, EMPTY, read_u16be } from '../../bytes.js'
 import { attempt } from '../../../async.js'
-import { is_again, sleep } from '../native.js'
+import { is_again, wait_fd } from '../native.js'
 const SDP_HEADER_SIZE = 5
 export const create_l2cap_exchange = (
-  { native, fd, now = Date.now, timeout_ms = 5000, wait = () => sleep(1), recv_size = 4096 } = {},
+  { native, fd, now = Date.now, timeout_ms = 5000, wait = null, recv_size = 4096 } = {},
 ) => {
+  const pause = typeof wait === 'function' ? wait : wait_fd(fd, 10)
   let pending = EMPTY
   const expired = (deadline) => now() >= deadline
   const write_all = async (bytes, deadline) => {
@@ -14,7 +16,7 @@ export const create_l2cap_exchange = (
       const result = await attempt(() => native.send(fd, bytes.subarray(sent)))
       if (result instanceof Error) {
         if (is_again(result)) {
-          await wait()
+          await pause(FD.WRITABLE, Math.max(1, deadline - now()))
           continue
         }
         return result
@@ -40,7 +42,7 @@ export const create_l2cap_exchange = (
       const chunk = await attempt(() => native.recv(fd, recv_size))
       if (chunk instanceof Error) {
         if (is_again(chunk)) {
-          await wait()
+          await pause(FD.READABLE, Math.max(1, deadline - now()))
           continue
         }
         return chunk

@@ -180,6 +180,7 @@ await test('a slow reader is disconnected at its output cap without blocking oth
     build_message({
       type: 'method_call',
       serial,
+      flags: 1,
       destination: b.unique,
       path: '/x',
       interface: 'org.example.Iface',
@@ -197,6 +198,58 @@ await test('a slow reader is disconnected at its output cap without blocking oth
   const reply = await driver_call(server, a.client, 'ListNames')
   assert.equal(reply.type, 'method_return')
   assert.ok(reply.body[0].includes(a.unique))
+})
+
+await test('a pending method call fails with NoReply when its destination disconnects', async () => {
+  const { transport, server } = make_bus()
+  const a = await connect_hello(server, transport)
+  const b = await connect_hello(server, transport)
+  const serial = next_serial(a.client)
+  a.client.raw.send(build_message({
+    type: 'method_call',
+    serial,
+    destination: b.unique,
+    path: '/x',
+    interface: 'org.example.Iface',
+    member: 'Ping',
+  }))
+  await server.tick()
+  assert.deepEqual(take_messages(b.client).map((message) => message.fields.member), ['Ping'])
+  server.disconnect(server.names.resolve_connection(b.unique), 'peer_gone')
+  await server.tick()
+  const failure = take_messages(a.client).find((message) => message.fields.replySerial === serial)
+  assert.ok(failure !== undefined)
+  assert.equal(failure.type, 'error')
+  assert.equal(failure.fields.errorName, 'org.freedesktop.DBus.Error.NoReply')
+  assert.equal(failure.fields.sender, DRIVER_NAME)
+})
+
+await test('a replied method call is settled before its destination disconnects', async () => {
+  const { transport, server } = make_bus()
+  const a = await connect_hello(server, transport)
+  const b = await connect_hello(server, transport)
+  const serial = next_serial(a.client)
+  a.client.raw.send(build_message({
+    type: 'method_call',
+    serial,
+    destination: b.unique,
+    path: '/x',
+    interface: 'org.example.Iface',
+    member: 'Ping',
+  }))
+  await server.tick()
+  const call = take_messages(b.client)[0]
+  b.client.raw.send(build_message({
+    type: 'method_return',
+    serial: next_serial(b.client),
+    destination: a.unique,
+    replySerial: call.serial,
+  }))
+  await server.tick()
+  assert.equal(take_messages(a.client)[0].type, 'method_return')
+  server.disconnect(server.names.resolve_connection(b.unique), 'peer_gone')
+  await server.tick()
+  assert.deepEqual(take_messages(a.client), [])
 })
 
 await test('malformed frames, invalid messages and bad endianness isolate only the bad client', async () => {

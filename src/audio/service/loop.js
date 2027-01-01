@@ -10,7 +10,9 @@ import {
   read_connections,
   reap_connections,
 } from './connections.js'
-import { abortable, delay } from '../time.js'
+import { waitAny } from 'rt:os'
+import { abortable } from '../time.js'
+import { INVALID_INDEX } from '../pulse/constants.js'
 const drain_engine_events = async (service) => {
   const engine = service.engine
   let list = []
@@ -57,11 +59,65 @@ export const tick = async (service) => {
     counts.written > 0 || counts.closed > 0
   return counts
 }
+const record_deadline = (service, now) => {
+  let next = Infinity
+  for (const stream of service.state.source_outputs.values()) {
+    if (stream.corked) continue
+    const due = Number.isFinite(stream.next_pull_ms) ? stream.next_pull_ms : 0
+    if (due <= now) return now
+    if (due < next) next = due
+  }
+  return next
+}
+const idle_deadline = (service, now) => {
+  const timeout = service.config?.suspend_timeout_ms ?? 0
+  if (!Number.isInteger(timeout) || timeout <= 0) return Infinity
+  let next = Infinity
+  for (const record of service.state.sinks.values()) {
+    if (service.idle_suspended.has(record.index)) continue
+    const last = service.idle_activity.get(record.index) ?? service.created_at
+    const due = last + timeout
+    if (due <= now) return now
+    if (due < next) next = due
+  }
+  for (const record of service.state.sources.values()) {
+    if (record.monitor_of !== INVALID_INDEX || service.idle_suspended.has(record.index)) continue
+    const last = service.idle_activity.get(record.index) ?? service.created_at
+    const due = last + timeout
+    if (due <= now) return now
+    if (due < next) next = due
+  }
+  return next
+}
+const next_deadline = (service) => {
+  const now = service.now()
+  return Math.min(record_deadline(service, now), idle_deadline(service, now))
+}
+const next_wait_ms = (service) => {
+  const at = next_deadline(service)
+  if (!Number.isFinite(at)) return undefined
+  return Math.max(0, Math.ceil(at - service.now()))
+}
+const wait_abort = (signal) =>
+  new Promise((resolve) => {
+    if (signal?.aborted === true) return resolve()
+    signal?.addEventListener?.('abort', resolve, { once: true })
+  })
+const idle_wait = (timeout_ms, signal) => {
+  if (timeout_ms === undefined) return wait_abort(signal)
+  return attempt(() =>
+    waitAny([], {
+      timeout: timeout_ms,
+      ...(signal ? { signal } : {}),
+    })
+  )
+}
 const wait_tick = async (service, signal) => {
   if (signal?.aborted === true || service.stopped) return
+  const timeout_ms = next_wait_ms(service)
   const poll = typeof service.transport.poll === 'function'
-    ? attempt(() => service.transport.poll(service.poll_ms))
-    : delay(service.poll_ms)
+    ? attempt(() => service.transport.poll(timeout_ms, signal))
+    : idle_wait(timeout_ms, signal)
   await abortable(poll, signal)
 }
 export const stop_service = async (service) => {
@@ -79,13 +135,17 @@ export const stop_service = async (service) => {
   if (service.bt_audio !== undefined && service.bt_audio !== null && typeof service.bt_audio.stop === 'function') {
     await attempt(() => service.bt_audio.stop())
   }
+  if (service.hotplug !== undefined && service.hotplug !== null && typeof service.hotplug.dispose === 'function') {
+    await attempt(() => service.hotplug.dispose())
+  }
   if (typeof service.engine.stop === 'function') await attempt(() => service.engine.stop())
 }
 export const run_loop = async (service, signal) => {
   while (!service.stopped && signal?.aborted !== true) {
     const counts = await tick(service)
+    if (typeof service.transport.clear_events === 'function') service.transport.clear_events()
     if (counts.active === false) await wait_tick(service, signal)
-    await delay(0)
+    await Promise.resolve()
   }
   await stop_service(service)
 }

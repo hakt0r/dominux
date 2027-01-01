@@ -1,7 +1,7 @@
 import { attempt, noop } from '../../async.js'
 import { connect as connect_bus } from '../../dbus/index.js'
 import { create_portal, PORTAL_NAME } from './service.js'
-import { read_var, retry_delay, sleep, WAIT_MS, wait_signal } from '../worker.js'
+import { read_var, retry_delay, run_ticks } from '../worker.js'
 export const start_portal = async (ctx = {}, raw_options = {}) => {
   const deps = ctx.deps !== null && typeof ctx.deps === 'object' ? ctx.deps : {}
   const options = { ...deps, ...(raw_options ?? {}) }
@@ -60,7 +60,11 @@ export const start_portal = async (ctx = {}, raw_options = {}) => {
       next_bus_attempt = 0
     }
     if (service === null) await ensure_bus()
-    if (bus !== null && typeof bus.pump === 'function') await attempt(() => bus.pump()).catch(noop)
+  }
+  const next_wait = () => {
+    if (service !== null) return null
+    const left = next_bus_attempt - now()
+    return left > 0 ? left : 0
   }
   const status = () => ({
     service: 'portal',
@@ -78,6 +82,7 @@ export const start_portal = async (ctx = {}, raw_options = {}) => {
     },
     status,
     tick,
+    next_wait,
     close: async () => {
       if (closed) return true
       closed = true
@@ -98,17 +103,13 @@ export const run_portal = async (ctx = {}, options = {}) => {
   const options_map = options !== undefined && options !== null && Object.keys(options).length > 0 ? options : deps
   const handle = await start_portal(ctx, options_map)
   try {
-    const live = { value: true }
-    const loop = (async () => {
-      while (live.value && !handle.closed) {
-        await handle.tick().catch(noop)
-        if (!live.value || handle.closed) break
-        await sleep(WAIT_MS)
-      }
-    })()
-    await wait_signal(ctx.signal)
-    live.value = false
-    await loop.catch(noop)
+    await run_ticks({
+      signal: ctx.signal ?? null,
+      bus: () => handle.bus,
+      tick: handle.tick,
+      next_wait: handle.next_wait,
+      closed: () => handle.closed,
+    })
     return 0
   } finally {
     await handle.close()

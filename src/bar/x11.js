@@ -1,6 +1,6 @@
-import { expect_block } from 'rt:os'
 import { rgb } from './theme.js'
 import { connect } from 'rt:x11'
+import { intern_atoms_batched } from '../x11p/batch.js'
 import { strut_edges, strut_values } from './outputs.js'
 import {
   change_property_string,
@@ -12,7 +12,6 @@ import {
   map_window,
   select_input,
 } from 'rt:x11/wire.js'
-import { load_shim } from '../backend/shim.js'
 const ATOM_NAMES = [
   'ATOM',
   'CARDINAL',
@@ -36,12 +35,12 @@ export const visual_for_depth = (depths = [], depth = 32) => {
   return chosen === undefined ? 0 : Number(chosen.id) >>> 0
 }
 export const connect_surface = async (
-  { socket, title = 'dominux bar', x = 0, y = null, width = 0, height = 24, position = 'top', background = '#12121d' },
+  { socket, title = 'dominux bar', x = 0, y = null, width = 0, height = 24, position = 'top', background = '#12121d', connect_of = connect },
 ) => {
-  const shim = await load_shim(), connection = await connect({ socket, shim }), { screen } = connection
+  const connection = await connect_of({ socket }), { screen } = connection
   const surface_width = width > 0 ? Math.min(width, Math.max(1, screen.width - x)) : Math.max(1, screen.width - x)
   const surface_height = Math.max(1, height),
-    atoms = await connection.intern_atoms(ATOM_NAMES),
+    atoms = await intern_atoms_batched(connection, ATOM_NAMES),
     window = connection.id_base | 1
   const fallback_y = position === 'bottom' ? Math.max(0, screen.height - surface_height) : 0
   const origin_y = y === null || y === undefined ? fallback_y : y,
@@ -84,10 +83,7 @@ export const connect_surface = async (
     connection,
     channel: connection.channel,
     pump: () => connection.pump(),
-    wait: (ms) => {
-      expect_block(ms + 5)
-      return connection.wait(ms)
-    },
+    wait: (ms) => connection.wait(ms),
     close: () => connection.close(),
   }
 }

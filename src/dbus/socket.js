@@ -1,12 +1,12 @@
 import { unix } from 'rt:net'
+import { FD, waitAny } from 'rt:os'
 import { noop, the_error } from '../async.js'
 import { parse_address } from './address.js'
 const MAX_FDS = 16
 const SEND_DEADLINE_MS = 5000
-const PUMP_TIMEOUT_MS = 1
 const CLOSED = 'dbus: the bus closed the connection'
 const ENDED = Symbol('dbus.ended')
-const DATA = Symbol('dbus.data')
+const READ_EVENTS = FD.READABLE | FD.ERROR | FD.HANGUP | FD.PEER_HANGUP
 export const concat_bytes = (parts) => {
   const out = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0))
   let offset = 0
@@ -16,9 +16,11 @@ export const concat_bytes = (parts) => {
   }
   return out
 }
-export const sleep_ms = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+export const sleep_ms = (ms) =>
+  Promise.resolve(waitAny([], { timeout: Math.max(0, Math.ceil(Number(ms) || 0)) })).then(() => undefined)
 const is_timeout = (error) => error instanceof Error && (error.name === 'TimeoutError' || error.code === 'ETIMEDOUT')
 const is_abort = (error) => error instanceof Error && (error.name === 'AbortError' || error.code === 'ABORT_ERR')
+const abort_error = () => Object.assign(new Error('dbus: operation aborted'), { name: 'AbortError', code: 'ABORT_ERR' })
 const bytes_of = (data) => {
   if (data === null || data === undefined) return new Uint8Array(0)
   if (typeof data.retain === 'function') return data.retain()
@@ -41,14 +43,20 @@ const send_error = (error) => {
 }
 const create_socket = (sock, adapter, options = {}) => {
   const fds_enabled = options.fds === true
+  const has_fd = Number.isInteger(sock.fd) && sock.fd >= 0
+  const wait_any = typeof options.wait_any === 'function' ? options.wait_any : waitAny
   let buffer = new Uint8Array(0)
   let pending_fds = []
   let ended = false
   let disposed = false
   let send_chain = Promise.resolve()
   let recv_chain = Promise.resolve()
+  let reader_controller = null
+  let reader_task = null
   let active = null
   const queued = []
+  const wait_controllers = new Set()
+  const activity_waiters = new Set()
   const close_fd_handle = () => {
     if (typeof sock.closeFd === 'function') return sock.closeFd.bind(sock)
     if (typeof adapter.closeFd === 'function') return adapter.closeFd.bind(adapter)
@@ -71,6 +79,39 @@ const create_socket = (sock, adapter, options = {}) => {
       .then(() => close(fd))
       .then(() => undefined, the_error)
   }
+  const notify_read = () => {
+    for (const token of [...activity_waiters]) token.wake()
+  }
+  const wait_activity = (timeout) => {
+    if (buffer.length > 0 || disposed || ended) return Promise.resolve(true)
+    return new Promise((resolve) => {
+      let settled = false
+      const controller = new AbortController()
+      const token = { wake: null }
+      const finish = (value) => {
+        if (settled) return
+        settled = true
+        activity_waiters.delete(token)
+        controller.abort()
+        resolve(value)
+      }
+      token.wake = () => finish(buffer.length > 0 || disposed || ended)
+      activity_waiters.add(token)
+      if (timeout === undefined || timeout === null) return
+      const ms = Math.max(0, Math.ceil(Number(timeout) || 0))
+      if (ms <= 0) {
+        finish(buffer.length > 0 || disposed || ended)
+        return
+      }
+      Promise.resolve()
+        .then(() => wait_any([], { timeout: ms, signal: controller.signal }))
+        .catch(noop)
+        .then(() => finish(buffer.length > 0 || disposed || ended))
+    })
+  }
+  const preempt_waits = () => {
+    for (const controller of [...wait_controllers]) controller.abort()
+  }
   const complete = (item, value, failed) => {
     if (active === item) active = null
     if (failed) item.reject(value)
@@ -78,7 +119,7 @@ const create_socket = (sock, adapter, options = {}) => {
     advance()
   }
   const advance = () => {
-    if (active !== null) return
+    if (active !== null || disposed) return
     while (queued.length > 0) {
       const next = queued.shift()
       active = next
@@ -90,7 +131,16 @@ const create_socket = (sock, adapter, options = {}) => {
     }
   }
   const submit_op = (item, preempt) => {
-    if (preempt && active?.kind === 'recv' && typeof active.abort === 'function') active.abort()
+    if (disposed || ended) {
+      return item.kind === 'recv' ? Promise.resolve(ENDED) : Promise.reject(new Error(CLOSED))
+    }
+    if (preempt) {
+      preempt_waits()
+      if (
+        active !== null && active.kind === 'recv' && active.preemptible === true &&
+        typeof active.abort === 'function'
+      ) active.abort()
+    }
     return new Promise((resolve, reject) => {
       const entry = { ...item, resolve, reject }
       if (preempt) queued.unshift(entry)
@@ -98,42 +148,42 @@ const create_socket = (sock, adapter, options = {}) => {
       advance()
     })
   }
-  const serialized_recv = (task) => {
-    const run = recv_chain.then(task, task)
-    recv_chain = run.then(noop, noop)
-    return run
-  }
-  const recv_task = (timeout) => {
+  const submit_recv = ({ timeout, signal = null, preemptible }) => {
     const controller = new AbortController()
     const item = {
       kind: 'recv',
+      preemptible,
       abort: () => controller.abort(),
       run: () => {
         if (disposed || ended) return Promise.resolve(ENDED)
-        if (buffer.length > 0) return Promise.resolve(DATA)
-        const settings = { signal: controller.signal }
+        if (signal?.aborted) return Promise.reject(abort_error())
+        if (preemptible && controller.signal.aborted) return Promise.reject(abort_error())
+        const settings = {}
         if (timeout !== undefined && timeout !== null) {
           settings.timeout = Math.max(0, Math.ceil(Number(timeout) || 0))
         }
+        if (preemptible) settings.signal = controller.signal
         return sock.recvmsg(settings)
       },
     }
-    return submit_op(item, false)
+    if (signal?.aborted) return Promise.reject(abort_error())
+    const on_abort = () => controller.abort()
+    signal?.addEventListener?.('abort', on_abort, { once: true })
+    const task = submit_op(item, false)
+    if (signal === null) return task
+    return task.finally(() => signal.removeEventListener?.('abort', on_abort))
   }
   const absorb = (outcome) => {
-    if (outcome === ENDED) {
+    if (outcome === ENDED || outcome === null || outcome === undefined) {
       ended = true
-      return { status: 'ended' }
-    }
-    if (outcome === DATA) return { status: 'data' }
-    if (outcome === null || outcome === undefined) {
-      ended = true
+      notify_read()
       return { status: 'ended' }
     }
     const bytes = bytes_of(outcome.data)
     const received = Array.isArray(outcome.fds) ? outcome.fds : []
     if (bytes.length === 0 && received.length === 0) {
       ended = true
+      notify_read()
       return { status: 'ended' }
     }
     if (received.length > 0) {
@@ -141,18 +191,64 @@ const create_socket = (sock, adapter, options = {}) => {
       else for (const fd of received) close_fd_now(fd)
     }
     if (bytes.length > 0) buffer = concat_bytes([buffer, bytes])
+    notify_read()
     return { status: 'data' }
   }
-  const recv_once = async (timeout) => {
-    const outcome = await serialized_recv(() => recv_task(timeout)).catch(the_error)
+  const classify = (outcome) => {
     if (outcome instanceof Error) {
       if (is_timeout(outcome)) return { status: 'timeout' }
       if (is_abort(outcome)) return { status: 'cancelled' }
       ended = true
+      notify_read()
       return { status: 'error', error: outcome }
     }
     return absorb(outcome)
   }
+  const read_ready_once = async (timeout, signal, preemptible_wait) => {
+    const controller = new AbortController()
+    const on_abort = () => controller.abort()
+    if (signal) {
+      if (signal.aborted) controller.abort()
+      else signal.addEventListener('abort', on_abort, { once: true })
+    }
+    if (preemptible_wait) wait_controllers.add(controller)
+    const settings = { signal: controller.signal }
+    if (timeout !== undefined && timeout !== null) {
+      settings.timeout = Math.max(0, Math.ceil(Number(timeout) || 0))
+    }
+    try {
+      const ready = await Promise.resolve()
+        .then(() => wait_any([{ fd: sock.fd, events: READ_EVENTS }], settings))
+        .catch(the_error)
+      if (disposed) return { status: 'cancelled' }
+      if (ready instanceof Error) {
+        if (is_abort(ready)) return { status: 'cancelled' }
+        ended = true
+        notify_read()
+        return { status: 'error', error: ready }
+      }
+      if (!Array.isArray(ready) || ready.length === 0) return { status: 'timeout' }
+      const outcome = await submit_recv({ timeout: 0, preemptible: false }).catch(the_error)
+      if (disposed) return { status: 'cancelled' }
+      return classify(outcome)
+    } finally {
+      signal?.removeEventListener?.('abort', on_abort)
+      wait_controllers.delete(controller)
+    }
+  }
+  const serialized_recv = (task) => {
+    const run = recv_chain.then(task, task)
+    recv_chain = run.then(noop, noop)
+    return run
+  }
+  const receive_once = (timeout, signal, preemptible_wait) =>
+    serialized_recv(async () => {
+      if (disposed || ended) return { status: 'ended' }
+      if (has_fd) return read_ready_once(timeout, signal, preemptible_wait)
+      const outcome = await submit_recv({ timeout, signal, preemptible: true }).catch(the_error)
+      if (disposed) return { status: 'cancelled' }
+      return classify(outcome)
+    })
   const send_task = (bytes, fds, timeout) => {
     const item = {
       kind: 'send',
@@ -190,16 +286,65 @@ const create_socket = (sock, adapter, options = {}) => {
     send_chain = task.then(noop, noop)
     return task
   }
+  const reader_active = () =>
+    reader_task !== null && reader_controller !== null && !disposed && !ended
   const pump_readable = async () => {
     if (disposed || ended) return false
     if (buffer.length > 0) return true
-    const result = await recv_once(PUMP_TIMEOUT_MS)
+    if (reader_active()) return false
+    const result = await receive_once(0, null, true)
     return result.status === 'data' || result.status === 'ended' || result.status === 'error'
+  }
+  const start_reader = (sink = noop) => {
+    if (reader_task !== null) return reader_task
+    if (disposed || ended) return Promise.resolve()
+    const controller = new AbortController()
+    reader_controller = controller
+    const emit = (status, error) => {
+      try {
+        sink(status, error)
+      } catch {
+        noop()
+      }
+    }
+    const loop = async () => {
+      while (!disposed && !ended && !controller.signal.aborted) {
+        const outcome = await receive_once(null, controller.signal, false)
+        if (disposed || ended || controller.signal.aborted) return
+        if (outcome.status === 'timeout') continue
+        if (outcome.status === 'cancelled') {
+          if (disposed || ended || controller.signal.aborted) return
+          continue
+        }
+        if (outcome.status === 'error') {
+          ended = true
+          notify_read()
+          emit('error', outcome.error)
+          return
+        }
+        if (outcome.status === 'ended') {
+          emit('ended')
+          return
+        }
+        if (outcome.status === 'data') emit('data')
+      }
+    }
+    reader_task = loop().catch((error) => {
+      if (!controller.signal.aborted && !disposed) {
+        ended = true
+        notify_read()
+        emit('error', error)
+      }
+    }).finally(() => {
+      if (reader_controller === controller) reader_controller = null
+    })
+    return reader_task
   }
   const wait_readable = async (timeout) => {
     if (disposed || ended) return true
     if (buffer.length > 0) return true
-    const result = await recv_once(timeout)
+    if (reader_active()) return wait_activity(timeout)
+    const result = await receive_once(timeout, null, true)
     if (disposed) return true
     return result.status === 'data' || result.status === 'ended' || result.status === 'error'
   }
@@ -209,7 +354,10 @@ const create_socket = (sock, adapter, options = {}) => {
     return out
   }
   const unread = (bytes) => {
-    if (bytes && bytes.length > 0) buffer = concat_bytes([bytes, buffer])
+    if (bytes && bytes.length > 0) {
+      buffer = concat_bytes([bytes, buffer])
+      notify_read()
+    }
   }
   const take_fds = () => {
     const out = pending_fds
@@ -220,11 +368,23 @@ const create_socket = (sock, adapter, options = {}) => {
     if (disposed) return
     disposed = true
     ended = true
+    notify_read()
     if (active?.kind === 'recv' && typeof active.abort === 'function') active.abort()
+    for (const controller of [...wait_controllers]) controller.abort()
+    wait_controllers.clear()
+    const controller = reader_controller
+    reader_controller = null
+    if (controller !== null) controller.abort()
+    const pending_reader = reader_task
+    for (const entry of queued.splice(0)) {
+      if (entry.kind === 'recv') entry.resolve(ENDED)
+      else entry.reject(new Error(CLOSED))
+    }
     for (const fd of pending_fds) close_fd_now(fd)
     pending_fds = []
     await recv_chain.catch(noop)
     await Promise.resolve().then(() => sock.close()).catch(noop)
+    if (pending_reader !== null) await pending_reader.catch(noop)
   }
   return {
     get closed() {
@@ -232,6 +392,7 @@ const create_socket = (sock, adapter, options = {}) => {
     },
     send,
     send_fds: send,
+    start_reader,
     pump_readable,
     wait_readable,
     take,

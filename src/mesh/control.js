@@ -1,12 +1,14 @@
-import { as_error, attempt, noop, the_error } from '../async.js'
+import { as_error, attempt, noop } from '../async.js'
 import { is_object } from './checks.js'
 import { chmod, mkdir, remove } from 'rt:io'
-import { load_socket_ops, POLL_READ, POLL_WRITE } from './transport.js'
+import { load_socket_ops, own_bytes, stream_ops_for } from './transport.js'
 export const CONTROL_MAX_LINE_BYTES = 64 * 1024
 export const CONTROL_MAX_RESPONSE_BYTES = 1024 * 1024
-const CONTROL_WAIT_MS = 2
 const CONTROL_TIMEOUT_MS = 2000
-const sleep_ms = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+const CONNECT_TIMEOUT = Symbol('mesh.control.connect')
+const is_timeout = (error) =>
+  error?.name === 'TimeoutError' || error?.name === 'TimedOut' || error?.code === 'ETIMEDOUT'
+const is_abort = (error) => error?.name === 'AbortError' || error?.code === 'ABORT_ERR'
 const dirname_of = (path) => path.slice(0, Math.max(0, path.lastIndexOf('/')))
 export const control_path = (runtime) => `${String(runtime ?? '')}/mesh/control`
 export const parse_control_line = (line) => {
@@ -88,39 +90,47 @@ const take_line = (buffer) => {
   if (index < 0) return null
   return { line: buffer.slice(0, index), rest: buffer.slice(index + 1) }
 }
-const write_all = async (ops, fd, bytes, timeout_ms = CONTROL_TIMEOUT_MS) => {
+const release_fds = (socket, fds) => {
+  for (const fd of Array.isArray(fds) ? fds : []) {
+    if (!Number.isInteger(fd) || fd < 0) continue
+    if (typeof socket.closeFd === 'function') attempt(() => socket.closeFd(fd)).catch(noop)
+  }
+}
+const write_all = async (socket, bytes, timeout_ms = CONTROL_TIMEOUT_MS) => {
   const deadline = Date.now() + timeout_ms
   let offset = 0
   while (offset < bytes.length) {
-    if (Date.now() > deadline) return new Error('mesh control: write timed out')
-    const written = await ops.send(fd, bytes.subarray(offset)).catch(the_error)
-    if (written instanceof Error) return written
-    if (written === null) {
-      await wait_fd(ops, fd, POLL_WRITE, CONTROL_WAIT_MS)
-      continue
+    const left = deadline - Date.now()
+    if (left <= 0) return new Error('mesh control: write timed out')
+    const written = await attempt(() =>
+      socket.sendmsg(bytes.subarray(offset), [], { timeout: Math.max(1, Math.ceil(left)) })
+    )
+    if (written instanceof Error) {
+      if (is_timeout(written)) return new Error('mesh control: write timed out')
+      return written
     }
     if (!Number.isInteger(written) || written <= 0) return new Error('mesh control: write made no progress')
     offset += Math.min(written, bytes.length - offset)
   }
   return null
 }
-const wait_fd = async (ops, fd, events, timeout_ms) => {
-  if (typeof ops.wait !== 'function') return sleep_ms(timeout_ms)
-  const revents = await ops.wait(fd, events, 0).catch(the_error)
-  if (revents instanceof Error) return 0
-  if (revents === 0) await sleep_ms(timeout_ms)
-  return revents
+const finish_client = async (state, client) => {
+  if (client.closed) return
+  client.closed = true
+  state.clients.delete(client.id)
+  client.abort.abort()
+  await attempt(() => client.socket.close()).catch(noop)
 }
 const close_client = async (state, client) => {
   if (client.closed) return
-  client.closed = true
-  state.clients.delete(client.fd)
-  await state.ops.close(client.fd).catch(noop)
+  client.abort.abort()
+  if (client.done !== null) await attempt(() => client.done).catch(noop)
+  await finish_client(state, client)
 }
 const respond = async (state, client, response) => {
   const text = encode_control_response(response)
   const bytes = new TextEncoder().encode(text)
-  const error = await write_all(state.ops, client.fd, bytes)
+  const error = await write_all(client.socket, bytes)
   if (error instanceof Error) await close_client(state, client)
 }
 const process_line = async (state, client, line_bytes) => {
@@ -141,21 +151,6 @@ const process_line = async (state, client, line_bytes) => {
     : response
   await respond(state, client, with_id)
 }
-const handle_client = async (state, client) => {
-  while (state.active && !client.closed) {
-    const chunk = await state.ops.recv(client.fd, 65536).catch(the_error)
-    if (chunk instanceof Error) break
-    if (chunk === null) {
-      await wait_fd(state.ops, client.fd, POLL_READ, CONTROL_WAIT_MS)
-      continue
-    }
-    if (chunk.length === 0) break
-    client.pending = concat_bytes(client.pending, chunk)
-    const overflowed = await drain_lines(state, client)
-    if (overflowed) break
-  }
-  await close_client(state, client)
-}
 const drain_lines = async (state, client) => {
   for (;;) {
     const split = take_line(client.pending)
@@ -172,6 +167,7 @@ const drain_lines = async (state, client) => {
     }
     await process_line(state, client, split.line)
     if (client.closed) return true
+    if (!state.active) return true
   }
   if (client.pending.length > CONTROL_MAX_LINE_BYTES) {
     await respond(state, client, {
@@ -184,24 +180,43 @@ const drain_lines = async (state, client) => {
   }
   return false
 }
-const accept_one = async (state) => {
-  const accepted = await state.ops.accept(state.fd).catch(the_error)
-  if (accepted instanceof Error) return accepted
-  if (accepted === null) return null
-  const client = { fd: accepted, pending: new Uint8Array(0), closed: false }
-  state.clients.set(accepted, client)
-  const on_client_error = () => close_client(state, client)
-  handle_client(state, client).catch(on_client_error)
-  return accepted
+const handle_client = async (state, client) => {
+  while (state.active && !client.closed) {
+    const message = await attempt(() => client.socket.recvmsg({ signal: client.abort.signal }))
+    if (message instanceof Error) break
+    if (message === null || message === undefined) break
+    release_fds(client.socket, message.fds)
+    const chunk = own_bytes(message.data)
+    if (chunk.length === 0) {
+      if (Array.isArray(message.fds) && message.fds.length > 0) continue
+      break
+    }
+    client.pending = concat_bytes(client.pending, chunk)
+    const overflowed = await drain_lines(state, client)
+    if (overflowed) break
+  }
+  await finish_client(state, client)
 }
 const accept_loop = async (state) => {
   while (state.active) {
-    const accepted = await accept_one(state)
+    const accepted = await attempt(() => state.listener.accept({ signal: state.abort.signal }))
     if (accepted instanceof Error) {
-      if (state.active) state.emit_error(accepted)
+      if (state.active && !is_abort(accepted)) state.emit_error(accepted)
       return
     }
-    if (accepted === null) await wait_fd(state.ops, state.fd, POLL_READ, CONTROL_WAIT_MS)
+    if (!state.active) return
+    if (accepted === null || accepted === undefined) continue
+    const client = {
+      id: state.next_client++,
+      socket: accepted,
+      pending: new Uint8Array(0),
+      closed: false,
+      abort: new AbortController(),
+      done: null,
+    }
+    state.clients.set(client.id, client)
+    const on_client_error = () => finish_client(state, client)
+    client.done = handle_client(state, client).catch(on_client_error)
   }
 }
 const ensure_socket_dir = async (path) => {
@@ -215,33 +230,49 @@ const make_handler = (options) => {
   if (typeof options.handler === 'function') return options.handler
   return (request) => handle_control_request(options.manager, request)
 }
-const bind_control = async (ops, options) => {
+const unix_listen_of = (stream_ops) => {
+  if (typeof stream_ops.unix_listen === 'function') return (options) => stream_ops.unix_listen(options)
+  return (options) => stream_ops.listen_unix(options)
+}
+const bind_control = async (stream_ops, options) => {
   if (Number.isInteger(options.fd) && options.fd >= 0) {
-    if (typeof ops.set_nonblock === 'function') await Promise.resolve(ops.set_nonblock(options.fd)).catch(noop)
+    let listener = typeof stream_ops.adopt_listener === 'function' ? stream_ops.adopt_listener(options.fd) : null
+    if (listener instanceof Error) return listener
+    if (listener === null || listener === undefined) {
+      if (typeof stream_ops.unix_listen !== 'function') {
+        return new Error('mesh control: inherited fd cannot be adopted')
+      }
+      const made = await attempt(() => stream_ops.unix_listen({ fd: options.fd, path: options.path }))
+      if (made instanceof Error) return made
+      listener = made
+    }
     if (typeof options.path === 'string' && options.path !== '') await chmod(options.path, 0o600).catch(noop)
-    return { ok: true, fd: options.fd, standalone: false }
+    return { ok: true, listener, standalone: false }
   }
   if (typeof options.path !== 'string' || options.path === '') return new Error('mesh control: socket path is required')
   await ensure_socket_dir(options.path)
   await remove(options.path).catch(noop)
-  const bound = await attempt(() =>
-    ops.listen_unix({ path: options.path, mode: 0o600, backlog: options.backlog ?? 16 })
+  const listen = unix_listen_of(stream_ops)
+  const listener = await attempt(() =>
+    listen({ path: options.path, mode: 0o600, backlog: options.backlog ?? 16 })
   )
-  if (bound instanceof Error) return bound
-  if (!Number.isInteger(bound?.fd) || bound.fd < 0) {
+  if (listener instanceof Error) return listener
+  if (listener === null || listener === undefined || typeof listener.accept !== 'function') {
     return new Error('mesh control: listen_unix did not return a socket')
   }
   await chmod(options.path, 0o600).catch(noop)
-  return { ok: true, fd: bound.fd, standalone: true }
+  return { ok: true, listener, standalone: true }
 }
 const close_server = async (server) => {
-  if (server.state.closed) return
-  server.state.closed = true
-  server.state.active = false
-  await Promise.race([server.state.loop_done, sleep_ms(CONTROL_WAIT_MS * 4 + 50)])
-  await Promise.all([...server.state.clients.values()].map((client) => close_client(server.state, client)))
-  await server.state.ops.close(server.state.fd).catch(noop)
-  if (server.state.standalone && server.path !== null) await remove(server.path).catch(noop)
+  const state = server.state
+  if (state.closed) return
+  state.closed = true
+  state.active = false
+  state.abort.abort()
+  if (state.loop_done !== null) await attempt(() => state.loop_done).catch(noop)
+  await attempt(() => state.listener.close()).catch(noop)
+  await Promise.all([...state.clients.values()].map((client) => close_client(state, client)))
+  if (state.standalone && server.path !== null) await remove(server.path).catch(noop)
 }
 export const create_control_server = async (options = {}) => {
   const ops = await load_socket_ops(options)
@@ -249,19 +280,23 @@ export const create_control_server = async (options = {}) => {
   if (!Number.isInteger(options.fd) && (typeof options.path !== 'string' || options.path === '')) {
     return new Error('mesh control: path or inherited fd is required')
   }
-  const bound = await bind_control(ops, options)
+  const stream_ops = stream_ops_for(ops)
+  if (stream_ops === null || typeof stream_ops !== 'object') return new Error('mesh control: socket ops are required')
+  const bound = await bind_control(stream_ops, options)
   if (bound instanceof Error) return bound
   const state = {
-    ops,
-    fd: bound.fd,
+    listener: bound.listener,
+    fd: bound.listener.fd ?? (Number.isInteger(options.fd) ? options.fd : -1),
     path: typeof options.path === 'string' ? options.path : null,
     standalone: bound.standalone,
     active: true,
     closed: false,
     clients: new Map(),
+    next_client: 1,
     handler: make_handler(options),
     errors: new Set(),
     loop_done: null,
+    abort: new AbortController(),
   }
   state.emit_error = (error) => {
     for (const handler of [...state.errors]) handler(error)
@@ -269,7 +304,7 @@ export const create_control_server = async (options = {}) => {
   const on_loop_error = (error) => state.emit_error(as_error(error))
   state.loop_done = accept_loop(state).catch(on_loop_error)
   const server = {
-    fd: bound.fd,
+    fd: state.fd,
     path: state.path,
     get closed() {
       return state.closed
@@ -285,17 +320,24 @@ export const create_control_server = async (options = {}) => {
   server.state = state
   return server
 }
-const read_response = async (ops, fd, timeout_ms, max_bytes) => {
+const read_response = async (socket, timeout_ms, max_bytes) => {
   const deadline = Date.now() + timeout_ms
   let buffer = new Uint8Array(0)
   while (Date.now() <= deadline) {
-    const chunk = await ops.recv(fd, 65536).catch(the_error)
-    if (chunk instanceof Error) return chunk
-    if (chunk === null) {
-      await wait_fd(ops, fd, POLL_READ, CONTROL_WAIT_MS)
-      continue
+    const left = deadline - Date.now()
+    if (left <= 0) break
+    const message = await attempt(() => socket.recvmsg({ timeout: Math.max(1, Math.ceil(left)) }))
+    if (message instanceof Error) {
+      if (is_timeout(message)) return new Error('mesh control: response timed out')
+      return message
     }
-    if (chunk.length === 0) return new Error('mesh control: socket closed before response')
+    if (message === null || message === undefined) return new Error('mesh control: socket closed before response')
+    release_fds(socket, message.fds)
+    const chunk = own_bytes(message.data)
+    if (chunk.length === 0) {
+      if (Array.isArray(message.fds) && message.fds.length > 0) continue
+      return new Error('mesh control: socket closed before response')
+    }
     buffer = concat_bytes(buffer, chunk)
     if (buffer.length > max_bytes) return new Error(`mesh control: response exceeds ${max_bytes} bytes`)
     const split = take_line(buffer)
@@ -312,6 +354,34 @@ const decode_response = (line_bytes) => {
   }
   return is_object(parsed) ? parsed : new Error('mesh control: response must be a JSON object')
 }
+const connect_control = async (stream_ops, path, timeout_ms) => {
+  const connect = typeof stream_ops.unix_connect === 'function'
+    ? (options) => stream_ops.unix_connect(options)
+    : typeof stream_ops.connect_unix === 'function'
+    ? (options) => stream_ops.connect_unix(options)
+    : null
+  if (connect === null) return new Error('mesh control: unix sockets are unavailable')
+  const pending = attempt(() => connect({ path, timeout_ms }))
+  let timer = null
+  const timeout = new Promise((resolve) => {
+    timer = setTimeout(() => resolve(CONNECT_TIMEOUT), timeout_ms)
+  })
+  const result = await Promise.race([pending, timeout])
+  if (timer !== null) clearTimeout(timer)
+  if (result === CONNECT_TIMEOUT) {
+    pending.then((late) => {
+      if (late instanceof Error || late === null || late === undefined) return
+      if (typeof late.close === 'function') attempt(() => late.close()).catch(noop)
+    }, noop)
+    return new Error('mesh control: connect timed out')
+  }
+  if (result instanceof Error) return result
+  if (result === null || result === undefined) return new Error('mesh control: connect failed')
+  if (typeof result.sendmsg !== 'function' || typeof result.recvmsg !== 'function') {
+    return new Error('mesh control: connect failed')
+  }
+  return result
+}
 export const control_request = async (options = {}) => {
   if (!is_object(options.request)) return new Error('mesh control: request must be an object')
   if (typeof options.path !== 'string' || options.path === '') return new Error('mesh control: socket path is required')
@@ -320,17 +390,18 @@ export const control_request = async (options = {}) => {
   const timeout_ms = Number.isInteger(options.timeout_ms) && options.timeout_ms > 0
     ? options.timeout_ms
     : CONTROL_TIMEOUT_MS
-  const fd = await attempt(() => ops.connect_unix({ path: options.path, timeout_ms }))
-  if (fd instanceof Error) return fd
-  if (!Number.isInteger(fd) || fd < 0) return new Error('mesh control: connect failed')
+  const stream_ops = stream_ops_for(ops)
+  if (stream_ops === null || typeof stream_ops !== 'object') return new Error('mesh control: socket ops are required')
+  const socket = await connect_control(stream_ops, options.path, timeout_ms)
+  if (socket instanceof Error) return socket
   const line = new TextEncoder().encode(`${JSON.stringify(options.request)}\n`)
-  const written = await write_all(ops, fd, line, timeout_ms)
+  const written = await write_all(socket, line, timeout_ms)
   if (written instanceof Error) {
-    await ops.close(fd).catch(noop)
+    await attempt(() => socket.close()).catch(noop)
     return written
   }
   const max_bytes = options.max_response_bytes ?? CONTROL_MAX_RESPONSE_BYTES
-  const response = await read_response(ops, fd, timeout_ms, max_bytes)
-  await ops.close(fd).catch(noop)
+  const response = await read_response(socket, timeout_ms, max_bytes)
+  await attempt(() => socket.close()).catch(noop)
   return response
 }

@@ -21,8 +21,17 @@ const create_link = (calls) => {
   const inbox = []
   const fdsQueue = []
   const sent = []
+  const waiters = []
   let closed = false
   let serial = 200
+  const wake = () => {
+    while (waiters.length > 0) waiters.shift()()
+  }
+  const deliver = (bytes, fds = []) => {
+    inbox.push(bytes)
+    if (fds.length > 0) fdsQueue.push(...fds)
+    wake()
+  }
   const reply = (incoming, options = {}) => ({
     bytes: build_message({
       type: 'method_return',
@@ -47,25 +56,34 @@ const create_link = (calls) => {
       calls.push({ member: message.fields.member, body: message.body, fds: [...fds] })
       if (message.fields.member === 'Hello') {
         const response = reply(message, { signature: 's', body: [':1.9'] })
-        inbox.push(response.bytes)
+        deliver(response.bytes)
         return undefined
       }
       if (message.fields.member === 'TakeDevice') {
         const response = reply(message, { signature: 'hb', body: [0, true], unixFds: 1, fds: [55] })
-        inbox.push(response.bytes)
-        fdsQueue.push(...response.fds)
+        deliver(response.bytes, response.fds)
         return undefined
       }
       if (message.fields.member === 'AddMatch' || message.fields.member === 'RemoveMatch') return undefined
       const response = reply(message)
-      inbox.push(response.bytes)
+      deliver(response.bytes)
       return undefined
     },
     async pump_readable() {
       return inbox.length > 0
     },
-    async wait_readable() {
-      return inbox.length > 0 || closed
+    wait_readable(timeout_ms) {
+      if (inbox.length > 0 || closed) return Promise.resolve(true)
+      return new Promise((resolve) => {
+        const timer = Number.isFinite(timeout_ms) && timeout_ms > 0
+          ? setTimeout(() => finish(false), Math.ceil(timeout_ms))
+          : null
+        const finish = (ready) => {
+          if (timer !== null) clearTimeout(timer)
+          resolve(ready)
+        }
+        waiters.push(() => finish(true))
+      })
     },
     take() {
       return inbox.length > 0 ? inbox.shift() : new Uint8Array(0)
@@ -79,9 +97,11 @@ const create_link = (calls) => {
     push(bytes, fds = []) {
       inbox.push(bytes)
       if (fds.length > 0) fdsQueue.push(...fds)
+      wake()
     },
     async close() {
       closed = true
+      wake()
     },
     close_fd() {
       return null

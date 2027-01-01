@@ -1,6 +1,6 @@
 export { PHASE } from './loop/phases.js'
 export { tick_error_reporter } from './loop/errors.js'
-export { clear_entries, fill_entries, woken_of } from './loop/poll.js'
+export { clear_entries, fill_entries, wait_entries, woken_of } from './loop/poll.js'
 export { prepare_listeners } from './loop/listeners.js'
 export { bind_tcp, tcp_host_of, tcp_port_of } from './listen.js'
 export { flush_client } from './loop/io.js'

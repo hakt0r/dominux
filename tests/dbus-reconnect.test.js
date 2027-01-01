@@ -17,6 +17,10 @@ const join = (parts) => {
 const make_link = (state) => {
   const inbox = []
   const sent = []
+  const waiters = new Set()
+  const wake = () => {
+    for (const finish of [...waiters]) finish(true)
+  }
   const link = {
     state,
     sent,
@@ -31,21 +35,37 @@ const make_link = (state) => {
       const base = { serial: 100 + sent.length, replySerial: message.serial, destination: message.fields.sender }
       if (message.fields.member === 'Hello') {
         inbox.push(build_message({ ...base, type: 'method_return', signature: 's', body: [state.unique] }))
+        wake()
       } else if (message.fields.member === 'RequestName') {
         inbox.push(build_message({ ...base, type: 'method_return', signature: 'u', body: [1] }))
+        wake()
       } else if (message.fields.member === 'Echo') {
         inbox.push(build_message({ ...base, type: 'method_return', signature: 's', body: ['echo'] }))
+        wake()
       }
       return undefined
     },
     async pump_readable() {
       return inbox.length > 0
     },
-    async wait_readable(timeout) {
-      if (inbox.length > 0 || link.dead) return true
-      if (!(Number(timeout) > 0)) return false
-      await new Promise((resolve) => setTimeout(resolve, Math.min(Number(timeout), 10)))
-      return inbox.length > 0 || link.dead
+    wait_readable(timeout) {
+      if (inbox.length > 0 || link.dead) return Promise.resolve(true)
+      if (timeout !== undefined && timeout !== null && !(Number(timeout) > 0)) return Promise.resolve(false)
+      return new Promise((resolve) => {
+        let settled = false
+        let timer = null
+        const finish = (value) => {
+          if (settled) return
+          settled = true
+          if (timer !== null) clearTimeout(timer)
+          waiters.delete(finish)
+          resolve(value)
+        }
+        waiters.add(finish)
+        if (timeout !== undefined && timeout !== null) {
+          timer = setTimeout(() => finish(inbox.length > 0 || link.dead), Math.min(Number(timeout), 10))
+        }
+      })
     },
     take() {
       return inbox.length > 0 ? join(inbox.splice(0)) : new Uint8Array(0)
@@ -53,6 +73,7 @@ const make_link = (state) => {
     unread() {},
     async close() {
       this.dead = true
+      wake()
     },
   }
   return link

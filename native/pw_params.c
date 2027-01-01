@@ -45,6 +45,8 @@ void dxpw_node_param(void *data, int seq, uint32_t id, uint32_t index, uint32_t 
     node_volume(param, &node->volume, &node->channels);
     prop = prop_of(param, SPA_PROP_mute);
     if (prop != NULL && spa_pod_get_bool(&prop->value, &mute) == 0) node->mute = mute ? 1 : 0;
+    prop = prop_of(param, SPA_PROP_softMute);
+    if (prop != NULL && spa_pod_get_bool(&prop->value, &mute) == 0) node->soft_mute = mute ? 1 : 0;
     dxpw_dirty(self);
     pthread_mutex_unlock(&self->lock);
 }

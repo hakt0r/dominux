@@ -32,6 +32,7 @@ import { IOCTL } from '../src/backend/drm_common.js'
 import {
   decode_lease_frame,
   encode_lease_frame,
+  LEASE_FD_TOKEN,
   lease_request,
   ok_reply,
   release_request,
@@ -355,4 +356,129 @@ await test('the hosted broker speaks JSON plus SCM_RIGHTS over seatd.sock', asyn
     await wait(10)
     await remove(root, { recursive: true })
   }
+})
+
+const lease_encoder = new TextEncoder()
+const fake_lease_socket = () => {
+  const sent = []
+  const recv = []
+  const closed_fds = []
+  const report = []
+  const incoming = []
+  let closes = 0
+  const sock = {
+    sendmsg: async (bytes, fds, settings) => {
+      sent.push({ bytes: Uint8Array.from(bytes), fds, settings })
+      return bytes.length
+    },
+    recvmsg: async (settings) => {
+      recv.push(settings)
+      if (incoming.length === 0) return null
+      const next = incoming.shift()
+      if (next instanceof Error) throw next
+      return next
+    },
+    closeFd: (fd) => closed_fds.push(fd),
+    close: async () => {
+      closes += 1
+      report.push('close')
+    },
+  }
+  return {
+    sock,
+    sent,
+    recv,
+    closed_fds,
+    report,
+    get closes() {
+      return closes
+    },
+    push: (message) => incoming.push(message),
+  }
+}
+
+await test('lease requests stream a JSON line and receive the lease fd over SCM_RIGHTS', async () => {
+  const socket = fake_lease_socket()
+  const targets = []
+  const adapter = {
+    async connect(target) {
+      targets.push(target)
+      return socket.sock
+    },
+  }
+  socket.push({ data: lease_encoder.encode('{"ok":true,"leaseId":7,'), fds: [55] })
+  socket.push({ data: lease_encoder.encode('"fd":-1}\n'), fds: [] })
+  const result = await request_lease({
+    socket: '/run/dominux/seatd.sock',
+    seat: 'seat1',
+    card: '/dev/dri/card0',
+    objects,
+    timeoutMs: 100,
+    unix: adapter,
+  })
+  assert.ok(!(result instanceof Error), result?.message)
+  assert.deepEqual(result, { ok: true, leaseId: 7, fd: 55 })
+  assert.deepEqual(targets, [{ path: '/run/dominux/seatd.sock' }])
+  assert.equal(socket.sent.length, 1)
+  assert.deepEqual(JSON.parse(new TextDecoder().decode(socket.sent[0].bytes)), lease_request({
+    seat: 'seat1',
+    card: '/dev/dri/card0',
+    objects,
+  }))
+  assert.deepEqual(socket.sent[0].fds, [])
+  assert.equal(socket.sent[0].settings.timeout > 0, true)
+  assert.equal(socket.recv[0].timeout > 0, true)
+  assert.equal(socket.closes, 1)
+})
+
+await test('lease client maps connect, timeout and EOF failures to Error values', async () => {
+  const refused = Object.assign(new Error('No such file or directory (os error 2)'), { name: 'NotFound', code: 'ENOENT' })
+  const missing = await request_lease({
+    socket: '/missing', seat: 'seat1', card: '/dev/dri/card0', objects, timeoutMs: 50,
+    unix: { connect: async () => { throw refused } },
+  })
+  assert.ok(missing instanceof Error)
+  assert.match(missing.message, /ENOENT/)
+  assert.equal(missing.code, 'ENOENT')
+
+  const timed_out = fake_lease_socket()
+  const timeout = Object.assign(new Error('rt:net unix: timed out'), { name: 'TimeoutError', code: 'ETIMEDOUT' })
+  timed_out.push(timeout)
+  const timeout_result = await request_lease({
+    socket: '/run/dominux/seatd.sock', seat: 'seat1', card: '/dev/dri/card0', objects, timeoutMs: 50,
+    unix: { connect: async () => timed_out.sock },
+  })
+  assert.ok(timeout_result instanceof Error)
+  assert.match(timeout_result.message, /request timed out/)
+  assert.equal(timed_out.closes, 1)
+
+  const closed = fake_lease_socket()
+  const closed_result = await request_lease({
+    socket: '/run/dominux/seatd.sock', seat: 'seat1', card: '/dev/dri/card0', objects, timeoutMs: 50,
+    unix: { connect: async () => closed.sock },
+  })
+  assert.ok(closed_result instanceof Error)
+  assert.match(closed_result.message, /connection closed/)
+  assert.equal(closed.closes, 1)
+})
+
+await test('lease replies that fail decode close any passed fd and non-lease replies drop theirs', async () => {
+  const invalid = fake_lease_socket()
+  invalid.push({ data: lease_encoder.encode('not json\n'), fds: [66] })
+  const failed = await request_lease({
+    socket: '/run/dominux/seatd.sock', seat: 'seat1', card: '/dev/dri/card0', objects, timeoutMs: 50,
+    unix: { connect: async () => invalid.sock },
+  })
+  assert.ok(failed instanceof Error)
+  assert.deepEqual(invalid.closed_fds, [66])
+  assert.equal(invalid.closes, 1)
+
+  const released = fake_lease_socket()
+  released.push({ data: lease_encoder.encode('{"ok":true,"leaseId":7,"fd":-1}\n'), fds: [77] })
+  const dropped = await release_lease_request(7, {
+    socket: '/run/dominux/seatd.sock', timeoutMs: 50,
+    unix: { connect: async () => released.sock },
+  })
+  assert.deepEqual(dropped, { ok: true, leaseId: 7, fd: LEASE_FD_TOKEN })
+  assert.deepEqual(released.closed_fds, [77])
 })

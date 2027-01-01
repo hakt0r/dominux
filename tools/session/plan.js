@@ -68,10 +68,15 @@ const control_session_env = (resolved, runtime) => ({
   ...(owned(entry_by(resolved, ['notify'])) ? { DOMINUX_NOTIFY_CONTROL: `${runtime}/notify/control` } : {}),
   ...(owned(entry_by(resolved, ['sni'])) ? { DOMINUX_SNI_CONTROL: `${runtime}/sni/control` } : {}),
 })
+const session_managed = (resolved, name) =>
+  resolved.some((row) => row?.name === name && row.manager === 'session' && row.mode !== 'inherit')
+const keyring_session_env = (resolved, runtime) =>
+  session_managed(resolved, 'secrets') ? { GNOME_KEYRING_CONTROL: `${runtime}/keyring` } : {}
 export const session_env = (resolved, runtime, profile) => ({
   ...dbus_session_env(resolved, runtime),
   ...sound_session_env(resolved, runtime),
   ...control_session_env(resolved, runtime),
+  ...keyring_session_env(resolved, runtime),
   ...(profile.env ?? {}),
 })
 export const summarize = (resolved) =>

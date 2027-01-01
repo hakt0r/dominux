@@ -43,7 +43,7 @@ export const create_link = (on_send) => {
     },
     wait_readable(timeout) {
       if (inbox.length > 0 || closed) return Promise.resolve(true)
-      if (!(Number(timeout) > 0)) return Promise.resolve(false)
+      if (timeout !== undefined && timeout !== null && !(Number(timeout) > 0)) return Promise.resolve(false)
       return new Promise((resolve) => {
         let settled = false
         let timer = null
@@ -57,7 +57,9 @@ export const create_link = (on_send) => {
         }
         const notify = () => finish(true)
         waiters.push(notify)
-        timer = setTimeout(() => finish(inbox.length > 0 || closed), Math.max(0, Number(timeout)))
+        if (timeout !== undefined && timeout !== null) {
+          timer = setTimeout(() => finish(inbox.length > 0 || closed), Math.max(0, Number(timeout)))
+        }
       })
     },
     take() {
@@ -185,7 +187,8 @@ export const scripted_link = (lines) => {
     },
     async wait_readable(timeout) {
       if (chunks.length > 0 || closed) return true
-      if (!(Number(timeout) > 0)) return false
+      if (timeout !== undefined && timeout !== null && !(Number(timeout) > 0)) return false
+      if (timeout === undefined || timeout === null) await new Promise(() => {})
       await sleep(Number(timeout))
       return chunks.length > 0 || closed
     },

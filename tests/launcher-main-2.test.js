@@ -30,6 +30,30 @@ test('a click selects a row and a double click runs it', async () => {
   assert.equal(await session.run, true)
   assert.equal(session.performed[0].object.id, 'app:term')
 })
+test('a burst of typed keys is applied in order and pushed to the popup once', async () => {
+  const command = create_command({ objects: app, actions: verbs })
+  const fake = fake_popup([
+    key(0, 0, 't'),
+    key(0, 0, 'e'),
+    key(0, 0, 'r'),
+    key(KEYVAL.RETURN),
+  ])
+  const performed = []
+  const run = run_ui({
+    command,
+    config: {},
+    popup: fake.popup,
+    perform: async (effect) => performed.push(effect),
+    save: async () => {},
+    sleep: async () => {},
+  })
+  assert.equal(await run, true)
+  assert.equal(performed.length, 1)
+  assert.equal(performed[0].object.id, 'app:term')
+  assert.equal(fake.seen.scripts.length, 1, 'the burst produced one view push')
+  assert.ok(fake.seen.scripts[0].includes('ter'))
+})
+
 test('without eval the view is pushed by reloading the document', async () => {
   const session = ui([key(0, 0, 'term'), key(KEYVAL.ESCAPE)])
   session.fake.seen.eval_ok = false

@@ -288,7 +288,9 @@ await test('two displays: share, open, frames, acks, input, clipboard and move e
       'motion/button warped the virtual pointer',
     )
     assert.ok(
-      displayA.state.focus.some((entry) => entry.window === SOURCE_XID && entry.deviceid === 11),
+      await wait_for(() =>
+        displayA.state.focus.some((entry) => entry.window === SOURCE_XID && entry.deviceid === 11)
+      ),
       'focus used the virtual keyboard',
     )
     assert.equal(handleA.manager.input.injected().length >= 5, true)

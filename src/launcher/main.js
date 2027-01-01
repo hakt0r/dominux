@@ -1,3 +1,4 @@
+import { FD, waitFd } from 'rt:os'
 import { create_typeface } from '../bar/typeface.js'
 import { display_path, read_display } from '../display.js'
 import { parse, read_config, USAGE } from './cli.js'
@@ -15,10 +16,25 @@ import { open_surface } from './surface.js'
 import { create_trace } from './trace.js'
 import { create_usage, read_usage, save_usage } from './usage.js'
 import { run_warm } from './warm.js'
+import { sleep as default_sleep } from '../tray/sleep.js'
 import { as_false, as_true, the_error, the_null, noop } from '../async.js'
-const WIDTH = metrics_of(1000).width, GUTTER = 24, POLL_MS = 1, POPUP_POLL_MS = 4
+const WIDTH = metrics_of(1000).width, GUTTER = 24
+const READ_EVENTS = FD.READABLE | FD.HANGUP | FD.ERROR
 const EMPTY_CATALOG = Object.freeze({ objects: Object.freeze([]), actions: Object.freeze([]) })
-const default_sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+const idle = (surface, sleep) => typeof surface.wait === 'function' ? surface.wait() : sleep(0)
+const wait_popup = async (handle, sleep) => {
+  if (typeof handle.wait === 'function') return handle.wait()
+  if (typeof handle.event_fd === 'function' || typeof handle.fd === 'function') {
+    const read = typeof handle.event_fd === 'function' ? handle.event_fd : handle.fd
+    const fd = Number(await Promise.resolve().then(read).catch(the_error))
+    if (Number.isInteger(fd) && fd >= 0) {
+      const revents = await waitFd(fd, READ_EVENTS).catch(the_error)
+      return !(revents instanceof Error) && Number(revents) >= 0
+    }
+  }
+  await sleep(0)
+  return false
+}
 export { parse, read_config, resolve_browse }
 
 export const view_height = (view = {}, milli = 1000) => {
@@ -96,7 +112,7 @@ export const run_surface = async (
   while (open && !should_stop()) {
     const messages = await surface.pump()
     if (messages.length === 0) {
-      await sleep(POLL_MS)
+      await idle(surface, sleep)
       continue
     }
     for (const message of messages) {
@@ -143,7 +159,7 @@ export const run_ui = async (
     await close_popup(handle)
     return false
   }
-  let closed = false, current = command
+  let closed = false, current = command, dirty = false
   const shutdown = async () => {
     if (closed) return
     closed = true
@@ -153,22 +169,31 @@ export const run_ui = async (
     const view = current.view()
     if (await handle.eval(apply_script(view)) === false) await handle.update(launcher_document(view))
   }
+  const flush = async () => {
+    if (!dirty) return
+    dirty = false
+    await push()
+  }
   const refresh_now = async () => {
     if (refresh === null || closed) return
     const next = await Promise.resolve().then(refresh).catch(the_null)
     if (next === null || closed) return
     current = next
+    dirty = false
     await push()
   }
   if (refresh_initial) Promise.resolve().then(refresh_now).catch(noop)
   const apply = async (event) => {
     const outcome = current.key(event)
     if (outcome.effect === null) {
-      if (outcome.changed) await push()
+      if (outcome.changed) dirty = true
       return false
     }
     if (outcome.effect.type === 'browse') {
-      if (await browse_into(current, outcome.effect, browse)) await push()
+      if (await browse_into(current, outcome.effect, browse)) {
+        dirty = true
+        await flush()
+      }
       return false
     }
     if (outcome.effect.type === 'run') {
@@ -180,15 +205,19 @@ export const run_ui = async (
     await shutdown()
     return true
   }
+  const effect_event = (event) => event.type === 'run' || event.type === 'dismiss' || event.type === 'toggle'
   while (!should_stop() && (await handle.alive())) {
     const message = await handle.poll()
     if (message === null) {
-      await sleep(POPUP_POLL_MS)
+      await flush()
+      await wait_popup(handle, sleep)
       continue
     }
     if (message.type === 'key') {
       const event = key_event(message)
-      if (event !== null && (await apply(event))) return true
+      if (event === null) continue
+      if (effect_event(event)) await flush()
+      if (await apply(event)) return true
       continue
     }
     if (message.type === 'select') {
@@ -196,6 +225,7 @@ export const run_ui = async (
       continue
     }
     if (message.type === 'run') {
+      await flush()
       if (await apply({ type: 'run' })) return true
       continue
     }

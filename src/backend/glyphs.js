@@ -98,3 +98,18 @@ export const release_glyph = (state, glyph) => {
   atlas.free.push(entry.rect)
 }
 export const glyph_rect = (glyphset, id) => glyphset?.glyphs.get(id)?.atlas ?? null
+export const mask_image = (state, width, height) => {
+  if (!(width > 0) || !(height > 0)) return null
+  const renderer = renderer_of(state)
+  if (renderer === null) return null
+  const cached = state.backend.glyphMask
+  if (
+    cached !== undefined && cached.renderer === renderer && cached.image.width >= width &&
+    cached.image.height >= height
+  ) return cached.image
+  if (cached !== undefined && cached.renderer === renderer) renderer.free_image?.(cached.image)
+  const image = renderer.image(width, height)
+  if (image == null || image instanceof Error) return null
+  state.backend.glyphMask = { renderer, image }
+  return image
+}

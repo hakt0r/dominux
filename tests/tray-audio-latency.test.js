@@ -72,18 +72,41 @@ const with_mute = (mute) => ({
 const make_connection = (handler) => {
   const chunks = []
   const requests = []
+  const waiters = []
   const state = { requests, closed: false, ended: false }
+  const wake = () => {
+    while (waiters.length > 0 && (chunks.length > 0 || state.closed || state.ended)) waiters.shift()()
+  }
   const enqueue = (response) => {
     if (response === DROP) {
       state.ended = true
       chunks.push({ eof: true })
+      wake()
       return
     }
     const text = typeof response === 'string' ? response : JSON.stringify(response)
     chunks.push(encoder.encode(`${text}\n`))
+    wake()
   }
+  const wait_chunk = (timeout) => new Promise((resolve, reject) => {
+    if (chunks.length > 0 || state.closed || state.ended) return resolve()
+    let timer = 0
+    const ready = () => {
+      clearTimeout(timer)
+      resolve()
+    }
+    waiters.push(ready)
+    timer = setTimeout(() => {
+      const at = waiters.indexOf(ready)
+      if (at >= 0) waiters.splice(at, 1)
+      const error = new Error('audio: control request timed out')
+      error.name = 'TimeoutError'
+      error.code = 'ETIMEDOUT'
+      reject(error)
+    }, Math.max(1, timeout ?? 5000))
+  })
   const connection = {
-    send: async (bytes) => {
+    sendmsg: async (bytes) => {
       if (state.closed || state.ended) return new Error('audio: control connection closed')
       const request = JSON.parse(decoder.decode(bytes).replace(/\n$/, ''))
       requests.push(request)
@@ -95,15 +118,16 @@ const make_connection = (handler) => {
       } else if (response !== null && response !== undefined) enqueue(response)
       return bytes.length
     },
-    poll: async () => chunks.length > 0,
-    recv: async (max) => {
-      if (chunks.length === 0) return state.ended || state.closed ? { eof: true } : null
+    recvmsg: async ({ timeout } = {}) => {
+      await wait_chunk(timeout)
+      if (chunks.length === 0) return state.ended || state.closed ? null : { data: new Uint8Array(0), fds: [] }
       const next = chunks.shift()
-      if (next.eof === true) return { eof: true }
-      return { eof: false, bytes: next.slice(0, max) }
+      if (next.eof === true) return null
+      return { data: next, fds: [] }
     },
     close: async () => {
       state.closed = true
+      wake()
     },
   }
   return { connection, state, requests }
@@ -231,6 +255,34 @@ test('an in-flight poll started before an action cannot overwrite the committed 
   await refreshing
   await flush()
   assert.equal(row_of(provider.menu(), 'audio:mute').checked, true, 'the stale poll was discarded')
+})
+
+test('an empty first snapshot triggers an early poll instead of waiting for the full interval', async () => {
+  const empty = { sink: '', source: '', levels: null, devices: [], nodes: [] }
+  let polls = 0
+  const backend = {
+    poll: async () => {
+      polls += 1
+      return polls === 1 ? empty : SNAPSHOT
+    },
+    reconcile: async () => null,
+    readLevels: async () => null,
+    close: async () => null,
+    set_default: async () => null,
+    set_volume: async () => null,
+    set_mute: async () => null,
+    set_profile: async () => null,
+    set_port: async () => null,
+  }
+  const provider = create_audio({ backend })
+  await provider.refresh(1000)
+  assert.equal(polls, 1)
+  assert.equal(provider.element().title, 'No audio device')
+  await provider.refresh(1250)
+  assert.equal(polls, 2, 'the empty snapshot kept the provider dirty')
+  assert.equal(provider.menu().subtitle, 'Speaker · 79%')
+  await provider.refresh(1300)
+  assert.equal(polls, 2, 'a populated snapshot clears the dirty retry')
 })
 
 test('a stale push arriving after an action commit cannot overwrite the optimistic state', async () => {

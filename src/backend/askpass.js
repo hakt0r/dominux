@@ -1,12 +1,13 @@
-import { dlopen, writeMemory } from 'rt:ffi'
 import { readDir, readFile, remove, stat } from 'rt:io'
+import { unix } from 'rt:net'
 import { keysym_for } from 'rt:x11/server/keymap.js'
 import { keysym_utf8 } from 'rt:x11/server/ext/xkb-compose.js'
-import { as_empty_array, noop, the_error, the_null } from '../async.js'
-const ASK_DIR = '/run/systemd/ask-password', LIBC = 'libc.so.6', POLL_MS = 1000, AF_UNIX = 1, SOCK_DGRAM = 2
+import { as_empty_array, attempt, noop, the_error, the_null } from '../async.js'
+const ASK_DIR = '/run/systemd/ask-password', POLL_MS = 1000, AF_UNIX = 1, SEND_TIMEOUT_MS = 5000
 const SUN_PATH = 108, ADDRESS_BYTES = 2 + SUN_PATH, ESCAPE = 9, BACKSPACE = 22, RETURN = 36, KP_ENTER = 104
 const FIELDS = Object.freeze({ Message: 'message', Socket: 'socket', PID: 'pid', Id: 'id' })
 const encoder = new TextEncoder()
+let abstract_counter = 0
 const default_log = (message) => console.error(message)
 const name_of = (entry) => (typeof entry === 'string' ? entry : String(entry?.name ?? ''))
 const is_ask_file = (name) => /^ask\.[^/]+$/.test(name), ask_dir = (dir) => String(dir).replace(/\/+$/, '')
@@ -97,62 +98,29 @@ export const unix_address = (path) => {
   bytes.set(encoded.subarray(0, length), 2)
   return bytes.subarray(0, 2 + length + 1)
 }
-const resolve_calls = async (lib) => {
-  const [socket, connect, write, close, malloc, free, send] = await Promise.all([
-    lib.symbol('socket', 'i32(i32,i32,i32)'),
-    lib.symbol('connect', 'i32(i32,ptr,i32)'),
-    lib.symbol('write', 'i64(i32,ptr,i64)'),
-    lib.symbol('close', 'i32(i32)'),
-    lib.symbol('malloc', 'ptr(i64)'),
-    lib.symbol('free', 'void(ptr)'),
-    lib.symbol('send', 'i64(i32,ptr,i64,i32)').catch(the_null),
-  ])
-  return {
-    socket: (domain, type, protocol) => socket.call(domain, type, protocol),
-    connect: (fd, address, length) => connect.call(fd, address, length),
-    write: (fd, buffer, length) => write.call(fd, buffer, length),
-    close: (fd) => close.call(fd),
-    malloc: (size) => malloc.call(size),
-    free: (ptr) => free.call(ptr),
-    send: send === null ? null : (fd, buffer, length, flags) => send.call(fd, buffer, length, flags),
+const is_missing_endpoint = (error) =>
+  error?.errno === 2 || error?.errno === 107 || error?.errno === 111 ||
+  error?.code === 'ENOENT' || error?.code === 'ENOTCONN' || error?.code === 'ECONNREFUSED'
+const send_answer = async (socketPath, payload, options = {}) => {
+  if (typeof socketPath !== 'string' || socketPath === '') return new Error('dominux: ask-password socket is missing')
+  const bytes = typeof payload === 'string' ? encoder.encode(payload) : payload
+  const dgram = options.dgram ?? unix.dgram
+  abstract_counter += 1
+  const sender = await attempt(() =>
+    dgram.bind({ abstract: `dominux-askpass-${Date.now()}-${abstract_counter}` })
+  )
+  if (sender instanceof Error) return new Error('dominux: ask-password socket(AF_UNIX) failed')
+  const sent = await attempt(() => sender.send(bytes, { path: socketPath }, { timeout: SEND_TIMEOUT_MS }))
+  await attempt(() => sender.close())
+  if (sent instanceof Error) {
+    return new Error(is_missing_endpoint(sent)
+      ? 'dominux: ask-password connect(AF_UNIX) failed'
+      : 'dominux: ask-password send failed with -1')
   }
-}
-const write_packet = async (calls, fd, bytes) => {
-  const buffer = await calls.malloc(BigInt(bytes.length))
-  await writeMemory(buffer, bytes)
-  const wrote = calls.send === null
-    ? await calls.write(fd, buffer, BigInt(bytes.length))
-    : await calls.send(fd, buffer, BigInt(bytes.length), 0)
-  await calls.free(buffer)
-  const written = Number(wrote)
+  const written = Number(sent)
   return written === bytes.length ? written : new Error(`dominux: ask-password send failed with ${written}`)
 }
-const send_answer = async (socketPath, payload, load = dlopen) => {
-  if (typeof socketPath !== 'string' || socketPath === '') return new Error('dominux: ask-password socket is missing')
-  const lib = await load(LIBC).catch(the_error)
-  if (lib instanceof Error) return lib
-  const calls = await resolve_calls(lib).catch(the_error)
-  if (calls instanceof Error) {
-    await lib.close().catch(noop)
-    return calls
-  }
-  const fd = Number(await calls.socket(AF_UNIX, SOCK_DGRAM, 0))
-  if (fd < 0) {
-    await lib.close().catch(noop)
-    return new Error('dominux: ask-password socket(AF_UNIX) failed')
-  }
-  const address = unix_address(socketPath), addressPtr = await calls.malloc(BigInt(address.length))
-  await writeMemory(addressPtr, address)
-  const connected = Number(await calls.connect(fd, addressPtr, address.length))
-  await calls.free(addressPtr)
-  const bytes = typeof payload === 'string' ? encoder.encode(payload) : payload
-  const written = connected < 0
-    ? new Error('dominux: ask-password connect(AF_UNIX) failed')
-    : await write_packet(calls, fd, bytes)
-  await calls.close(fd).catch(noop)
-  await lib.close().catch(noop)
-  return written
-}
+export { send_answer }
 export const create_askpass = (
   {
     dir = ASK_DIR,

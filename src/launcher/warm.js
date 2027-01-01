@@ -1,7 +1,9 @@
 import { key_event } from './keys.js'
+import { sleep as default_sleep } from '../tray/sleep.js'
 import { noop, the_null } from '../async.js'
-const VISIBLE_POLL_MS = 1, VISIBLE_WAIT_MS = 8, HIDDEN_WAIT_MS = 16, VIEW_ROW_LIMIT = 48
+const VIEW_ROW_LIMIT = 48
 const RESCAN_MS = 5 * 60 * 1000, RESCALE_MS = 500, TOGGLE_DEBOUNCE_MS = 80
+const CONTROL_IDLE_MS = 0x7fffffff
 
 export const run_warm = async (options = {}) => {
   const {
@@ -18,7 +20,7 @@ export const run_warm = async (options = {}) => {
     one_shot = false,
     refresh_now = false,
     now = Date.now,
-    sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+    sleep = default_sleep,
     should_stop = () => false,
     trace = () => {},
   } = options
@@ -26,14 +28,67 @@ export const run_warm = async (options = {}) => {
   let current = command, shown = false, open = true, scanned = now(), rescaled = now(), refreshing = false
   let dirty = false, prepared = null
   let last_toggle = Number.NEGATIVE_INFINITY, x_ready = typeof surface.wait !== 'function'
+  let control_slot = null, wait_abort = null, wait_wake = null
   const view_frame = () => painter.paint(current.view({ row_limit: VIEW_ROW_LIMIT }))
   const paint = (options) => surface.present(view_frame(), options)
-  const idle = (ms) => (typeof surface.wait === 'function' ? surface.wait(ms) : sleep(ms))
+  const wake = () => {
+    if (wait_abort !== null) wait_abort.abort()
+    if (wait_wake !== null) {
+      const finish = wait_wake
+      wait_wake = null
+      finish()
+    }
+  }
+  const control_wait = (ms) => {
+    if (typeof control?.wait !== 'function') return null
+    if (control_slot === null) {
+      const pending = Promise.resolve().then(() => control.wait(ms)).then(
+        (value) => {
+          if (control_slot === pending) control_slot = null
+          return value === true
+        },
+        () => {
+          if (control_slot === pending) control_slot = null
+          return false
+        },
+      )
+      control_slot = pending
+    }
+    return control_slot
+  }
+  const deadline_ms = () => {
+    if (shown) return null
+    const at = now()
+    const deadlines = [scanned + RESCAN_MS - at]
+    if (rebuild !== null) deadlines.push(rescaled + RESCALE_MS - at)
+    return Math.max(1, Math.ceil(Math.min(...deadlines)))
+  }
+  const wait_event = async () => {
+    const ms = deadline_ms()
+    const controller = new AbortController()
+    wait_abort = controller
+    const surface_task = typeof surface.wait === 'function'
+      ? Promise.resolve()
+        .then(() => surface.wait(ms === null ? undefined : ms, { signal: controller.signal }))
+        .then((value) => ({ surface: value === true }), () => ({ surface: false }))
+      : Promise.resolve().then(() => sleep(ms === null ? 0 : ms)).then(() => ({ surface: false }))
+    const control_pending = control_wait(ms === null ? CONTROL_IDLE_MS : ms)
+    const { promise: wake_promise, resolve: wake_now } = Promise.withResolvers()
+    wait_wake = wake_now
+    const tasks = [surface_task, wake_promise.then(() => ({ wake: true }))]
+    if (control_pending !== null) tasks.push(control_pending.then((value) => ({ control: value === true })))
+    const result = await Promise.race(tasks)
+    if (wait_abort === controller) wait_abort = null
+    if (wait_wake === wake_now) wait_wake = null
+    if ((result.control === true || result.wake === true) && typeof surface.wait === 'function') controller.abort()
+    return result.surface === true
+  }
   const adopt = (next) => {
     if (next === null) return
     current = next
     prepared = null
     dirty = true
+    wake()
   }
   const settle = () => {
     refreshing = false
@@ -185,9 +240,8 @@ export const run_warm = async (options = {}) => {
     if (shown) {
       if ((await keys()) > 0) continue
     } else if (hotkey && can_pump && await hotkey_events()) continue
-    const changed = shown
-      ? await (typeof surface.wait === 'function' ? surface.wait(VISIBLE_WAIT_MS) : sleep(VISIBLE_POLL_MS))
-      : await idle(HIDDEN_WAIT_MS)
+    const changed = await wait_event()
+    if (should_stop()) break
     if (changed === true) {
       x_ready = true
       continue

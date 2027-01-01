@@ -124,16 +124,6 @@ int dx_memfd_create(const char *name, long size)
     return -1;
 }
 
-int dx_dup(int fd) { return fcntl(fd, F_DUPFD_CLOEXEC, 0); }
-
-int dx_dup3(int oldfd, int newfd)
-{
-    if (oldfd == newfd) {
-        errno = EINVAL;
-        return -1;
-    }
-    return dup3(oldfd, newfd, 0);
-}
 
 /* xshmfence shared-page protocol: 0 untriggered, 1 triggered, -1 waiters. */
 int dx_shmfence_trigger(void *addr)

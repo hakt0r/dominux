@@ -1,5 +1,4 @@
 import { attempt } from '../../async.js'
-import { delay } from '../time.js'
 const ENCODER = new TextEncoder()
 const MAX_LINE = 65536, MAX_WRITES_PER_TICK = 8
 export const create_control_socket = () => ({ listeners: [], connections: [], next_id: 1 })
@@ -167,10 +166,15 @@ export const control_socket_tick = async (service, counts) => {
     }
   }
   if (started.length > 0) {
-    // Fast control ops settle through microtasks before this timer; a slow one
-    // keeps running in the background so actions on another connection are not
-    // held behind it.
-    await Promise.race([Promise.allSettled(started), delay(0)])
+    // Fast control ops settle through the microtask queue; a slow one keeps
+    // running in the background so actions on another connection are not held
+    // behind it.
+    let settled = false
+    const all = Promise.allSettled(started).finally(() => {
+      settled = true
+    })
+    for (let turn = 0; turn < 64 && !settled; turn += 1) await Promise.resolve()
+    if (settled) await all
   }
   for (const record of [...state.connections]) {
     if (record.outbound.length > 0) await flush_connection(service, record, counts)

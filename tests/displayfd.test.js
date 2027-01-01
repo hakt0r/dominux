@@ -1,7 +1,7 @@
 // displayfd — the parent reads the display number it must use, and nothing else.
 
 import { assert, test } from 'test:runner'
-import { choose_display, encode_display, report_displayfd } from '../src/backend/displayfd.js'
+import { choose_display, encode_display, report_displayfd, write_displayfd } from '../src/backend/displayfd.js'
 
 const bytes_of = (bytes) => [...bytes]
 
@@ -57,4 +57,48 @@ await test('a free start display is kept', async () => {
 await test('an exhausted span fails instead of guessing', async () => {
   const error = await choose_display(0, async () => true, 4).catch((failure) => failure)
   assert.ok(error instanceof Error)
+})
+
+const fake_fd_shim = (options = {}) => {
+  const calls = []
+  const shim = {
+    alloc: async (size) => {
+      calls.push(['alloc', size])
+      return 0x2000
+    },
+    write_bytes: async (ptr, bytes) => calls.push(['write_bytes', ptr, [...bytes]]),
+    write: async (fd, ptr, length) => {
+      calls.push(['write', fd, ptr, length])
+      if (typeof options.written === 'function') return options.written(length)
+      return options.written ?? length
+    },
+    free: async (ptr) => calls.push(['free', ptr]),
+    close: async (fd) => calls.push(['close', fd]),
+  }
+  return { shim, calls }
+}
+
+await test('write_displayfd writes through the shim, handles partial writes and closes the fd', async () => {
+  const { shim, calls } = fake_fd_shim({ written: (length) => Math.min(1, length) })
+  await write_displayfd(3, new TextEncoder().encode('42\n'), async () => shim)
+  const written = calls
+    .filter((call) => call[0] === 'write_bytes')
+    .map((call) => call[2])
+  assert.deepEqual(written, [
+    [0x34, 0x32, 0x0a],
+    [0x32, 0x0a],
+    [0x0a],
+  ])
+  assert.deepEqual(calls.filter((call) => call[0] === 'write').map((call) => call[1]), [3, 3, 3])
+  assert.deepEqual(calls.filter((call) => call[0] === 'close'), [['close', 3]])
+  assert.equal(calls.filter((call) => call[0] === 'alloc').length, 3)
+  assert.equal(calls.filter((call) => call[0] === 'free').length, 3)
+})
+
+await test('write_displayfd reports a failed write and still closes the fd', async () => {
+  const { shim, calls } = fake_fd_shim({ written: 0 })
+  const error = await write_displayfd(4, encode_display(1), async () => shim).catch((failure) => failure)
+  assert.ok(error instanceof Error)
+  assert.match(error.message, /displayfd write failed with 0/)
+  assert.deepEqual(calls.filter((call) => call[0] === 'close'), [['close', 4]])
 })

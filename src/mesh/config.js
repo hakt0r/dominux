@@ -35,40 +35,23 @@ export const DEFAULT_SHARE = Object.freeze({ mode: 'manual', include_override_re
 const CONFIG_MODE = 0o600
 const ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_.-]*$/
 const DISPLAY_PATTERN = /^:\d+(?:\.\d+)?$/
-const BASE64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
 const BASE64_PATTERN = /^[A-Za-z0-9+/]+={0,2}$/
 const trim_string = (value) => (typeof value === 'string' ? value.trim() : value)
 const decode_base64 = (text) => {
   if (typeof text !== 'string') return null
   const clean = text.trim()
   if (clean === '' || clean.length % 4 === 1 || !BASE64_PATTERN.test(clean)) return null
+  if (clean.endsWith('=') && clean.length % 4 !== 0) return null
   const padded = clean.endsWith('=') ? clean : clean + '='.repeat((4 - clean.length % 4) % 4)
-  const out = []
-  for (let index = 0; index < padded.length; index += 4) {
-    const a = BASE64.indexOf(padded[index]), b = BASE64.indexOf(padded[index + 1])
-    const c = padded[index + 2] === '=' ? 0 : BASE64.indexOf(padded[index + 2])
-    const d = padded[index + 3] === '=' ? 0 : BASE64.indexOf(padded[index + 3])
-    if (a < 0 || b < 0 || c < 0 || d < 0) return null
-    const value = (a << 18) | (b << 12) | (c << 6) | d
-    out.push((value >> 16) & 0xff)
-    if (padded[index + 2] !== '=') out.push((value >> 8) & 0xff)
-    if (padded[index + 3] !== '=') out.push(value & 0xff)
-  }
-  return Uint8Array.from(out)
+  return Uint8Array.from(atob(padded), (character) => character.charCodeAt(0))
 }
 const encode_base64 = (bytes) => {
   const input = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes)
-  let out = ''
-  for (let index = 0; index < input.length; index += 3) {
-    const a = input[index]
-    const b = index + 1 < input.length ? input[index + 1] : 0
-    const c = index + 2 < input.length ? input[index + 2] : 0
-    const value = (a << 16) | (b << 8) | c
-    out += BASE64[(value >> 18) & 63] + BASE64[(value >> 12) & 63]
-    out += index + 1 < input.length ? BASE64[(value >> 6) & 63] : '='
-    out += index + 2 < input.length ? BASE64[value & 63] : '='
+  let binary = ''
+  for (let index = 0; index < input.length; index += 0x8000) {
+    binary += String.fromCharCode(...input.subarray(index, index + 0x8000))
   }
-  return out
+  return btoa(binary)
 }
 export const decode_token = (text) => {
   const bytes = decode_base64(text)

@@ -63,6 +63,13 @@ test('updating to a cached document adopts it without clearing or reloading firs
   assert.ok(update.indexOf('dx_cache_adopt(') < update.indexOf('dx_document_load('))
 })
 
+test('adopting a cached document already resident in the WebView skips a WebKit reload', () => {
+  const load = body_of(document_source, 'dx_document_load')
+  assert.ok(load.includes('reusable = same && quiet'), 'only a quiet same-document adoption is reusable')
+  assert.ok(load.includes('dx_load_done') && load.includes('dx_offscreen_fits(width, height)'))
+  assert.ok(load.includes('if (reusable') && load.includes('dx_load_html_mode'), 'the reload is conditional')
+})
+
 test('a cached surface is keyed by document identity ignoring the sequence and size', () => {
   assert.ok(cache_source.includes('dx_html_same(entry->html, html)'))
   assert.ok(cache_source.includes('entry->width == width && entry->height == height'))

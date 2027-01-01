@@ -36,16 +36,64 @@ export const create_bus = (initial_link, default_timeout, fds_enabled = false, s
   let reconnect_timer = null
   let reconnect_promise = null
   let last_reconnect_error = null
-  let read_chain = Promise.resolve()
+  let reader = null
+  let legacy_wanted = false
+  let dispatched_pending = 0
+  const listeners = new Set()
   const pending = new Map()
-  const serialize_read = (task) => {
-    const run = read_chain.then(task, task)
-    read_chain = run.then(noop, noop)
-    return run
-  }
   const rules = []
   const names = new Map()
   const alive = () => !closed && link !== null && link.closed !== true
+  const notify = (reason = 'change') => {
+    for (const listener of [...listeners]) {
+      try {
+        listener(reason)
+      } catch {
+        noop()
+      }
+    }
+  }
+  const subscribe = (listener) => {
+    if (typeof listener !== 'function') return noop
+    listeners.add(listener)
+    return () => listeners.delete(listener)
+  }
+  const wait_event = ({ timeout = null, signal = null } = {}) => {
+    if (closed) return Promise.resolve('closed')
+    if (signal?.aborted === true) return Promise.resolve('aborted')
+    return new Promise((resolve) => {
+      let settled = false
+      let timer = null
+      const finish = (reason) => {
+        if (settled) return
+        settled = true
+        listeners.delete(listener)
+        if (timer !== null) time.clearTimeout(timer)
+        signal?.removeEventListener?.('abort', on_abort)
+        resolve(reason)
+      }
+      const listener = (reason) => finish(reason ?? 'event')
+      const on_abort = () => finish('aborted')
+      listeners.add(listener)
+      signal?.addEventListener?.('abort', on_abort, { once: true })
+      if (timeout !== null && timeout !== undefined) {
+        const ms = Number(timeout)
+        if (Number.isFinite(ms)) timer = time.setTimeout(() => finish('timeout'), Math.max(0, ms))
+      }
+    })
+  }
+  const wait_deadline = (promise, ms) => new Promise((resolve) => {
+    let settled = false
+    let timer = null
+    const finish = (value) => {
+      if (settled) return
+      settled = true
+      if (timer !== null) time.clearTimeout(timer)
+      resolve(value)
+    }
+    timer = time.setTimeout(() => finish('timeout'), Math.max(0, ms))
+    Promise.resolve(promise).then((value) => finish(value), () => finish('error'))
+  })
   const close_received = (fds, target = link ?? initial_link) => {
     if (!Array.isArray(fds) || fds.length === 0 || typeof target?.close_fd !== 'function') return
     for (const fd of fds) attempt(() => target.close_fd(fd))
@@ -53,6 +101,11 @@ export const create_bus = (initial_link, default_timeout, fds_enabled = false, s
   const next_serial = () => {
     serial = serial >= 0xffffffff ? 1 : serial + 1
     return serial
+  }
+  const take_pending = () => {
+    const count = dispatched_pending
+    dispatched_pending = 0
+    return count
   }
   const reject_pending = (error) => {
     for (const entry of pending.values()) {
@@ -66,16 +119,29 @@ export const create_bus = (initial_link, default_timeout, fds_enabled = false, s
     time.clearTimeout(reconnect_timer)
     reconnect_timer = null
   }
+  const stop_reader = (target = null) => {
+    if (reader === null) return
+    if (target !== null && reader.link !== target) return
+    const current = reader
+    reader = null
+    try {
+      current.stop?.()
+    } catch {
+      noop()
+    }
+  }
   const shutdown = () => {
     if (closed) return
     closed = true
     clear_reconnect_timer()
     reconnect_at = null
+    stop_reader()
     reject_pending(new Error(CLOSED))
     rules.length = 0
     names.clear()
     close_received(fd_pool)
     fd_pool = []
+    notify('closed')
   }
   const arm_reconnect = () => {
     if (closed || policy === null || open_factory === null || reconnect_timer !== null) return
@@ -84,7 +150,9 @@ export const create_bus = (initial_link, default_timeout, fds_enabled = false, s
     reconnect_timer = time.setTimeout(() => {
       reconnect_timer = null
       reconnect_at = null
-      attempt_reconnect().catch(noop)
+      const task = attempt_reconnect()
+      notify('reconnect-timer')
+      task.catch(noop)
     }, delay)
   }
   const schedule_reconnect = () => {
@@ -98,11 +166,17 @@ export const create_bus = (initial_link, default_timeout, fds_enabled = false, s
     const dead = link
     link = null
     buffer = new Uint8Array(0)
+    stop_reader(dead)
     close_received(fd_pool, dead)
     fd_pool = []
     reject_pending(new Error(CLOSED))
     if (typeof dead.close === 'function') attempt(() => dead.close())
     schedule_reconnect()
+    notify('disconnect')
+  }
+  const on_link_dead = (target) => {
+    if (link !== target) return
+    drop_link()
   }
   const write_on = async (target, fields, fds_override = null) => {
     if (target === null || target === undefined || target.closed === true) return new Error(CLOSED)
@@ -121,6 +195,8 @@ export const create_bus = (initial_link, default_timeout, fds_enabled = false, s
       if (link !== null && link.closed === true) drop_link()
       return new Error(CLOSED)
     }
+    if (typeof link.start_reader !== 'function') legacy_wanted = true
+    ensure_reader(link)
     return write_on(link, fields, fds_override)
   }
   const restore = (target) => restore_subscriptions(write_on, target, rules, names)
@@ -161,6 +237,7 @@ export const create_bus = (initial_link, default_timeout, fds_enabled = false, s
       reconnect_attempts = 0
       reconnect_count += 1
       last_reconnect_error = null
+      ensure_reader(opened)
       const restored = await restore(opened)
       if (restored instanceof Error) {
         drop_link()
@@ -172,12 +249,9 @@ export const create_bus = (initial_link, default_timeout, fds_enabled = false, s
       return true
     })().finally(() => {
       reconnect_promise = null
+      notify('reconnect')
     })
     return reconnect_promise
-  }
-  const next_wait = (deadline) => {
-    const left = deadline - Date.now()
-    return reconnect_at === null ? Math.min(left, 10) : Math.min(left, Math.max(1, reconnect_at - time.now()))
   }
   const wait_for_link = async (deadline) => {
     if (closed) return new Error(CLOSED)
@@ -189,11 +263,25 @@ export const create_bus = (initial_link, default_timeout, fds_enabled = false, s
       if (reconnect_promise === null && reconnect_exhausted(policy, reconnect_attempts + 1)) {
         return last_reconnect_error ?? new Error(CLOSED)
       }
-      if (reconnect_promise !== null) await reconnect_promise.catch(the_error)
-      else if (reconnect_at === null || time.now() >= reconnect_at) await attempt_reconnect().catch(the_error)
+      const left = deadline - Date.now()
+      if (left <= 0) return last_reconnect_error ?? new Error(CLOSED)
+      if (reconnect_promise !== null) {
+        await wait_deadline(reconnect_promise, left)
+      } else if (reconnect_at === null || time.now() >= reconnect_at) {
+        await attempt_reconnect().catch(the_error)
+      }
       if (alive()) return link
-      if (Date.now() >= deadline) return last_reconnect_error ?? new Error(CLOSED)
-      await time.sleep(Math.max(1, next_wait(deadline)))
+      if (closed) return new Error(CLOSED)
+      if (reconnect_promise === null && reconnect_exhausted(policy, reconnect_attempts + 1)) {
+        return last_reconnect_error ?? new Error(CLOSED)
+      }
+      const remaining = deadline - Date.now()
+      if (remaining <= 0) return last_reconnect_error ?? new Error(CLOSED)
+      const wait_ms = reconnect_at === null
+        ? remaining
+        : Math.min(remaining, Math.max(0, reconnect_at - time.now()))
+      if (wait_ms > 0) await wait_event({ timeout: wait_ms })
+      else await Promise.resolve()
     }
   }
   const settle_reply = (message) => {
@@ -234,60 +322,123 @@ export const create_bus = (initial_link, default_timeout, fds_enabled = false, s
     }
     return count
   }
-  const pump_step = async (until) => {
-    if (closed) return { stop: true, count: 0 }
-    if (until !== null && until()) return { stop: true, count: 0 }
-    if (!alive()) {
-      if (link !== null && link.closed === true) drop_link()
-      if (policy === null || open_factory === null) return { stop: true, count: 0 }
-      if (reconnect_promise === null && (reconnect_at === null || time.now() >= reconnect_at)) {
-        await attempt_reconnect().catch(the_error)
-        if (alive()) return { more: true, count: 0 }
-      }
-      return { idle: true, count: 0 }
-    }
-    const current = link
-    await attempt(() => current.pump_readable())
-    if (link !== current) return { more: true, count: 0 }
-    if (current.closed === true) {
-      drop_link()
-      return { more: true, count: 0 }
-    }
-    const fresh = current.take()
-    const received = typeof current.take_fds === 'function' ? current.take_fds() : []
+  const pull = (target) => {
+    if (closed || target === null || target === undefined || link !== target) return 0
+    const fresh = typeof target.take === 'function' ? target.take() : new Uint8Array(0)
+    const received = typeof target.take_fds === 'function' ? target.take_fds() : []
     if (Array.isArray(received) && received.length > 0) fd_pool.push(...received)
-    if (fresh === undefined || fresh === null || fresh.length === 0) return { idle: true, count: 0 }
+    if (fresh === undefined || fresh === null || fresh.length === 0) return 0
     buffer = concat_bytes([buffer, fresh])
-    return { more: true, count: drain() }
+    const count = drain()
+    if (count > 0) {
+      dispatched_pending += count
+      notify('message')
+    }
+    return count
   }
-  const IDLE_WAIT_MAX_MS = 1000
-  const wait_idle = async (deadline) => {
-    const left = deadline - Date.now()
-    if (left <= 0) return
-    const slice = Math.max(1, Math.min(left, IDLE_WAIT_MAX_MS))
-    if (!alive()) {
-      const reconnect_left = reconnect_at === null ? slice : Math.max(1, reconnect_at - time.now())
-      await time.sleep(Math.max(1, Math.min(slice, reconnect_left)))
+  const start_legacy_reader = (target) => {
+    if (typeof target.wait_readable !== 'function') return
+    const token = { stopped: false }
+    reader = { link: target, kind: 'legacy', stop: () => { token.stopped = true } }
+    const loop = async () => {
+      while (!token.stopped && !closed && link === target) {
+        if (target.closed === true) {
+          on_link_dead(target)
+          return
+        }
+        const result = await Promise.resolve().then(() => target.wait_readable()).catch(the_error)
+        if (token.stopped || closed || link !== target) return
+        if (result instanceof Error) {
+          on_link_dead(target)
+          return
+        }
+        if (result === false) await wait_event({ timeout: 0 })
+        pull(target)
+        if (link !== target) return
+        if (target.closed === true) {
+          on_link_dead(target)
+          return
+        }
+      }
+    }
+    Promise.resolve().then(loop).catch(noop)
+  }
+  const ensure_reader = (target = link) => {
+    if (closed || target === null || target === undefined || link !== target) return
+    if (reader !== null && reader.link === target) return
+    stop_reader()
+    if (typeof target.start_reader === 'function') {
+      const token = { stopped: false }
+      reader = { link: target, kind: 'socket', stop: () => { token.stopped = true } }
+      target.start_reader((status, error) => {
+        if (token.stopped || closed || link !== target) return
+        if (status === 'data') {
+          pull(target)
+          return
+        }
+        if (status === 'timeout') return
+        if (status === 'error' && error instanceof Error) last_reconnect_error = error
+        on_link_dead(target)
+      })
       return
     }
-    const target = link
-    if (typeof target?.wait_readable === 'function') await attempt(() => target.wait_readable(slice))
+    if (legacy_wanted === true) start_legacy_reader(target)
   }
   const pump = async (options = {}) => {
     const timeout = options.timeout ?? 0
     const until = options.until ?? null
     const deadline = Date.now() + Math.max(0, timeout)
-    let count = 0
-    for (;;) {
-      const step = await serialize_read(() => pump_step(until))
-      count += step.count
-      if (step.stop || closed) return count
-      if (step.more) continue
-      if (until !== null && until()) return count
-      if (Date.now() >= deadline) return count
-      await wait_idle(deadline)
-      if (until !== null && until()) return count
+    let count = take_pending()
+    while (!closed) {
+      if (until !== null && until()) break
+      if (link !== null && link.closed === true) drop_link()
+      const left = deadline - Date.now()
+      const target = link
+      if (target === null) {
+        if (left <= 0) break
+        await wait_event({ timeout: left })
+        count += take_pending()
+        continue
+      }
+      const direct = typeof target.start_reader !== 'function' && (reader === null || reader.link !== target)
+      if (direct) {
+        pull(target)
+        count += take_pending()
+        if (until !== null && until()) break
+        if (link !== target) continue
+        if (target.closed === true) {
+          on_link_dead(target)
+          continue
+        }
+        const remaining = deadline - Date.now()
+        if (remaining <= 0) break
+        if (typeof target.wait_readable !== 'function') break
+        const result = await Promise.resolve().then(() => target.wait_readable(Math.max(1, Math.ceil(remaining))))
+          .catch(the_error)
+        if (result instanceof Error) {
+          on_link_dead(target)
+          continue
+        }
+        pull(target)
+        count += take_pending()
+        if (until !== null && until()) break
+        if (link !== target) continue
+        if (target.closed === true) {
+          on_link_dead(target)
+          continue
+        }
+        if (Date.now() >= deadline) break
+        continue
+      }
+      pull(target)
+      count += take_pending()
+      if (until !== null && until()) break
+      if (left <= 0) break
+      const outcome = await wait_event({ timeout: left })
+      count += take_pending()
+      if (outcome === 'closed') break
     }
+    return count
   }
   const call_result = async (request = {}) => {
     if (closed) return new Error(CLOSED)
@@ -306,25 +457,22 @@ export const create_bus = (initial_link, default_timeout, fds_enabled = false, s
       pending.delete(target)
       return sent
     }
-    while (!entry.settled && !closed && Date.now() < deadline) {
-      if (!alive()) {
-        if (link !== null && link.closed === true) drop_link()
-        const ready = await wait_for_link(deadline)
-        if (ready instanceof Error) {
-          if (!entry.settled) {
-            pending.delete(target)
-            settle(entry, ready)
-          }
-          break
-        }
+    const left = deadline - Date.now()
+    if (left <= 0) {
+      if (!entry.settled) {
+        pending.delete(target)
+        settle(entry, no_reply_error(request.member, timeout))
       }
-      await pump({ timeout: Math.max(0, deadline - Date.now()), until: () => entry.settled })
+      return entry.promise.catch(the_error)
     }
-    if (!entry.settled) {
+    const timer = time.setTimeout(() => {
+      if (entry.settled) return
       pending.delete(target)
       settle(entry, no_reply_error(request.member, timeout))
-    }
-    return entry.promise
+    }, left)
+    const result = await entry.promise.catch(the_error)
+    time.clearTimeout(timer)
+    return result
   }
   const call = async (request = {}) => {
     const result = await call_result(request)
@@ -403,6 +551,8 @@ export const create_bus = (initial_link, default_timeout, fds_enabled = false, s
     emit,
     on,
     pump,
+    wait_event,
+    subscribe,
     request_name,
     release_name,
     get_property: (options) => get_property(call, options),
@@ -412,5 +562,6 @@ export const create_bus = (initial_link, default_timeout, fds_enabled = false, s
     reconnect,
     close,
   }
+  ensure_reader(initial_link)
   return api
 }

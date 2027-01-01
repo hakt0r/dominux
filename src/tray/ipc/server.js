@@ -1,41 +1,75 @@
-import { chmod, mkdir, remove, stat } from 'rt:io'
-import { noop, the_error, the_null } from '../../async.js'
-import { close as close_unix, connect_unix, ERRNO } from '../../backend/sock.js'
-import { load_backend } from '../../backend/mesh.js'
+import { chmod, closeFd, mkdir, remove, stat } from 'rt:io'
+import { unix } from 'rt:net'
+import { waitAny } from 'rt:os'
+import { attempt, noop, the_error } from '../../async.js'
 import { create_frame_decoder, encode_frame, MAX_FRAME_BYTES } from './protocol.js'
-import { make_real_connection, POLL_READ, POLL_WRITE, READ_MAX, sleep, WAIT_MS, wait_ready } from './connection.js'
+
 const MAX_CLIENTS = 64
 const DEFAULT_QUEUE = 2 * MAX_FRAME_BYTES
 const SOCKET_TYPE_MASK = 0o170000
 const SOCKET_TYPE = 0o140000
-const on_loop_error = (state, client) => () => close_client(state, client)
+const READ_EVENTS = 1 | 8 | 16 | 0x2000
+const WRITE_EVENTS = 4 | 8 | 16 | 0x2000
+const SEND_CHUNK = 65536
+const SEND_TIMEOUT_MS = 50
+const is_timeout = (error) =>
+  error?.name === 'TimeoutError' || error?.name === 'TimedOut' || error?.code === 'ETIMEDOUT'
+const is_would_block = (error) =>
+  is_timeout(error) || error?.code === 'EAGAIN' || error?.code === 'WouldBlock' || error?.code === 'Busy' ||
+  error?.errno === 11
+const is_abort = (error) => error?.name === 'AbortError' || error?.code === 'ABORT_ERR'
+const bytes_of = (data) => {
+  if (data === null || data === undefined) return new Uint8Array(0)
+  if (typeof data.retain === 'function') return data.retain()
+  if (data instanceof Uint8Array) return data.slice()
+  return new Uint8Array(data)
+}
+const close_received_fd = (fd) => {
+  if (!Number.isInteger(fd) || fd < 0) return
+  try {
+    const result = closeFd(fd)
+    if (result && typeof result.catch === 'function') result.catch(noop)
+  } catch (error) {
+    noop()
+  }
+}
 const ensure_dir = async (path) => {
   const cut = path.lastIndexOf('/')
   const dir = cut <= 0 ? '' : path.slice(0, cut)
   if (dir === '' || dir === '/') return
-  await mkdir(dir).catch(noop)
-  await chmod(dir, 0o700).catch(noop)
+  await attempt(() => mkdir(dir)).catch(noop)
+  await attempt(() => chmod(dir, 0o700)).catch(noop)
 }
-const close_client = async (state, client) => {
-  if (client.closing && client.closed) return
+const mark_closing = (state, client) => {
+  if (client.closed || client.closing) return null
   client.closing = true
-  if (client.closed) return
-  client.closed = true
-  state.clients.delete(client.fd)
-  await client.connection.close().catch(noop)
-  if (typeof state.on_close === 'function') await Promise.resolve().then(() => state.on_close(client)).catch(noop)
+  client.woken = true
+  if (client.wait_controller !== null) {
+    const controller = client.wait_controller
+    client.wait_controller = null
+    controller.abort()
+  }
+  return null
 }
-const drain_client = async (state, client) => {
-  while (!client.closed && !client.closing && client.queue.length > 0) {
+const flush_client = async (state, client) => {
+  client.write_blocked = false
+  while (!client.closed && !client.closing && client.queue.length > 0 && state.active) {
     const head = client.queue[0]
-    const written = await client.connection.send(head).catch(the_error)
-    if (written instanceof Error) return close_client(state, client)
-    if (written === null || written === undefined) {
-      if ((await wait_ready(state.ops, client.connection.fd, POLL_WRITE)) === 0) await sleep(WAIT_MS)
-      continue
+    const chunk = head.length > SEND_CHUNK ? head.subarray(0, SEND_CHUNK) : head
+    const sent = await attempt(() => client.socket.sendmsg(chunk, [], { timeout: SEND_TIMEOUT_MS }))
+    if (sent instanceof Error) {
+      if (is_would_block(sent)) {
+        client.write_blocked = true
+        return
+      }
+      mark_closing(state, client)
+      return
     }
-    const count = Number(written)
-    if (!Number.isFinite(count) || count <= 0) return close_client(state, client)
+    const count = Number(sent)
+    if (!Number.isFinite(count) || count <= 0) {
+      client.write_blocked = true
+      return
+    }
     if (count >= head.length) {
       client.queue.shift()
       client.queued -= head.length
@@ -44,28 +78,6 @@ const drain_client = async (state, client) => {
     client.queue[0] = head.subarray(count)
     client.queued -= count
   }
-  return null
-}
-const schedule_drain = (state, client) => {
-  if (client.draining !== null) return
-  client.draining = drain_client(state, client).catch(the_error).then(() => {
-    client.draining = null
-    if (!client.closed && client.queue.length > 0) schedule_drain(state, client)
-  })
-}
-export const send_to_client = (state, client, message, payload = null) => {
-  if (client.closed || client.closing) return new Error('tray ipc: client is closed')
-  const bytes = encode_frame(message, payload)
-  if (bytes instanceof Error) return bytes
-  if (client.queued + bytes.length > state.max_queue_bytes) {
-    schedule_drain(state, client)
-    close_client(state, client).catch(noop)
-    return new Error('tray ipc: client outbound queue overflowed')
-  }
-  client.queue.push(bytes)
-  client.queued += bytes.length
-  schedule_drain(state, client)
-  return null
 }
 const send_result = async (state, client, result) => {
   if (result === null || result === undefined) return
@@ -86,77 +98,150 @@ const send_result = async (state, client, result) => {
     send_to_client(state, client, entry.message ?? entry, entry.payload ?? null)
   }
 }
+export const send_to_client = (state, client, message, payload = null) => {
+  if (client.closed || client.closing) return new Error('tray ipc: client is closed')
+  const bytes = encode_frame(message, payload)
+  if (bytes instanceof Error) return bytes
+  if (client.queued + bytes.length > state.max_queue_bytes) {
+    mark_closing(state, client)
+    return new Error('tray ipc: client outbound queue overflowed')
+  }
+  client.queue.push(bytes)
+  client.queued += bytes.length
+  client.woken = true
+  if (client.wait_controller !== null) {
+    const controller = client.wait_controller
+    client.wait_controller = null
+    controller.abort()
+  }
+  return null
+}
+const handle_bytes = async (state, client, bytes) => {
+  if (bytes.length === 0) return
+  const decoded = client.decoder.push(bytes)
+  if (decoded.error !== null) {
+    send_to_client(state, client, { v: 1, type: 'error', message: decoded.error.message })
+    mark_closing(state, client)
+    return
+  }
+  for (const frame of decoded.frames) {
+    const result = await Promise.resolve().then(() => state.on_message(client, frame)).catch(the_error)
+    await send_result(state, client, result)
+    if (client.closing || client.closed) return
+  }
+}
+const read_client = async (state, client, revents) => {
+  const outcome = await attempt(() => client.socket.recvmsg({ timeout: 0 }))
+  if (!state.active || client.closed || client.closing) return
+  if (outcome instanceof Error) {
+    if (is_timeout(outcome) || is_abort(outcome)) return
+    mark_closing(state, client)
+    return
+  }
+  if (outcome === null || outcome === undefined) {
+    if ((revents & (8 | 16 | 0x2000)) !== 0) mark_closing(state, client)
+    return
+  }
+  const fds = Array.isArray(outcome.fds) ? outcome.fds : []
+  for (const fd of fds) close_received_fd(fd)
+  const bytes = bytes_of(outcome.data)
+  if (bytes.length === 0) return
+  await handle_bytes(state, client, bytes)
+}
+const wait_client = async (state, client) => {
+  const controller = new AbortController()
+  client.wait_controller = controller
+  if (client.woken || client.closing || client.queue.length > 0) {
+    client.woken = false
+    if (client.wait_controller === controller) client.wait_controller = null
+    controller.abort()
+    return true
+  }
+  const events = READ_EVENTS | (client.write_blocked ? WRITE_EVENTS : 0)
+  const ready = await attempt(() =>
+    waitAny([{ fd: client.fd, events }], { signal: controller.signal })
+  )
+  if (client.wait_controller === controller) client.wait_controller = null
+  if (!state.active || client.closed || client.closing) return false
+  if (ready instanceof Error) {
+    if (is_abort(ready)) return true
+    mark_closing(state, client)
+    return false
+  }
+  if (ready.length === 0) return true
+  const revents = ready[0].events ?? 0
+  if ((revents & (8 | 16 | 0x2000)) !== 0) client.write_blocked = false
+  if ((revents & READ_EVENTS) !== 0) await read_client(state, client, revents)
+  return true
+}
 const client_loop = async (state, client) => {
   while (state.active && !client.closed && !client.closing) {
-    if ((await wait_ready(state.ops, client.connection.fd, POLL_READ)) === 0) {
-      await sleep(WAIT_MS)
-      continue
-    }
-    const chunk = await client.connection.recv(READ_MAX).catch(the_error)
-    if (chunk instanceof Error) break
-    if (chunk === null || chunk === undefined) {
-      await sleep(WAIT_MS)
-      continue
-    }
-    const bytes = chunk instanceof Uint8Array ? chunk : new Uint8Array(0)
-    if (bytes.length === 0) break
-    const decoded = client.decoder.push(bytes)
-    if (decoded.error !== null) {
-      send_to_client(state, client, { v: 1, type: 'error', message: decoded.error.message })
-      break
-    }
-    for (const frame of decoded.frames) {
-      const result = await Promise.resolve().then(() => state.on_message(client, frame)).catch(the_error)
-      await send_result(state, client, result)
+    if (client.woken || client.queue.length > 0 || client.write_blocked) {
+      client.woken = false
+      await flush_client(state, client)
       if (client.closing || client.closed) break
     }
+    if (!state.active || client.closed || client.closing) break
+    if (!await wait_client(state, client)) break
   }
-  await close_client(state, client)
+  if (client.closed) return
+  client.closed = true
+  client.closing = true
+  state.clients.delete(client.fd)
+  if (!client.socket.closed) await attempt(() => client.socket.close()).catch(noop)
+  if (typeof state.on_close === 'function') {
+    await Promise.resolve().then(() => state.on_close(client)).catch(noop)
+  }
 }
 const accept_loop = async (state) => {
   while (state.active) {
-    const accepted = await state.ops.accept(state.fd).catch(the_error)
-    if (accepted instanceof Error) break
-    if (accepted === null || accepted === undefined) {
-      await sleep(WAIT_MS)
-      continue
+    const ready = await attempt(() =>
+      waitAny([{ fd: state.listener.fd, events: READ_EVENTS }], { signal: state.stop.signal })
+    )
+    if (!state.active) break
+    if (ready instanceof Error) {
+      if (is_abort(ready)) continue
+      break
     }
-    if (state.clients.size >= state.max_clients) {
-      await state.ops.close(accepted).catch(noop)
-      continue
+    if (ready.length === 0) continue
+    while (state.active && state.clients.size < state.max_clients) {
+      const socket = await attempt(() => state.listener.accept({ timeout: 0 }))
+      if (socket instanceof Error || socket === null || socket === undefined) break
+      const client = {
+        id: state.next_client,
+        fd: socket.fd,
+        socket,
+        decoder: create_frame_decoder(),
+        queue: [],
+        queued: 0,
+        closing: false,
+        closed: false,
+        woken: false,
+        write_blocked: false,
+        wait_controller: null,
+        context: {},
+      }
+      state.next_client += 1
+      state.clients.set(socket.fd, client)
+      if (typeof state.on_client === 'function') {
+        await Promise.resolve().then(() => state.on_client(client)).catch(noop)
+      }
+      const task = client_loop(state, client).catch(the_error)
+      state.tasks.add(task)
+      task.finally(() => state.tasks.delete(task))
     }
-    if (typeof state.ops.set_nonblock === 'function') await state.ops.set_nonblock(accepted).catch(noop)
-    const client = {
-      id: state.next_client,
-      fd: accepted,
-      connection: make_real_connection(state.ops, accepted),
-      decoder: create_frame_decoder(),
-      queue: [],
-      queued: 0,
-      draining: null,
-      closing: false,
-      closed: false,
-      context: {},
-    }
-    state.next_client += 1
-    state.clients.set(accepted, client)
-    if (typeof state.on_client === 'function') await Promise.resolve().then(() => state.on_client(client)).catch(noop)
-    client_loop(state, client).catch(on_loop_error(state, client))
   }
 }
 const denied = (error) =>
-  error?.errno === ERRNO.EACCES || error?.errno === ERRNO.EPERM || error?.code === 'EACCES' || error?.code === 'EPERM'
+  error?.errno === 13 || error?.errno === 1 || error?.code === 'EACCES' || error?.code === 'EPERM'
 const existing_control = async (path) => {
-  const info = await stat(path).catch(the_null)
-  if (info === null || info === undefined) return 'absent'
+  const info = await attempt(() => stat(path))
+  if (info === null || info === undefined || info instanceof Error) return 'absent'
   if ((Number(info.mode ?? 0) & SOCKET_TYPE_MASK) !== SOCKET_TYPE) return 'occupied'
-  const connected = await Promise.resolve().then(() => connect_unix(path)).catch(the_error)
+  const connected = await attempt(() => unix.connect({ path }))
   if (connected instanceof Error) return denied(connected) ? 'live' : 'stale'
-  if (typeof connected === 'number' && connected >= 0) {
-    await close_unix(connected).catch(noop)
-    return 'live'
-  }
-  return 'stale'
+  await attempt(() => connected.close())
+  return 'live'
 }
 const clear_existing = async (path) => {
   const existing = await existing_control(path)
@@ -167,14 +252,15 @@ const clear_existing = async (path) => {
   if (existing === 'occupied') {
     return Object.assign(new Error(`tray ipc: ${path} exists and is not a socket`), { code: 'socket-path-occupied' })
   }
-  await remove(path).catch(noop)
+  await attempt(() => remove(path)).catch(noop)
   return null
 }
-const bind_listener = async (ops, options) => {
+const bind_listener = async (options) => {
   if (Number.isInteger(options.fd) && options.fd >= 0) {
-    if (typeof ops.set_nonblock === 'function') await ops.set_nonblock(options.fd).catch(noop)
-    if (options.path) await chmod(options.path, 0o600).catch(noop)
-    return { ok: true, fd: options.fd, standalone: false }
+    const adopted = await attempt(() => unix.listen({ fd: options.fd }, { backlog: options.backlog ?? 16 }))
+    if (adopted instanceof Error) return adopted
+    if (options.path) await attempt(() => chmod(options.path, 0o600)).catch(noop)
+    return { ok: true, listener: adopted, standalone: false }
   }
   if (typeof options.path !== 'string' || options.path === '') {
     return new Error('tray ipc: control socket path or inherited fd is required')
@@ -182,50 +268,57 @@ const bind_listener = async (ops, options) => {
   await ensure_dir(options.path)
   const conflict = await clear_existing(options.path)
   if (conflict instanceof Error) return conflict
-  const bound = await Promise.resolve().then(() =>
-    ops.listen_unix({ path: options.path, mode: 0o600, backlog: options.backlog ?? 16 })
-  ).catch(the_error)
+  const bound = await attempt(() =>
+    unix.listen({ path: options.path }, { mode: 0o600, backlog: options.backlog ?? 16 })
+  )
   if (bound instanceof Error) return bound
-  if (!Number.isInteger(bound?.fd) || bound.fd < 0) return new Error('tray ipc: listen did not return a socket')
-  await chmod(options.path, 0o600).catch(noop)
-  return { ok: true, fd: bound.fd, standalone: true }
+  await attempt(() => chmod(options.path, 0o600)).catch(noop)
+  return { ok: true, listener: bound, standalone: true }
 }
 export const create_ipc_server = async (options = {}) => {
-  const ops = options.ops ?? await load_backend().catch(the_error)
-  if (ops instanceof Error) return ops
-  const bound = await bind_listener(ops, options)
+  const bound = await bind_listener(options)
   if (bound instanceof Error) return bound
   const state = {
-    ops,
-    fd: bound.fd,
+    listener: bound.listener,
+    fd: bound.listener.fd,
     path: typeof options.path === 'string' && options.path !== '' ? options.path : null,
     standalone: bound.standalone,
     active: true,
     closed: false,
     clients: new Map(),
+    tasks: new Set(),
     next_client: 1,
     max_clients: Number.isInteger(options.max_clients) ? options.max_clients : MAX_CLIENTS,
     max_queue_bytes: Number.isInteger(options.max_queue_bytes) ? options.max_queue_bytes : DEFAULT_QUEUE,
     on_message: typeof options.on_message === 'function' ? options.on_message : noop,
     on_client: typeof options.on_client === 'function' ? options.on_client : null,
     on_close: typeof options.on_close === 'function' ? options.on_close : null,
-    loop: null,
+    stop: new AbortController(),
+    accept_task: null,
   }
-  state.loop = accept_loop(state).catch(the_error)
+  state.wake = () => {}
+  state.accept_task = accept_loop(state).catch(the_error)
   const close = async () => {
     if (state.closed) return true
     state.closed = true
     state.active = false
-    await Promise.race([state.loop, sleep(WAIT_MS * 4 + 50)])
-    for (const client of [...state.clients.values()]) await close_client(state, client)
-    await state.ops.close(state.fd).catch(noop)
-    if (state.standalone && state.path !== null) await remove(state.path).catch(noop)
+    state.stop.abort()
+    for (const client of state.clients.values()) mark_closing(state, client)
+    await attempt(() => state.accept_task)
+    await Promise.allSettled([...state.tasks])
+    for (const client of [...state.clients.values()]) {
+      client.closed = true
+      if (!client.socket.closed) await attempt(() => client.socket.close()).catch(noop)
+      state.clients.delete(client.fd)
+    }
+    await attempt(() => state.listener.close()).catch(noop)
+    if (state.standalone && state.path !== null) await attempt(() => remove(state.path)).catch(noop)
     return true
   }
   return {
-    fd: bound.fd,
+    fd: state.fd,
     path: state.path,
-    standalone: bound.standalone,
+    standalone: state.standalone,
     state,
     get closed() {
       return state.closed

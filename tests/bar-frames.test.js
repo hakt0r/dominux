@@ -189,6 +189,8 @@ await test('the active loop polls faster than the 30 Hz history sample', () => {
   assert.equal(pacing_ms(false, 50, 20), 30, 'work inside the interval shortens the sleep')
 })
 
+
+
 await test('the bar ring is deeper than the popup ring', () => {
   assert.equal(RING_DEFAULT, 2, 'the popup keeps its two-slot ring')
   assert.equal(BAR_RING, 4, 'the bar buffers four frames')

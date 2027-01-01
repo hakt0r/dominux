@@ -10,7 +10,6 @@ import { create_pairer } from './pairing.js'
 import { element_of, ICON_GLYPH, menu_of } from './menu.js'
 const TITLE = 'Bluetooth'
 const INTERVAL = 1000
-const PUMP_MS = 2000
 const RECONNECT_MS = 5000
 const AGENT_RETRY_MS = 1000
 const AGENT_RETRY_MAX_MS = 10000
@@ -62,8 +61,6 @@ export const create_bt = (options = {}) => {
   let context = ''
   let known_open = false
   let dirty = false
-  let pumping = false
-  let pump_pending = null
   let updated_at = null
   let running = null
   let queued = null
@@ -92,53 +89,14 @@ export const create_bt = (options = {}) => {
     dialog = { ...prompt, source: 'agent' }
     mark_dirty()
   }
-  const pump_loop = () => {
-    if (!owns_bus) return false
-    if (pumping) return true
-    if (bus === null || bus.connected === false) return false
-    pumping = true
-    let instant = 0
-    const tick = async () => {
-      if (bus === null || bus.connected === false) {
-        pumping = false
-        return
-      }
-      const at = Date.now()
-      const count = await bus.pump({ timeout: PUMP_MS }).catch(() => 0)
-      if (pumping === false) return
-      if (bus === null || bus.connected === false) {
-        pumping = false
-        return
-      }
-      if (count === 0 && Date.now() - at < 1) {
-        instant += 1
-        if (instant >= 2) {
-          pumping = false
-          return
-        }
-      } else {
-        instant = 0
-      }
-      if (pumping) Promise.resolve().then(tick).catch(noop)
-    }
-    Promise.resolve().then(tick).catch(noop)
-    return true
-  }
   const pump_bus = () => {
-    if (pump_loop()) return
-    if (bus === null || pump_pending !== null) return
+    if (bus === null || typeof bus.pump !== 'function') return
     if (owns_bus && bus.connected === false) return
-    let task
     try {
-      task = Promise.resolve(bus.pump())
+      Promise.resolve(bus.pump()).catch(noop)
     } catch {
-      return
+      noop()
     }
-    pump_pending = task
-    const clear = () => {
-      if (pump_pending === task) pump_pending = null
-    }
-    task.then(clear, clear)
   }
   const set_error = (detail) => {
     if (last_error === detail) return false
@@ -200,7 +158,6 @@ export const create_bt = (options = {}) => {
     if (last_error !== '') set_error('')
     else signal.notify()
     kick_agent(now)
-    pump_loop()
     // Let immediate/builtin replies settle without ever awaiting the agent
     // registration or a slow system bus on the refresh path.
     await drain_microtasks(8)

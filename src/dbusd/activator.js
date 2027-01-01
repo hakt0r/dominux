@@ -1,3 +1,4 @@
+import { waitAny } from 'rt:os'
 import { spawn_activated } from '../backend/sock.js'
 import { connect_control } from '../service/control.js'
 import { CATALOG } from '../../tools/service/catalog/index.js'
@@ -5,7 +6,6 @@ import { DRIVER_NAME, ERROR_NAMES } from './errors.js'
 import { DEFAULT_ACTIVATION_TIMEOUT_MS } from './limits.js'
 import { attempt, attempt_or, noop } from '../async.js'
 import { positive_int } from './util.js'
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 const failure = (dbusName, message, extra = {}) => Object.assign(new Error(message), { dbusName }, extra)
 const catalog_unit_for = (name, scope) => {
   const found = CATALOG.find((entry) =>
@@ -70,11 +70,8 @@ export const create_activator = (options = {}) => {
   const has_owner = options.has_owner ?? (() => false)
   const in_flight = new Map()
   const default_wait = async (name, limit_ms) => {
-    const deadline = clock() + limit_ms
-    while (clock() < deadline) {
-      if (has_owner(name)) return true
-      await sleep(10)
-    }
+    if (has_owner(name)) return true
+    if (limit_ms > 0) await attempt(() => waitAny([], { timeout: Math.max(1, Math.ceil(limit_ms)) }))
     return has_owner(name)
   }
   const wait_for_name = options.wait_for_name ?? default_wait
@@ -127,8 +124,9 @@ export const create_activator = (options = {}) => {
     if (!Array.isArray(entry.argv) || entry.argv.length === 0) {
       return failure(ERROR_NAMES.SpawnExecFailed, `service ${entry.name} has no Exec argv`)
     }
+    const spawn_options = { ...(options.spawn_options ?? {}), piped: false }
     const child = await attempt(() =>
-      spawn({ argv: entry.argv, env: service_env(entry), cwd: '' }, options.spawn_options ?? {})
+      spawn({ argv: entry.argv, env: service_env(entry), cwd: '' }, spawn_options)
     )
     if (child instanceof Error || child === null || child === undefined) {
       return exec_error(child instanceof Error ? child : new Error('spawn returned no child'))

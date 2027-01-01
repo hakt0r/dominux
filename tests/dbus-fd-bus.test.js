@@ -11,8 +11,12 @@ const create_link = (on_send) => {
   const sent = []
   const sentFds = []
   const closedFds = []
+  const waiters = new Set()
   let closed = false
   let serial = 100
+  const wake = () => {
+    for (const finish of [...waiters]) finish(true)
+  }
   const reply = (incoming, options = {}) => {
     serial += 1
     const bytes = build_message({
@@ -42,14 +46,29 @@ const create_link = (on_send) => {
       if (response !== null && response !== undefined) {
         inbox.push(response.bytes)
         if (response.fds.length > 0) fdsQueue.push(...response.fds)
+        wake()
       }
       return undefined
     },
     async pump_readable() {
       return inbox.length > 0
     },
-    async wait_readable() {
-      return inbox.length > 0 || closed
+    wait_readable(timeout) {
+      if (inbox.length > 0 || closed) return Promise.resolve(true)
+      if (timeout !== undefined && timeout !== null && !(Number(timeout) > 0)) return Promise.resolve(false)
+      return new Promise((resolve) => {
+        let settled = false
+        let timer = null
+        const finish = (value) => {
+          if (settled) return
+          settled = true
+          if (timer !== null) clearTimeout(timer)
+          waiters.delete(finish)
+          resolve(value)
+        }
+        waiters.add(finish)
+        if (timeout !== undefined && timeout !== null) timer = setTimeout(() => finish(inbox.length > 0 || closed), timeout)
+      })
     },
     take() {
       return inbox.length > 0 ? inbox.shift() : new Uint8Array(0)
@@ -63,9 +82,11 @@ const create_link = (on_send) => {
     push(bytes, fds = []) {
       inbox.push(bytes)
       if (fds.length > 0) fdsQueue.push(...fds)
+      wake()
     },
     async close() {
       closed = true
+      wake()
     },
     close_fd(fd) {
       closedFds.push(fd)

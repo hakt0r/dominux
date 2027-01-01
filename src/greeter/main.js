@@ -11,7 +11,6 @@ import { default_sleep, exists, open_surface, socket_of_display, wait_for_socket
 import { load_users } from './users.js'
 import { as_false, the_error, the_null } from '../async.js'
 import { KEYRING_SECRET_ENV, write_secret } from '../../tools/session/keyring.js'
-const POLL_MS = 1
 const load_auth = () => import('rt:auth').catch(the_null)
 const available_of = (auth) => Promise.resolve().then(() => auth?.available?.()).catch(as_false)
 const scale_of = async (value) => {
@@ -48,7 +47,7 @@ const click_delta = (layout, message) => {
   if (layout === null || Number(message.button ?? 1) !== 1) return 0
   return session_click(layout, Number(message.x) || 0, Number(message.y) || 0)
 }
-export const run_loop = async ({ surface, model, auth, draw, sleep = default_sleep, layout = null }) => {
+export const run_loop = async ({ surface, model, auth, draw, layout = null }) => {
   await draw()
   for (;;) {
     if (typeof surface.alive === 'function' && surface.alive() !== true) {
@@ -56,7 +55,8 @@ export const run_loop = async ({ surface, model, auth, draw, sleep = default_sle
     }
     const messages = await surface.pump()
     if (messages.length === 0) {
-      await sleep(POLL_MS)
+      if (typeof surface.wait !== 'function') throw new Error('the greeter surface cannot wait for X events')
+      await surface.wait()
       continue
     }
     for (const message of messages) {
@@ -139,7 +139,7 @@ export const run_greeter = async ({
   const draw = async () => {
     if (await surface.present(painter.paint(model)) !== true) throw new Error('the X server rejected the greeter frame')
   }
-  const result = await run_loop({ surface, model, auth: runtime, draw, sleep, layout: painter.layout }).catch(
+  const result = await run_loop({ surface, model, auth: runtime, draw, layout: painter.layout }).catch(
     the_error,
   )
   if (result instanceof Error) {

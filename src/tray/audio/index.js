@@ -32,6 +32,8 @@ const matches_patch = (state, patch) => {
   }
   return true
 }
+const empty_snapshot = (state) =>
+  state.sink === '' && state.source === '' && state.devices.length === 0 && state.nodes.length === 0
 const deferred = () => {
   let resolve = noop
   const promise = new Promise((done) => {
@@ -175,9 +177,11 @@ export const create_audio = ({
         failure = raw.message
         offline = true
       } else if (raw !== null && raw !== undefined) {
-        state = apply_overlays(normalize_state(raw), true)
+        const next = normalize_state(raw)
+        state = apply_overlays(next, true)
         failure = ''
         offline = false
+        if (empty_snapshot(next)) dirty = true
       }
     }
     adopt_levels(await read_levels())

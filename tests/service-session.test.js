@@ -11,6 +11,8 @@ import { is_socket_stat } from '../src/service/activation.js'
 
 const WORKER = new URL('./fixtures/service/activation-worker.js', import.meta.url).pathname
 const SHIM = new URL('../native/libdominux.so', import.meta.url).pathname
+const EXE_MODULES = `${execPath().replace(/\/[^/]*$/, '')}/modules`
+const FULL_MODULES = await stat(EXE_MODULES).catch(() => null) === null ? {} : { JSREX_MODULES: EXE_MODULES }
 const temp_dir = (label) => `/tmp/dom-sess-${label}-${Date.now()}-${Math.floor(Math.random() * 1000)}`
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
@@ -75,7 +77,7 @@ await test('the session supervisor hands activation fds to builtin workers and s
     }
     const supervisor = supervisor_for({
       prepared,
-      child_env: { set: {}, unset: ['WAYLAND_DISPLAY'] },
+      child_env: { set: { ...FULL_MODULES }, unset: ['WAYLAND_DISPLAY'] },
       wm_env: { set: {}, unset: [] },
       bar_env: { set: {}, unset: [] },
       server_child: null,

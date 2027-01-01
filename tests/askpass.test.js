@@ -1,12 +1,15 @@
 // askpass — the ask file parser, the prompt state machine and datagram framing.
 
 import { assert, test } from 'test:runner'
+import { remove } from 'rt:io'
+import { unix } from 'rt:net'
 import {
   apply_key,
   create_askpass,
   create_prompt,
   frame_answer,
   parse_ask_file,
+  send_answer,
   unix_address,
 } from '../src/backend/askpass.js'
 
@@ -156,4 +159,83 @@ await test('a missing socket is logged once and the prompt is dropped', async ()
   assert.equal(askpass.active, false)
   assert.equal(messages.length, 1)
   assert.match(messages[0], /is missing/)
+})
+
+const fake_dgram = (options = {}) => {
+  const calls = []
+  const decoder = new TextDecoder()
+  const dgram = {
+    bind: async (address) => {
+      calls.push(['bind', address])
+      if (options.bind_error) throw options.bind_error
+      return {
+        send: async (data, to) => {
+          calls.push(['send', decoder.decode(data), to])
+          if (options.send_error) throw options.send_error
+          return options.sent ?? data.length
+        },
+        close: async () => calls.push(['close']),
+      }
+    },
+  }
+  return { dgram, calls }
+}
+
+await test('the answer is sent through rt:net unix datagrams', async () => {
+  const { dgram, calls } = fake_dgram()
+  const written = await send_answer('/run/systemd/ask-password/sck', 'secret\n', { dgram })
+  assert.equal(written, 7)
+  assert.equal(calls.length, 3)
+  assert.equal(calls[0][0], 'bind')
+  assert.match(calls[0][1].abstract, /^dominux-askpass-/)
+  assert.deepEqual(calls[1], ['send', 'secret\n', { path: '/run/systemd/ask-password/sck' }])
+  assert.deepEqual(calls[2], ['close'])
+})
+
+await test('a real unix datagram receiver gets the framed answer', async () => {
+  const path = `/tmp/dom-askpass-${Date.now()}-${Math.floor(Math.random() * 1000)}`
+  const receiver = await unix.dgram.bind({ path }, { mode: 0o600 }).catch((error) => error)
+  assert.ok(!(receiver instanceof Error), receiver?.message)
+  try {
+    assert.equal(await send_answer(path, 'secret\n'), 7)
+    const message = await receiver.recv({ timeout: 1000 })
+    assert.ok(message !== null && !(message instanceof Error), message?.message)
+    assert.equal(new TextDecoder().decode(message.data), 'secret\n')
+  } finally {
+    if (!(receiver instanceof Error)) await receiver.close().catch(() => {})
+    await remove(path).catch(() => {})
+  }
+})
+
+await test('datagram send failures keep ask-password error shapes', async () => {
+  const missing = await send_answer('', 'x', { dgram: fake_dgram().dgram })
+  assert.ok(missing instanceof Error)
+  assert.match(missing.message, /socket is missing/)
+
+  const bind_error = Object.assign(new Error('bind failed'), { code: 'EADDRINUSE' })
+  const no_socket = await send_answer('/sck', 'x', { dgram: fake_dgram({ bind_error }).dgram })
+  assert.ok(no_socket instanceof Error)
+  assert.match(no_socket.message, /socket\(AF_UNIX\) failed/)
+
+  const short = await send_answer('/sck', 'answer\n', { dgram: fake_dgram({ sent: 2 }).dgram })
+  assert.ok(short instanceof Error)
+  assert.match(short.message, /send failed with 2/)
+
+  const absent = await send_answer('/sck', 'x', {
+    dgram: fake_dgram({ send_error: Object.assign(new Error('missing'), { code: 'ENOENT' }) }).dgram,
+  })
+  assert.ok(absent instanceof Error)
+  assert.match(absent.message, /connect\(AF_UNIX\) failed/)
+
+  const refused = await send_answer('/sck', 'x', {
+    dgram: fake_dgram({ send_error: Object.assign(new Error('refused'), { errno: 111 }) }).dgram,
+  })
+  assert.ok(refused instanceof Error)
+  assert.match(refused.message, /connect\(AF_UNIX\) failed/)
+
+  const other = await send_answer('/sck', 'x', {
+    dgram: fake_dgram({ send_error: Object.assign(new Error('invalid'), { errno: 22 }) }).dgram,
+  })
+  assert.ok(other instanceof Error)
+  assert.match(other.message, /send failed with -1/)
 })

@@ -1,4 +1,6 @@
 import { assert, test } from 'test:runner'
+import { remove } from 'rt:io'
+import { tcp, unix } from 'rt:net'
 import {
   AUTH_MODES,
   COOKIE_AUTH,
@@ -18,7 +20,6 @@ import {
 } from '../src/mesh/bind.js'
 import { normalize_config, validate_config } from '../src/mesh/config.js'
 import { merge_config } from '../src/config.js'
-import { load_shim } from '../src/backend/shim.js'
 import { run } from '../tools/cli/mesh.js'
 import { prepare_x_adapters } from '../src/mesh/service.js'
 
@@ -301,24 +302,41 @@ await test('mesh config auth policy reaches X connections as cookie or disabled 
   await none.x.close()
 })
 
-await test('native dx_bind_tcp_host binds loopback and returns negative errno errors', async () => {
-  const shim = await load_shim().catch((error) => error)
-  if (shim instanceof Error) return
-  const fd = await shim.socket_tcp()
-  assert.ok(fd >= 0)
-  assert.equal(await shim.bind_tcp_host(fd, '127.0.0.1', 0), 0)
-  await shim.close(fd)
-  const bad = await shim.socket_tcp()
-  assert.ok(bad >= 0)
-  const invalid_host = await shim.bind_tcp_host(bad, 'not a host', 0)
-  assert.ok(invalid_host < 0)
-  const mismatched = await shim.bind_tcp_host(bad, '::1', 0)
-  assert.ok(mismatched < 0)
-  const invalid_port = await shim.bind_tcp_host(bad, '127.0.0.1', 70000)
-  assert.equal(invalid_port, -22)
-  await shim.close(bad)
-  const legacy = await shim.socket_tcp()
-  assert.ok(legacy >= 0)
-  assert.equal(await shim.bind_tcp(legacy, 0), 0)
-  await shim.close(legacy)
+const the_error = (error) => error
+
+await test('mesh listeners bind loopback through rt:net and report bind errors as values', async () => {
+  const listener = await tcp.listen({ host: '127.0.0.1', port: 0, backlog: 8 }).catch(the_error)
+  assert.ok(!(listener instanceof Error), listener?.message)
+  assert.equal(listener.host, '127.0.0.1')
+  assert.ok(listener.port > 0)
+  const client = await tcp.connect({ host: '127.0.0.1', port: listener.port, timeout: 1000 }).catch(the_error)
+  assert.ok(!(client instanceof Error), client?.message)
+  const server = await listener.accept({ timeout: 1000 }).catch(the_error)
+  assert.ok(!(server instanceof Error), server?.message)
+  assert.ok(server !== null && server !== undefined)
+  const peer = await server.peerAddress().catch(the_error)
+  assert.equal(peer.host, '127.0.0.1')
+  assert.ok(peer.port > 0)
+  await server.close()
+  await client.close()
+  await listener.close()
+  assert.equal(listener.closed, true)
+
+  const invalid_host = await tcp.listen({ host: 'not a host', port: 0 }).catch(the_error)
+  assert.ok(invalid_host instanceof Error)
+  const invalid_port = await tcp.listen({ host: '127.0.0.1', port: 70000 }).catch(the_error)
+  assert.ok(invalid_port instanceof Error)
+
+  const path = `/tmp/dominux-mesh-bind-${Date.now()}-${Math.floor(Math.random() * 1000)}.sock`
+  const unix_listener = await unix.listen({ path }, { mode: 0o600, backlog: 8 }).catch(the_error)
+  assert.ok(!(unix_listener instanceof Error), unix_listener?.message)
+  const unix_client = await unix.connect({ path }).catch(the_error)
+  assert.ok(!(unix_client instanceof Error), unix_client?.message)
+  const unix_server = await unix_listener.accept({ timeout: 1000 }).catch(the_error)
+  assert.ok(!(unix_server instanceof Error), unix_server?.message)
+  assert.equal(await unix_server.peerAddress(), null)
+  await unix_server.close()
+  await unix_client.close()
+  await unix_listener.close()
+  await remove(path)
 })

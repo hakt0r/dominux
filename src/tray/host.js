@@ -239,14 +239,16 @@ export const create_host = (
       return null
     }
     mark('model', `${id} ${Date.now() - built}ms`)
+    const key = menu_key(model)
+    if (key === state.key) return id
     const width = logical_width_of(model)
     const document = document_of(model, width, id)
     const written = await state.handle.update(document).catch(as_false)
     if (stale(token) || !written) return null
-    state.key = menu_key(model)
+    state.key = key
     state.size_key = null
     state.rendered += 1
-    keep_warmed(id, { id, key: state.key, document, width: state.width, height: state.height })
+    keep_warmed(id, { id, key, document, width: state.width, height: state.height })
     return id
   }
   const refresh_of = (id) =>
@@ -466,15 +468,29 @@ export const create_host = (
     const needed = typeof registry.needs_refresh === 'function'
       ? registry.needs_refresh(id)
       : can_refresh
-    if (needed instanceof Error) return
+    if (needed instanceof Error || needed !== true || !can_refresh) return
     state.refreshing = true
-    const refreshed = needed === true && can_refresh
-      ? Promise.resolve().then(() => registry.refresh_one(id)).catch(noop)
-      : Promise.resolve(false)
-    refreshed.then(() => serialize(() => refresh_changed(id, token))).catch(noop).then(() => {
-      state.refreshing = false
-    })
+    Promise.resolve().then(() => registry.refresh_one(id)).catch(noop)
+      .then(() => serialize(() => refresh_changed(id, token))).catch(noop)
+      .then(() => {
+        state.refreshing = false
+      })
   }
+  const fd = async () => {
+    const handle = state.handle
+    const reader = handle !== null && typeof handle.fd === 'function'
+      ? handle.fd
+      : typeof popup.fd === 'function'
+      ? popup.fd
+      : null
+    if (reader === null) return -1
+    const value = await Promise.resolve().then(() => reader()).catch(the_error)
+    return value instanceof Error || !Number.isInteger(Number(value)) ? -1 : Number(value)
+  }
+  const wait = (options = {}) =>
+    state.handle !== null && typeof state.handle.wait === 'function'
+      ? state.handle.wait(options)
+      : Promise.resolve(false)
   const poll = async () => {
     if (state.handle === null) {
       if (state.opening === null && warmed.size > 0 && now() - last_warm_check >= WARM_REFRESH_MS) refresh_warmed()
@@ -489,7 +505,6 @@ export const create_host = (
       batch.push(message)
       if (message.type === 'dismiss' || (message.type === 'action' && String(message.action) === DISMISS)) break
     }
-    if (state.handle !== null) refresh_live()
     let last = null
     for (const message of batch) {
       if (state.handle === null) break
@@ -497,6 +512,7 @@ export const create_host = (
       if (dispatched !== null && dispatched !== undefined) await Promise.resolve(dispatched).catch(the_error)
       last = message
     }
+    if (state.handle !== null) refresh_live()
     return last
   }
   const warm = async (id) => {
@@ -555,9 +571,15 @@ export const create_host = (
     get has_handle() {
       return state.handle !== null
     },
+    get busy() {
+      return state.opening !== null || state.target !== null || state.id !== null || state.handle !== null
+    },
     open,
     warm,
     poll,
+    wait,
+    fd,
+    event_fd: fd,
     close,
   }
 }

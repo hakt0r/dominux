@@ -1,3 +1,4 @@
+import { unix } from 'rt:net'
 import { load_shim, read_bytes, write_bytes } from './shim.js'
 import { the_error } from '../async.js'
 import { error_for, IOCTL } from './drm_common.js'
@@ -185,104 +186,157 @@ export const open_lease_card = async (config = {}, open = null) => {
   if (drm instanceof Error) return drm
   return { index: source.index, path: source.path, leased: true, leaseFd: source.fd, drm: { ...drm, leased: true } }
 }
-const close_socket = async (shim, fd) => {
-  if (Number.isInteger(fd) && fd >= 0) await shim.close(fd).catch(the_error)
+const is_timeout = (error) => error?.name === 'TimeoutError' || error?.code === 'ETIMEDOUT'
+const is_abort = (error) => error?.name === 'AbortError' || error?.code === 'ABORT_ERR'
+const net_error = (error) => {
+  if (error instanceof Error) {
+    const code = typeof error.code === 'string' ? error.code : ''
+    if (code === '' || error.message.includes(code)) return error
+    const wrapped = new Error(`${error.message} (${code})`)
+    wrapped.name = error.name
+    wrapped.code = error.code
+    return wrapped
+  }
+  const message = typeof error?.message === 'string' ? error.message : String(error ?? 'unknown error')
+  const wrapped = new Error(message)
+  if (typeof error?.name === 'string') wrapped.name = error.name
+  if (error?.code !== undefined) wrapped.code = error.code
+  return wrapped
 }
-const sleep_ms = (ms) => new Promise((resolve) => setTimeout(resolve, ms)), EAGAIN = 11, EWOULDBLOCK = 11
-const would_block = async (shim) => {
-  if (typeof shim.errno !== 'function') return true
-  const value = await Promise.resolve().then(() => shim.errno()).catch(the_error)
-  return value === EAGAIN || value === EWOULDBLOCK
+const bytes_of = (data) => {
+  if (data === null || data === undefined) return new Uint8Array(0)
+  if (typeof data.retain === 'function') return data.retain()
+  if (data instanceof Uint8Array) return data.slice()
+  return new Uint8Array(data)
 }
-const write_all = async (shim, fd, ptr, length, deadline) => {
+const close_fd = async (sock, adapter, fd) => {
+  if (!Number.isInteger(fd) || fd < 0) return
+  const close = typeof sock.closeFd === 'function'
+    ? sock.closeFd.bind(sock)
+    : typeof adapter?.closeFd === 'function'
+    ? adapter.closeFd.bind(adapter)
+    : null
+  if (close === null) return
+  await Promise.resolve().then(() => close(fd)).catch(the_error)
+}
+const connect_error = (socket, error) => {
+  const normalized = net_error(error)
+  const failure = new Error(`seatd: connect ${socket} failed: ${normalized.message}`)
+  if (normalized.code !== undefined) failure.code = normalized.code
+  return failure
+}
+const send_all = async (sock, bytes, deadline) => {
   let offset = 0
-  while (offset < length) {
-    const at = offset === 0 ? ptr : await shim.ptr_offset(ptr, offset)
-    const sent = await shim.send(fd, at, length - offset)
-    if (sent instanceof Error) return sent
-    if (sent > 0) {
-      offset += sent
-      continue
+  while (offset < bytes.length) {
+    const left = deadline - Date.now()
+    if (left <= 0) return new Error('seatd: send timed out')
+    const sent = await Promise.resolve().then(() =>
+      sock.sendmsg(bytes.subarray(offset), [], { timeout: Math.max(1, Math.ceil(left)) })
+    ).catch(the_error)
+    if (sent instanceof Error) {
+      if (is_timeout(sent)) return new Error('seatd: send timed out')
+      if (is_abort(sent)) return new Error('seatd: connection closed')
+      return new Error(`seatd: send failed: ${net_error(sent).message}`)
     }
-    if (!await would_block(shim)) return new Error('seatd: send failed')
-    if (Date.now() >= deadline) return new Error('seatd: send timed out')
-    await sleep_ms(1)
+    if (!(Number(sent) > 0)) return new Error('seatd: send failed')
+    offset += Number(sent)
   }
   return null
 }
-const recv_line = async (shim, fd, recvPtr, capacity, fdPtr, deadline) => {
+const recv_line = async (sock, adapter, deadline) => {
   const chunks = []
   let total = 0
-  for (;;) {
-    await shim_write(shim, fdPtr, new Uint8Array(4).fill(0xff))
-    const got = await shim.recv_fds(fd, recvPtr, capacity, fdPtr, 1)
-    if (got instanceof Error) return got
-    if (got === 0) return new Error('seatd: connection closed')
-    if (got < 0) {
-      if (!await would_block(shim)) return new Error('seatd: recv failed')
-      if (Date.now() >= deadline) return new Error('seatd: request timed out')
-      await sleep_ms(1)
-      continue
+  let received_fds = []
+  const discard = async () => {
+    for (const fd of received_fds) await close_fd(sock, adapter, fd)
+    received_fds = []
+  }
+  try {
+    for (;;) {
+      const left = deadline - Date.now()
+      if (left <= 0) {
+        await discard()
+        return new Error('seatd: request timed out')
+      }
+      const message = await Promise.resolve().then(() =>
+        sock.recvmsg({ timeout: Math.max(1, Math.ceil(left)) })
+      ).catch(the_error)
+      if (message instanceof Error) {
+        await discard()
+        if (is_timeout(message)) return new Error('seatd: request timed out')
+        if (is_abort(message)) return new Error('seatd: connection closed')
+        return new Error(`seatd: recv failed: ${net_error(message).message}`)
+      }
+      if (message === null || message === undefined) {
+        await discard()
+        return new Error('seatd: connection closed')
+      }
+      const fds = Array.isArray(message.fds) ? message.fds : []
+      if (fds.length > 0) {
+        if (received_fds.length === 0) {
+          received_fds = [fds[0]]
+          for (const extra of fds.slice(1)) await close_fd(sock, adapter, extra)
+        } else {
+          for (const extra of fds) await close_fd(sock, adapter, extra)
+        }
+      }
+      const bytes = bytes_of(message.data)
+      if (bytes.length === 0) {
+        if (received_fds.length === 0) return new Error('seatd: connection closed')
+        continue
+      }
+      chunks.push(bytes)
+      total += bytes.length
+      const all = new Uint8Array(total)
+      let at = 0
+      for (const chunk of chunks) {
+        all.set(chunk, at)
+        at += chunk.length
+      }
+      if (all.includes(0x0a)) return { bytes: all, fds: received_fds }
     }
-    const bytes = await shim_read(shim, recvPtr, got)
-    chunks.push(bytes)
-    total += bytes.length
-    const all = new Uint8Array(total)
-    let at = 0
-    for (const chunk of chunks) {
-      all.set(chunk, at)
-      at += chunk.length
-    }
-    if (all.includes(0x0a)) return { bytes: all, fd: await read_fd(shim, fdPtr) }
+  } catch (error) {
+    await discard()
+    throw error
   }
 }
-const read_fd = async (shim, fdPtr) => {
-  const raw = await shim_read(shim, fdPtr, 4)
-  const value = new DataView(raw.buffer, raw.byteOffset, raw.byteLength).getInt32(0, true)
-  return value >= 0 ? value : LEASE_FD_TOKEN
-}
 const send_lease_request = async (request, options = {}) => {
-  const shim = options.shim ?? await load_shim()
+  const adapter = options.unix ?? unix
   const socket = options.socket ?? SEATD_SOCKET, timeout = options.timeoutMs ?? 1000
   const encoded = encode_lease_frame(request, [])
   if (!encoded.ok) return new Error(encoded.errors[0])
-  const socketFd = await shim.connect_unix(socket).catch(the_error)
-  if (socketFd instanceof Error) return socketFd
-  if (socketFd < 0) return await error_for(shim, `connect ${socket}`)
-  const sendPtr = await shim.alloc(encoded.bytes.length), recvPtr = await shim.alloc(4096), fdPtr = await shim.alloc(4)
+  const connect = typeof options.connect === 'function' ? options.connect : adapter.connect.bind(adapter)
+  const sock = await Promise.resolve().then(() => connect({ path: socket })).catch(the_error)
+  if (sock instanceof Error) return connect_error(socket, sock)
+  if (sock === null || sock === undefined) return new Error(`seatd: connect ${socket} failed`)
   const deadline = Date.now() + timeout
   try {
-    if (typeof shim.set_nonblock === 'function') await shim.set_nonblock(socketFd).catch(the_error)
-    await shim_write(shim, sendPtr, encoded.bytes)
-    const sent = await write_all(shim, socketFd, sendPtr, encoded.bytes.length, deadline)
+    const sent = await send_all(sock, encoded.bytes, deadline)
     if (sent instanceof Error) return sent
-    const line = await recv_line(shim, socketFd, recvPtr, 4096, fdPtr, deadline)
+    const line = await recv_line(sock, adapter, deadline)
     if (line instanceof Error) return line
-    const received = line.fd === LEASE_FD_TOKEN ? [] : [line.fd], decoded = decode_lease_frame(line.bytes, received)
+    const received = line.fds.length > 0 ? [line.fds[0]] : [], decoded = decode_lease_frame(line.bytes, received)
     if (!decoded.ok) {
-      if (received.length > 0) await shim.close(received[0]).catch(the_error)
+      if (received.length > 0) await close_fd(sock, adapter, received[0])
       return new Error(decoded.errors[0])
     }
     if (decoded.message.ok !== true) {
-      if (received.length > 0) await shim.close(received[0]).catch(the_error)
+      if (received.length > 0) await close_fd(sock, adapter, received[0])
       return { ok: false, error: decoded.message.error ?? 'error', message: decoded.message.message ?? '' }
     }
     if (decoded.message.leaseId === undefined) {
-      if (received.length > 0) await shim.close(received[0]).catch(the_error)
+      if (received.length > 0) await close_fd(sock, adapter, received[0])
       return decoded.message
     }
     if (is_object(request) && request.op !== 'lease') {
-      if (received.length > 0) await shim.close(received[0]).catch(the_error)
+      if (received.length > 0) await close_fd(sock, adapter, received[0])
       return { ok: true, leaseId: decoded.message.leaseId, fd: LEASE_FD_TOKEN }
     }
     const fd = lease_fd(decoded.message, decoded.fds)
     if (fd instanceof Error) return fd
     return { ok: true, leaseId: decoded.message.leaseId, fd }
   } finally {
-    await shim.free(fdPtr).catch(the_error)
-    await shim.free(recvPtr).catch(the_error)
-    await shim.free(sendPtr).catch(the_error)
-    await close_socket(shim, socketFd)
+    await Promise.resolve().then(() => sock.close()).catch(the_error)
   }
 }
 export const request_lease = (options = {}) => send_lease_request(lease_request(options), options)

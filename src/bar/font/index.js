@@ -98,4 +98,7 @@ const build_font = (bytes) => {
     cmap,
   })
 }
-export const load_font = (bytes) => attempt_sync(() => build_font(bytes))
+// The font's DataView outlives this call; an arena-backed read view would release
+// its arena on GC, so copy out before the glyph table is read lazily.
+const detach = (bytes) => (typeof bytes?.retain === 'function' ? bytes.retain() : bytes)
+export const load_font = (bytes) => attempt_sync(() => build_font(detach(bytes)))

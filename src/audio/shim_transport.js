@@ -1,256 +1,262 @@
-import { attempt } from '../async.js'
-import { mkdir } from 'rt:io'
+import { attempt, noop } from '../async.js'
+import { chmod, closeFd, mkdir, remove, stat } from 'rt:io'
+import { unix } from 'rt:net'
+import { waitAny } from 'rt:os'
 import { split_segments } from './segments.js'
-import { delay } from './time.js'
-const EAGAIN = 11
-const EINTR = 4
-const POLLIN = 1
-const POLLOUT = 4
-const POLL_EVENTS_BYTES = 8
 const DEFAULT_READ_CHUNK = 65536
-const MAX_ANCILLARY_FDS = 2
-const REQUIRED = [
-  'alloc',
-  'free',
-  'read_bytes',
-  'write_bytes',
-  'socket_unix',
-  'bind_unix',
-  'listen',
-  'accept',
-  'set_nonblock',
-  'recv',
-  'recv_fds',
-  'send',
-  'send_fds',
-  'close',
-  'errno',
-  'strerror',
-]
-const invoke = (shim, name, ...args) => attempt(() => shim[name](...args))
-const errno_detail = async (shim) => {
-  const errno = await invoke(shim, 'errno')
-  if (typeof errno !== 'number' || errno < 0) return 'unknown error'
-  const text = await invoke(shim, 'strerror', errno)
-  return text instanceof Error ? `errno ${errno}` : String(text)
+const DEFAULT_BACKLOG = 64
+const SEND_CHUNK = 65536
+const SEND_TIMEOUT_MS = 5
+const READ_EVENTS = 1 | 8 | 16 | 0x2000
+const WRITE_EVENTS = 4 | 8 | 16 | 0x2000
+const SOCKET_TYPE_MASK = 0o170000
+const SOCKET_TYPE = 0o140000
+const is_timeout = (error) =>
+  error?.name === 'TimeoutError' || error?.name === 'TimedOut' || error?.code === 'ETIMEDOUT'
+const is_ready_error = (error) =>
+  is_timeout(error) || error?.code === 'EAGAIN' || error?.code === 'WouldBlock' || error?.code === 'Busy' ||
+  error?.errno === 11
+const denied = (error) =>
+  error?.errno === 13 || error?.errno === 1 || error?.code === 'EACCES' || error?.code === 'EPERM'
+const bytes_of = (data) => {
+  if (data === null || data === undefined) return new Uint8Array(0)
+  if (typeof data.retain === 'function') return data.retain()
+  if (data instanceof Uint8Array) return data.slice()
+  return new Uint8Array(data)
 }
-const alloc_pointers = async (shim, pointers, count) => {
-  for (let index = 0; index < count; index += 1) {
-    const pointer = await invoke(shim, 'alloc', 4)
-    if (pointer instanceof Error) return pointer
-    pointers.push(pointer)
+const load_optional_shim = async (explicit) => {
+  if (explicit instanceof Error) return explicit
+  if (explicit !== undefined) return explicit
+  const module = await attempt(() => import('../backend/shim.js'))
+  if (module instanceof Error) return null
+  const loaded = await attempt(() => module.load_shim())
+  return loaded instanceof Error ? null : loaded
+}
+const clear_path = async (path, label) => {
+  const info = await attempt(() => stat(path))
+  if (info === null || info === undefined || info instanceof Error) return null
+  if ((Number(info.mode ?? 0) & SOCKET_TYPE_MASK) !== SOCKET_TYPE) {
+    return new Error(`audio: ${label} path ${path} exists and is not a socket`)
   }
+  const probe = await attempt(() => unix.connect({ path }))
+  if (!(probe instanceof Error)) {
+    await attempt(() => probe.close())
+    return new Error(`audio: ${label} path ${path} is owned by another process`)
+  }
+  if (denied(probe)) return new Error(`audio: ${label} path ${path} is owned by another process`)
+  await attempt(() => remove(path)).catch(noop)
   return null
 }
-const free_pointers = async (shim, pointers) => {
-  for (const pointer of pointers) await invoke(shim, 'free', pointer)
-}
 export const create_shim_transport = async (options = {}) => {
-  const module = options.shim ?? await attempt(() => import('../backend/shim.js'))
-  if (module instanceof Error) return module
-  const shim = options.shim !== undefined ? options.shim : await attempt(() => module.load_shim())
+  if (options.shim instanceof Error) return options.shim
+  const shim = await load_optional_shim(options.shim)
   if (shim instanceof Error) return shim
-  const missing = REQUIRED.filter((name) => typeof shim[name] !== 'function')
-  if (missing.length > 0) return new Error(`audio: shim transport missing ${missing.join(', ')}`)
   const listeners = new Map()
+  const handles = new Map()
   let next_id = 1
-  const peer_uid_of = async (fd) => {
-    if (typeof shim.peer_cred !== 'function') return null
-    const pointers = []
-    const allocated = await alloc_pointers(shim, pointers, 3)
-    const rc = allocated instanceof Error
-      ? allocated
-      : await invoke(shim, 'peer_cred', fd, pointers[0], pointers[1], pointers[2])
-    const bytes = rc instanceof Error || rc < 0 ? null : await invoke(shim, 'read_bytes', pointers[1], 4)
-    await free_pointers(shim, pointers)
-    if (bytes === null || bytes instanceof Error) return null
-    return new DataView(bytes.buffer, bytes.byteOffset, 4).getUint32(0, true)
-  }
-  const listen = async (name, listen_options = {}) => {
-    const existing = listeners.get(name)
-    if (existing !== undefined && !existing.closed) return existing.id
-    if (Number.isInteger(listen_options.fd) && listen_options.fd >= 0) {
-      const fd = listen_options.fd
-      listeners.set(name, { id: `${name}:${fd}`, name, fd, owned: false, closed: false })
-      await invoke(shim, 'set_nonblock', fd)
-      return `${name}:${fd}`
-    }
-    if (typeof listen_options.path !== 'string' || listen_options.path === '') {
-      return new Error(`audio: listener ${name} has neither fd nor path`)
-    }
-    const fd = await invoke(shim, 'socket_unix')
-    if (fd instanceof Error) return fd
-    if (fd < 0) return new Error(`audio: socket(UNIX) failed: ${await errno_detail(shim)}`)
-    const cut = listen_options.path.lastIndexOf('/')
-    if (cut > 0) await attempt(() => mkdir(listen_options.path.slice(0, cut)))
-    const bound = await invoke(shim, 'bind_unix', fd, listen_options.path, listen_options.mode ?? 0o600)
-    if (bound instanceof Error || bound < 0) {
-      await invoke(shim, 'close', fd)
-      return new Error(`audio: bind ${listen_options.path} failed: ${await errno_detail(shim)}`)
-    }
-    const listening = await invoke(shim, 'listen', fd, listen_options.backlog ?? 64)
-    if (listening instanceof Error || listening < 0) {
-      await invoke(shim, 'close', fd)
-      return new Error(`audio: listen ${listen_options.path} failed: ${await errno_detail(shim)}`)
-    }
-    await invoke(shim, 'set_nonblock', fd)
-    const id = `${name}:${fd}`
-    listeners.set(name, { id, name, fd, owned: true, closed: false })
-    return id
-  }
   const listener_by_id = (id) => {
     for (const listener of listeners.values()) if (listener.id === id) return listener
     return null
   }
+  const listen = async (name, listen_options = {}) => {
+    const existing = listeners.get(name)
+    if (existing !== undefined && !existing.closed) return existing.id
+    const backlog = listen_options.backlog ?? DEFAULT_BACKLOG
+    const mode = listen_options.mode ?? 0o600
+    let handle = null
+    let path = listen_options.path ?? null
+    if (Number.isInteger(listen_options.fd) && listen_options.fd >= 0) {
+      handle = await attempt(() => unix.listen({ fd: listen_options.fd }, { backlog }))
+      if (handle instanceof Error) return handle
+    } else {
+      if (typeof path !== 'string' || path === '') {
+        return new Error(`audio: listener ${name} has neither fd nor path`)
+      }
+      const cut = path.lastIndexOf('/')
+      if (cut > 0) await attempt(() => mkdir(path.slice(0, cut)))
+      const conflict = await clear_path(path, name)
+      if (conflict instanceof Error) return conflict
+      handle = await attempt(() => unix.listen({ path }, { mode, backlog }))
+      if (handle instanceof Error) return handle
+      await attempt(() => chmod(path, mode)).catch(noop)
+    }
+    const id = `${name}:${handle.id}`
+    listeners.set(name, { id, name, handle, fd: handle.fd, path, owned: true, closed: false })
+    return id
+  }
   const accept = async (listener_id) => {
     const listener = listener_by_id(listener_id)
     if (listener === null || listener.closed) return null
-    const fd = await invoke(shim, 'accept', listener.fd)
-    if (fd instanceof Error) return fd
-    if (fd < 0) {
-      const errno = await invoke(shim, 'errno')
-      if (errno === EAGAIN || errno === EINTR) return null
-      return new Error(`audio: accept failed: ${await errno_detail(shim)}`)
+    const socket = await attempt(() => listener.handle.accept({ timeout: 0 }))
+    if (socket instanceof Error) return socket
+    if (socket === null || socket === undefined) return null
+    const cred = await attempt(() => socket.peerCred())
+    const peer_uid = cred instanceof Error || !Number.isInteger(cred?.uid) ? null : cred.uid
+    const handle = {
+      kind: 'unix',
+      fd: socket.fd,
+      id: next_id++,
+      peer_uid,
+      socket,
+      closed: false,
+      want_write: false,
+      ready: false,
+      hangup: false,
+      pending: null,
     }
-    await invoke(shim, 'set_nonblock', fd)
-    const peer_uid = await peer_uid_of(fd)
-    return { kind: 'shim', fd, id: next_id++, peer_uid }
+    handles.set(handle.fd, handle)
+    return handle
+  }
+  const read_pending = (handle, max) => {
+    const pending = handle.pending
+    if (pending === null || pending.length === 0) return null
+    const take = Math.min(max, pending.length)
+    const bytes = pending.subarray(0, take)
+    handle.pending = take >= pending.length ? null : pending.subarray(take)
+    return { bytes, fds: [] }
   }
   const read = async (handle, max) => {
-    const size = Math.max(1, Math.min(max, DEFAULT_READ_CHUNK))
-    const buffer = await invoke(shim, 'alloc', size)
-    if (buffer instanceof Error) return buffer
-    const fds_ptr = await invoke(shim, 'alloc', MAX_ANCILLARY_FDS * 4)
-    if (fds_ptr instanceof Error) {
-      await invoke(shim, 'free', buffer)
-      return fds_ptr
-    }
-    const free_all = async () => {
-      await invoke(shim, 'free', buffer)
-      await invoke(shim, 'free', fds_ptr)
-    }
-    const got = await invoke(shim, 'recv_fds', handle.fd, buffer, size, fds_ptr, MAX_ANCILLARY_FDS)
-    if (got instanceof Error) {
-      await free_all()
-      return got
-    }
-    if (got < 0) {
-      const errno = await invoke(shim, 'errno')
-      await free_all()
-      if (errno === EAGAIN || errno === EINTR) return null
-      return new Error(`audio: recv failed: ${await errno_detail(shim)}`)
-    }
-    if (got === 0) {
-      await free_all()
-      return { eof: true }
-    }
-    const bytes = await shim.read_bytes(buffer, got)
-    const fd_bytes = await shim.read_bytes(fds_ptr, MAX_ANCILLARY_FDS * 4)
-    await free_all()
-    return { bytes: bytes instanceof Error ? new Uint8Array(0) : bytes, fds: decode_fds(fd_bytes) }
-  }
-  const send_loop = async (fd, pointer, length, start = 0) => {
-    let written = start
-    while (written < length) {
-      const at = await invoke(shim, 'ptr_offset', pointer, written)
-      if (at instanceof Error) return at
-      const got = await invoke(shim, 'send', fd, at, length - written)
-      if (got instanceof Error) return got
-      if (got === 0) return written
-      if (got < 0) {
-        const errno = await invoke(shim, 'errno')
-        if (errno === EAGAIN || errno === EINTR) return written
-        return new Error(`audio: send failed: ${await errno_detail(shim)}`)
+    if (handle === null || handle === undefined || handle.closed) return { eof: true }
+    const limit = Math.max(1, Math.min(max, DEFAULT_READ_CHUNK))
+    const buffered = read_pending(handle, limit)
+    if (buffered !== null) return buffered
+    if (!handle.ready) return null
+    handle.ready = false
+    const message = await attempt(() => handle.socket.recvmsg({ timeout: 0 }))
+    if (message instanceof Error) return is_timeout(message) ? null : message
+    if (message !== null && message !== undefined) {
+      const bytes = bytes_of(message.data)
+      const fds = Array.isArray(message.fds) ? message.fds : []
+      if (bytes.length > limit) {
+        handle.pending = bytes.subarray(limit)
+        return { bytes: bytes.subarray(0, limit), fds }
       }
-      written += got
+      return { bytes, fds }
     }
-    return written
+    if (handle.hangup) return { eof: true }
+    return null
   }
-  const send_plain = async (fd, bytes) => {
-    if (bytes.length === 0) return 0
-    const pointer = await invoke(shim, 'alloc', bytes.length)
-    if (pointer instanceof Error) return pointer
-    const written = await attempt(() => shim.write_bytes(pointer, bytes))
-    if (written instanceof Error) {
-      await invoke(shim, 'free', pointer)
-      return written
+  const send_chunk = async (handle, bytes, fds) => {
+    const sent = await attempt(() => handle.socket.sendmsg(bytes, fds, { timeout: SEND_TIMEOUT_MS }))
+    if (sent instanceof Error) {
+      if (is_ready_error(sent)) {
+        handle.want_write = true
+        return 0
+      }
+      return sent
     }
-    const total = await send_loop(fd, pointer, bytes.length)
-    await invoke(shim, 'free', pointer)
-    return total
+    const count = Number(sent)
+    if (!Number.isFinite(count) || count <= 0) {
+      handle.want_write = true
+      return 0
+    }
+    handle.want_write = false
+    return count
   }
-  const send_with_fds = async (fd, bytes, fds) => {
-    if (bytes.length === 0 || fds.length === 0) return send_plain(fd, bytes)
-    const pointer = await invoke(shim, 'alloc', bytes.length)
-    if (pointer instanceof Error) return pointer
-    const fds_ptr = await invoke(shim, 'alloc', fds.length * 4)
-    if (fds_ptr instanceof Error) {
-      await invoke(shim, 'free', pointer)
-      return fds_ptr
+  const send_segment = async (handle, bytes, fds) => {
+    let offset = 0
+    let pending_fds = fds
+    while (offset < bytes.length) {
+      const end = Math.min(bytes.length, offset + SEND_CHUNK)
+      const wanted = end - offset
+      const got = await send_chunk(handle, bytes.subarray(offset, end), pending_fds)
+      if (got instanceof Error) return offset > 0 ? offset : got
+      if (got <= 0) return offset > 0 ? offset : 0
+      offset += got
+      pending_fds = []
+      if (got < wanted) return offset
     }
-    const fd_bytes = encode_fds(fds)
-    await attempt(() => shim.write_bytes(pointer, bytes))
-    await attempt(() => shim.write_bytes(fds_ptr, fd_bytes))
-    const got = await invoke(shim, 'send_fds', fd, pointer, bytes.length, fds_ptr, fds.length)
-    await invoke(shim, 'free', fds_ptr)
-    if (got instanceof Error) {
-      await invoke(shim, 'free', pointer)
-      return got
-    }
-    if (got < 0) {
-      const errno = await invoke(shim, 'errno')
-      await invoke(shim, 'free', pointer)
-      if (errno === EAGAIN || errno === EINTR) return 0
-      return new Error(`audio: send failed: ${await errno_detail(shim)}`)
-    }
-    const rest = got < bytes.length ? await send_loop(fd, pointer, bytes.length, got) : 0
-    await invoke(shim, 'free', pointer)
-    return got + rest
+    return offset
   }
   const write = async (handle, bytes, ancillaries = []) => {
+    if (handle === null || handle === undefined || handle.closed) return new Error('audio: connection closed')
     if (bytes.length === 0) return 0
     let total = 0
     for (const segment of split_segments(bytes, ancillaries)) {
       if (segment.bytes.length === 0) continue
-      const got = segment.fds.length > 0
-        ? await send_with_fds(handle.fd, segment.bytes, segment.fds)
-        : await send_plain(handle.fd, segment.bytes)
+      const got = await send_segment(handle, segment.bytes, segment.fds)
       if (got instanceof Error) return got
       total += got
       if (got < segment.bytes.length) return total
     }
     return total
   }
-  const close = async (handle) => (handle === null || handle === undefined ? null : invoke(shim, 'close', handle.fd))
+  const close = async (handle) => {
+    if (handle === null || handle === undefined) return null
+    if (handle.closed) return null
+    handle.closed = true
+    handles.delete(handle.fd)
+    handle.pending = null
+    await attempt(() => handle.socket.close())
+    return null
+  }
   const close_listener = async (listener_id) => {
     const listener = listener_by_id(listener_id)
     if (listener === null || listener.closed) return null
     listener.closed = true
-    if (listener.owned) await invoke(shim, 'close', listener.fd)
+    await attempt(() => listener.handle.close())
     return null
   }
-  const poll = async (timeout_ms) => {
-    const fds = [...listeners.values()].filter((listener) => !listener.closed).map((listener) => listener.fd)
-    if (typeof shim.poll !== 'function' || fds.length === 0) {
-      await delay(Math.max(0, timeout_ms))
-      return false
+  const close_fd = (fd) => {
+    if (!Number.isInteger(fd) || fd < 0) return null
+    try {
+      const result = closeFd(fd)
+      if (result && typeof result.catch === 'function') result.catch(noop)
+    } catch (error) {
+      noop()
     }
-    const pointer = await invoke(shim, 'alloc', fds.length * POLL_EVENTS_BYTES)
-    if (pointer instanceof Error) return false
-    const bytes = new Uint8Array(fds.length * POLL_EVENTS_BYTES)
-    const view = new DataView(bytes.buffer)
-    fds.forEach((fd, index) => {
-      view.setInt32(index * POLL_EVENTS_BYTES, fd, true)
-      view.setInt16(index * POLL_EVENTS_BYTES + 4, POLLIN, true)
-      view.setInt16(index * POLL_EVENTS_BYTES + 6, 0, true)
-    })
-    await attempt(() => shim.write_bytes(pointer, bytes))
-    const ready = await invoke(shim, 'poll', pointer, fds.length, timeout_ms)
-    await invoke(shim, 'free', pointer)
-    return typeof ready === 'number' && ready > 0
+    return null
+  }
+  const poll_entries = () => {
+    const entries = []
+    for (const listener of listeners.values()) {
+      if (listener.closed) continue
+      entries.push({ fd: listener.fd, events: READ_EVENTS })
+    }
+    for (const handle of handles.values()) {
+      if (handle.closed) continue
+      entries.push({
+        fd: handle.fd,
+        events: READ_EVENTS | (handle.want_write ? WRITE_EVENTS : 0),
+      })
+    }
+    return entries
+  }
+  const wait_for = async (entries, timeout_ms, signal) => {
+    const settings = signal ? { signal } : {}
+    if (Number.isFinite(timeout_ms) && timeout_ms >= 0) {
+      settings.timeout = Math.max(0, Math.ceil(Number(timeout_ms) || 0))
+    }
+    if (entries.length === 0) {
+      if (settings.timeout === undefined) {
+        if (signal?.aborted === true) return false
+        if (signal === undefined || signal === null) return false
+        await new Promise((resolve) => signal.addEventListener('abort', resolve, { once: true }))
+        return false
+      }
+      const paused = await attempt(() => waitAny([], settings))
+      return paused instanceof Error ? paused : false
+    }
+    const waited = await attempt(() => waitAny(entries, settings))
+    if (waited instanceof Error) return waited
+    if (waited.length === 0) return false
+    for (const entry of waited) {
+      const handle = handles.get(entry.fd)
+      if (handle === undefined) continue
+      handle.hangup = (entry.events & (8 | 16 | 0x2000)) !== 0
+      if ((entry.events & READ_EVENTS) !== 0) handle.ready = true
+    }
+    return true
+  }
+  const poll = async (timeout_ms, signal = null) => {
+    for (const handle of handles.values()) {
+      handle.ready = false
+      handle.hangup = false
+    }
+    return wait_for(poll_entries(), timeout_ms, signal)
   }
   return {
-    kind: 'shim',
+    kind: 'unix',
     shim,
     listen,
     accept,
@@ -259,23 +265,14 @@ export const create_shim_transport = async (options = {}) => {
     poll,
     close,
     close_listener,
+    clear_events: () => {
+      for (const handle of handles.values()) {
+        handle.ready = false
+        handle.hangup = false
+      }
+    },
+    closeFd: close_fd,
     peer_uid: (handle) => (handle === null || handle === undefined ? null : handle.peer_uid),
-    poll_events: { POLLIN, POLLOUT },
+    poll_events: { POLLIN: 1, POLLOUT: 4 },
   }
-}
-const encode_fds = (fds) => {
-  const bytes = new Uint8Array(fds.length * 4)
-  const view = new DataView(bytes.buffer)
-  fds.forEach((value, index) => view.setInt32(index * 4, value, true))
-  return bytes
-}
-const decode_fds = (fd_bytes) => {
-  const fds = []
-  if (fd_bytes instanceof Error) return fds
-  const view = new DataView(fd_bytes.buffer, fd_bytes.byteOffset, fd_bytes.byteLength)
-  for (let index = 0; index < MAX_ANCILLARY_FDS; index += 1) {
-    const fd = view.getInt32(index * 4, true)
-    if (fd >= 0) fds.push(fd)
-  }
-  return fds
 }

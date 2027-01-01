@@ -128,8 +128,9 @@ static void write_node(dxpw_writer *writer, const dxpw_node *node)
     /* Never printf a float here: a German locale writes 1,0000 and breaks both
        the JSON and the parser. Emit integer milli-units with a literal dot. */
     milli = (unsigned)(node->volume * 1000.0f + 0.5f);
-    write_format(writer, ",\"volume\":%u.%04u,\"mute\":%s,\"channels\":%u,\"state\":%d,\"device\":%u}", milli / 1000u,
-                 milli % 1000u, node->mute ? "true" : "false", node->channels, node->state, node->device);
+    write_format(writer, ",\"volume\":%u.%03u,\"mute\":%s,\"channels\":%u,\"state\":%d,\"device\":%u}", milli / 1000u,
+                 milli % 1000u, node->mute || node->soft_mute ? "true" : "false", node->channels, node->state,
+                 node->device);
 }
 
 int dxpw_snapshot_json(dxpw *self, char *out, size_t size)

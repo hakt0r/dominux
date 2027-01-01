@@ -7,6 +7,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <gdk/gdkx.h>
+#include <glib-unix.h>
 #include <gtk/gtk.h>
 #include <jsc/jsc.h>
 #include <limits.h>
@@ -17,6 +18,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/eventfd.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/socket.h>
@@ -56,7 +58,9 @@ struct dx_job {
 extern pthread_mutex_t dx_lock;
 extern struct dx_job *dx_jobs_head;
 extern struct dx_job *dx_jobs_tail;
-extern int dx_idle_posted;
+extern int dx_event_fd;
+extern int dx_job_fd;
+extern guint dx_job_source;
 extern int dx_started;
 extern int dx_open_flag;
 extern char dx_slots[DX_POPUP_SLOTS][DX_POPUP_SLOT_BYTES];
@@ -173,7 +177,12 @@ void dx_show_timer_arm(void);
 void dx_show_timer_stop(void);
 gboolean dx_show_timeout(gpointer data);
 void dx_apply_job(const struct dx_job *job);
-gboolean dx_on_drain(gpointer data);
+/* The eventfd helpers below expect dx_lock to be held by the caller. */
+int dx_event_fd_locked(void);
+int dx_job_fd_locked(void);
+void dx_event_fd_signal(void);
+void dx_event_fd_clear(void);
+void dx_drain_jobs(void);
 void *dx_popup_main(void *data);
 int dx_is_open(void);
 gboolean dx_on_focus_out(GtkWidget *window, GdkEvent *event, gpointer data);
@@ -244,5 +253,7 @@ int dx_surface_blank(cairo_surface_t *surface);
 int dx_popup_outside(const GdkEventButton *event);
 int dx_point_outside_popup(const XButtonEvent *button);
 int dx_size_report_for_document(const char *text);
+void dx_fd_signal(int fd);
+void dx_fd_clear(int fd);
 
 #endif

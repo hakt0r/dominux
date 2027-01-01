@@ -65,6 +65,7 @@ export const create_connection = (options = {}) => {
   let pending_bytes = 0
   let pending_fds = 0
   let closed = false
+  const on_enqueue = typeof options.on_enqueue === 'function' ? options.on_enqueue : noop
   const release_entry_fds = (entry) => {
     if (entry.batch === null || entry.batch === undefined) return
     const batch = entry.batch
@@ -82,6 +83,8 @@ export const create_connection = (options = {}) => {
     queue.push({ bytes, offset: 0, batch: owned })
     pending_bytes += bytes.length
     pending_fds += fds_count
+    connection.needs_flush = true
+    on_enqueue()
     return true
   }
   const flush = async () => {
@@ -155,7 +158,10 @@ export const create_connection = (options = {}) => {
     close_reason: null,
     owned_names: new Set(),
     matches,
-    pending_frame_fds: [],
+    received_fds: [],
+    pending_calls: new Map(),
+    outgoing_calls: new Set(),
+    needs_flush: false,
     monitor: false,
     entering_monitor: false,
     monitor_rules: [],

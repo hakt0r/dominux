@@ -36,13 +36,13 @@ export const create_hogp_host = (
   const connections = new Map()
   const wait_fn = typeof wait === 'function' ? wait : null
   const invoke = native_invoke(native, 'hogp')
-  const default_wait = () => native_wait(native)
-  const wait_once = async () => {
+  const default_wait = (events, timeout_ms) => native_wait(native, timeout_ms)
+  const wait_once = async (events, timeout_ms) => {
     if (wait_fn !== null) {
-      await wait_fn()
+      await wait_fn(events, timeout_ms)
       return
     }
-    await default_wait()
+    await default_wait(events, timeout_ms)
   }
   const close_fd = async (fd) => {
     if (typeof fd !== 'number' || fd < 0) return null

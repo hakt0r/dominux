@@ -189,8 +189,7 @@ await test('service x env stays quiet without session env and opens injected con
   await opened.close()
 })
 
-await test('x connection preparation loads and supplies the native shim to every role', async () => {
-  const fake_shim = { marker: 'native-shim' }
+await test('x connection preparation needs no native shim for any role', async () => {
   const requests = []
   let loads = 0
   const result = await prepare_x_adapters({
@@ -199,7 +198,7 @@ await test('x connection preparation loads and supplies the native shim to every
       env: { DISPLAY: ':5' },
       load_shim: async () => {
         loads += 1
-        return fake_shim
+        return { marker: 'native-shim' }
       },
       x_connect: async (request) => {
         requests.push(request)
@@ -217,8 +216,8 @@ await test('x connection preparation loads and supplies the native shim to every
   })
   assert.ok(!(result instanceof Error), result?.message)
   assert.deepEqual(requests.map((request) => request.role), ['source', 'proxy', 'inject'])
-  for (const request of requests) assert.equal(request.shim, fake_shim)
-  assert.equal(loads, 1)
+  for (const request of requests) assert.equal(Object.hasOwn(request, 'shim'), false, 'no shim is plumbed into x11')
+  assert.equal(loads, 0, 'the transport does not load the native shim')
   await result.x.close()
 
   const clipboard_requests = []
@@ -228,7 +227,7 @@ await test('x connection preparation loads and supplies the native shim to every
     roles: ['clipboard'],
     load_shim: async () => {
       shared_loads.push('load')
-      return fake_shim
+      return { marker: 'native-shim' }
     },
     x_connect: async (request) => {
       clipboard_requests.push(request)
@@ -236,8 +235,8 @@ await test('x connection preparation loads and supplies the native shim to every
     },
   })
   assert.ok(!(opened instanceof Error), opened?.message)
-  assert.equal(clipboard_requests[0].shim, fake_shim)
-  assert.equal(shared_loads.length, 1)
+  assert.equal(Object.hasOwn(clipboard_requests[0], 'shim'), false)
+  assert.equal(shared_loads.length, 0)
   await opened.close()
 })
 

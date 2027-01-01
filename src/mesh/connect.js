@@ -1,6 +1,5 @@
 import { attempt } from '../async.js'
 import { connect } from 'rt:x11'
-import { load_shim } from '../backend/shim.js'
 const DISPLAY_LIKE = /^(?:unix\/)?(?:[^:/\s]*):\d+(?:\.\d+)?$/
 const SOCKET_PATH = /^\/.+/
 const X_SOCKET_PATH = /\/X\d+$/
@@ -73,15 +72,6 @@ const close_connections = async (connections) => {
     if (typeof connection.close === 'function') await attempt(() => connection.close())
   }
 }
-const connection_shim = async (options) => {
-  if (options.shim !== undefined) return options.shim
-  if (typeof options.load_shim !== 'function' && typeof options.x_connect === 'function') return undefined
-  const loader = typeof options.load_shim === 'function' ? options.load_shim : load_shim
-  const loaded = await attempt(loader)
-  if (!(loaded instanceof Error)) return loaded
-  if (typeof options.x_connect === 'function') return undefined
-  return new Error(`mesh x: cannot load the native shim: ${loaded.message}`)
-}
 export const open_x_connections = async (options = {}) => {
   const roles = Array.isArray(options.roles) ? options.roles : ['source', 'proxy', 'inject', 'clipboard']
   const env_source = options.env
@@ -100,27 +90,16 @@ export const open_x_connections = async (options = {}) => {
   const connector = typeof options.x_connect === 'function' ? options.x_connect : connect
   const xauthority = resolve_xauthority({ env: env_source, xauthority: options.xauthority })
   const read_env = env_reader(env_source)
-  const connections = {}
-  const opened = []
-  const needs_connection = shared === null &&
-    roles.some((role) => !(supplied[role] !== undefined && supplied[role] !== null))
-  const shim = needs_connection ? await connection_shim(options) : undefined
-  if (shim instanceof Error) return shim
-  for (const role of roles) {
-    if (supplied[role] !== undefined && supplied[role] !== null) {
-      connections[role] = supplied[role]
-      continue
-    }
-    if (shared !== null) {
-      connections[role] = shared
-      continue
-    }
+  const open_role = async (role) => {
+    const reused = supplied[role] !== undefined && supplied[role] !== null
+      ? supplied[role]
+      : shared
+    if (reused !== null && reused !== undefined) return { role, connection: reused, opened: false, error: null }
     const role_options = typeof options.per_role_options === 'function' ? options.per_role_options(role) ?? {} : {}
     const request = {
       ...endpoint_options(endpoint),
       ...(xauthority === null ? {} : { xauthority }),
       ...(options.auth === undefined ? {} : { auth: options.auth }),
-      ...(shim === undefined ? {} : { shim }),
       ...(options.read_file === undefined ? {} : { read_file: options.read_file }),
       ...(typeof options.env === 'function' ? { env: options.env } : { env: read_env }),
       ...(options.connect_options ?? {}),
@@ -129,19 +108,30 @@ export const open_x_connections = async (options = {}) => {
     }
     if (options.require_auth === true) request.require_auth = true
     const connection = await attempt(() => connector(request))
-    if (connection instanceof Error) {
-      await close_connections(connections)
-      return new Error(`mesh x connection ${role}: ${connection.message}`)
-    }
+    if (connection instanceof Error) return { role, connection: null, opened: false, error: connection.message }
     if (
       connection === null || connection === undefined ||
       typeof connection.send !== 'function' || typeof connection.roundtrip !== 'function'
     ) {
-      await close_connections(connections)
-      return new Error(`mesh x connection ${role}: the connection needs send() and roundtrip()`)
+      return { role, connection: null, opened: false, error: 'the connection needs send() and roundtrip()' }
     }
-    connections[role] = connection
-    opened.push(connection)
+    return { role, connection, opened: true, error: null }
+  }
+  const results = await Promise.all(roles.map(open_role))
+  const failed = results.find((result) => result.error !== null)
+  if (failed !== undefined) {
+    const opened_so_far = {}
+    for (const result of results) {
+      if (result.connection !== null) opened_so_far[result.role] = result.connection
+    }
+    await close_connections(opened_so_far)
+    return new Error(`mesh x connection ${failed.role}: ${failed.error}`)
+  }
+  const connections = {}
+  const opened = []
+  for (const result of results) {
+    connections[result.role] = result.connection
+    if (result.opened) opened.push(result.connection)
   }
   return {
     ok: true,

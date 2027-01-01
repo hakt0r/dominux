@@ -1,15 +1,19 @@
 import { onSignal } from 'rt:os'
+import { fileSignal } from 'rt:io'
+import { effect } from 'rt:signals'
 import { load_shim } from './shim.js'
 import { noop, the_error } from '../async.js'
 import { drop_master, set_master } from './drm.js'
 import {
   active_vt,
   ACQUIRE_SIGNAL,
+  ACTIVE_PATH,
   IOCTL,
   KD,
   load_ioctl,
   locate,
   open_tty,
+  parse_active_vt,
   probe_vt,
   read_active_vt,
   RELEASE_SIGNAL,
@@ -56,6 +60,8 @@ export const create_control = (
     retry_ms = MASTER_RETRY_MS,
     active_vt: active_vt_of = null,
     read_active_vt: read_vt_of = null,
+    dispose = null,
+    wake_signal = null,
     watch_ms = WATCH_MS,
   } = {},
 ) => {
@@ -184,6 +190,7 @@ export const create_control = (
     await io.close().catch(report)
     say('dominux: VT restored')
     unwatch({ release: release_signal, acquire: acquire_signal })
+    if (typeof dispose === 'function') dispose()
     return null
   }
   return {
@@ -192,6 +199,7 @@ export const create_control = (
     acquire_requested: () => running && !active && deliveries(acquire_signal) !== seenAcquire,
     tick,
     stop,
+    wake_signal,
     wait_ms: () => (watching ? watch_ms : 0),
   }
 }
@@ -272,14 +280,18 @@ export const open_vt = async (options = {}) => {
   const process = started.process === true
   if (!process) unwatch(signals)
   log(`dominux: VT console ${opened.path}; VT ${started.vt}; VT_PROCESS ${process ? 'set' : 'not set'}`)
-  const reader = options.read_active_vt ?? options.active_vt ?? read_active_vt
+  const injected_reader = options.read_active_vt ?? options.active_vt ?? null
+  const watched = !process && mode !== 'seat' && injected_reader === null ? watch_active_vt() : null
+  const reader = injected_reader ?? watched?.reader ?? read_active_vt
   return create_control({
     io: console_io(shim, ioctl, options, located.fd, started.previous),
     release_signal: process && signals != null ? signals.release : null,
     acquire_signal: process && signals != null ? signals.acquire : null,
     vt: started.vt,
     active_vt: process || mode === 'seat' ? null : reader,
-    watch_ms: options.watch_ms ?? WATCH_MS,
+    dispose: watched?.dispose ?? null,
+    wake_signal: watched?.wake ?? null,
+    watch_ms: watched === null ? options.watch_ms ?? WATCH_MS : 0,
     on_acquired: options.on_acquired ?? null,
     on_released: options.on_released ?? null,
     log,
@@ -290,16 +302,40 @@ const warn = (log, message) => {
   log(message)
   return null
 }
+const watch_active_vt = () => {
+  let current = 0, source = null, stop = null
+  try {
+    source = fileSignal(ACTIVE_PATH, { encoding: 'utf8' })
+    stop = effect(() => {
+      const parsed = parse_active_vt(source.value)
+      if (parsed !== null) current = parsed
+    })
+  } catch (error) {
+    return null
+  }
+  return {
+    reader: () => current,
+    wake: source,
+    dispose: () => {
+      stop()
+      if (typeof source.dispose === 'function') source.dispose()
+    },
+  }
+}
 const watcher = async (options, log, vt, message) => {
   if (message !== null) log(message)
-  const reader = options.read_active_vt ?? options.active_vt ?? read_active_vt
+  const injected = options.read_active_vt ?? options.active_vt ?? null
+  const watched = injected === null ? watch_active_vt() : null
+  const reader = injected ?? watched?.reader ?? read_active_vt
   const initial = vt > 0 ? vt : await initial_vt(reader)
   return create_control({
     io: master_io(options, reader),
     signal: null,
     vt: initial,
     active_vt: reader,
-    watch_ms: options.watch_ms ?? WATCH_MS,
+    dispose: watched?.dispose ?? null,
+    wake_signal: watched?.wake ?? null,
+    watch_ms: watched === null ? options.watch_ms ?? WATCH_MS : 0,
     on_acquired: options.on_acquired ?? null,
     on_released: options.on_released ?? null,
     log,

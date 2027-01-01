@@ -988,7 +988,7 @@ chmod 666 /tmp/.X11-unix/X1
    while id32 was live, X clients got `X connection to :1 broken`, and
    `display.drain` spun at ~98% CPU. An LD_PRELOAD close trace
    (`/tmp/dominux-close2.out`) showed `libnvidia-eglcore` closing the imported
-   fd. `import_dmabuf` now duplicates the source fd via `shim.dup` (driver owns
+   fd. `import_dmabuf` duplicates the source fd via `rt:io.dupFd` (driver owns
    and closes the duplicate), leaves the server copy open, and closes the
    duplicate on pre-allocation failures. Reproduction after fix:
    `test-browsing.sh --browsers chromium` PASS (render/scroll/video), server idle;

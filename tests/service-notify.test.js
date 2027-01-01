@@ -95,6 +95,27 @@ await test('create_notify_server delivers parsed fields', async () => {
   }
 })
 
+await test('the notify server start loop receives datagrams without polling and stops cleanly', async () => {
+  const root = temp_dir('loop')
+  try {
+    await mkdir(root)
+    const path = `${root}/notify/loop.sock`
+    const seen = []
+    const server = await create_notify_server({ name: 'loop', path }, {
+      on_message: (fields) => seen.push(fields),
+    })
+    assert.ok(!(server instanceof Error), String(server))
+    server.start()
+    await sock.send_dgram(path, 'READY=1\nSTATUS=live')
+    assert.equal(await until(() => seen.length === 1), true)
+    assert.deepEqual(seen[0], { READY: '1', STATUS: 'live' })
+    assert.equal(await server.stop(), null)
+    assert.equal(await stat(path).catch(() => null), null)
+  } finally {
+    await remove(root, { recursive: true })
+  }
+})
+
 await test('a real notify datagram drives READY, STATUS and STOPPING transitions', async () => {
   const root = temp_dir('supervisor')
   const roots = ROOTS(root)

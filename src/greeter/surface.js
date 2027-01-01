@@ -1,5 +1,6 @@
 import { env, readFile, stat } from 'rt:io'
-import { roundtrip } from 'rt:x11'
+import { FD, waitAny } from 'rt:os'
+import { connect } from 'rt:x11'
 import {
   change_window_attributes,
   concat,
@@ -11,7 +12,6 @@ import {
   grab_keyboard,
   keyboard_mapping,
   map_window,
-  parse_setup,
   put_image,
   request,
   select_input,
@@ -22,60 +22,25 @@ import {
   unmap_window,
 } from 'rt:x11/wire.js'
 import { pixel_of } from '../bar/x11.js'
-import { load_shim } from '../backend/shim.js'
 import { create_frames } from '../x11p/frames.js'
 import { create_key_translator } from '../launcher/keymap.js'
 import { decode_entries } from '../../tools/dm/xauth.js'
-import { open_channel } from './channel.js'
+import { sleep } from '../tray/sleep.js'
 import { as_false, as_true, the_error, the_null } from '../async.js'
 const BACKGROUND = '#08080f', COOKIE_NAME = 'MIT-MAGIC-COOKIE-1', FIRST_KEYCODE = 8, KEYCODE_COUNT = 248
 const X11_DIR = '/tmp/.X11-unix', DISPLAY_PATTERN = /^(?:unix\/)?([^:]*):(\d+)(?:\.\d+)?$/, SOCKET_PATTERN = /\/X(\d+)$/
 const KEY_PRESS = 2, BUTTON_PRESS = 4, EXPOSE = 12, FAMILY_LOCAL = 256, FAMILY_WILD = 0xffff
 const CREATE_PIXMAP = 53, CREATE_CURSOR = 93, CW_CURSOR = 0x4000, AUX_ID = 0x0f0000
-export const default_sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+const WAIT_EVENTS = FD.READABLE | FD.ERROR | FD.HANGUP
+const wait_events = (connection, timeout) => {
+  if (!(connection?.fd >= 0)) return Promise.resolve(false)
+  const options = timeout === undefined || timeout === null ? {} : { timeout: Math.max(0, Math.trunc(timeout)) }
+  return waitAny([{ fd: connection.fd, events: WAIT_EVENTS }], options)
+    .then((ready) => Array.isArray(ready) && ready.length > 0, as_false)
+}
+export const default_sleep = sleep
 export const exists = (path, stat_of) => Promise.resolve().then(() => stat_of(path)).then(as_true, as_false)
-const pad4 = (length) => (4 - (length & 3)) & 3
-export const setup_with_auth = (name, data) => {
-  const name_bytes = new TextEncoder().encode(name), name_pad = pad4(name_bytes.length), data_pad = pad4(data.length)
-  const bytes = new Uint8Array(12 + name_bytes.length + name_pad + data.length + data_pad),
-    view = new DataView(bytes.buffer)
-  view.setUint8(0, 0x6c)
-  view.setUint16(2, 11, true)
-  view.setUint16(6, name_bytes.length, true)
-  view.setUint16(8, data.length, true)
-  bytes.set(name_bytes, 12)
-  bytes.set(data, 12 + name_bytes.length + name_pad)
-  return bytes
-}
-const read_setup_reply = async (channel) => {
-  const prefix = await channel.receive(8), words = prefix[6] | (prefix[7] << 8)
-  return words === 0 ? prefix : concat([prefix, await channel.receive(words * 4)])
-}
-const connection_of = (socket, channel, setup) => ({
-  socket,
-  shim: channel.shim,
-  fd: channel.fd,
-  channel,
-  screen: {
-    index: setup.screen,
-    width: setup.width,
-    height: setup.height,
-    root: setup.root,
-    visual: setup.visual,
-    depth: setup.depth,
-  },
-  root: setup.root,
-  id_base: setup.id_base,
-  id_mask: setup.id_mask,
-  visual: setup.visual,
-  depth: setup.depth,
-  max_request: setup.max_request,
-  send: (packet) => channel.send(packet),
-  roundtrip: (packet) => roundtrip(channel, packet),
-  pump: () => channel.pump(),
-  close: () => channel.close(),
-  alive: () => channel.alive(),
-})
+export const setup_with_auth = (name, data) => setup_request({ name, data })
 const hide_cursor = (
   { window, root, pixmap, gc, cursor },
 ) => [
@@ -114,21 +79,25 @@ export const read_cookie = async (path, display, socket) => {
 }
 export const wait_for_socket = async (
   path,
-  { attempts = 40, delay = 100, stat_of = stat, sleep = default_sleep } = {},
+  { attempts = 160, delay = 25, stat_of = stat, sleep = default_sleep } = {},
 ) => {
   for (let attempt = 0; attempt < attempts; attempt++) {
     if (await exists(path, stat_of)) return true
-    await sleep(delay)
+    if (attempt + 1 < attempts) await sleep(delay)
   }
   return false
 }
 export const open_surface = async (
-  { socket, display = null, auth_file = null, shim = null, channel_of = open_channel, frames = null } = {},
+  { socket, display = null, auth_file = null, frames = null } = {},
 ) => {
-  const library = shim ?? await load_shim(), authority = auth_file ?? env('XAUTHORITY') ?? null
-  const cookie = await read_cookie(authority, display, socket), channel = await channel_of(socket, library)
-  await channel.send(cookie === null ? setup_request() : setup_with_auth(cookie.name ?? COOKIE_NAME, cookie.data))
-  const connection = connection_of(socket, channel, parse_setup(await read_setup_reply(channel)))
+  const authority = auth_file ?? env('XAUTHORITY') ?? null
+  const cookie = await read_cookie(authority, display, socket)
+  const connection = await connect({
+    socket,
+    display,
+    auth: cookie === null ? false : { name: cookie.name ?? COOKIE_NAME, data: cookie.data },
+    env: () => undefined,
+  })
   const { screen } = connection, width = Math.max(1, screen.width), height = Math.max(1, screen.height)
   const window = connection.id_base | 1,
     pixmap = connection.id_base | AUX_ID,
@@ -202,5 +171,6 @@ export const open_surface = async (
       return connection.close()
     },
     alive: () => connection.alive(),
+    wait: (timeout) => wait_events(connection, timeout),
   }
 }

@@ -1,5 +1,5 @@
 import { ready_path, socket_path } from './settings.js'
-import { as_false } from '../async.js'
+import { as_false, attempt } from '../async.js'
 export const ready_paths = (entry, roots) => {
   const ready = entry.definition.ready
   if (ready === 'socket') return (entry.definition.sockets ?? []).map((socket) => socket_path(socket, roots))
@@ -31,15 +31,21 @@ export const probe_ready = async (entry, { probe, roots }) => {
   }
   return false
 }
-const wait_probe_ready = (entry, { probe, roots, clock, probe_interval }) =>
+const wait_probe_ready = (entry, { probe, roots, clock }) =>
   new Promise((resolve) => {
     let finished = false
-    let poll_timer = null
+    let timeout_timer = null
+    let cancel_watch = null
     const timeout_at = clock.now() + Math.round(entry.definition.readyTimeoutSec * 1000)
     const finish = (result) => {
       if (finished) return
       finished = true
-      if (poll_timer !== null) clock.clearTimeout(poll_timer)
+      if (timeout_timer !== null) clock.clearTimeout(timeout_timer)
+      if (typeof cancel_watch === 'function') {
+        const cancel = cancel_watch
+        cancel_watch = null
+        attempt(() => cancel())
+      }
       entry.cancel_ready = null
       resolve(result)
     }
@@ -50,10 +56,31 @@ const wait_probe_ready = (entry, { probe, roots, clock, probe_interval }) =>
       if (finished) return null
       if (ready === true) return finish({ status: 'ready' })
       if (clock.now() >= timeout_at) return finish({ status: 'timeout' })
-      poll_timer = clock.setTimeout(check, probe_interval)
       return null
     }
-    check()
+    timeout_timer = clock.setTimeout(() => finish({ status: 'timeout' }), Math.round(entry.definition.readyTimeoutSec * 1000))
+    const watch = typeof probe.watch === 'function'
+      ? probe.watch(entry, {
+        roots,
+        paths: ready_paths(entry, roots),
+        name: ready_name(entry.definition),
+        bus: entry.definition.readyBus,
+        onChange: () => {
+          check()
+        },
+      })
+      : null
+    const watched = Promise.resolve().then(() => watch).then((cancel) => {
+      if (typeof cancel === 'function') {
+        if (finished) {
+          attempt(() => cancel())
+          return
+        }
+        cancel_watch = cancel
+      }
+      return check()
+    }, as_false)
+    void watched
   })
 const wait_notify_ready = (entry, { clock }) => {
   if (entry.notify_ready === true) return Promise.resolve({ status: 'ready' })

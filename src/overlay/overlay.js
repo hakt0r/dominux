@@ -1,7 +1,7 @@
-import { onSignal, SIG } from 'rt:os'
+import { onSignal, SIG, timeSignal } from 'rt:os'
+import { effect } from 'rt:signals'
 import { connect } from 'rt:x11'
 import { env } from 'rt:io'
-import { load_shim } from '../backend/shim.js'
 import { create_tooltip_window } from '../bar/tooltip-window.js'
 import { config_path, load_config, normalize_config } from '../bar/config.js'
 import { palette_of } from '../bar/theme.js'
@@ -10,11 +10,30 @@ import { inspect_base, inspect_name } from '../inspect/paths.js'
 import { self_pid } from '../inspect/pid.js'
 import { read_snapshots, remove_snapshot, write_snapshot } from '../inspect/snapshot.js'
 import { summarize } from '../inspect/summary.js'
-import { sleep } from '../tray/sleep.js'
 import { the_error, the_null } from '../async.js'
 
 const POLL_MS = 250
 const WRITE_MS = 1000
+const FRAME_MS = 40
+const next_tick = (ticker) => {
+  const { promise, resolve } = Promise.withResolvers()
+  const initial = ticker.value
+  let stop = null, settled = false
+  const finish = () => {
+    if (settled) return
+    settled = true
+    if (stop !== null) {
+      stop()
+      stop = null
+    }
+    resolve(ticker.value)
+  }
+  stop = effect(() => {
+    if (ticker.value !== initial) finish()
+  })
+  if (settled) stop()
+  return promise
+}
 const socket_of = (display) => {
   const match = /^:(\d+)/.exec(String(display ?? ''))
   if (match !== null) return `/tmp/.X11-unix/X${match[1]}`
@@ -29,12 +48,7 @@ export const run_overlay = async ({ display = env('DISPLAY') ?? ':1', socket = n
   const base = explicit ?? inspect_base(), name = inspect_name('overlay'), pid = await self_pid()
   const stop = onSignal(SIG.SIGTERM), interrupt = onSignal(SIG.SIGINT)
   const startedAt = Date.now()
-  const shim = await load_shim().catch(the_error)
-  if (shim instanceof Error) {
-    console.error(`dominux overlay: the native shim is unavailable: ${shim.message}`)
-    return 1
-  }
-  const connection = await connect({ socket: socket ?? socket_of(display), shim }).catch(the_error)
+  const connection = await connect({ socket: socket ?? socket_of(display) }).catch(the_error)
   if (connection instanceof Error) {
     console.error(`dominux overlay: cannot connect to ${display}: ${connection.message}`)
     return 1
@@ -52,6 +66,7 @@ export const run_overlay = async ({ display = env('DISPLAY') ?? ':1', socket = n
   }
   const faces = await create_hud_faces()
   const geometry = await overlay_geometry()
+  const ticker = timeSignal(FRAME_MS)
   let last_read = 0, last_write = 0, last_key = '', failed = false
   const write_state = () =>
     write_snapshot(base, name, {
@@ -96,13 +111,14 @@ export const run_overlay = async ({ display = env('DISPLAY') ?? ':1', socket = n
         last_write = at
         await write_state().catch(the_null)
       }
-      await sleep(40)
+      await next_tick(ticker)
     }
   } finally {
     await overlay.hide().catch(the_error)
     await overlay.close().catch(the_error)
     await connection.close().catch(the_error)
     await remove_snapshot(base, name)
+    ticker.dispose?.()
     stop.dispose?.()
     interrupt.dispose?.()
   }

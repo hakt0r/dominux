@@ -1,15 +1,21 @@
-import { readMemory, writeMemory } from 'rt:ffi'
-import { load_shim } from '../backend/shim.js'
-import { as_minus_one, as_zero, noop, the_null } from '../async.js'
+import { unix } from 'rt:net'
+import { noop, the_error, the_null } from '../async.js'
 const MAGIC = 'i3-ipc',
   HEADER = 14,
-  POLLIN = 1,
   EVENT_BIT = 0x80000000,
   EVENT_WORKSPACE = 0,
   EVENT_WINDOW = 3,
-  POLL_MS = 200
+  RECV_POLL_MS = 1,
+  SEND_TIMEOUT_MS = 200
 const REQUEST = Object.freeze({ GET_WORKSPACES: 1, SUBSCRIBE: 2, GET_TREE: 4 })
-
+const is_timeout = (error) => error?.name === 'TimeoutError' || error?.code === 'ETIMEDOUT'
+const is_abort = (error) => error?.name === 'AbortError' || error?.code === 'ABORT_ERR'
+const bytes_of = (data) => {
+  if (data === null || data === undefined) return new Uint8Array(0)
+  if (typeof data.retain === 'function') return data.retain()
+  if (data instanceof Uint8Array) return data.slice()
+  return new Uint8Array(data)
+}
 const concat = (parts) => {
   const out = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0))
   let offset = 0
@@ -58,45 +64,52 @@ export const window_event_state = (payload, title) => {
   const has_window = container.window !== undefined && container.window !== null
   return { title: has_window ? String(container.name ?? '') : '', changed: true, refresh: false }
 }
-export const connect_i3 = async (socket) => {
-  if (typeof socket !== 'string' || socket === '') return null
-  const shim = await load_shim(), fd = await shim.connect_unix(socket).catch(as_minus_one)
-  if (fd < 0) return null
-  await shim.set_timeout(fd, POLL_MS).catch(noop)
-  const pointers = {}
-  try {
-    pointers.send = await shim.alloc(65536)
-    pointers.recv = await shim.alloc(65536)
-    pointers.poll = await shim.alloc(8)
-  } catch {
-    for (const pointer of Object.values(pointers)) await shim.free(pointer).catch(noop)
-    await shim.close(fd).catch(noop)
-    return null
+const close_fds = (sock, adapter, fds) => {
+  for (const fd of Array.isArray(fds) ? fds : []) {
+    if (!Number.isInteger(fd) || fd < 0) continue
+    const close = typeof sock.closeFd === 'function'
+      ? sock.closeFd.bind(sock)
+      : typeof adapter?.closeFd === 'function'
+      ? adapter.closeFd.bind(adapter)
+      : null
+    if (close === null) continue
+    Promise.resolve().then(() => close(fd)).catch(noop)
   }
+}
+export const connect_i3 = async (socket, options = {}) => {
+  if (typeof socket !== 'string' || socket === '') return null
+  const adapter = options.unix ?? unix
+  const connect = typeof options.connect === 'function' ? options.connect : adapter.connect.bind(adapter)
+  const sock = await Promise.resolve().then(() => connect({ path: socket })).catch(the_error)
+  if (sock instanceof Error || sock === null || sock === undefined) return null
   let released = false, pending = new Uint8Array(0), workspaces = [], title = '', changed = false
   const release = () => {
     if (released) return
     released = true
-    for (const job of [shim.close(fd), shim.free(pointers.send), shim.free(pointers.recv), shim.free(pointers.poll)]) {
-      job.catch(noop)
-    }
+    Promise.resolve().then(() => sock.close()).catch(noop)
   }
   const send = async (bytes) => {
-    await writeMemory(pointers.send, bytes)
-    let sent = 0
-    while (sent < bytes.length) {
-      const at = await shim.ptr_offset(pointers.send, sent), count = await shim.send(fd, at, bytes.length - sent)
-      if (count <= 0) return
-      sent += count
+    let offset = 0
+    while (offset < bytes.length) {
+      const sent = await Promise.resolve().then(() =>
+        sock.sendmsg(bytes.subarray(offset), [], { timeout: SEND_TIMEOUT_MS })
+      )
+      if (!(Number(sent) > 0)) throw new Error('i3: send failed')
+      offset += Number(sent)
     }
   }
   const request = (type, payload) => send(frame(type, payload)).catch(the_null)
-  const readable = async () => {
-    const bytes = new Uint8Array(8), view = view_of(bytes)
-    view.setInt32(0, fd, true)
-    view.setInt16(4, POLLIN, true)
-    await writeMemory(pointers.poll, bytes)
-    return (await shim.poll(pointers.poll, 1, 0).catch(as_zero)) > 0
+  const receive = async () => {
+    const message = await Promise.resolve().then(() => sock.recvmsg({ timeout: RECV_POLL_MS })).catch(the_error)
+    if (message instanceof Error) {
+      if (is_timeout(message)) return { kind: 'timeout' }
+      if (is_abort(message)) return { kind: 'eof' }
+      return { kind: 'error', error: message }
+    }
+    if (message === null || message === undefined) return { kind: 'eof' }
+    close_fds(sock, adapter, message.fds)
+    const bytes = bytes_of(message.data)
+    return bytes.length === 0 ? { kind: 'eof' } : { kind: 'data', bytes }
   }
   const apply = (type, payload) => {
     if (type === REQUEST.GET_WORKSPACES) {
@@ -140,14 +153,14 @@ export const connect_i3 = async (socket) => {
   }
   const poll = async () => {
     if (released) return { closed: true }
-    if (!await readable()) return null
-    const got = await shim.recv(fd, pointers.recv, 65536).catch(as_zero)
-    if (got === 0) {
+    const incoming = await receive()
+    if (released) return { closed: true }
+    if (incoming.kind === 'timeout' || incoming.kind === 'error') return null
+    if (incoming.kind === 'eof') {
       release()
       return { closed: true }
     }
-    if (got < 0) return null
-    pending = concat([pending, await readMemory(pointers.recv, got)])
+    pending = concat([pending, incoming.bytes])
     consume()
     if (!changed) return null
     changed = false
