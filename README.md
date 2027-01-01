@@ -401,7 +401,7 @@ executable. The ROI is the daemon zoo you did not have to babysit.
 
 This program is distributed in the (futile) hope that it will be useful, but
 WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
-FITNESS FOR A PARTICULAR PURPOSE.
+FITNESS FOR A PARTICULAR PURPOSE. **BUT:** `#worksforme` xD
 
 ## References
 
