@@ -2,7 +2,9 @@
 
 [![License: MITNC-1.1](https://img.shields.io/badge/License-MITNC--1.1-red.svg)](https://github.com/the-shop/mitnc/blob/v1.1/LICENSE)
 
-This is not another display server for soydevs, corporate slaves, or people who think "Vulkan support" means linking nine libraries, keeping the software rasteriser warm and calling the whole pile "portable". [Homepage](https://dominux.hktr.de) · [GitHub](https://github.com/hakt0r/dominux) — Beware: real HTML, no CDN!
+This is not another display server for soydevs, corporate slaves, or people who think "Vulkan support" means linking nine libraries, keeping the software rasteriser warm and calling the whole pile "portable". It is also not a product, a startup, a foundation, a roadmap, a values page, a code of conduct for compositor preferences, or a 20-minute architecture talk before you can run a binary. [Homepage](https://dominux.hktr.de) · [GitHub](https://github.com/hakt0r/dominux) — Beware: real HTML, no CDN, no framework, no hydration bundle, no permission dialog for reading this sentence!
+
+> **Reader's advisory:** if you are here from Hacker News or a comment section: yes, it is a display server in plain JavaScript. No, JavaScript is not the hot path. No, we did not ask your compositor for permission to own the DRM master. Yes, the FAQ is further down. No, reading the FAQ will not make you like it.
 
 <img alt="tom the trollish gremlin" src="./site/assets/logo.svg" width="200" style="float: right" />
 
@@ -19,12 +21,12 @@ It is not XWayland.
 It is not a [Wayland](https://gist.github.com/probonopd/9feb7c20257af5dd915e3a9f2d1f2277) compositor. (Not [Weston](https://gitlab.freedesktop.org/wayland/weston), [Sway](https://github.com/swaywm/sway), [SwayFX](https://github.com/WillPower3309/swayfx), [Hyprland](https://github.com/hyprwm/Hyprland), [Wayfire](https://github.com/WayfireWM/wayfire), [Mutter](https://gitlab.gnome.org/GNOME/mutter), [KWin](https://invent.kde.org/plasma/kwin), [river](https://github.com/riverwm/river), [dwl](https://codeberg.org/dwl/dwl), [labwc](https://github.com/labwc/labwc), [niri](https://github.com/YaLTeR/niri), [Cage](https://github.com/Hjdskes/cage), [Cagebreak](https://github.com/project-repo/cagebreak), [Velox](https://github.com/michaelforney/velox), [Vivarium](https://github.com/natpen/vivarium), [Kiwmi](https://github.com/buffet/kiwmi), [Jay](https://github.com/natpen/jay), [japokwm](https://github.com/japokwm/japokwm), [newm](https://github.com/jbuchermn/newm), [Hikari](https://github.com/emersion/hikari), [Kawa](https://github.com/kawawm/kawa), [LaikaWM](https://github.com/LaikaWM/laikawm), [Magpie](https://github.com/BuddiesOfBudgie/magpie), [Mahogany](https://github.com/mahoganywm/mahogany), [Mangowc](https://github.com/mangowc/mangowc), [Marshmallow](https://github.com/AdrianKoshka/marshmallow), [Waybox](https://github.com/wizbright/waybox), [Mir](https://github.com/MirServer/mir), [Greenfield](https://github.com/ii8/greenfield), [Orbital](https://github.com/ii8/orbital), [Wio](https://github.com/ii8/wio), [Liri Shell](https://github.com/lirios/shell), [tinywl](https://gitlab.freedesktop.org/wlroots/wlroots/-/tree/master/tinywl), [tinywl+](https://github.com/djpohly/tinywl-plus), [phoc](https://source.puri.sm/Librem5/phoc), [cosmic-comp](https://github.com/pop-os/cosmic-comp), [way-cooler](https://github.com/way-cooler/way-cooler) (dead), [waymonad](https://github.com/waymonad/waymonad) (Haskell LARP), [Cardboard](https://github.com/paperwm/cardboard), [Pinnacle](https://github.com/pinnaclewm/pinnacle), [Wayland Maker](https://github.com/wayland-maker/wayland-maker), [zwin](https://github.com/zwin-project/zwin), [wlroots](https://gitlab.freedesktop.org/wlroots/wlroots) itself, [smithay](https://github.com/Smithay/smithay), [swc](https://github.com/michaelforney/swc), [wleird](https://gitlab.freedesktop.org/wlroots/wleird), [smuks](https://github.com/bmiww/smuks) (check it out its LISP 🙌), [azul](https://github.com/waycrate/azul), [diamond](https://github.com/DiamondWM/Diamond), [glacier](https://github.com/GlacierWM/Glacier), [iceberg](https://github.com/IcebergWM/Iceberg), [catwm](https://github.com/ClassyWM/catwm) (yes, really), [wave](https://github.com/0xWAVE/wave), [aero](https://github.com/AeroWM/Aero), [neon](https://github.com/NeonWM/Neon), [quartz](https://github.com/quartz-wm/quartz), [exosphere](https://git.sr.ht/~whynothugo/exosphere), [wayqt](https://github.com/wayqt/wayqt) (Qt6 compositor written because someone hated C), [laminar](https://git.sr.ht/~brocellous/laminar), [treeland](https://github.com/scratchfoundation/treeland) (yes, the Scratch people made one), [qtwayland-compositor-examples](https://code.qt.io/cgit/qt/qtwayland.git/tree/examples) (still not counting these as real), [anvil](https://github.com/anvilwm/anvil) (Weston's evil twin nobody asked for), [wayland-virtwm](https://github.com/wayland-virtwm/wayland-virtwm) (virtual WM inside a WM, recursion maxxing), or whatever the fuck [this](https://github.com/igo95862/wayland-rs-compositor) random Rust crate example that somehow ended up with 400 stars is. Also not [dcompos](https://git.sr.ht/~davebe/dcompos) — a 300-line "compositor" that just draws a gradient and calls it a day. Peak Wayland energy.
 
 Something for real Unix gigachads who still believe:
-- the wire is the ABI, not a suggestion
+- the wire is the ABI, not a suggestion, not a migration guide, not a three-year deprecation RFC
 - a display server should own its DRM device instead of asking a session manager for permission
 - a GPU is a pipe with a memory model, not a religion
-- 102 core opcodes and 19 extensions beat a "modern" protocol that needs a portal to open a window
-- JavaScript is fine when JavaScript is not the hot path
-- one executable with a SHA-256 beats 400 transitive dependencies and a lockfile
+- 102 core opcodes and 19 extensions beat a "modern" protocol that needs a portal to open a window and a committee to take a screenshot
+- JavaScript is fine when JavaScript is not the hot path; your compositor's hot path is a meeting
+- one executable with a SHA-256 beats 400 transitive dependencies and a lockfile you pretend to have read
 - evdev is input, not a daemon with a D-Bus interface
 - the desktop portal is a worker in the same binary, not a vendor backend doing a 25-second séance while Chromium tries to remember its own cookies
 
@@ -35,10 +37,34 @@ dominux is the final middle finger to:
 - every "portable desktop stack" that ships a software rasteriser and calls it a feature
 - Red Hat and every other distro that decided "users don't need features, they need sandboxed footguns"
 - `xdg-desktop-portal-gtk`, its vendor backend zoo and the ten-second silence before your browser is allowed to find its own keyring
+- everyone who ever wrote "just use Wayland" in a bug report they didn't read; it is not an argument, it is a bumper sticker
+- the benchmark screenshot industrial complex: we shipped numbers and hardware names, you shipped a nice gradient
 
 We are bringing back the real Unix experience [Richard Stallman](https://www.youtube.com/watch?v=9sJUDx7iEJw) jerked off to in 1987, but on Vulkan, on KMS, and without apology.
 
-If you are offended by any of this, good. Close the tab. Go back to your flatpak'd electron slack with its single cursor and 400 ms input lag. We don't want you.
+If you are offended by any of this, good. Close the tab. Go back to your flatpak'd electron slack with its single cursor and 400 ms input lag. We don't want you. If you are still here, welcome to the complaints department.
+
+## Frequently screamed objections
+
+**"But Wayland is the future."** So was X11 in 1987. One of them has a working wire protocol and forty years of clients. The other has forty-eight compositors, a portal for screenshots, and a new protocol to replace the protocol every two years. We can do this all day.
+
+**"But JavaScript?"** The hot path is io_uring, KMS and Vulkan. JavaScript parses requests and makes policy decisions. Your compositor's hot path is a weekly CVE and a rewrite branch that never lands. When the JS becomes the bottleneck, we moved it to the runtime's reactor, not to a new committee.
+
+**"But X11 is old and insecure."** X11's security model is the same one your local shell has: if you can run code as the user, you own the session. The portal zoo did not fix that; it added a queue, a vendor backend and a permission prompt with a bug. We built the server that actually draws the screen; your desktop environment can still be your mom.
+
+**"Why not just fork Xorg?"** Because deleting 400k lines is faster than explaining why they exist. We read the spec and reimplemented the wire; the corpse can stay in the museum where tourists can take pictures of it.
+
+**"Why is the homepage like this?"** Because a display server that owns KMS does not need a brand guidelines PDF. The nerds said it was not meta enough, so we added this line about the nerds. Meta enough yet? If not, the line is now also about the feedback. We can keep going; we have a display server to ship.
+
+**"Does it run my app?"** Probably. If it is an X11 client, yes. If it is Wayland, waylandX hosts it as a guest. If it is Electron, it will run, but we cannot fix the twelve processes it spawns to draw a checkbox.
+
+**"Where are the 400 dependencies and the lockfile?"** In your stack, not ours. We vendor what is needed, compile one executable, hash it, and ship it. If that offends your supply-chain instincts, `dominux doctor` checks the install integrity and the digest; your instinct can stay as a hobby.
+
+**"What about systemd, logind, portals and BlueZ?"** Optional neighbors, not foundational trauma. dominux owns the DRM device, session bus, audio, Bluetooth, portal and tray in one binary. You can still use systemd if you are into that; we are not here to kink-shame your init system.
+
+**"It did not compile/run/install."** Good. That is the part where you learn what a bug report is. Include the log, your GPU, your distro and the exact command. "Works on my machine" is not a debugger, and your compositor's issue tracker is not a personality.
+
+**"Where are the benchmarks?"** In the repo, with numbers and hardware names. If you need a screenshot of a benchmark that proves your stack is faster, go read a press release. We are busy replacing daemons with syscalls.
 
 ## Install
 
@@ -61,7 +87,7 @@ C'mon, if you read this far you know it's [malicious](https://en.wikipedia.org/w
 - `dominux doctor` — if this says DRM, Vulkan, libraries, components and install integrity are green, you are done arguing.
 - `dominux session` — server + i3 + theme + launcher + terminal. Or `dominux dm enable --now` for tty1.
 
-A release is one self-contained executable. The CLI, the X server, the theme, the wallpaper, the fonts and the native libraries are inside it. No `jsrex run` at runtime, no node_modules, no "just install 30 packages first".
+A release is one self-contained executable. The CLI, the X server, the theme, the wallpaper, the fonts and the native libraries are inside it. No `jsrex run` at runtime, no node_modules, no "just install 30 packages first". If `dominux doctor` is red, the problem is between the keyboard and the chair until proven otherwise; attach the log and join the complaints department.
 
 ## The rig
 
@@ -88,9 +114,12 @@ clients ── unix socket ──► x11 codec ──► server state ──► 
 The server is tested as a daily driver on real KMS hardware (Arch/CachyOS,
 RTX 3060, HDMI-A-1) across video, gaming, browsing, vsync, fencing, artifacts,
 input and fd stability — see [`docs/DAILY-DRIVER.md`](./docs/DAILY-DRIVER.md)
-and [`docs/DAILY-RUN.md`](./docs/DAILY-RUN.md). The wire layer, resource model,
-core requests and extension dispatch are in place; the renderer and KMS
-backends stay separated so either can be replaced without touching the protocol.
+and [`docs/DAILY-RUN.md`](./docs/DAILY-RUN.md). This is not a prototype seeking
+funding or a demo waiting for a standards committee to bless it; it is a daily
+driver with a release pipeline, a digest and a bug list that is shorter than
+your compositor's migration plan. The wire layer, resource model, core requests
+and extension dispatch are in place; the renderer and KMS backends stay
+separated so either can be replaced without touching the protocol.
 
 | Area | State |
 | --- | --- |
@@ -336,8 +365,12 @@ site/           the homepage at dominux.hktr.de, logo included
 
 ## Contributing
 
-Read [`AGENTS.md`](./AGENTS.md) first. If your patch adds a dependency where a
-syscall would do, we will measure it, laugh, and close the PR.
+Read [`AGENTS.md`](./AGENTS.md) first. If you open a PR adding a dependency where
+a syscall would do, we will measure it, laugh, close the PR, and put your
+dependency in the next release notes as a cautionary tale. If you open a
+"discussion" about rewriting it in Rust, we will point at the io_uring layer
+and ask when you learned to read. If you open an issue saying "just use
+Wayland", we will frame it and hang it in the museum next to the Xorg corpse.
 
 For serious contributors and implementers:
 
@@ -361,7 +394,10 @@ MITNC-1.1. See [`LICENSE`](./LICENSE).
 
 This program is source-available: use it, fork it, sell it, put it in your distro,
 we do not care. Just do not come back crying when a `git pull` changes the
-pipeline layout and your patched-out fork stops building.
+pipeline layout and your patched-out fork stops building. If your manager asks
+about ROI: it replaced Xorg, dbus-daemon, PipeWire, WirePlumber, BlueZ,
+xdg-desktop-portal, a tray applet and a handful of shell extensions with one
+executable. The ROI is the daemon zoo you did not have to babysit.
 
 This program is distributed in the (futile) hope that it will be useful, but
 WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
@@ -376,6 +412,8 @@ FITNESS FOR A PARTICULAR PURPOSE.
 - **Polyacronyms**: "dominux" is *dominus* — Latin for lord and master — welded to *unix*. It is the display server that owns the DRM master, so the name is not subtle, it is accurate. It also stands for "DOMinating UNIx", which is what we tell people at parties.
 
 - **Display Server Politics**: If Wayland is the future and Xorg is the past, dominux is the thing that walks in, takes the DRM master, and asks why either of you needed a session manager to draw a rectangle.
+
+- **Meta**: The homepage and this README are hand-written HTML and Markdown, served without a framework, a CDN, a font pipeline or a build step that phones home. The nerds said it was not meta enough; this bullet is the patch note. If you are reading this in a terminal via `less README.md`, you are the target audience and we love you. If you are reading it through an Electron wrapper, close it and try again with a real pager.
 
 ## Contact
 

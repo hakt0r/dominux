@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>dominux — a Vulkan-only X11 server</title>
-  <meta name="description" content="dominux is a Vulkan-only X11 server with its own bus, sound, Bluetooth, tray and mesh. DRM/KMS scanout. No Xorg. No compositor in the middle.">
+  <meta name="description" content="dominux is a Vulkan-only X11 server that owns the DRM master, replaces the daemon zoo with one executable, and refuses to ask a compositor for permission to draw a rectangle.">
   <meta name="color-scheme" content="dark">
   <meta name="theme-color" content="#06070a">
   <link rel="icon" href="assets/logo_mono.svg" type="image/svg+xml">
@@ -29,6 +29,7 @@
       <a href="#shots">shots</a>
       <a href="#features">features</a>
       <a href="#trust">trust</a>
+      <a href="#cope">cope</a>
       <a href="https://github.com/hakt0r/dominux">github</a>
     </nav>
   </header>
@@ -36,10 +37,11 @@
   <main id="main">
     <section class="hero">
       <img class="hero-logo" src="assets/logo_plain.svg" width="200" height="200" alt="the dominux gremlin: a green troll with an X laptop">
-      <p class="kicker">x11 / drm / vulkan</p>
+      <p class="kicker">x11 / drm / vulkan / zero fucks</p>
       <h1 class="wordmark"><span>DOMINUX</span></h1>
-      <p class="pitch">a Vulkan-only X11 server. DRM/KMS. No Xorg. No compositor in the middle.</p>
-      <p class="sub">The X11 wire protocol, a DRM master and a Vulkan renderer — plus the rest of the desktop in the same binary: D-Bus, PulseAudio and PipeWire, Bluetooth, tray, notifications, desktop portal and mesh. Wayland clients are welcome too: they get a compatibility host, not a coup.</p>
+      <p class="pitch">a Vulkan-only X11 server. DRM/KMS. No Xorg. No compositor in the middle. No permission dialog to draw a rectangle.</p>
+      <p class="sub">The X11 wire protocol, a DRM master and a Vulkan renderer — plus the rest of the desktop in the same binary: D-Bus, PulseAudio and PipeWire, Bluetooth, tray, notifications, desktop portal and mesh. Wayland clients are welcome too: they get a compatibility host, not a coup. Xorg is a museum, Wayland is a group project, and dominux is the thing that actually owns the DRM master.</p>
+      <p class="note">This page is hand-written HTML and CSS. No framework, no hydration bundle, no CDN, no analytics, no consent banner. The nerds said it wasn't meta enough, so yes: this sentence is about the nerds saying it wasn't meta enough. You're welcome.</p>
 
       <div class="cta">
         <a class="button primary" href="#install">install</a>
@@ -398,7 +400,7 @@ file dominux
             <ul class="tour-proof" data-tour-proof>
               <li>boot splash → greeter → desktop</li>
               <li>session chooser on the login screen</li>
-              <li></li>8-core VM · live 800×600 capture</li>
+              <li>8-core VM · live 800×600 capture</li>
             </ul>
             <div class="tour-controls">
               <button class="tour-arrow" type="button" data-tour-prev aria-label="previous feature">←</button>
@@ -481,63 +483,63 @@ file dominux
       <div class="grid">
         <article class="card">
           <h3>X11 core + 19 extensions</h3>
-          <p>102 core opcodes, XFIXES, DAMAGE, XInput2, RENDER, PRESENT, SHAPE, RANDR, SYNC, XKEYBOARD (real libxkbcommon layouts), XFree86-VidMode and more. The wire is the ABI.</p>
+          <p>102 core opcodes, XFIXES, DAMAGE, XInput2, RENDER, PRESENT, SHAPE, RANDR, SYNC, XKEYBOARD (real libxkbcommon layouts), XFree86-VidMode and more. The spec is older than your VC and longer than your attention span; we implemented it instead of writing a manifesto about it. The wire is the ABI.</p>
         </article>
         <article class="card">
           <h3>Vulkan, not GLX</h3>
-          <p>SPIR-V pipelines, blend modes, textures, A8 glyph masks and dmabuf import/export through <code>vkGetDeviceProcAddr</code> — including tiled DRI3 modifiers, so RADV and NVK apps land as pixels instead of a blank window.</p>
+          <p>SPIR-V pipelines, blend modes, textures, A8 glyph masks and dmabuf import/export through <code>vkGetDeviceProcAddr</code> — including tiled DRI3 modifiers, so RADV and NVK apps land as pixels instead of a blank window. GLX is a compatibility layer for drivers that hate you; we skipped the layer and the apology.</p>
         </article>
         <article class="card">
           <h3>hardware cursor</h3>
-          <p>Cursor ownership sits on its own KMS plane. Left- and right-handed arrows, real Xcursor themes snapshotted before libXcursor frees them, animated cursors, premultiplied alpha, and no white box around anything.</p>
+          <p>Cursor ownership sits on its own KMS plane. Left- and right-handed arrows, real Xcursor themes snapshotted before libXcursor frees them, animated cursors, premultiplied alpha, and no white box around anything. Your compositor's cursor is a texture it hopes nobody moves fast; ours is a scanout plane.</p>
         </article>
         <article class="card">
           <h3>refresh-paced</h3>
-          <p>Double-buffered page flips with vblank completion. Every client flushes once per tick and the server owns the frame clock; nothing else has to have an opinion about vsync.</p>
+          <p>Double-buffered page flips with vblank completion. Every client flushes once per tick and the server owns the frame clock; nothing else has to have an opinion about vsync. Vsync is not a suggestion and not a checkbox in a settings app.</p>
         </article>
         <article class="card">
           <h3>MIT-SHM / DRI3 / Present</h3>
-          <p>Shared-memory images, fd passing, pixmap records, fences and modifiers, and the Present swap queue. Copied presents wait for their own flip, not for the whole world.</p>
+          <p>Shared-memory images, fd passing, pixmap records, fences and modifiers, and the Present swap queue. Copied presents wait for their own flip, not for the whole world. The protocol already solved this; we did not need a new working group to rediscover it.</p>
         </article>
         <article class="card">
           <h3>real apps</h3>
-          <p>i3, terminator, Chromium, Firefox, Zed, Ghostty, mpv with VA-API, vkcube, glxgears and the bundled bar on bare metal: an RTX 3060 and an RX 7900 XT driving three heads, one of them over a USB-C cable.</p>
+          <p>i3, terminator, Chromium, Firefox, Zed, Ghostty, mpv with VA-API, vkcube, glxgears and the bundled bar on bare metal: an RTX 3060 and an RX 7900 XT driving three heads, one of them over a USB-C cable. Yes, Chromium. No, it does not need a portal to find the first pixel. Those are two separate achievements and your stack only has one on a good day.</p>
         </article>
         <article class="card">
           <h3>D-Bus, included</h3>
-          <p>A session bus that starts with the server. No dbus-daemon, no dbus-broker, no socket-activation archaeology: names, matches, fd passing, monitoring, activation and policy, plus workers you can run with <code>dominux service exec</code>. The desktop portal rides on top as another worker.</p>
+          <p>A session bus that starts with the server. No dbus-daemon, no dbus-broker, no socket-activation archaeology, no "have you tried restarting the bus?": names, matches, fd passing, monitoring, activation and policy, plus workers you can run with <code>dominux service exec</code>. The desktop portal rides on top as another worker, not as a separate vendor séance.</p>
         </article>
         <article class="card">
           <h3>the portal is ours, not xdg's</h3>
-          <p><code>org.freedesktop.portal.Desktop</code> is implemented in the same executable: appearance settings, network status, inhibit, power profile, the host registry and <code>Secret</code> backed by your keyring. No <code>xdg-desktop-portal-gtk</code>, no vendor backend having an identity crisis over your own cookies, no mysterious ten-second silence before the first tab loads.</p>
+          <p><code>org.freedesktop.portal.Desktop</code> is implemented in the same executable: appearance settings, network status, inhibit, power profile, the host registry and <code>Secret</code> backed by your keyring. No <code>xdg-desktop-portal-gtk</code>, no vendor backend having an identity crisis over your own cookies, no mysterious ten-second silence before the first tab loads, and no keyring prompt that gives up forever after you press cancel once.</p>
         </article>
         <article class="card">
           <h3>sound, included</h3>
-          <p>PulseAudio playback and capture over ALSA, a PipeWire-native protocol subset, cards, routing and low-latency polish, with Bluetooth A2DP on top. The mixer is a client; no separate sound daemon runs the show.</p>
+          <p>PulseAudio playback and capture over ALSA, a PipeWire-native protocol subset, cards, routing and low-latency polish, with Bluetooth A2DP on top. The mixer is a client; no separate sound daemon runs the show, no WirePlumber session manager negotiates with your headset for a living, and no forty-line asoundrc sacrifices a chicken for a beep.</p>
         </article>
         <article class="card">
           <h3>Bluetooth, included</h3>
-          <p>Controller and discovery, pairing agents and bonds, Classic HID, BLE HOGP and GATT, A2DP/AVRCP. Your keyboard is an evdev device and your headphones are an audio sink — no bluez in between trying to help.</p>
+          <p>Controller and discovery, pairing agents and bonds, Classic HID, BLE HOGP and GATT, A2DP/AVRCP. Your keyboard is an evdev device and your headphones are an audio sink — no bluez in between trying to help, no daemon that needs a reboot to remember a device it paired ten minutes ago.</p>
         </article>
         <article class="card">
           <h3>tray and notifications, finished</h3>
-          <p>SNI and XEmbed, dbusmenu to the bottom, icons through the vendored decoder, isolated notify and sni services, multi-output panels and menus that open the one you clicked. XEmbed still works, and no compositor had to be invented to draw a popup.</p>
+          <p>SNI and XEmbed, dbusmenu to the bottom, icons through the vendored decoder, isolated notify and sni services, multi-output panels and menus that open the one you clicked. XEmbed still works, and no compositor had to be invented to draw a popup. Menus that open on the first click: revolutionary, apparently.</p>
         </article>
         <article class="card">
           <h3>waylandX</h3>
-          <p>Wayland clients without a Wayland session. Our waylandX host speaks Wayland to the client and X11 to everything else: surfaces, input, cursor shapes, dmabuf, primary selection, DnD, IME, relative pointer, gestures, presentation and capture. The traffic goes one way; the server stays the server.</p>
+          <p>Wayland clients without a Wayland session. Our waylandX host speaks Wayland to the client and X11 to everything else: surfaces, input, cursor shapes, dmabuf, primary selection, DnD, IME, relative pointer, gestures, presentation and capture. The traffic goes one way; the server stays the server. Wayland apps get a guest room, not the deed to the house.</p>
         </article>
         <article class="card">
           <h3>multicursor and multiseat</h3>
-          <p>Two live masters, MPX-compatible, a cursor per seat, hotplug and migration. Resource scoping per seat, a session per seat, VT modes and logind, and KMS leases so two seats can share one GPU without noticing each other.</p>
+          <p>Two live masters, MPX-compatible, a cursor per seat, hotplug and migration. Resource scoping per seat, a session per seat, VT modes and logind, and KMS leases so two seats can share one GPU without noticing each other. Try that on a "simple" compositor that needs a session manager to hold its hand.</p>
         </article>
         <article class="card">
           <h3>mesh</h3>
-          <p>Your windows, over SSH. A mesh service proxies windows and input between dominux machines — move windows between peers, clipboard relay with INCR, multiple subscribers, optional mDNS discovery, and a proxy that needs no compositor on either end.</p>
+          <p>Your windows, over SSH. A mesh service proxies windows and input between dominux machines — move windows between peers, clipboard relay with INCR, multiple subscribers, optional mDNS discovery, and a proxy that needs no compositor on either end. Remote desktop existed before your VC pitch; ours does not need a browser tab, a proprietary relay or a meeting.</p>
         </article>
         <article class="card">
           <h3>one binary, vendored, hashed</h3>
-          <p>Runtime, shim, popup and icon libraries and every native module are vendored, versioned and embedded in one executable; install materialises them beside it. Reproducible builds, hashed manifests and minisign when you ask for it.</p>
+          <p>Runtime, shim, popup and icon libraries and every native module are vendored, versioned and embedded in one executable; install materialises them beside it. Reproducible builds, hashed manifests and minisign when you ask for it. No node_modules, no 400 transitive dependencies, no lockfile archaeology, no supply-chain prayer circle before lunch.</p>
         </article>
       </div>
     </section>
@@ -549,16 +551,34 @@ file dominux
         <span class="rule" aria-hidden="true"></span>
       </header>
       <ul class="trust">
-        <li><strong>reproducible build.</strong> The release executable is built from a pinned tree.</li>
-        <li><strong>manifest.</strong> <code>/latest.json</code> names the version, URL, size, commit and digest.</li>
-        <li><strong>SHA-256.</strong> The installer refuses any artifact whose digest does not match.</li>
-        <li><strong>minisign, optional.</strong> Detached signatures ship beside the tarball when available.</li>
-        <li><strong>own services.</strong> Bus, sound, Bluetooth and the desktop portal ship inside the session; a desktop comes up without installing, enabling or trusting a third-party daemon zoo.</li>
-        <li><strong>no compositor in the trust chain.</strong> Clients talk to the server; the server talks to the kernel. Fewer moving parts, fewer middle managers.</li>
-        <li><strong>no telemetry.</strong> No analytics, no fonts, no CDN, no third-party requests.</li>
-        <li><strong>source.</strong> Everything is at <a href="https://github.com/hakt0r/dominux">github.com/hakt0r/dominux</a>.</li>
+        <li><strong>reproducible build.</strong> The release executable is built from a pinned tree. If it breaks, that is a bug report, not a philosophy.</li>
+        <li><strong>manifest.</strong> <code>/latest.json</code> names the version, URL, size, commit and digest; no marketing department rewrites it on the way out.</li>
+        <li><strong>SHA-256.</strong> The installer refuses any artifact whose digest does not match. Your package manager could learn a thing or two, but it is busy asking for a reboot.</li>
+        <li><strong>minisign, optional.</strong> Detached signatures ship beside the tarball when available. No blockchain, no NFT, no "trustless" conference talk.</li>
+        <li><strong>own services.</strong> Bus, sound, Bluetooth and the desktop portal ship inside the session; a desktop comes up without installing, enabling or trusting a third-party daemon zoo, a vendor backend farm or a permissions theatre.</li>
+        <li><strong>no compositor in the trust chain.</strong> Clients talk to the server; the server talks to the kernel. Fewer moving parts, fewer middle managers, fewer "please restart your session" support threads.</li>
+        <li><strong>no telemetry.</strong> No analytics, no fonts, no CDN, no third-party requests, no cookie banner because we do not want your cookies. We are still busy making our own cookies decryptable without a ten-second silence.</li>
+        <li><strong>source.</strong> Everything is at <a href="https://github.com/hakt0r/dominux">github.com/hakt0r/dominux</a>. Bring a patch or bring a log; "just use Wayland" is neither.</li>
       </ul>
-      <p class="note">The installer is a POSIX <code>sh</code> script. Read it at <a href="install.sh">install.sh</a> before piping it anywhere.</p>
+      <p class="note">The installer is a POSIX <code>sh</code> script. Read it at <a href="install.sh">install.sh</a> before piping it anywhere. Or do not read it and complain in the issue tracker; we will read it for you and point at the line you skipped.</p>
+    </section>
+
+    <section id="cope" class="section">
+      <header class="sec-head">
+        <span class="sec-num">06</span>
+        <h2>co</h2>mplaints department</h2>
+        <span class="rule" aria-hidden="true"></span>
+      </header>
+      <ul class="trust">
+        <li><strong>"Why not Wayland?"</strong> Because we would have to write a new compositor every time the protocol changes its mind. dominux keeps the wire that forty years of clients already speak. Your compositor is forty-eight versions deep and still needs a portal to take a screenshot.</li>
+        <li><strong>"Why JavaScript?"</strong> Because JavaScript is not the hot path. io_uring, KMS and Vulkan are. The JS parses requests and makes policy decisions; your compositor's hot path is a meeting and</strong> a weekly CVE.</li>
+        <li><strong>"X11 is old and insecure."</strong> So is your local shell. If</strong> someone can run code as your user, they own the session; a permission queue with a</strong> vendor backend did not change that. We built the server that draws the screen. Your desktop environment can still be your mom.</li>
+        <li><strong>"Why not fork Xorg?"</strong> Deleting 400k lines is faster than explaining them. We read the spec and reimplemented the wire; the corpse stays in the museum where tourists can photograph it.</li>
+        <li><strong>"The homepage is unprofessional."</strong> It is more professional than a 400 MB Electron settings panel with a spinner. The nerds said it was not meta enough, so this bullet is about the nerds saying it was not meta enough. Hi, nerds.</li>
+        <li><strong</strong>>"It did not compile/run/install."</strong> Good. That is where you learn what a bug report is: include the log, your GPU, your distro and the exact command. "Works on my machine" is not a</strong> debugger, and an issue tracker is not a personality.</li>
+        <li><strong>"Benchmarks?"</strong> In the repo, with hardware names and numbers. If you need a screenshot of a benchmark that proves your stack is faster, read a press release. We are busy replacing daemons with syscalls.</li>
+        <li><strong>"It will never be finished."</strong> Unlike your</strong></strong> compositor, which is finished every quarter and then announces the next rewrite. The release is one hashed executable and a reproducible build; finished enough to install, broken only in ways you can actually report.</li>
+      </ul>
     </section>
   </main>
 
@@ -567,7 +587,7 @@ file dominux
     <span><a href="https://github.com/the-shop/mitnc/blob/v1.1/LICENSE">MITNC-1.1</a></span>
     <span>run it: <code>DISPLAY=:1 xeyes</code></span>
     <span>or if you insist: <code>WAYLAND_DISPLAY=wayland-0 foot</code></span>
-    <span class="foot-end">no tracking. no external assets. no compositor in the middle.</span>
+    <span class="foot-end">no tracking. no external assets. no compositor in the middle. no adult supervision.</span>
   </footer>
 
   <script type="module" src="tour.js"></script>
