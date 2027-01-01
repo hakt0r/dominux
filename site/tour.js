@@ -69,7 +69,7 @@ const FEATURES = [
     id: 'launcher',
     kicker: 'launcher',
     title: 'Search apps, commands and hosts',
-    copy: 'The bundled launcher ranks applications, PATH commands and SSH hosts in one keyboard-first flow, with a theme that matches the rest of the desktop. Start typing and it narrows to what you actually meant. No Electron, no webview, no four-hundred-millisecond spinner; your hands are already on the keyboard.'
+    copy: 'The bundled launcher ranks applications, PATH commands and SSH hosts in one keyboard-first flow, with a theme that matches the rest of the desktop. Start typing and it narrows to what you actually meant. No Electron, no webview, no four-hundred-millisecond spinner; your hands are already on the keyboard.',
     proof: ['desktop entries + PATH + ssh hosts', 'ranked, theme-matched prompt', 'keyboard-first over the live desktop'],
   },
 ]
