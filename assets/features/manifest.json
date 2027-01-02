@@ -1,0 +1,157 @@
+{
+  "features": [
+    {
+      "id": "desktop",
+      "icon": "desktop",
+      "title": "A whole desktop in one binary",
+      "kicker": "x11 / drm / vulkan",
+      "copy": "i3, the shader-drawn bar, notifications, a file manager and a terminal on a real X11 session. No Xorg. No compositor in the middle. The whole desktop comes out of one executable.",
+      "proof": [
+        "X11 core + 19 extensions",
+        "Vulkan present, DRM/KMS scanout",
+        "i3, bar, launcher and terminal"
+      ],
+      "alt": "dominux desktop with the wallpaper, top bar, a terminal showing active subsystems and the Thunar file manager.",
+      "image": "assets/features/desktop.webp",
+      "width": 1280,
+      "height": 800,
+      "bytes": 54840
+    },
+    {
+      "id": "dbus",
+      "icon": "dbus",
+      "title": "The session bus is a worker",
+      "kicker": "builtin d-bus",
+      "copy": "dominux serves the session bus itself: names, matches, activation, fd passing, monitoring, a ServiceManager and the desktop portal on top. libnotify, gdbus, busctl and dbus-send connect to it unchanged \u2014 the notification on the right arrived through it.",
+      "proof": [
+        "no dbus-daemon or dbus-broker",
+        "built-in portal + org.freedesktop.Notifications + SNI",
+        "ServiceManager ListUnits over the bus"
+      ],
+      "alt": "dominux desktop with a terminal listing the built-in bus names and a desktop notification served by the bar.",
+      "image": "assets/features/dbus.webp",
+      "width": 1280,
+      "height": 800,
+      "bytes": 31242
+    },
+    {
+      "id": "audio",
+      "icon": "audio",
+      "title": "PulseAudio and PipeWire, inside",
+      "kicker": "builtin sound server",
+      "copy": "A built-in sound server speaks the PulseAudio protocol and a native PipeWire subset, with ALSA devices, profile and port switching, per-stream volume and a tray mixer. Bluetooth A2DP and HFP plug into the same graph.",
+      "proof": [
+        "pulse ready \u00b7 7 sinks \u00b7 9 sources",
+        "ALSA devices, profiles, ports, resampling",
+        "tray mixer over the control socket"
+      ],
+      "alt": "dominux audio panel open in the bar with the speaker volume and input level, over a terminal showing audio status and devices.",
+      "image": "assets/features/audio.webp",
+      "width": 1280,
+      "height": 800,
+      "bytes": 37954
+    },
+    {
+      "id": "bluetooth",
+      "icon": "bluetooth",
+      "title": "Kernel mgmt, not BlueZ",
+      "kicker": "builtin bluetooth",
+      "copy": "Bluetooth runs directly on the kernel management and HCI sockets: adapters, discovery, pairing, bonds, classic HID, HOGP/GATT, SDP, AVDTP/SBC and AVRCP. Face the BlueZ D-Bus API and the tools and applets already know how to talk to it.",
+      "proof": [
+        "hci0 adapter power and discovery",
+        "connected HID keyboard in the tray",
+        "HID, HOGP, A2DP, AVRCP, PAN"
+      ],
+      "alt": "dominux Bluetooth tray panel showing the adapter on with scan and discoverable toggles and known devices, with a terminal showing the controller details from bluetoothctl.",
+      "image": "assets/features/bluetooth.webp",
+      "width": 1280,
+      "height": 800,
+      "bytes": 29458
+    },
+    {
+      "id": "tray",
+      "icon": "tray",
+      "title": "A tray that speaks both dialects",
+      "kicker": "sni + xembed",
+      "copy": "StatusNotifierItems over D-Bus with dbusmenu, plus the classic XEmbed dock for older apps. Icons, tooltips, notifications and a real menu host live in the bar \u2014 no panel plugin, no shell extension, no compositor needed.",
+      "proof": [
+        "SNI item + dbusmenu context menu",
+        "XEmbed icon dock",
+        "notification centre in the same bar"
+      ],
+      "alt": "dominux tray icon in the top bar with its SNI context menu open showing Notify me and Quit probe.",
+      "image": "assets/features/tray.webp",
+      "width": 1280,
+      "height": 800,
+      "bytes": 12818
+    },
+    {
+      "id": "wayland",
+      "icon": "wayland",
+      "title": "Wayland apps, X11 rules",
+      "kicker": "waylandX host",
+      "copy": "Legacy Wayland clients run through the in-server waylandX host, side by side with X11 windows in the same window manager. XDG toplevels, popups, dmabuf, text-input and IME, drag and drop, primary selection, fractional scale and presentation feedback are in-tree.",
+      "proof": [
+        "GTK3 Wayland client next to an X11 terminal",
+        "one bar, one window manager, one screen",
+        "dmabuf + syncobj + XDG toplevels"
+      ],
+      "alt": "dominux desktop split between an X11 terminal on the left and a Wayland Thunar window on the right.",
+      "image": "assets/features/wayland.webp",
+      "width": 1280,
+      "height": 800,
+      "bytes": 39436
+    },
+    {
+      "id": "multiseat",
+      "icon": "seat",
+      "title": "One server, many seats",
+      "kicker": "multiseat / multicursor",
+      "copy": "Per-seat X servers, KMS leases through seatd, logind device handoff, VT modes and per-user sessions with separate cookies. Multiple masters and a cursor per seat; isolated Xauthority keeps users out of each other's way.",
+      "proof": [
+        "per-seat plan with cards, VT and session",
+        "KMS leases + seatd broker",
+        "logind device handoff and own auth"
+      ],
+      "alt": "dominux desktop with a terminal showing seat list and the per-seat display, card, VT and session plan.",
+      "image": "assets/features/multiseat.webp",
+      "width": 1280,
+      "height": 800,
+      "bytes": 29704
+    },
+    {
+      "id": "mesh",
+      "icon": "mesh",
+      "title": "Move a window to another machine",
+      "kicker": "mesh",
+      "copy": "The mesh agent shares a window with a peer and presents it in a local proxy view, with input, clipboard relay and a retargetable view that can hop between peers. Loopback by default, host bind opt-in, MIT-MAGIC-COOKIE auth; WireGuard or Tailscale carries the network.",
+      "proof": [
+        "listener bound on 127.0.0.1:7444",
+        "shares, views, peers and retarget",
+        "0600 config, cookie auth, no extra daemon"
+      ],
+      "alt": "dominux desktop with a terminal showing mesh status and the mesh service configuration.",
+      "image": "assets/features/mesh.webp",
+      "width": 1280,
+      "height": 800,
+      "bytes": 20938
+    },
+    {
+      "id": "launcher",
+      "icon": "launcher",
+      "title": "Search apps, commands and hosts",
+      "kicker": "launcher",
+      "copy": "The bundled launcher ranks applications, PATH commands and SSH hosts in one keyboard-first flow, with a theme that matches the rest of the desktop. Start typing and it narrows to what you actually meant.",
+      "proof": [
+        "desktop entries + PATH + ssh hosts",
+        "ranked, theme-matched prompt",
+        "keyboard-first over the live desktop"
+      ],
+      "alt": "the dominux launcher open over the desktop with a list of installed applications.",
+      "image": "assets/features/launcher.webp",
+      "width": 1280,
+      "height": 800,
+      "bytes": 31422
+    }
+  ]
+}
