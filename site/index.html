@@ -30,6 +30,7 @@
       <a href="#features">features</a>
       <a href="#trust">trust</a>
       <a href="#cope">cope</a>
+      <a href="#support">support</a>
       <a href="https://github.com/hakt0r/dominux">github</a>
     </nav>
   </header>
@@ -42,10 +43,12 @@
       <p class="pitch">a Vulkan-only X11 server. DRM/KMS. No Xorg. No compositor in the middle. No permission dialog to draw a rectangle.</p>
       <p class="sub">The X11 wire protocol, a DRM master and a Vulkan renderer — plus the rest of the desktop in the same binary: D-Bus, PulseAudio and PipeWire, Bluetooth, tray, notifications, desktop portal and mesh. Wayland clients are welcome too: they get a compatibility host, not a coup. Xorg is a museum, Wayland is a group project, and dominux is the thing that actually owns the DRM master.</p>
       <p class="note">This page is hand-written HTML and CSS. No framework, no hydration bundle, no CDN, no analytics, no consent banner. The nerds said it wasn't meta enough, so yes: this sentence is about the nerds saying it wasn't meta enough. You're welcome.</p>
+      <p class="note">Reality check, no sass this time: dominux is very young and under active development — an art project that got out of hand. The tone above is aimed at the comment section; it is not a product promise. Expect memory leaks every other day, a subsystem failing now and then, and a release that eats your cursor. We are as surprised as you are that it works as well as this. Put it on a test machine, read the log, file the bug — and if you like it, <a href="#support">fund it</a>.</p>
 
       <div class="cta">
         <a class="button primary" href="#install">install</a>
         <a class="button" href="#latest">latest build</a>
+        <a class="button" href="#support">support</a>
         <a class="button" href="https://github.com/hakt0r/dominux">source on github</a>
       </div>
 
@@ -581,6 +584,21 @@ file dominux
         <li><strong>"It will never be finished."</strong> Unlike your compositor, which is finished every quarter and then announces the next rewrite. The release is one hashed executable and a reproducible build; finished enough to install, broken only in ways you can actually report.</li>
         <li><strong>"Isn't X11 insecure? Anyone can drop a fake <code>sudo</code> or <code>pkexec</code> in your PATH."</strong> That has been true since the nineties and it has nothing to do with X11: whoever can run code as your user already owns your session, your keyring and your terminal, and can put a fake <code>sudo</code> wherever your shell looks first. A portal prompt does not change that; it adds a consent dialog in front of the same compromised user. The swap file, the npm postinstall and the vendor backend can all ask for the same thing. We are not selling X11 as a sandbox, and we are not selling a permission dialog as one either. Isolation is a different user, a container, a browser sandbox or a seatbelt that actually confines code; drawing a rectangle should not require a permission slip. Keep your PATH clean, your dependency tree smaller and your threat model honest — and let the display server be a display server.</li>
       </ul>
+    </section>
+
+    <section id="support" class="section">
+      <header class="sec-head">
+        <span class="sec-num">07</span>
+        <h2>support</h2>
+        <span class="rule" aria-hidden="true"></span>
+      </header>
+      <ul class="trust">
+        <li><strong>honesty first.</strong> dominux is very young and under active development. It is an art project that got out of hand, and the flamewar tone of this page belongs to the comment section, not to a product promise. There are memory leaks every other day and subsystem failures in between; that it works as well as it does surprises us too.</li>
+        <li><strong>€500 / month.</strong> That is the whole budget: a deploy node, CI minutes, a GPU test bench, a backup disk and the power bill of a machine whose fan curve is a lifestyle. Today it comes out of one pocket.</li>
+        <li><strong>become a donor.</strong> Monthly or one-off, at <a href="https://github.com/sponsors/hakt0r">github.com/sponsors/hakt0r</a>. Five euro from a hundred people is the entire budget. No tiers, no paywall, no sponsor-only branch: source, binaries and protocol stay MITNC-1.1 for everyone.</li>
+        <li><strong>or give time.</strong> A bug report with a log, a hardware run in <code>docs/DAILY-RUN.md</code>, or a patch for whatever leaked this week is worth just as much as an invoice.</li>
+      </ul>
+      <p class="note">No corporation, no ad network, no telemetry, no investor update. Donors receive an honest thank you and nothing else; the roadmap is the public bug list and you already have it.</p>
     </section>
   </main>
 

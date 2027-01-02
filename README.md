@@ -6,6 +6,8 @@ This is not another display server for soydevs, corporate slaves, or people who 
 
 > **Reader's advisory:** if you are here from Hacker News or a comment section: yes, it is a display server in plain JavaScript. No, JavaScript is not the hot path. No, we did not ask your compositor for permission to own the DRM master. Yes, the FAQ is further down. No, reading the FAQ will not make you like it.
 
+> **Reality check, no sass this time:** dominux is very young and under active development. It is, honestly, an art project that got out of hand; the flamewar tone in this README and on the homepage is ammunition aimed at the comment section, not a product promise. Do not expect it to be bug-free. There are memory leaks every other day, a subsystem fails now and then, and a release can eat your cursor. We are as surprised as you are that it works as well as it does. Put it on a test machine, read the log, and file the bug — that is how it gets less young.
+
 <img alt="tom the trollish gremlin" src="./site/assets/logo.svg" width="200" style="float: right" />
 
 ## dominux
@@ -116,12 +118,12 @@ clients ── unix socket ──► x11 codec ──► server state ──► 
 The server is tested as a daily driver on real KMS hardware (Arch/CachyOS,
 RTX 3060, HDMI-A-1) across video, gaming, browsing, vsync, fencing, artifacts,
 input and fd stability — see [`docs/DAILY-DRIVER.md`](./docs/DAILY-DRIVER.md)
-and [`docs/DAILY-RUN.md`](./docs/DAILY-RUN.md). This is not a prototype seeking
-funding or a demo waiting for a standards committee to bless it; it is a daily
-driver with a release pipeline, a digest and a bug list that is shorter than
-your compositor's migration plan. The wire layer, resource model, core requests
-and extension dispatch are in place; the renderer and KMS backends stay
-separated so either can be replaced without touching the protocol.
+and [`docs/DAILY-RUN.md`](./docs/DAILY-RUN.md). This is not a demo waiting for a
+standards committee to bless it; it is a daily driver with a release pipeline, a
+digest and a bug list that is shorter than your compositor's migration plan. The
+wire layer, resource model, core requests and extension dispatch are in place;
+the renderer and KMS backends stay separated so either can be replaced without
+touching the protocol.
 
 | Area | State |
 | --- | --- |
@@ -388,6 +390,25 @@ For serious contributors and implementers:
 Now [fork](https://strudel.cc/#c2V0Q3BtKDI0MC80KQoKJDogcygicm9sYW5kczUwX2JkIH4gfiB%2BIHJvbGFuZHM1MF9iZCB%2BIH4gfiIpLmdhaW4oMS41KQokOiBzKCJiZCB%2BIH4gfiBiZCB%2BIH4gfiIpLmdhaW4oMS41KS5lYXJseSgwLjAxKQokOiBzKCJ%2BIH4gfiByb2xhbmR0cjkwOV9zZDozIH4gfiByb2xhbmR0cjkwOV9zZDozIH4iKS5nYWluKDEuNSkKJDogcygic2luKjQiKS5uKCIzNiIpLmxhdGUoMC4wMSkuZGVjYXkoMC4xNSkuZ2FpbigyKQokOiBzKCJnbV9kaXN0b3J0aW9uX2d1aXRhcio0IikubigiWzY0IDYgNF0vMiAyIDIgWzQyXSIp), measure your gremlin, and get to work.
 The age of cope is over.
 
+## Support dominux
+
+There is no corporate sponsor, no ad network, no telemetry and no investor
+update. The monthly running budget is about **€500** — deploy node, CI minutes,
+a GPU test bench, a backup disk and the power bill of a machine whose fan curve
+is a lifestyle — and right now it comes out of one pocket.
+
+If you want that pocket to be somebody else's, or if the project saved you a
+daemon zoo, become a monthly donor:
+[github.com/sponsors/hakt0r](https://github.com/sponsors/hakt0r). Any amount;
+€5 a month from a hundred people *is* the budget. One-off is fine too, and
+sponsorship is not a paywall — source, binaries and the wire protocol stay
+MITNC-1.1 for everyone, donors or not. Donors get an honest thank you and
+nothing else; the roadmap is the public bug list and you already have it.
+
+Not in a position to give? A bug report with a log, a hardware run in
+[`docs/DAILY-RUN.md`](./docs/DAILY-RUN.md), or a patch for whatever leaked this
+week is worth just as much.
+
 ## License and Copyright
 
 © 2025–2026 the absolute madlads who actually ship code instead of blogging about it.
@@ -421,4 +442,4 @@ FITNESS FOR A PARTICULAR PURPOSE. **BUT:** `#worksforme` xD
 
 - Simple complaints go [here](https://www.youtube.com/watch?v=Y-B0lXnierw)
 - Cease-and-desist letters go [here](mailto:root@localhost?subject=Das+ist+alles+von+der+Kunsfreiheit+gedeckt&body=Eat+my+shiny+metal+ass)
-- Donations go [here](https://donate.unrwa.org/)
+- Donations go [here](#support-dominux) — the €500/month ask is up there, and the joke link is still [here](https://donate.unrwa.org/)
